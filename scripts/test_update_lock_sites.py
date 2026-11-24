@@ -359,6 +359,11 @@ BUSY_MESSAGES = {
     ("update_engine.py", "UpdateEngine.drop_queue_for_swap",
      "update_queue_dropped_selfupdate"): (1, "queue: dropped before the "
                                              "self-update's helper starts"),
+    # …or with the stop's words, when the self-update is off because this
+    # process is being stopped and no helper started (review of 3999b85).
+    ("selfupdate.py", "_stopped_instead",
+     "update_queue_dropped_stopping"): (1, "queue: dropped because the "
+                                           "process is being stopped"),
     # The drain's and a failed tap's drop, since Q13 in one helper.
     ("update_engine.py", "UpdateEngine.drop_group_mates",
      "update_queue_skipped_group"): (1, "queue: group-mates of a failure"),

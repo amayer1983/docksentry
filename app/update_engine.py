@@ -495,7 +495,7 @@ class UpdateEngine:
             if claimed:
                 self.release_update(after=after)
 
-    def drop_queue_for_swap(self):
+    def drop_queue_for_swap(self, key="update_queue_dropped_selfupdate"):
         """Take everything off the queue and name it, to every channel,
         once the self-update's helper has started (Q16h; after the start,
         not before it, since Q16i).
@@ -517,6 +517,10 @@ class UpdateEngine:
         never happened (Q16i, measured on 2ddd2a0). The pending entries
         stay; the restarted process finds them in the list.
 
+        `key` names them differently when the self-update is off because
+        this process is being stopped (`update_queue_dropped_stopping`,
+        review of 3999b85): no restart is coming then.
+
         Returns the keys it took off. Never raises: a sentence that fails
         must not stop the self-update it is about.
         """
@@ -527,8 +531,7 @@ class UpdateEngine:
             return []
         if left:
             try:
-                self._say_drain("update_queue_dropped_selfupdate",
-                                {"keys": left})
+                self._say_drain(key, {"keys": left})
             except Exception as e:                          # noqa: BLE001
                 print(f"Could not name the queue the self-update drops: "
                       f"{clip(e)}")

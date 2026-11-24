@@ -116,6 +116,14 @@ PIN_LIST_SKIP = ("📌 `{}` did not run from the queue: the pin list "
 REFUSED_PIN = "📌 No update was started: the pin list"
 HOST_SKIP = ("❌ `{}` did not run from the queue: host `{}` is not managed "
              "here. Managed hosts: {}")
+#: A self-update that did not happen because this process is being stopped
+#: (review of 3999b85): no restart is claimed, and nothing "keeps running".
+STOPPED_INSTEAD = ("❌ The self-update did not happen: Docksentry is being "
+                   "stopped, and the helper container did not start. The "
+                   "container stays on the current version.")
+DROP_STOPPING = ("⚠️ Docksentry is being stopped, so these queued updates "
+                 "did not run: {}. They stay in the update list — start them "
+                 "again once Docksentry is running again.")
 HELD_PIN = "📌 `{}`: pinned — not updated."
 HELD_EXCL = "🚫 `{}`: excluded from updates — not updated."
 HELD_PIN_LABEL = "📌 `{}`: has a `docksentry.pin` label — not updated."
@@ -300,7 +308,8 @@ class SelfUpdateEnv:
     writes the marker. `marker=False` leaves the marker out (a handler
     whose write failed); `stop_at_launch` begins the stop while the
     helper's launch is still under way, before `launch_ok` answers;
-    `helper_pull_ok=False` fails the `docker pull docker:cli` before it;
+    `helper_pull_ok=False` fails the `docker pull docker:cli` before it,
+    "raise" makes it time out;
     `at_helper_pull` runs there, while the self-update holds the lock and
     the swap flag is not up yet."""
 
@@ -334,6 +343,10 @@ class SelfUpdateEnv:
         ok = types.SimpleNamespace(returncode=0, stdout="", stderr="")
         if a == ["docker", "pull", "docker:cli"] and self.at_helper_pull:
             self.at_helper_pull()
+        if (a == ["docker", "pull", "docker:cli"]
+                and self.helper_pull_ok == "raise"):
+            import subprocess
+            raise subprocess.TimeoutExpired(a, 120)
         if a == ["docker", "pull", "docker:cli"] and not self.helper_pull_ok:
             return types.SimpleNamespace(returncode=1, stdout="",
                                          stderr="registry unreachable")
@@ -820,11 +833,23 @@ def stop_edge_checks():
                     f"({what})",
                     updated == ["local:web"],
                     f"updated {updated!r}"))
-        out.append((f"…nothing says the self-update did not happen, the "
-                    f"queue is named as not run ({what})",
-                    not _has(said, "self-update did not happen")
-                    and not _has(said, "could not be confirmed")
-                    and _has(said, DROP.format("`web @nas`"))
+        # A hung launch may be the helper stopping us: nothing is said
+        # about the self-update, and the queue goes as for a swap. One that
+        # failed is not what stops us: since the review of 3999b85 it says
+        # the self-update did not happen because of the stop, and names the
+        # queue with the stop, not with a restart.
+        if launch == "raise":
+            words = (not _has(said, "self-update did not happen")
+                     and _has(said, DROP.format("`web @nas`")))
+        else:
+            words = (_has(said, STOPPED_INSTEAD)
+                     and _has(said, DROP_STOPPING.format("`web @nas`"))
+                     and not _has(said, "restarts now")
+                     and not _has(said, "keeps running the current"))
+        out.append((f"…the queue is named as not run, and the self-update "
+                    f"is reported only if the helper certainly did not "
+                    f"start ({what})",
+                    words and not _has(said, "could not be confirmed")
                     and queue == [],
                     f"said {said!r}, queue {queue!r}"))
         if launch == "raise":
@@ -915,8 +940,12 @@ def stop_edge_checks():
             real = selfupdate._being_stopped
 
             def late(*a):
-                asked.append(a)
-                return len(asked) > 1
+                # True only where `_not_happened` asks once more: counting
+                # calls broke when the helper pull got a check of its own
+                # (review of 3999b85), and then the wait's own check said
+                # True and `_not_happened` was never reached.
+                asked.append(sys._getframe(1).f_code.co_name)
+                return asked[-1] == "_not_happened"
             selfupdate._being_stopped = late
             try:
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -931,7 +960,8 @@ def stop_edge_checks():
     out.append(("a stop that begins right after the wait: the lock stays, "
                 "nothing says the self-update did not happen, marker and "
                 "history row stay",
-                flag is True and held is True
+                "_not_happened" in asked
+                and flag is True and held is True
                 and not _has(said, NOT_STOPPED)
                 and marker and len(own) == 1
                 and own[0].get("success") is True,
@@ -951,12 +981,24 @@ def stop_edge_checks():
             with SelfUpdateEnv(w, **kw) as env:
                 if not kw:
                     env.stopped.set()
-                with contextlib.redirect_stdout(io.StringIO()):
+                log = io.StringIO()
+                with contextlib.redirect_stdout(log):
                     selfupdate.start(w.tg.selfupdate_ctx)
                 tg, plug = w.said("tg"), w.said("plug")
                 marker, own = _su_records(w)
         finally:
             w.close()
+        if name == "stops us":
+            # The container log is what an operator reads after a restart:
+            # a helper that did stop us must not show up there as one that
+            # did not (review of 3999b85 — without the wait's own check
+            # `_not_happened` keeps the lock just the same, so the log line
+            # is the one thing that tells the two apart).
+            out.append(("a helper that stops us: the log does not say it "
+                        "failed to, nor that the lock is given back",
+                        "did not stop us" not in log.getvalue()
+                        and "giving the update lock back" not in log.getvalue(),
+                        f"log {log.getvalue()[-400:]!r}"))
         if name == "times out":
             out.append(("a launch that times out says its start could not be "
                         "confirmed, to every channel, not that the helper did "
@@ -977,6 +1019,91 @@ def stop_edge_checks():
                         and own[0].get("success") is True
                         and own[0].get("detail", "").endswith("→ ?)"),
                         f"marker {marker!r}, history {own!r}"))
+
+    # E (review of 3999b85, probes P-a..P-c): the stop begins while the
+    # helper image is pulled — the pull fails, times out, or succeeds — or
+    # during a launch that fails, with `web @nas` queued behind a
+    # self-update that started on a free lock. Until then a failed pull
+    # gave the lock back and the queued update ran in the shutdown, a
+    # successful one launched the helper anyway, and a failed launch named
+    # the queue "restarts now" without saying the self-update was off.
+    for what, kw in (
+            ("the helper pull fails", dict(helper_pull_ok=False)),
+            ("the helper pull times out", dict(helper_pull_ok="raise")),
+            ("the helper pull succeeds", dict()),
+            ("the launch fails", dict(launch_ok=False, stop_at_launch=True)),
+            ("the launch cannot run", dict(launch_ok="oserror",
+                                           stop_at_launch=True))):
+        w = World([P("web", "local"), P("web", "nas")])
+        try:
+            holder = {}
+
+            def at_pull(stop=not kw.get("stop_at_launch")):
+                if stop:
+                    holder["env"].stop_now()
+                w.discord("update", ("container", "web"), ("host", "nas"))
+            env = SelfUpdateEnv(w, at_helper_pull=at_pull, **kw)
+            holder["env"] = env
+            with env:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    try:
+                        selfupdate.start(w.tg.selfupdate_ctx)
+                        raised = None
+                    except Exception as e:              # noqa: BLE001
+                        raised = f"{type(e).__name__}: {e}"
+                    w.settle(5)
+                tg, plug = w.said("tg"), w.said("plug")
+                flag, held = w.eng._swap_in_flight, w.eng.update_claimed
+                marker, own = _su_records(w)
+                launched = env.at_launch is not None
+                updated, queue = list(w.updated), w.queue()
+        finally:
+            w.close()
+        out.append((f"the stop begins and {what}: the flag stays up, the "
+                    f"lock held, the queued update does not start",
+                    raised is None and flag is True and held is True
+                    and updated == [] and queue == [],
+                    f"raised {raised!r}, flag {flag!r}, held {held!r}, "
+                    f"updated {updated!r}, queue {queue!r}"))
+        if "pull" in what:
+            out.append((f"…and the helper is not launched ({what})",
+                        not launched, f"launched {launched!r}"))
+        out.append((f"…every channel hears the self-update did not happen "
+                    f"because of the stop, and the queue is named as not "
+                    f"run because of the stop, not a restart ({what})",
+                    _has(tg, STOPPED_INSTEAD) and _has(plug, STOPPED_INSTEAD)
+                    and _has(tg, DROP_STOPPING.format("`web @nas`"))
+                    and not _has(tg + plug, "restarts now")
+                    and not _has(tg + plug, "keeps running the current")
+                    and not _has(tg + plug, "docker:cli"),
+                    f"telegram {tg!r}, plugins {plug!r}"))
+        out.append((f"…and marker and history row are taken back ({what})",
+                    not marker and _corrected(own),
+                    f"marker {marker!r}, history {own!r}"))
+
+    # E2: without a stop, a helper pull that times out is a failed pull:
+    # said, records taken back, the lock free again — not an exception.
+    w = World([P("web", "local")])
+    try:
+        with SelfUpdateEnv(w, helper_pull_ok="raise"):
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    selfupdate.start(w.tg.selfupdate_ctx)
+                    raised = None
+                except Exception as e:                  # noqa: BLE001
+                    raised = f"{type(e).__name__}: {e}"
+            tg = w.said("tg")
+            flag, held = w.eng._swap_in_flight, w.eng.update_claimed
+            marker, own = _su_records(w)
+    finally:
+        w.close()
+    out.append(("a helper pull that times out without a stop is reported as "
+                "a failed pull, the lock is free, the records taken back",
+                raised is None and flag is False and held is False
+                and _has(tg, "docker:cli") and not marker
+                and _corrected(own),
+                f"raised {raised!r}, flag {flag!r}, held {held!r}, telegram "
+                f"{tg!r}, marker {marker!r}, history {own!r}"))
 
     # D: main.py's handler sets the event first, before anything that can
     # fail or block.

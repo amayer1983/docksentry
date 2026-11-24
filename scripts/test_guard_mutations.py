@@ -6174,8 +6174,7 @@ GUARDED = [
 
     ('…and names them to every channel, with their hosts',
      'app/update_engine.py',
-     '                self._say_drain("update_queue_dropped_selfupdate",\n'
-     '                                {"keys": left})\n',
+     '                self._say_drain(key, {"keys": left})\n',
      '                pass\n',
      'test_selfupdate_swap_queue.py'),
 
@@ -6442,7 +6441,11 @@ GUARDED = [
      '    pass\n',
      'test_selfupdate_swap_queue.py'),
 
-    ('…but while the stop is under way the lock stays with the process',
+    # Since the review of 3999b85 the lock would stay without this check
+    # too (`_not_happened` asks again); what it still decides is that the
+    # log does not claim a failed stop and a released lock.
+    ('…but while the stop is under way the lock stays with the process, and '
+     'the log does not say otherwise',
      'app/selfupdate.py',
      '    if _being_stopped():\n'
      '        return\n'
@@ -6527,7 +6530,11 @@ GUARDED = [
      '        if False:\n',
      'test_selfupdate_swap_queue.py'),
 
-    ('…and so does a launch that fails or cannot run: _not_happened asks too',
+    # Since the review of 3999b85 a launch that fails during the stop has
+    # its own way out (`_stopped_instead`, below); this line is left with a
+    # helper that started and a stop that begins right after the wait.
+    ('…and so does a stop that begins right after the wait: _not_happened '
+     'asks too',
      'app/selfupdate.py',
      '    if stop:\n'
      '        _stopped_anyway(ctx)\n',
@@ -6624,6 +6631,90 @@ GUARDED = [
      '        _forget_records(ctx, own_name)\n',
      '    if helper_pull.returncode != 0:\n',
      'test_selfupdate_swap_queue.py'),
+
+    # Review of 3999b85 (probes P-a..P-c): a stop that begins during the
+    # helper pull, or a launch that fails during the stop.
+    ('a stop that begins during the helper pull launches no helper and keeps '
+     'the lock, whatever the pull answered',
+     'app/selfupdate.py',
+     '    if _being_stopped():\n'
+     '        _stopped_instead(ctx, own_name, reply_to)\n',
+     '    if False:\n'
+     '        _stopped_instead(ctx, own_name, reply_to)\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('a helper pull that times out is a failed pull, not an exception that '
+     'gives the lock back',
+     'app/selfupdate.py',
+     '    except Exception as e:                                  # noqa: BLE001\n'
+     '        helper_pull = types.SimpleNamespace(',
+     '    except ZeroDivisionError as e:\n'
+     '        helper_pull = types.SimpleNamespace(',
+     'test_selfupdate_swap_queue.py'),
+
+    ('a launch that fails or cannot run during the stop says the self-update '
+     'is off because of the stop',
+     'app/selfupdate.py',
+     '    if stop and not started:\n'
+     '        print(',
+     '    if False:\n'
+     '        print(',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…a self-update off because of the stop keeps the lock: the flag goes up',
+     'app/selfupdate.py',
+     '    ctx._swap_in_flight = True\n'
+     '    _say_everywhere(ctx, ctx.t("selfupdate_stopped_instead"), reply_to)\n',
+     '    ctx._swap_in_flight = False\n'
+     '    _say_everywhere(ctx, ctx.t("selfupdate_stopped_instead"), reply_to)\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…takes back marker and history row',
+     'app/selfupdate.py',
+     '    if own_name is not None:\n'
+     '        _forget_records(ctx, own_name)\n'
+     '    ctx._swap_in_flight = True\n',
+     '    if False:\n'
+     '        _forget_records(ctx, own_name)\n'
+     '    ctx._swap_in_flight = True\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…tells every channel the self-update did not happen because of the stop',
+     'app/selfupdate.py',
+     '    _say_everywhere(ctx, ctx.t("selfupdate_stopped_instead"), reply_to)\n',
+     '    pass\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and names the queue with the stop, not with a restart',
+     'app/selfupdate.py',
+     '    _drop_queue(ctx, "update_queue_dropped_stopping")\n',
+     '    _drop_queue(ctx)\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…the stop\'s words reach the engine',
+     'app/selfupdate.py',
+     '                engine.drop_queue_for_swap(key)\n',
+     '                engine.drop_queue_for_swap()\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and the engine says them',
+     'app/update_engine.py',
+     '                self._say_drain(key, {"keys": left})\n',
+     '                self._say_drain("update_queue_dropped_selfupdate",\n'
+     '                                {"keys": left})\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…both sentences in every language',
+     'app/lang/tr.json',
+     '  "selfupdate_stopped_instead": ',
+     '  "selfupdate_stopped_insteadx": ',
+     'test_lang_parity.py'),
+
+    ('…both sentences in every language (the queue)',
+     'app/lang/ja.json',
+     '  "update_queue_dropped_stopping": ',
+     '  "update_queue_dropped_stoppingx": ',
+     'test_lang_parity.py'),
     ('a Web UI locked without a password says so in its 401',
      'app/web_ui.py',
      '            if locked_without_password(config):\n'

@@ -466,7 +466,9 @@ for _ev in (False, True):
             _dbad.append(f"{_why}: {type(_e).__name__}: {_e}")
     _da.asked += [("selfupdate_not_happened", {"error"}),
                   ("selfupdate_not_stopped", {"seconds"}),
-                  ("selfupdate_not_confirmed", {"seconds"})]
+                  ("selfupdate_not_confirmed", {"seconds"}),
+                  ("selfupdate_stopped_instead", set()),
+                  ("update_queue_dropped_stopping", {"names"})]
     for key, given in _da.asked:
         _dkeys.add(key)
         for lang, strings in LANGS.items():
@@ -484,7 +486,8 @@ checks["a drained entry that ran nothing, and a self-update that did not "
     _dkeys == {"update_queue_skipped_not_listed", "update_already_done",
                "update_queue_skipped_host_unknown",
                "update_queue_skipped_pin_list", "selfupdate_not_happened",
-               "selfupdate_not_stopped", "selfupdate_not_confirmed"}
+               "selfupdate_not_stopped", "selfupdate_not_confirmed",
+               "selfupdate_stopped_instead", "update_queue_dropped_stopping"}
     # Two since the follow-up of Q16i: a timed-out launch has its own
     # sentence ("could not be confirmed"), with the seconds.
     and len(__import__("re").findall(
@@ -493,6 +496,10 @@ checks["a drained entry that ran nothing, and a self-update that did not "
     and 'ctx.t("selfupdate_not_stopped", seconds=' in _src_su
     and 'ctx.t("selfupdate_not_confirmed",\n'
         '                               seconds=' in _src_su
+    # Since the review of 3999b85: a self-update that is off because the
+    # process is being stopped says so, and names the queue with the stop.
+    and 'ctx.t("selfupdate_stopped_instead")' in _src_su
+    and '_drop_queue(ctx, "update_queue_dropped_stopping")' in _src_su
     and not _dbad)
 if _dbad:
     print("  drain / self-update:", "; ".join(sorted(set(_dbad))))

@@ -39,6 +39,7 @@ import re
 import shlex
 import subprocess
 import threading
+import types
 
 import changelog
 
@@ -50,7 +51,10 @@ import changelog
 #: while the helper was stopping us released the lock and kicked the
 #: drainer, and a marker that could not be read held the lock for the
 #: life of the process (measured on 3d3e681). The marker stays what the
-#: next boot reads; the event is what this process knows.
+#: next boot reads; the event is what this process knows. Since the
+#: review of 3999b85 also right after the helper pull: a stop that began
+#: there launches no helper, and a pull that failed under it no longer
+#: gives the lock back.
 stopping = threading.Event()
 
 class Context:
@@ -238,13 +242,17 @@ def _kick_queue(ctx):
         print(f"Queue drain after the self-update could not start: {e}")
 
 
-def _drop_queue(ctx):
+def _drop_queue(ctx, key=None):
     """Name and drop the update queue once the helper has started (see
-    `UpdateEngine.drop_queue_for_swap`). Never raises."""
+    `UpdateEngine.drop_queue_for_swap`), or with `key`'s words when the
+    process is being stopped instead. Never raises."""
     try:
         engine = ctx.engine
         if engine is not None:
-            engine.drop_queue_for_swap()
+            if key is None:
+                engine.drop_queue_for_swap()
+            else:
+                engine.drop_queue_for_swap(key)
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not drop the update queue before the swap: {e}")
 
@@ -682,10 +690,27 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     # subprocess would surface that stderr as the failure message
     # — confusing users when the selfupdate then succeeded anyway.
     # Reported by @NotRetarded in #2.
-    helper_pull = subprocess.run(
-        ["docker", "pull", "docker:cli"],
-        capture_output=True, text=True, timeout=120,
-    )
+    # A pull that times out or cannot run is a failed pull too: until the
+    # review of 3999b85 its exception went up through `start`, which gave
+    # the lock back with the marker and history row still claiming a
+    # self-update.
+    try:
+        helper_pull = subprocess.run(
+            ["docker", "pull", "docker:cli"],
+            capture_output=True, text=True, timeout=120,
+        )
+    except Exception as e:                                  # noqa: BLE001
+        helper_pull = types.SimpleNamespace(returncode=1, stdout="",
+                                            stderr=str(e))
+    # Being stopped by now (on a host reboot the daemon going down is also
+    # what fails this pull): no helper is launched, whatever the pull
+    # answered — it would stop, rename and recreate a container that
+    # somebody else is stopping. Measured on 3999b85: a failed pull gave
+    # the lock back and a queued update ran in the shutdown; a successful
+    # one launched the helper anyway.
+    if _being_stopped():
+        _stopped_instead(ctx, own_name, reply_to)
+        return
     if helper_pull.returncode != 0:
         _forget_records(ctx, own_name)
         ctx.send_message(ctx.t("selfupdate_helper_pull_failed", error=(
@@ -732,7 +757,10 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     # start could not be confirmed), and `start` gives the lock back and
     # starts the drainer, so the queue runs. Unless this process is being
     # stopped by then (`stopping`): then the lock stays with it whatever
-    # the launch answered, and the queue is named as for a swap.
+    # the launch answered. A launch that hung may be the helper stopping
+    # us, and the queue is named as for a swap; one that failed is not,
+    # and every channel hears that the self-update is off because of the
+    # stop (`_stopped_instead`).
     import time
     ctx._swap_in_flight = True
     try:
@@ -795,12 +823,18 @@ def _not_happened(ctx, text, reply_to=None, own=None, started=False):
     written for it are taken back (`own`, our container's name).
 
     Asked once more here whether a stop has begun: then the lock stays
-    with the process that is going away, nothing claims the current
-    version keeps running, and the queue is named as for a swap. A helper
-    that never started (`started` False) is not what stops us, so its
-    records go either way; one that started may be, so they stay.
+    with the process that is going away, and nothing claims the current
+    version keeps running. A helper that never started (`started` False)
+    is not what stops us: its records go, and every channel hears that
+    the self-update is off because of the stop (`_stopped_instead`). One
+    that started may be what stops us: its records stay, and the queue is
+    named as for a swap.
     Never raises."""
     stop = _being_stopped()
+    if stop and not started:
+        print(f"Self-update helper did not start: {text}")
+        _stopped_instead(ctx, own, reply_to)
+        return
     if own is not None and not (stop and started):
         _forget_records(ctx, own)
     if stop:
@@ -849,6 +883,25 @@ def _stopped_anyway(ctx):
     print("Self-update: this process is being stopped — keeping the "
           "update lock")
     _drop_queue(ctx)
+
+
+def _stopped_instead(ctx, own_name, reply_to=None):
+    """The self-update is off because this process is being stopped, and
+    its helper certainly did not start: so it is not what stops us, and
+    the stop may be a plain `docker stop` that brings nothing back. The
+    records are taken back; the flag goes up (or stays), so `start` keeps
+    the lock and no queued update starts in the shutdown. Every channel
+    hears that the self-update did not happen because of the stop — the
+    restart was announced to every channel — and the queue is named with
+    the stop, not a restart (review of 3999b85: it said "restarts now").
+    Never raises."""
+    print("Self-update: this process is being stopped before the helper "
+          "started — keeping the update lock")
+    if own_name is not None:
+        _forget_records(ctx, own_name)
+    ctx._swap_in_flight = True
+    _say_everywhere(ctx, ctx.t("selfupdate_stopped_instead"), reply_to)
+    _drop_queue(ctx, "update_queue_dropped_stopping")
 
 
 def _forget_records(ctx, own_name):
