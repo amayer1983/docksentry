@@ -465,7 +465,8 @@ for _ev in (False, True):
         except Exception as _e:                         # noqa: BLE001
             _dbad.append(f"{_why}: {type(_e).__name__}: {_e}")
     _da.asked += [("selfupdate_not_happened", {"error"}),
-                  ("selfupdate_not_stopped", {"seconds"})]
+                  ("selfupdate_not_stopped", {"seconds"}),
+                  ("selfupdate_not_confirmed", {"seconds"})]
     for key, given in _da.asked:
         _dkeys.add(key)
         for lang, strings in LANGS.items():
@@ -483,11 +484,15 @@ checks["a drained entry that ran nothing, and a self-update that did not "
     _dkeys == {"update_queue_skipped_not_listed", "update_already_done",
                "update_queue_skipped_host_unknown",
                "update_queue_skipped_pin_list", "selfupdate_not_happened",
-               "selfupdate_not_stopped"}
+               "selfupdate_not_stopped", "selfupdate_not_confirmed"}
+    # Two since the follow-up of Q16i: a timed-out launch has its own
+    # sentence ("could not be confirmed"), with the seconds.
     and len(__import__("re").findall(
-        r'"selfupdate_not_happened",\s*error=', _src_su)) == 3
-    and _src_su.count('"selfupdate_not_happened"') == 3
+        r'"selfupdate_not_happened",\s*error=', _src_su)) == 2
+    and _src_su.count('"selfupdate_not_happened"') == 2
     and 'ctx.t("selfupdate_not_stopped", seconds=' in _src_su
+    and 'ctx.t("selfupdate_not_confirmed",\n'
+        '                               seconds=' in _src_su
     and not _dbad)
 if _dbad:
     print("  drain / self-update:", "; ".join(sorted(set(_dbad))))

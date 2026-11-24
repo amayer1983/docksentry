@@ -965,6 +965,7 @@
   "selfupdate_failed": "❌ 自己更新に失敗しました: {error}",
   "selfupdate_not_happened": "❌ 自己更新は行われませんでした: ヘルパーコンテナが起動しませんでした ({error})。Docksentry は現在のバージョンのまま動き続け、キューの更新はそのまま進みます。",
   "selfupdate_not_stopped": "❌ 自己更新は行われませんでした: ヘルパーは起動しましたが、{seconds} 秒後も Docksentry は動いたままでした。現在のバージョンのまま動き続け、更新は再び開始できます。",
+  "selfupdate_not_confirmed": "⚠️ 自己更新を確認できませんでした: ヘルパーコンテナの起動が {seconds} 秒以内に応答しませんでした。Docksentry はひとまず現在のバージョンのまま動き続け、更新は再び開始できます。ヘルパーが結局起動していた場合は、Docksentry はまもなく再起動します。",
   "notify_updates_title": "Docker の更新が {count} 件あります",
   "notify_updates_intro": "Docksentry は次の更新を見つけました:",
   "notify_result_ok": "更新に成功: {name}",

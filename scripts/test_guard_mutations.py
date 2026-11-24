@@ -6183,24 +6183,30 @@ GUARDED = [
      'its last seconds',
      'app/selfupdate.py',
      '    ctx._swap_in_flight = True\n'
-     '    launched = time.time()\n',
-     '    launched = time.time()\n',
+     '    try:\n'
+     '        result = subprocess.run(helper_args,',
+     '    try:\n'
+     '        result = subprocess.run(helper_args,',
      'test_selfupdate_swap_queue.py'),
 
     ('…and comes down again when the swap does not happen, so the lock is gi'
      'ven back (since Q16i also after a timed-out launch and a helper that d'
      'oes not stop us)',
      'app/selfupdate.py',
-     '    tells the asker instead. Never raises."""\n'
-     '    ctx._swap_in_flight = False\n',
-     '    tells the asker instead. Never raises."""\n',
+     '        _stopped_anyway(ctx)\n'
+     '        return\n'
+     '    ctx._swap_in_flight = False\n'
+     '    _say_everywhere(ctx, text, reply_to)\n',
+     '        _stopped_anyway(ctx)\n'
+     '        return\n'
+     '    _say_everywhere(ctx, text, reply_to)\n',
      'test_selfupdate_swap_queue.py'),
 
     ('…or when its launch times out — reported, not raised (Q16i)',
      'app/selfupdate.py',
-     '            error=f"docker run timed out after {e.timeout:g} s"), reply_to)\n'
+     '        _not_confirmed(ctx, e.timeout, reply_to)\n'
      '        return\n',
-     '            error=f"docker run timed out after {e.timeout:g} s"), reply_to)\n'
+     '        _not_confirmed(ctx, e.timeout, reply_to)\n'
      '        raise\n',
      'test_selfupdate_swap_queue.py'),
 
@@ -6386,10 +6392,10 @@ GUARDED = [
     ('a helper that fails has not cost the queue: it is named and dropped on'
      'ly after the launch (Q16i)',
      'app/selfupdate.py',
-     '    launched = time.time()\n'
+     '    ctx._swap_in_flight = True\n'
      '    try:\n'
      '        result = subprocess.run(',
-     '    launched = time.time()\n'
+     '    ctx._swap_in_flight = True\n'
      '    _drop_queue(ctx)\n'
      '    try:\n'
      '        result = subprocess.run(',
@@ -6414,42 +6420,43 @@ GUARDED = [
 
     ('…and one whose launch times out',
      'app/selfupdate.py',
-     '    except subprocess.TimeoutExpired as e:\n'
-     '        _not_happened(',
-     '    except subprocess.TimeoutExpired as e:\n'
-     '        ctx._swap_in_flight = False\n'
-     '        return\n'
-     '        _not_happened(',
+     '        _not_confirmed(ctx, e.timeout, reply_to)\n',
+     '        ctx._swap_in_flight = False\n',
      'test_selfupdate_swap_queue.py'),
 
     ('…and one that cannot run, without raising',
      'app/selfupdate.py',
-     '            "selfupdate_not_happened", error=str(e)[:200]), reply_to)\n'
-     '        return\n',
-     '            "selfupdate_not_happened", error=str(e)[:200]), reply_to)\n'
-     '        raise\n',
+     '            own=own_name)\n'
+     '        return\n'
+     '    except BaseException:\n',
+     '            own=own_name)\n'
+     '        raise\n'
+     '    except BaseException:\n',
      'test_selfupdate_swap_queue.py'),
 
     ('a helper that never stops the process: flag down, lock given back, sai'
      'd to every channel (Q16i)',
      'app/selfupdate.py',
      '    _not_happened(ctx, ctx.t("selfupdate_not_stopped", seconds=HELPER_WAIT),\n'
-     '                  reply_to)\n',
+     '                  reply_to, own=own_name, started=True)\n',
      '    pass\n',
      'test_selfupdate_swap_queue.py'),
 
     ('…but while the stop is under way the lock stays with the process',
      'app/selfupdate.py',
-     '    if _being_stopped(ctx, launched):\n'
-     '        return\n',
+     '    if _being_stopped():\n'
+     '        return\n'
+     '    print(f"Selfupdate helper',
      '    if False:\n'
-     '        return\n',
+     '        return\n'
+     '    print(f"Selfupdate helper',
      'test_selfupdate_swap_queue.py'),
 
-    ('…read from the exit marker the SIGTERM handler writes',
+    ('…known from the event the SIGTERM handler sets first, no longer from th'
+     'e exit marker (follow-up of Q16i)',
      'app/selfupdate.py',
-     '        return float(mark.get("ts", 0) or 0) >= since\n',
-     '        return False\n',
+     '    return stopping.is_set()\n',
+     '    return False\n',
      'test_selfupdate_swap_queue.py'),
 
     ('…answered as the swap refusal',
@@ -6509,6 +6516,114 @@ GUARDED = [
      '  "selfupdate_not_stopped": ',
      '  "selfupdate_not_stoppedx": ',
      'test_lang_parity.py'),
+
+    # ── follow-up of Q16i: a stop under way, the timeout's words, records ──
+    ('a launch that times out while the stop is under way keeps the lock, s'
+     'o nothing starts in the shutdown (follow-up of Q16i)',
+     'app/selfupdate.py',
+     '    except subprocess.TimeoutExpired as e:\n'
+     '        if _being_stopped():\n',
+     '    except subprocess.TimeoutExpired as e:\n'
+     '        if False:\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and so does a launch that fails or cannot run: _not_happened asks too',
+     'app/selfupdate.py',
+     '    if stop:\n'
+     '        _stopped_anyway(ctx)\n',
+     '    if False:\n'
+     '        _stopped_anyway(ctx)\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…naming the queue, which goes with the process',
+     'app/selfupdate.py',
+     '          "update lock")\n'
+     '    _drop_queue(ctx)\n',
+     '          "update lock")\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ("…main.py's handler sets the event as its first statement",
+     'app/main.py',
+     '        selfupdate.stopping.set()\n',
+     '        pass\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('a stop that begins right after the wait keeps the records of a helper '
+     'that started',
+     'app/selfupdate.py',
+     '    if own is not None and not (stop and started):\n',
+     '    if own is not None:\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('a timed-out launch says its start could not be confirmed, not that the'
+     ' helper did not start',
+     'app/selfupdate.py',
+     '    _say_everywhere(ctx, ctx.t("selfupdate_not_confirmed",\n'
+     '                               seconds=f"{seconds:g}"), reply_to)\n',
+     '    _say_everywhere(ctx, ctx.t("selfupdate_not_happened",\n'
+     '                               error="docker run timed out"), reply_to)\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and gives the lock back',
+     'app/selfupdate.py',
+     '    ctx._swap_in_flight = False\n'
+     '    _say_everywhere(ctx, ctx.t("selfupdate_not_confirmed",\n',
+     '    _say_everywhere(ctx, ctx.t("selfupdate_not_confirmed",\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…in every language',
+     'app/lang/pl.json',
+     '  "selfupdate_not_confirmed": ',
+     '  "selfupdate_not_confirmedx": ',
+     'test_lang_parity.py'),
+
+    ('a self-update that did not happen removes its marker, so the next rest'
+     'art is not read as one',
+     'app/selfupdate.py',
+     '            os.unlink(path)\n'
+     '        except FileNotFoundError:\n',
+     '            pass\n'
+     '        except FileNotFoundError:\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and marks its history row failed',
+     'app/selfupdate.py',
+     '                entry["success"] = False\n',
+     '                pass\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…so the next boot does not fill in its version',
+     'app/selfupdate.py',
+     '                entry["detail"] = re.sub(',
+     '                entry["_detail"] = re.sub(',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…for a helper that does not start',
+     'app/selfupdate.py',
+     '            reply_to, own=own_name)\n',
+     '            reply_to)\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…for one that cannot run',
+     'app/selfupdate.py',
+     '            "selfupdate_not_happened", error=str(e)[:200]), reply_to,\n'
+     '            own=own_name)\n',
+     '            "selfupdate_not_happened", error=str(e)[:200]), reply_to,\n'
+     '            own=None)\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…for one that never stops us',
+     'app/selfupdate.py',
+     '                  reply_to, own=own_name, started=True)\n',
+     '                  reply_to, started=True)\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and for a helper image that cannot be pulled',
+     'app/selfupdate.py',
+     '    if helper_pull.returncode != 0:\n'
+     '        _forget_records(ctx, own_name)\n',
+     '    if helper_pull.returncode != 0:\n',
+     'test_selfupdate_swap_queue.py'),
     ('a Web UI locked without a password says so in its 401',
      'app/web_ui.py',
      '            if locked_without_password(config):\n'

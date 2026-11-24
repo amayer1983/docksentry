@@ -965,6 +965,7 @@
   "selfupdate_failed": "❌ Samoaktualizacja nieudana: {error}",
   "selfupdate_not_happened": "❌ Samoaktualizacja się nie odbyła: kontener pomocniczy nie wystartował ({error}). Docksentry działa dalej na obecnej wersji, a aktualizacje z kolejki idą dalej.",
   "selfupdate_not_stopped": "❌ Samoaktualizacja się nie odbyła: kontener pomocniczy wystartował, ale Docksentry nadal działał {seconds} sekund później. Działa dalej na obecnej wersji, a aktualizacje można znów uruchamiać.",
+  "selfupdate_not_confirmed": "⚠️ Nie udało się potwierdzić samoaktualizacji: start kontenera pomocniczego nie odpowiedział w ciągu {seconds} sekund. Docksentry na razie działa dalej na obecnej wersji, a aktualizacje można znów uruchamiać. Jeśli kontener pomocniczy jednak wystartował, Docksentry zaraz się zrestartuje.",
   "notify_updates_title": "Dostępne aktualizacje Dockera: {count}",
   "notify_updates_intro": "Docksentry znalazł aktualizacje dla:",
   "notify_result_ok": "Aktualizacja udana: {name}",

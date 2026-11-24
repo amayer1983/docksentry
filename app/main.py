@@ -171,7 +171,13 @@ def main():
     _discord_ref = {}
 
     def shutdown(sig, frame):
-        # Record the exit cause *first* — before stopping services, so the
+        # Before anything that can fail or block: a self-update whose
+        # helper launch is still under way must know the stop has begun,
+        # or it gives the update lock back into the shutdown (follow-up
+        # of Q16i). An event, not the marker below, so a marker that
+        # cannot be read or written can't decide it.
+        selfupdate.stopping.set()
+        # Record the exit cause first after that — before stopping services, so the
         # marker survives even if Docker escalates to SIGKILL after the stop
         # timeout. The next boot reads this to tell the operator it was an
         # external stop signal (host reboot, `docker restart`, daemon

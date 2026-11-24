@@ -965,6 +965,7 @@
   "selfupdate_failed": "❌ Auto-aggiornamento fallito: {error}",
   "selfupdate_not_happened": "❌ L'auto-aggiornamento non è avvenuto: il container ausiliario non si è avviato ({error}). Docksentry continua con la versione attuale e gli aggiornamenti in coda proseguono.",
   "selfupdate_not_stopped": "❌ L'auto-aggiornamento non è avvenuto: l'ausiliario si è avviato, ma Docksentry era ancora in esecuzione {seconds} secondi dopo. Continua con la versione attuale e gli aggiornamenti si possono riavviare.",
+  "selfupdate_not_confirmed": "⚠️ Non è stato possibile confermare l'auto-aggiornamento: l'avvio del container ausiliario non ha risposto entro {seconds} secondi. Docksentry per ora continua con la versione attuale e gli aggiornamenti si possono riavviare. Se l'ausiliario si è avviato comunque, Docksentry si riavvia a breve.",
   "notify_updates_title": "{count} aggiornamento/i Docker disponibili",
   "notify_updates_intro": "Docksentry ha trovato aggiornamenti per:",
   "notify_result_ok": "Aggiornamento riuscito: {name}",

@@ -35,10 +35,23 @@ follows next, and that is when Discord stops borrowing.
 
 import json
 import os
+import re
 import shlex
 import subprocess
+import threading
 
 import changelog
+
+#: Set by main.py's SIGTERM/SIGINT handler, first thing it does: this
+#: process is being stopped. `swap` asks it before it gives the update
+#: lock back on any way out, so nothing starts in a shutdown that is
+#: already under way. Until the follow-up of Q16i `swap` read the exit
+#: marker instead, and only after the 30-second wait: a launch that hung
+#: while the helper was stopping us released the lock and kicked the
+#: drainer, and a marker that could not be read held the lock for the
+#: life of the process (measured on 3d3e681). The marker stays what the
+#: next boot reads; the event is what this process knows.
+stopping = threading.Event()
 
 class Context:
     """What a self-update needs from whoever drives it, in one object.
@@ -496,9 +509,11 @@ def save_history(ctx, container_name, image, old_created, new_created):
     Written BEFORE the helper container restarts us (since we won't
     be alive to write after). Detail uses the same date-arrow format
     as regular container updates so the Web UI doesn't need special
-    rendering. success=True is assumed — if the helper fails, the
-    next manual /selfupdate will create a follow-up entry with the
-    new outcome.
+    rendering. success=True is assumed; when `swap` knows the swap did
+    not happen (the helper could not be pulled, did not start, or did
+    not stop us), `_forget_records` marks this row failed. A launch that
+    timed out leaves it as it is — whether the helper started is not
+    known there.
 
     We know the OLD version (from `version.VERSION`) at this point
     but NOT the NEW version (the new image is pulled but our
@@ -672,6 +687,7 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
         capture_output=True, text=True, timeout=120,
     )
     if helper_pull.returncode != 0:
+        _forget_records(ctx, own_name)
         ctx.send_message(ctx.t("selfupdate_helper_pull_failed", error=(
             helper_pull.stderr or helper_pull.stdout or "unknown"
         ).strip()[:200]))
@@ -712,22 +728,29 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     #
     # A helper that does not start, whose launch times out, or that does
     # not stop us within the wait: the flag comes down, every channel
-    # hears that the self-update did not happen, and `start` gives the
-    # lock back and starts the drainer, so the queue runs.
+    # hears that the self-update did not happen (a timeout: that its
+    # start could not be confirmed), and `start` gives the lock back and
+    # starts the drainer, so the queue runs. Unless this process is being
+    # stopped by then (`stopping`): then the lock stays with it whatever
+    # the launch answered, and the queue is named as for a swap.
     import time
     ctx._swap_in_flight = True
-    launched = time.time()
     try:
         result = subprocess.run(helper_args, capture_output=True, text=True,
                                 timeout=30)
     except subprocess.TimeoutExpired as e:
-        _not_happened(ctx, ctx.t(
-            "selfupdate_not_happened",
-            error=f"docker run timed out after {e.timeout:g} s"), reply_to)
+        if _being_stopped():
+            # The launch hung, and meanwhile something stops us — most
+            # likely the helper it was starting. Marker and history row
+            # stay: they may well be true.
+            _stopped_anyway(ctx)
+            return
+        _not_confirmed(ctx, e.timeout, reply_to)
         return
     except Exception as e:                                  # noqa: BLE001
         _not_happened(ctx, ctx.t(
-            "selfupdate_not_happened", error=str(e)[:200]), reply_to)
+            "selfupdate_not_happened", error=str(e)[:200]), reply_to,
+            own=own_name)
         return
     except BaseException:
         ctx._swap_in_flight = False
@@ -736,7 +759,7 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     if result.returncode != 0:
         _not_happened(ctx, ctx.t("selfupdate_not_happened", error=(
             result.stderr or result.stdout or "unknown").strip()[:200]),
-            reply_to)
+            reply_to, own=own_name)
         return
 
     _drop_queue(ctx)
@@ -746,30 +769,62 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     print(f"Selfupdate helper started ({helper_name}). Waiting for shutdown...")
     time.sleep(HELPER_WAIT)
     # Still here. Either the stop is under way — our SIGTERM handler has
-    # written its exit marker and is shutting the services down, which
-    # can outlast this wait — and then the lock stays with the process
-    # that is going away. Or nothing stopped us: until Q16i the flag then
-    # stayed up and the lock held for the life of the process, and every
-    # later update was refused "updating itself" (measured on 2ddd2a0).
-    if _being_stopped(ctx, launched):
+    # set `stopping` and is shutting the services down, which can outlast
+    # this wait — and then the lock stays with the process that is going
+    # away. Or nothing stopped us: until Q16i the flag then stayed up and
+    # the lock held for the life of the process, and every later update
+    # was refused "updating itself" (measured on 2ddd2a0).
+    if _being_stopped():
         return
     print(f"Selfupdate helper ({helper_name}) did not stop us within "
           f"{HELPER_WAIT} s — giving the update lock back")
     _not_happened(ctx, ctx.t("selfupdate_not_stopped", seconds=HELPER_WAIT),
-                  reply_to)
+                  reply_to, own=own_name, started=True)
 
 
 #: How long `swap` waits for the helper to stop this process.
 HELPER_WAIT = 30
 
 
-def _not_happened(ctx, text, reply_to=None):
+def _not_happened(ctx, text, reply_to=None, own=None, started=False):
     """The swap did not happen: the flag comes down (so `start` gives the
     lock back and kicks the drainer), and every channel hears `text` —
     the restart was announced to every channel, so is this. A private
     request leaves the Discord channel out, as the announcement did, and
-    tells the asker instead. Never raises."""
+    tells the asker instead. The self-update marker and the history row
+    written for it are taken back (`own`, our container's name).
+
+    Asked once more here whether a stop has begun: then the lock stays
+    with the process that is going away, nothing claims the current
+    version keeps running, and the queue is named as for a swap. A helper
+    that never started (`started` False) is not what stops us, so its
+    records go either way; one that started may be, so they stay.
+    Never raises."""
+    stop = _being_stopped()
+    if own is not None and not (stop and started):
+        _forget_records(ctx, own)
+    if stop:
+        _stopped_anyway(ctx)
+        return
     ctx._swap_in_flight = False
+    _say_everywhere(ctx, text, reply_to)
+
+
+def _not_confirmed(ctx, seconds, reply_to=None):
+    """The helper's launch timed out: whether it started is not known. The
+    flag comes down as for a swap that did not happen, and the words say
+    what is known (follow-up of Q16i: until then "the helper container
+    did not start", which nobody had measured there). The marker and
+    the history row stay — should the helper start late after all, the
+    next boot reads them right; the marker counts for an hour only."""
+    ctx._swap_in_flight = False
+    _say_everywhere(ctx, ctx.t("selfupdate_not_confirmed",
+                               seconds=f"{seconds:g}"), reply_to)
+
+
+def _say_everywhere(ctx, text, reply_to=None):
+    """What `_not_happened` and `_not_confirmed` say, where the restart
+    notice went. Never raises."""
     try:
         from notifier import DISCORD_CHANNELS
         ctx.tell(text, skip=DISCORD_CHANNELS if reply_to else ())
@@ -779,20 +834,60 @@ def _not_happened(ctx, text, reply_to=None):
         print(f"Could not say that the self-update did not happen: {e}")
 
 
-def _being_stopped(ctx, since):
-    """True when this process is being stopped: the SIGTERM handler in
-    main.py writes its exit marker first thing, and one written at or
-    after `since` is this stop. A marker that cannot be read counts as
-    a stop too — keeping the lock is the safe side of not knowing."""
-    path = getattr(ctx.config, "last_exit_file", None)
+def _being_stopped():
+    """True once main.py's SIGTERM/SIGINT handler has begun: it sets
+    `stopping` as its first statement. Nothing is read from disk, so
+    nothing unreadable can keep the lock (follow-up of Q16i)."""
+    return stopping.is_set()
+
+
+def _stopped_anyway(ctx):
+    """A way out of `swap` that is not the swap, while this process is
+    being stopped anyway: the flag stays up, so `start` keeps the lock
+    and no queued update starts in the shutdown; the queue goes with the
+    process, so it is named first, as for a swap. Never raises."""
+    print("Self-update: this process is being stopped — keeping the "
+          "update lock")
+    _drop_queue(ctx)
+
+
+def _forget_records(ctx, own_name):
+    """Take back what was written for a self-update that did not happen:
+    the marker (read on the next start as "a self-update happened" for an
+    hour) and the history row `save_history` wrote before the swap
+    (`success: True`, `→ ?`, which the next boot fills in with whatever
+    version is running). The row is kept, marked failed, so the history
+    shows the attempt without claiming it. Never raises."""
+    path = getattr(ctx.config, "selfupdate_marker_file", None)
+    if path:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print(f"Could not remove the selfupdate marker (non-fatal): {e}")
+    path = getattr(ctx.config, "history_file", None)
     if not path or not os.path.exists(path):
-        return False
+        return
     try:
         with open(path, encoding="utf-8") as f:
-            mark = json.load(f)
-        return float(mark.get("ts", 0) or 0) >= since
-    except Exception:                                       # noqa: BLE001
-        return True
+            history = json.load(f)
+        for entry in reversed(history if isinstance(history, list) else []):
+            if not isinstance(entry, dict):
+                continue
+            detail = entry.get("detail") or ""
+            if (entry.get("container") == own_name
+                    and entry.get("success") is True
+                    and detail.endswith("→ ?)")):
+                entry["success"] = False
+                entry["detail"] = re.sub(r"\(selfupdate (v\S+) → \?\)$",
+                                         r"(selfupdate from \1 did not happen)",
+                                         detail)
+                from container_store import atomic_write_json
+                atomic_write_json(path, history, indent=2)
+                return
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not correct the selfupdate history (non-fatal): {e}")
 
 
 def build_script(name, run_parts, image, stop_timeout=60, cmd_parts=""):

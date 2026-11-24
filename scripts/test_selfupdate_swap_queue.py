@@ -98,6 +98,13 @@ NOT_LISTED = "ℹ️ `{}` is no longer in the update list — nothing to do."
 NOT_HAPPENED = ("❌ The self-update did not happen: the helper container "
                 "did not start ({}). Docksentry keeps running the current "
                 "version, and queued updates go on.")
+#: A launch that times out is not known not to have started (follow-up of
+#: Q16i): its own sentence, not "did not start".
+NOT_CONFIRMED = ("⚠️ The self-update could not be confirmed: the helper "
+                 "container's start did not answer within 30 seconds. "
+                 "Docksentry keeps running the current version for now, and "
+                 "updates can be started again. If the helper did start after "
+                 "all, Docksentry restarts shortly.")
 NOT_STOPPED = ("❌ The self-update did not happen: the helper started, but "
                "Docksentry was still running 30 seconds later. It keeps "
                "running the current version, and updates can be started "
@@ -286,18 +293,50 @@ class SelfUpdateEnv:
     this process inside the wait — as main.py's SIGTERM handler does, the
     stand-in writes the exit marker first (on `stopped`, or after 10 s);
     False, the wait runs out with nothing having stopped it.
-    `at_wait` is the world when the wait began."""
+    `at_wait` is the world when the wait began.
 
-    def __init__(self, world, found=True, launch_ok=True, stops=True):
+    Follow-up of Q16i: the stand-in stops as main.py's handler does since
+    then — it sets `selfupdate.stopping` first (where that exists), then
+    writes the marker. `marker=False` leaves the marker out (a handler
+    whose write failed); `stop_at_launch` begins the stop while the
+    helper's launch is still under way, before `launch_ok` answers;
+    `helper_pull_ok=False` fails the `docker pull docker:cli` before it;
+    `at_helper_pull` runs there, while the self-update holds the lock and
+    the swap flag is not up yet."""
+
+    def __init__(self, world, found=True, launch_ok=True, stops=True,
+                 marker=True, stop_at_launch=False, helper_pull_ok=True,
+                 at_helper_pull=None):
+        self.at_helper_pull = at_helper_pull
         self.world, self.found, self.launch_ok = world, found, launch_ok
         self.stops = stops
+        self.marker = marker
+        self.stop_at_launch = stop_at_launch
+        self.helper_pull_ok = helper_pull_ok
         self.at_launch = None
         self.at_wait = None
         self.stopped = threading.Event()
 
+    def stop_now(self):
+        """What main.py's SIGTERM handler does first: the event, then the
+        exit marker."""
+        import selfupdate
+        ev = getattr(selfupdate, "stopping", None)
+        if ev is not None:
+            ev.set()
+        if self.marker:
+            with open(self.world.cfg.last_exit_file, "w") as f:
+                json.dump({"reason": "signal", "signal": "SIGTERM",
+                           "ts": time.time(), "done": False}, f)
+
     def _run(self, args, **kw):
         a = list(args)
         ok = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        if a == ["docker", "pull", "docker:cli"] and self.at_helper_pull:
+            self.at_helper_pull()
+        if a == ["docker", "pull", "docker:cli"] and not self.helper_pull_ok:
+            return types.SimpleNamespace(returncode=1, stdout="",
+                                         stderr="registry unreachable")
         if a[:2] == ["docker", "inspect"]:
             new = "sha256:new" if self.found else "sha256:old"
             return types.SimpleNamespace(returncode=0, stderr="",
@@ -310,6 +349,8 @@ class SelfUpdateEnv:
             self.at_launch = {
                 "queue": w.queue(), "said": w.said(),
                 "swap": bool(w.eng._swap_in_flight)}
+            if self.stop_at_launch:
+                self.stop_now()
             if self.launch_ok == "raise":
                 import subprocess
                 raise subprocess.TimeoutExpired(a, 30)
@@ -323,6 +364,8 @@ class SelfUpdateEnv:
     def __enter__(self):
         import selfupdate
         from update_checker import UpdateChecker as UC
+        if getattr(selfupdate, "stopping", None) is not None:
+            selfupdate.stopping.clear()
         self._saved = (selfupdate.subprocess, UC.inspect_self,
                        UC._image_config, UC._cgroup_version,
                        UC.image_version_label, time.sleep, selfupdate.run)
@@ -352,9 +395,7 @@ class SelfUpdateEnv:
                 if not env.stops:
                     return
                 stopped.wait(10)
-                with open(w.cfg.last_exit_file, "w") as f:
-                    json.dump({"reason": "signal", "signal": "SIGTERM",
-                               "ts": time.time(), "done": False}, f)
+                env.stop_now()
                 return
             real_sleep(seconds)
         time.sleep = sleep
@@ -364,6 +405,8 @@ class SelfUpdateEnv:
         import selfupdate
         from update_checker import UpdateChecker as UC
         self.stopped.set()
+        if getattr(selfupdate, "stopping", None) is not None:
+            selfupdate.stopping.clear()
         (selfupdate.subprocess, ic, imc, cg, ivl, time.sleep,
          selfupdate.run) = self._saved
         UC.inspect_self, UC._image_config = ic, imc
@@ -507,9 +550,11 @@ def swap_checks():
     # Behind a tap, with Discord and the Web UI queued: the queue is not
     # named "did not run" and stays; the flag comes down, the lock is
     # given back, every channel hears that the self-update did not
-    # happen, and the queued updates run.
-    for launch, err in ((False, "helper refused"),
-                        ("raise", "docker run timed out after 30 s")):
+    # happen, and the queued updates run. A launch that timed out says
+    # its start could not be confirmed (follow-up of Q16i): it may have
+    # started after all.
+    for launch, nh in ((False, NOT_HAPPENED.format("helper refused")),
+                       ("raise", NOT_CONFIRMED)):
         w = World([P("web", "local"), P("web", "nas"),
                    P("db", "local", "postgres:16")])
         try:
@@ -539,9 +584,9 @@ def swap_checks():
                 tap, again = w.said("tg", n1), w.updated[u1:]
             what = ("does not start" if launch is False
                     else "times out at its launch")
-            nh = NOT_HAPPENED.format(err)
             out.append((f"a helper that {what}: every channel hears the "
-                        f"self-update did not happen",
+                        + ("self-update did not happen" if launch is False
+                           else "start could not be confirmed"),
                         _has(tg, nh) and _has(plug, nh),
                         f"telegram {tg!r}, plugins {plug!r}"))
             out.append((f"…the queue is not called 'did not run', and it "
@@ -561,8 +606,8 @@ def swap_checks():
 
     # C2: started directly on a free lock, a launch that times out or
     # cannot run does not raise out of `start` any more: it is reported.
-    for launch, err in (("raise", "docker run timed out after 30 s"),
-                        ("oserror", "docker: not found")):
+    for launch, nh in (("raise", NOT_CONFIRMED),
+                       ("oserror", NOT_HAPPENED.format("docker: not found"))):
         w = World([P("web", "local")])
         try:
             with SelfUpdateEnv(w, launch_ok=launch):
@@ -578,7 +623,7 @@ def swap_checks():
             out.append((f"a helper launch that {what} on a free lock: "
                         f"nothing raises, it is said, flag down, lock free",
                         raised is None and flag is False and held is False
-                        and _has(said, NOT_HAPPENED.format(err)),
+                        and _has(said, nh),
                         f"raised {raised!r}, flag {flag!r}, held {held!r}, "
                         f"said {said!r}"))
         finally:
@@ -697,6 +742,255 @@ def swap_checks():
                             got == want and sorted(q) == (
                                 ["db", "web"] if many else ["db"]),
                             f"answer {r!r}, queue {q!r}"))
+    return out
+
+
+# ── 1b. a stop under way, an unreadable marker, what is left behind ─────
+def _su_records(w):
+    """The self-update marker's presence, and the update history's rows
+    for Docksentry's own container."""
+    marker = os.path.exists(w.cfg.selfupdate_marker_file)
+    try:
+        with open(w.cfg.history_file, encoding="utf-8") as f:
+            rows = json.load(f)
+    except (OSError, ValueError):
+        rows = []
+    return marker, [r for r in rows if r.get("container") == "docksentry"]
+
+
+def _corrected(own):
+    """One history row for the self-update, and it no longer claims one."""
+    return (len(own) == 1 and own[0].get("success") is False
+            and not own[0].get("detail", "").endswith("→ ?)")
+            and "did not happen" in own[0].get("detail", ""))
+
+
+def stop_edge_checks():
+    """Follow-up of Q16i, measured on 3d3e681 (scratchpad
+    q16irr/probe m1–m3, fu/probe p4):
+
+      * A helper launch that hangs while this process is in fact being
+        stopped: the timeout branch said "did not happen", took the flag
+        down, and `start` gave the lock back and kicked the drainer — a
+        queued update could start in the shutdown.
+      * A timeout said "the helper container did not start", which is
+        not known there.
+      * An exit marker that could not be read (or one with a later
+        timestamp) counted as "being stopped": flag up and lock held for
+        the life of the process.
+      * A self-update that did not happen left its marker (< 1 h: the
+        next restart reads as a self-update) and its history row
+        `success: True … → ?` behind (the next boot patches the `?`).
+    """
+    import selfupdate
+    out = []
+
+    # A: the stop begins while the helper's launch is under way, and the
+    # launch then times out, fails, or cannot run.
+    for launch, what in (("raise", "times out"), (False, "fails"),
+                         ("oserror", "cannot run")):
+        w = World([P("web", "local"), P("web", "nas")])
+        try:
+            with SelfUpdateEnv(w, launch_ok=launch,
+                               stop_at_launch=True) as env:
+                entered, release = w.block_on("local:web")
+                w.tg_tap("update_one:web")
+                entered.wait(10)
+                w.discord("update", ("container", "web"), ("host", "nas"))
+                selfupdate.start(w.tg.selfupdate_ctx)
+                n0 = len(w.events)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    release.set()
+                    end = time.time() + 10
+                    while env.at_launch is None and time.time() < end:
+                        time.sleep(0.05)
+                    time.sleep(0.5)
+                    w.settle(10)
+                said = w.said(since=n0)
+                flag, held = w.eng._swap_in_flight, w.eng.update_claimed
+                marker, own = _su_records(w)
+                updated, queue = list(w.updated), w.queue()
+        finally:
+            w.close()
+        out.append((f"a helper launch that {what} while the stop is under "
+                    f"way: the flag stays up and the lock held",
+                    flag is True and held is True,
+                    f"flag {flag!r}, held {held!r}"))
+        out.append((f"…the queued update does not start in the shutdown "
+                    f"({what})",
+                    updated == ["local:web"],
+                    f"updated {updated!r}"))
+        out.append((f"…nothing says the self-update did not happen, the "
+                    f"queue is named as not run ({what})",
+                    not _has(said, "self-update did not happen")
+                    and not _has(said, "could not be confirmed")
+                    and _has(said, DROP.format("`web @nas`"))
+                    and queue == [],
+                    f"said {said!r}, queue {queue!r}"))
+        if launch == "raise":
+            out.append(("…a hung launch during the stop keeps the marker and "
+                        "the history row: the helper may well be what stops "
+                        "us",
+                        marker and len(own) == 1
+                        and own[0].get("success") is True,
+                        f"marker {marker!r}, history {own!r}"))
+        else:
+            out.append((f"…a helper that certainly did not start takes back "
+                        f"the marker and the history row, though the "
+                        f"process stops ({what})",
+                        not marker and _corrected(own),
+                        f"marker {marker!r}, history {own!r}"))
+
+    # A2: started on a free lock, Discord queues `web @nas` behind the
+    # self-update while it pulls; the launch then hangs during the stop.
+    # No release hands the queue to the drain here, so the swap names it.
+    w = World([P("web", "local"), P("web", "nas")])
+    try:
+        with SelfUpdateEnv(w, launch_ok="raise", stop_at_launch=True,
+                           at_helper_pull=lambda: w.discord(
+                               "update", ("container", "web"),
+                               ("host", "nas"))) as env:
+            with contextlib.redirect_stdout(io.StringIO()):
+                selfupdate.start(w.tg.selfupdate_ctx)
+                w.settle(5)
+            at = env.at_launch or {}
+            said, queue = w.said(), w.queue()
+            flag, held = w.eng._swap_in_flight, w.eng.update_claimed
+    finally:
+        w.close()
+    out.append(("a launch that hangs during the stop, on a free lock: what "
+                "queued behind the self-update is named as not run, and "
+                "nothing starts",
+                at.get("queue") == ["nas/web"]
+                and _has(said, DROP.format("`web @nas`")) and queue == []
+                and flag is True and held is True and w.updated == [],
+                f"at launch {at!r}, said {said!r}, queue {queue!r}, flag "
+                f"{flag!r}, held {held!r}, updated {w.updated!r}"))
+
+    # B: the stop is known from the event, not the marker: an exit marker
+    # that cannot be read, is not an object, or carries a later timestamp,
+    # with nothing stopping us; and a stop whose marker was not written.
+    for kind, raw in (("unreadable", "{trunc"), ("not an object", "[1]"),
+                      ("dated later", json.dumps(
+                          {"reason": "signal", "ts": time.time() + 3600}))):
+        w = World([P("web", "local")])
+        try:
+            with open(w.cfg.last_exit_file, "w", encoding="utf-8") as f:
+                f.write(raw)
+            with SelfUpdateEnv(w, stops=False):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    selfupdate.start(w.tg.selfupdate_ctx)
+                flag, held = w.eng._swap_in_flight, w.eng.update_claimed
+                said = w.said("tg")
+        finally:
+            w.close()
+        out.append((f"an exit marker from before that is {kind}, nothing "
+                    f"stops us: flag down, lock free, said",
+                    flag is False and held is False
+                    and _has(said, NOT_STOPPED),
+                    f"flag {flag!r}, held {held!r}, said {said!r}"))
+    w = World([P("web", "local")])
+    try:
+        with SelfUpdateEnv(w, marker=False) as env:
+            env.stopped.set()
+            with contextlib.redirect_stdout(io.StringIO()):
+                selfupdate.start(w.tg.selfupdate_ctx)
+            flag, held = w.eng._swap_in_flight, w.eng.update_claimed
+            said = w.said()
+    finally:
+        w.close()
+    out.append(("a stop whose exit marker could not be written still keeps "
+                "the lock with the process going away",
+                flag is True and held is True
+                and not _has(said, NOT_STOPPED),
+                f"flag {flag!r}, held {held!r}, said {said!r}"))
+
+    # B2: the stop begins in the moment between the end of the wait and
+    # the release: asked once more, the lock stays, and a helper that did
+    # start keeps its marker and history row — it may be what stops us.
+    w = World([P("web", "local")])
+    try:
+        with SelfUpdateEnv(w, stops=False):
+            asked = []
+            real = selfupdate._being_stopped
+
+            def late(*a):
+                asked.append(a)
+                return len(asked) > 1
+            selfupdate._being_stopped = late
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    selfupdate.start(w.tg.selfupdate_ctx)
+            finally:
+                selfupdate._being_stopped = real
+            flag, held = w.eng._swap_in_flight, w.eng.update_claimed
+            said = w.said()
+            marker, own = _su_records(w)
+    finally:
+        w.close()
+    out.append(("a stop that begins right after the wait: the lock stays, "
+                "nothing says the self-update did not happen, marker and "
+                "history row stay",
+                flag is True and held is True
+                and not _has(said, NOT_STOPPED)
+                and marker and len(own) == 1
+                and own[0].get("success") is True,
+                f"flag {flag!r}, held {held!r}, said {said!r}, marker "
+                f"{marker!r}, history {own!r}"))
+
+    # C: the timeout's own words, and what is left behind on each way out.
+    for name, kw, want in (
+            ("does not start", dict(launch_ok=False), "corrected"),
+            ("cannot run", dict(launch_ok="oserror"), "corrected"),
+            ("never stops us", dict(stops=False), "corrected"),
+            ("cannot be pulled", dict(helper_pull_ok=False), "corrected"),
+            ("times out", dict(launch_ok="raise"), "kept"),
+            ("stops us", dict(), "swap")):
+        w = World([P("web", "local")])
+        try:
+            with SelfUpdateEnv(w, **kw) as env:
+                if not kw:
+                    env.stopped.set()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    selfupdate.start(w.tg.selfupdate_ctx)
+                tg, plug = w.said("tg"), w.said("plug")
+                marker, own = _su_records(w)
+        finally:
+            w.close()
+        if name == "times out":
+            out.append(("a launch that times out says its start could not be "
+                        "confirmed, to every channel, not that the helper did "
+                        "not start",
+                        _has(tg, NOT_CONFIRMED) and _has(plug, NOT_CONFIRMED)
+                        and not _has(tg + plug, "did not start"),
+                        f"telegram {tg!r}, plugins {plug!r}"))
+        if want == "corrected":
+            out.append((f"a helper that {name}: the self-update marker is "
+                        f"gone and the history row no longer claims a "
+                        f"self-update",
+                        not marker and _corrected(own),
+                        f"marker {marker!r}, history {own!r}"))
+        else:
+            out.append((f"a helper that {name}: marker and history row stay "
+                        f"({'unconfirmed' if want == 'kept' else 'the swap'})",
+                        marker and len(own) == 1
+                        and own[0].get("success") is True
+                        and own[0].get("detail", "").endswith("→ ?)"),
+                        f"marker {marker!r}, history {own!r}"))
+
+    # D: main.py's handler sets the event first, before anything that can
+    # fail or block.
+    import ast
+    src = open(os.path.join(HERE, "..", "app", "main.py"),
+               encoding="utf-8").read()
+    first = None
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.FunctionDef) and node.name == "shutdown":
+            first = ast.unparse(node.body[0]) if node.body else None
+    out.append(("main.py's SIGTERM handler sets selfupdate.stopping as its "
+                "first statement",
+                first == "selfupdate.stopping.set()",
+                f"first statement {first!r}"))
     return out
 
 
@@ -1086,7 +1380,8 @@ def main():
     failed = 0
     sink = io.StringIO()
     try:
-        for part in (swap_checks, handover_checks, already_done_checks,
+        for part in (swap_checks, stop_edge_checks, handover_checks,
+                     already_done_checks,
                      drain_words_checks, major_checks,
                      snapshot_label_checks):
             try:

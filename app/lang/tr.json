@@ -965,6 +965,7 @@
   "selfupdate_failed": "❌ Kendini güncelleme başarısız: {error}",
   "selfupdate_not_happened": "❌ Kendini güncelleme gerçekleşmedi: yardımcı konteyner başlamadı ({error}). Docksentry mevcut sürümle çalışmaya devam ediyor, kuyruktaki güncellemeler sürüyor.",
   "selfupdate_not_stopped": "❌ Kendini güncelleme gerçekleşmedi: yardımcı başladı, ama Docksentry {seconds} saniye sonra hâlâ çalışıyordu. Mevcut sürümle çalışmaya devam ediyor, güncellemeler yeniden başlatılabilir.",
+  "selfupdate_not_confirmed": "⚠️ Kendini güncelleme doğrulanamadı: yardımcı konteynerin başlatılması {seconds} saniye içinde yanıt vermedi. Docksentry şimdilik mevcut sürümle çalışmaya devam ediyor, güncellemeler yeniden başlatılabilir. Yardımcı yine de başladıysa Docksentry birazdan yeniden başlar.",
   "notify_updates_title": "{count} Docker güncellemesi mevcut",
   "notify_updates_intro": "Docksentry şunlar için güncelleme buldu:",
   "notify_result_ok": "Güncelleme başarılı: {name}",
