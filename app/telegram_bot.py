@@ -1649,6 +1649,13 @@ class TelegramBot:
             seam = Broadcast(telegram=self, notifier=self.notifier)
         seam.tell(text, skip=skip)
 
+    #: The seam's `tell` under its own name, for the one place that asks
+    #: for it by that name: this bot stands in as a self-update's context
+    #: where main.py wired none (`_selfupdate_ctx`), and `selfupdate`'s
+    #: contract has `tell`. The bot had every other name of it; without
+    #: this one a self-update that did not happen told nobody.
+    tell = announce_urgent
+
     def announce(self, text, reply_markup=None, detail=""):
         """One unattended message, to every channel that is switched on.
 
@@ -2864,7 +2871,12 @@ class TelegramBot:
         its own pull+swap so no batch can start mid-self-update.
         """
         if not self.engine.claim_update():
-            print("Selfupdate check: skipped — another update flow is running.")
+            if selfupdate.stopping.is_set():
+                print("Selfupdate check: skipped — Docksentry is being "
+                      "stopped.")
+            else:
+                print("Selfupdate check: skipped — another update flow is "
+                      "running.")
             return False
         try:
             return self._check_selfupdate_auto_locked(defer_check)
@@ -2992,7 +3004,15 @@ class TelegramBot:
         # Reuse the selfupdate logic — this blocks for ~30s while the
         # helper container stops us. Caller should treat this as a
         # one-way call.
-        selfupdate.swap(self, config, own_name, own_image)
+        # In the shared context, as a manual start runs in: what the swap
+        # says when it does not happen goes where the announcement above
+        # went. This passed the bot itself until the third review of the
+        # self-update edge cases; the bot had no `tell`, and on this path
+        # "did not happen", "could not be confirmed" and "is being stopped"
+        # reached no channel (measured on 73505a7). With no asker the
+        # context's replies go to the seam too, so a helper image that
+        # cannot be pulled is no longer said in Telegram alone.
+        selfupdate.swap(self._selfupdate_ctx(), config, own_name, own_image)
         return True
 
     def run_updates(self, updater, updates=None, queued_note=None,

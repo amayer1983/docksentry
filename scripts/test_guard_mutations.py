@@ -6402,7 +6402,7 @@ GUARDED = [
 
     ('…every channel hears that the self-update did not happen',
      'app/selfupdate.py',
-     '        ctx.tell(text, skip=DISCORD_CHANNELS if reply_to else ())\n'
+     '        tell(text, skip=DISCORD_CHANNELS if reply_to else ())\n'
      '        if reply_to:\n',
      '        if reply_to:\n',
      'test_selfupdate_swap_queue.py'),
@@ -6741,6 +6741,102 @@ GUARDED = [
      '  "update_queue_dropped_stopping": ',
      '  "update_queue_dropped_stoppingx": ',
      'test_lang_parity.py'),
+
+    # Third review of the self-update edge cases (probes rv3 auto.py,
+    # auto2.py, measured on 73505a7): the automatic self-update said none
+    # of its corrections, and a release during a stop drained the queue.
+    ('the automatic self-update swaps in the shared context, so a helper '
+     'image that cannot be pulled reaches every channel',
+     'app/telegram_bot.py',
+     '        selfupdate.swap(self._selfupdate_ctx(), config, own_name, '
+     'own_image)\n',
+     '        selfupdate.swap(self, config, own_name, own_image)\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and the Telegram bot, where it stands in as the context, has the '
+     '`tell` the contract asks for',
+     'app/telegram_bot.py',
+     '    tell = announce_urgent\n',
+     '',
+     'test_selfupdate_decoupled.py'),
+
+    ('…a context without `tell` raises instead of being swallowed',
+     'app/selfupdate.py',
+     '    tell = ctx.tell\n'
+     '    try:\n',
+     '    try:\n'
+     '        tell = ctx.tell\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('a release while Docksentry is being stopped keeps the lock and '
+     'starts no queued update, whoever releases',
+     'app/update_engine.py',
+     '        if _being_stopped():\n'
+     '            if not swap:\n'
+     '                print("release_update: this process is being stopped',
+     '        if False:\n'
+     '            if not swap:\n'
+     '                print("release_update: this process is being stopped',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…names the queue there',
+     'app/update_engine.py',
+     '            finally:\n'
+     '                self.drop_queue_for_swap("update_queue_dropped_stopping")\n',
+     '            finally:\n'
+     '                pass\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…with the stop\'s words, not a restart\'s (any release)',
+     'app/update_engine.py',
+     '                self.drop_queue_for_swap("update_queue_dropped_stopping")\n',
+     '                self.drop_queue_for_swap()\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and still hands a queued self-update on, which then says it does '
+     'not happen',
+     'app/update_engine.py',
+     '            try:\n'
+     '                if after is not None:\n'
+     '                    after()\n'
+     '            finally:\n'
+     '                self.drop_queue_for_swap(',
+     '            try:\n'
+     '                pass\n'
+     '            finally:\n'
+     '                self.drop_queue_for_swap(',
+     'test_selfupdate_swap_queue.py'),
+
+    ('the engine knows when Docksentry is being stopped',
+     'app/update_engine.py',
+     '        return selfupdate.stopping.is_set()\n',
+     '        return False\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('while Docksentry is being stopped nothing claims a free update lock',
+     'app/update_engine.py',
+     '        if _being_stopped():\n'
+     '            return False\n'
+     '        return self._update_lock.acquire(blocking=False)\n',
+     '        return self._update_lock.acquire(blocking=False)\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and no drainer starts, whoever kicks',
+     'app/update_engine.py',
+     '        if _being_stopped():\n'
+     '            return None\n'
+     '        # An engine assembled by hand without a queue',
+     '        # An engine assembled by hand without a queue',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and a /selfupdate says it does not happen because of the stop, '
+     'without pulling or taking the lock',
+     'app/selfupdate.py',
+     '    if _being_stopped():\n'
+     '        # Nothing starts in a shutdown',
+     '    if False:\n'
+     '        # Nothing starts in a shutdown',
+     'test_selfupdate_swap_queue.py'),
     ('a Web UI locked without a password says so in its 401',
      'app/web_ui.py',
      '            if locked_without_password(config):\n'

@@ -50,6 +50,10 @@ measured on 2ddd2a0:
     gone — also for one the batch it waited behind had FAILED (h3).
   * The drain's unreadable-pin-list refusal named no container, once per
     entry (h4); `host_unknown` named only the host.
+
+The follow-ups of Q16i are measured in `stop_edge_checks`, the third
+review of them (the automatic self-update's corrections, a release during
+a stop) in `auto_checks`.
 """
 
 import contextlib
@@ -1191,6 +1195,334 @@ def stop_edge_checks():
     return out
 
 
+@contextlib.contextmanager
+def _bot_daemon(env):
+    """`check_selfupdate_auto` pulls and inspects our own image through
+    telegram_bot's own `subprocess` before it hands over to `swap`: that
+    one answers from `env` too."""
+    import telegram_bot
+    saved = telegram_bot.subprocess
+    telegram_bot.subprocess = types.SimpleNamespace(
+        run=env._run, TimeoutExpired=saved.TimeoutExpired,
+        SubprocessError=saved.SubprocessError)
+    try:
+        yield
+    finally:
+        telegram_bot.subprocess = saved
+
+
+def _auto(w, env, entry):
+    """Run the automatic self-update from `entry` and wait for it: the
+    scheduler's tick ("scheduled") or the Web UI's button on an install
+    without Telegram ("headless"), which calls the same method. Returns
+    (raised, log)."""
+    log = io.StringIO()
+    raised = None
+    with _bot_daemon(env), contextlib.redirect_stdout(log):
+        try:
+            if entry == "scheduled":
+                w.tg.check_selfupdate_auto(defer_check=True)
+            else:
+                k = len(m.STARTED)
+                w.web_post("/api/selfupdate")
+                join_from(k)
+        except Exception as e:                          # noqa: BLE001
+            raised = f"{type(e).__name__}: {e}"
+        w.settle(5)
+    return raised, log.getvalue()
+
+
+def auto_checks():
+    """Third review of the self-update edge cases (3999b85, 66de4bb,
+    73505a7; scratchpad rv3/probe auto.py, auto2.py), measured on
+    73505a7:
+
+      * The automatic self-update — the scheduler's AUTO_SELFUPDATE and
+        the Web UI's button on an install without Telegram — handed the
+        Telegram bot to `swap` as its context. The bot has no `tell`, the
+        AttributeError was swallowed in `_say_everywhere`, and "did not
+        happen", "could not be confirmed" and "is being stopped" reached
+        no channel at all, after "Auto Self-Update … restarting" had gone
+        to every one of them. Only the log had "Could not say …".
+      * `check_selfupdate_auto` pulls its own image itself and gives the
+        lock back through `release_update`, which asked only the swap
+        flag. A stop during that pull, the pull failed (or brought
+        nothing new), and a queued `web @nas` ran in the shutdown.
+    """
+    import selfupdate
+    out = []
+    # A: every way the swap does not happen, from both automatic entry
+    # points: every channel that is switched on hears it, as it heard the
+    # announcement. Headless has Telegram off, so the plugins carry it.
+    cases = (("its helper's launch times out", dict(launch_ok="raise"),
+              NOT_CONFIRMED, False),
+             ("its helper does not start (rc≠0)", dict(launch_ok=False),
+              NOT_HAPPENED.format("helper refused"), False),
+             ("its helper does not start while Docksentry is being stopped",
+              dict(launch_ok=False, stop_at_launch=True), STOPPED_INSTEAD,
+              True),
+             ("the helper does not stop Docksentry within the wait",
+              dict(stops=False), NOT_STOPPED, False))
+    for what, kw, words, keep in cases:
+        for entry in ("scheduled", "headless"):
+            w = World([P("web", "local")])
+            try:
+                if entry == "headless":
+                    w.cfg.bot_token = ""
+                env = SelfUpdateEnv(w, **kw)
+                with env:
+                    raised, log = _auto(w, env, entry)
+                    tg, plug = w.said("tg"), w.said("plug")
+                    held = w.eng.update_claimed
+                    flag = w.eng._swap_in_flight
+                launched = env.at_launch is not None
+            finally:
+                w.close()
+            heard = (_has(plug, words) and (
+                _has(tg, words) if entry == "scheduled" else tg == []))
+            announced = _has(plug, "Auto Self-Update")
+            out.append((f"automatic self-update ({entry}), {what}: every "
+                        f"channel that heard the restart hears the "
+                        f"correction",
+                        raised is None and launched and announced and heard
+                        and "Could not say" not in log,
+                        f"raised {raised!r}, launched {launched!r}, telegram "
+                        f"{tg!r}, plugins {plug!r}, log "
+                        f"{[x for x in log.splitlines() if 'Could not' in x]!r}"))
+            out.append((f"…and the lock is {'kept' if keep else 'free'} "
+                        f"({entry}, {what})",
+                        held is keep and flag is keep,
+                        f"held {held!r}, flag {flag!r}"))
+
+    # A1: the helper image cannot be pulled. The swap answers that through
+    # `send_message`, and the automatic path has no asker: in the shared
+    # context that is the seam, every channel. In the bot it was Telegram
+    # alone — on a headless install nobody.
+    for entry in ("scheduled", "headless"):
+        w = World([P("web", "local")])
+        try:
+            if entry == "headless":
+                w.cfg.bot_token = ""
+            env = SelfUpdateEnv(w, helper_pull_ok=False)
+            with env:
+                raised, log = _auto(w, env, entry)
+                tg, plug = w.said("tg"), w.said("plug")
+                held = w.eng.update_claimed
+        finally:
+            w.close()
+        words = "couldn't pull helper image `docker:cli` — registry unreachable"
+        out.append((f"automatic self-update ({entry}), the helper image "
+                    f"cannot be pulled: the plugins hear it too, the lock is "
+                    f"free",
+                    raised is None and _has(plug, words) and held is False
+                    and (_has(tg, words) if entry == "scheduled"
+                         else tg == []),
+                    f"raised {raised!r}, held {held!r}, telegram {tg!r}, "
+                    f"plugins {plug!r}"))
+
+    # A2: the same corrections from the manual entry points, which ran in
+    # the shared context already: typed in Telegram, Discord's command,
+    # the Web UI's button with Telegram on. The rows say they agree.
+    def typed(w):
+        k = len(m.STARTED)
+        w.tg._handle_message({"message_id": 1, "text": "/selfupdate",
+                              "from": {"id": int(m.USER)},
+                              "chat": {"id": int(m.CHAT)}},
+                             w.reg.local.checker, None)
+        join_from(k)
+
+    def web(w):
+        k = len(m.STARTED)
+        w.web_post("/api/selfupdate")
+        join_from(k)
+    manual = (("typed in Telegram", typed),
+              ("Discord's /selfupdate", lambda w: w.discord("selfupdate")),
+              ("the Web UI's button", web))
+    for entry, drive in manual:
+        for what, kw, words, keep in cases[1:3]:
+            w = World([P("web", "local")])
+            try:
+                env = SelfUpdateEnv(w, **kw)
+                with env:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        try:
+                            drive(w)
+                            raised = None
+                        except Exception as e:          # noqa: BLE001
+                            raised = f"{type(e).__name__}: {e}"
+                        w.settle(5)
+                    tg, plug = w.said("tg"), w.said("plug")
+                    held = w.eng.update_claimed
+                launched = env.at_launch is not None
+            finally:
+                w.close()
+            out.append((f"manual self-update ({entry}), {what}: Telegram "
+                        f"and the plugins hear the correction, the lock is "
+                        f"{'kept' if keep else 'free'}",
+                        raised is None and launched and _has(tg, words)
+                        and _has(plug, words) and held is keep,
+                        f"raised {raised!r}, launched {launched!r}, held "
+                        f"{held!r}, telegram {tg!r}, plugins {plug!r}"))
+
+    # B: a context without `tell` is a programming error, and it shows:
+    # until this review `_say_everywhere` printed it and went on.
+    bare = types.SimpleNamespace(t=lambda k, **kw: k,
+                                 send_message=lambda *a, **k: None)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            selfupdate._say_everywhere(bare, "x")
+        raised = None
+    except AttributeError as e:
+        raised = str(e)
+    out.append(("a self-update context without `tell` raises instead of "
+                "being swallowed", raised is not None,
+                "nothing raised"))
+
+    # C: a stop during the automatic path's pull of our own image. Its
+    # release is `release_update`'s: while Docksentry is being stopped
+    # that keeps the lock, names the queue with the stop and starts no
+    # drainer, whoever releases.
+    for what, kw in (("its own pull fails", dict(own_pull_ok=False)),
+                     ("its own pull brings nothing new", dict(found=False))):
+        for stop in (True, False):
+            w = World([P("web", "local"), P("web", "nas")])
+            try:
+                holder = {}
+
+                def at_own(stop=stop):
+                    if stop:
+                        holder["env"].stop_now()
+                    w.discord("update", ("container", "web"),
+                              ("host", "nas"))
+                env = SelfUpdateEnv(w, at_own_pull=at_own, **kw)
+                holder["env"] = env
+                with env:
+                    raised, _ = _auto(w, env, "scheduled")
+                    tg = w.said("tg")
+                    held = w.eng.update_claimed
+                    updated, queue = list(w.updated), w.queue()
+            finally:
+                w.close()
+            if stop:
+                out.append((f"automatic self-update, the stop begins and "
+                            f"{what}: the lock stays held, the queued update "
+                            f"does not start, the queue is named with the "
+                            f"stop",
+                            raised is None and held is True
+                            and updated == [] and queue == []
+                            and _has(tg, DROP_STOPPING.format("`web @nas`"))
+                            and not _has(tg, "restarts now"),
+                            f"raised {raised!r}, held {held!r}, updated "
+                            f"{updated!r}, queue {queue!r}, telegram {tg!r}"))
+            else:
+                out.append((f"automatic self-update without a stop, {what}: "
+                            f"the lock is free and the queued update runs "
+                            f"right after",
+                            raised is None and held is False
+                            and updated == ["nas:web"] and queue == []
+                            and not _has(tg, "being stopped"),
+                            f"raised {raised!r}, held {held!r}, updated "
+                            f"{updated!r}, queue {queue!r}, telegram {tg!r}"))
+
+    # D: the same for a release that has nothing to do with a
+    # self-update: a tap ends while Docksentry is being stopped, with
+    # `web @nas` queued behind it — and in the second run a /selfupdate
+    # queued as well, which the tap's release hands on.
+    for with_su in (False, True):
+        w = World([P("web", "local"), P("web", "nas")])
+        try:
+            env = SelfUpdateEnv(w)
+            with env:
+                entered, release = w.block_on("local:web")
+                w.tg_tap("update_one:web")
+                entered.wait(10)
+                w.discord("update", ("container", "web"), ("host", "nas"))
+                if with_su:
+                    selfupdate.start(w.tg.selfupdate_ctx)
+                queued = w.queue()
+                env.stop_now()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    release.set()
+                    w.settle(10)
+                tg, plug = w.said("tg"), w.said("plug")
+                held = w.eng.update_claimed
+                updated, queue = list(w.updated), w.queue()
+                pulled = env.at_launch is not None or _has(tg, "Checking")
+                waiting = w.eng._queued_selfupdate
+        finally:
+            w.close()
+        if not with_su:
+            out.append(("a tap that ends while Docksentry is being stopped: "
+                        "the lock stays held and the queued update does not "
+                        "start",
+                        queued == ["nas/web"] and held is True
+                        and updated == ["local:web"] and queue == [],
+                        f"queued {queued!r}, held {held!r}, updated "
+                        f"{updated!r}, queue {queue!r}"))
+            out.append(("…the queue is named as not run because of the "
+                        "stop, on every channel",
+                        _has(tg, DROP_STOPPING.format("`web @nas`"))
+                        and _has(plug, DROP_STOPPING.format("`web @nas`")),
+                        f"telegram {tg!r}, plugins {plug!r}"))
+        else:
+            out.append(("a self-update queued behind a tap that ends in the "
+                        "stop is said not to happen because of the stop, "
+                        "without pulling anything; the queue is named, "
+                        "nothing ran",
+                        _has(tg, STOPPED_INSTEAD) and _has(plug, STOPPED_INSTEAD)
+                        and not pulled and waiting is None and held is True
+                        and updated == ["local:web"] and queue == []
+                        and _has(tg, DROP_STOPPING.format("`web @nas`")),
+                        f"telegram {tg!r}, plugins {plug!r}, pulled "
+                        f"{pulled!r}, held {held!r}, updated {updated!r}"))
+
+    # E: the stop has begun and the lock is free — nobody holds it. A tap,
+    # a drainer kick and a /selfupdate start nothing.
+    w = World([P("web", "local"), P("web", "nas")])
+    try:
+        env = SelfUpdateEnv(w)
+        with env:
+            env.stop_now()
+            with contextlib.redirect_stdout(io.StringIO()):
+                claimed = w.eng.claim_update()
+                if claimed:
+                    w.eng._update_lock.release()
+                w.tg_tap_join("update_one:web")
+                w.discord("update", ("container", "web"), ("host", "nas"))
+                # Kicked on an engine whose drainer only records that it
+                # ran: the real one, kicked here, would find the lock
+                # refused, sweep on its way out and kick again, forever.
+                ran = []
+                stub = types.SimpleNamespace(
+                    _update_queue=["local/x"], _drainer=None, _drain_holds=0,
+                    _update_queue_lock=threading.Lock(),
+                    _drain_on_thread=lambda after: ran.append(after))
+                kicked = type(w.eng).kick_drain(stub)
+                if kicked is not None:
+                    kicked.join(5)
+                w.settle(5)
+                n0 = len(w.events)
+                selfupdate.start(w.tg.selfupdate_ctx)
+            su = w.said(since=n0)
+            held = w.eng.update_claimed
+            updated = list(w.updated)
+            pulled = env.at_launch is not None
+    finally:
+        w.close()
+    out.append(("while Docksentry is being stopped nothing claims a free "
+                "lock: no tap, no queued update, no drainer",
+                claimed is False and kicked is None and ran == []
+                and updated == [] and held is False,
+                f"claimed {claimed!r}, kicked {kicked!r}, ran {ran!r}, updated "
+                f"{updated!r}, held {held!r}"))
+    out.append(("…and a /selfupdate then says it does not happen because "
+                "of the stop, without taking the lock",
+                _has(su, STOPPED_INSTEAD) and not pulled and held is False
+                and not _has(su, "Checking"),
+                f"said {su!r}, launched {pulled!r}, held {held!r}"))
+    return out
+
+
 # ── 2. a self-update that finds nothing hands the queue on ──────────────
 def handover_checks():
     import selfupdate
@@ -1577,7 +1909,8 @@ def main():
     failed = 0
     sink = io.StringIO()
     try:
-        for part in (swap_checks, stop_edge_checks, handover_checks,
+        for part in (swap_checks, stop_edge_checks, auto_checks,
+                     handover_checks,
                      already_done_checks,
                      drain_words_checks, major_checks,
                      snapshot_label_checks):

@@ -370,6 +370,13 @@ BUSY_MESSAGES = {
      "update_queue_dropped_stopping"): (1, "queue: dropped because the "
                                            "process is being stopped "
                                            "before any swap"),
+    # …and by any release while the stop is under way: the lock is kept
+    # and nothing drains in the shutdown (third review of the self-update
+    # edge cases, measured on 73505a7).
+    ("update_engine.py", "UpdateEngine.release_update",
+     "update_queue_dropped_stopping"): (1, "queue: dropped because the "
+                                           "process is being stopped, "
+                                           "whoever releases"),
     # The drain's and a failed tap's drop, since Q13 in one helper.
     ("update_engine.py", "UpdateEngine.drop_group_mates",
      "update_queue_skipped_group"): (1, "queue: group-mates of a failure"),

@@ -54,7 +54,10 @@ import changelog
 #: next boot reads; the event is what this process knows. Since the
 #: review of 3999b85 also right after the helper pull: a stop that began
 #: there launches no helper, and a pull that failed under it no longer
-#: gives the lock back.
+#: gives the lock back. Since the third review of these edge cases the
+#: engine asks it too, at its door (`claim_update`, `release_update`,
+#: `kick_drain`), and `start` before it takes the lock: nothing claims
+#: the lock, and nothing drains the queue, once the stop has begun.
 stopping = threading.Event()
 
 class Context:
@@ -192,6 +195,14 @@ def start(ctx, target=None, reply=None, reply_to=None):
     _wr = getattr(ctx, "with_reply", None)
     if reply is not None and _wr is not None:
         ctx = _wr(reply)
+    if _being_stopped():
+        # Nothing starts in a shutdown — this lock is the one door besides
+        # `UpdateEngine.claim_update`, which says no just the same. Until
+        # the third review of these edge cases a /selfupdate (or one
+        # queued behind a batch that ended in the stop) pulled our image
+        # first and only then found out (measured on 73505a7).
+        ctx.send_message(ctx.t("selfupdate_stopped_instead"))
+        return
     if not ctx._update_lock.acquire(blocking=False):
         # The route rides along: a self-update that waits half an hour
         # behind a container batch is still the one that was asked for
@@ -840,7 +851,7 @@ def _not_happened(ctx, text, reply_to=None, own=None, started=False):
     the self-update is off because of the stop (`_stopped_instead`). One
     that started may be what stops us: its records stay, and the queue is
     named as for a swap.
-    Never raises."""
+    Never raises, but for a context without `tell` (`_say_everywhere`)."""
     stop = _being_stopped()
     if stop and not started:
         print(f"Self-update helper did not start: {text}")
@@ -869,10 +880,17 @@ def _not_confirmed(ctx, seconds, reply_to=None):
 
 def _say_everywhere(ctx, text, reply_to=None):
     """What `_not_happened` and `_not_confirmed` say, where the restart
-    notice went. Never raises."""
+    notice went. Never raises because a channel failed.
+
+    A context without `tell` does raise: that is a programming error, not
+    a channel that is down. Until the third review of these edge cases it
+    was swallowed here with the rest, and the automatic self-update, which
+    handed the Telegram bot to `swap` and the bot had no `tell`, said
+    none of its corrections anywhere (measured on 73505a7)."""
+    tell = ctx.tell
     try:
         from notifier import DISCORD_CHANNELS
-        ctx.tell(text, skip=DISCORD_CHANNELS if reply_to else ())
+        tell(text, skip=DISCORD_CHANNELS if reply_to else ())
         if reply_to:
             ctx.send_message(text)
     except Exception as e:                                  # noqa: BLE001
@@ -905,7 +923,7 @@ def _stopped_instead(ctx, own_name, reply_to=None):
     hears that the self-update did not happen because of the stop — the
     restart was announced to every channel — and the queue is named with
     the stop, not a restart (review of 3999b85: it said "restarts now").
-    Never raises."""
+    Never raises, but for a context without `tell` (`_say_everywhere`)."""
     print("Self-update: this process is being stopped before the helper "
           "started — keeping the update lock")
     if own_name is not None:

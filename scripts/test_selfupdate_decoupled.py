@@ -79,6 +79,20 @@ if needed != ALLOWED:
     print(f"  → verlangt: {needed}")
     print(f"  → erlaubt : {ALLOWED}")
 
+# …and both contexts that drive one answer every one of them. The
+# Telegram bot stands in as its own context where main.py wired none,
+# and the automatic self-update handed it to `swap` even where main.py
+# had: it had no `tell`, so "did not happen" reached no channel on that
+# path (third review of the self-update edge cases, measured on 73505a7).
+for _cls in (TelegramBot, selfupdate.Context):
+    # `config`, `engine` and the bot's `t` are set in `__init__`.
+    _missing = [n for n in ALLOWED if not hasattr(_cls, n)
+                and n not in ("config", "engine", "t")]
+    checks[f"{_cls.__name__} answers every name the module asks for"] = (
+        not _missing)
+    if _missing:
+        print(f"  → {_cls.__name__} fehlt: {_missing}")
+
 checks["…and never imports a front end"] = (
     "telegram_bot" not in src and "discord_bot" not in src)
 

@@ -30,6 +30,16 @@ from container_store import (LOCAL_HOST, HostScopedStore, entry_host,
 from errfmt import clip
 
 
+def _being_stopped():
+    """True once main.py's SIGTERM/SIGINT handler has begun
+    (`selfupdate.stopping`, its first statement). Never raises."""
+    try:
+        import selfupdate
+        return selfupdate.stopping.is_set()
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
 def host_name_of(host):
     """The host NAME for `host`, which may be a `ManagedHost`, a plain
     name, or None (→ the local host)."""
@@ -420,7 +430,13 @@ class UpdateEngine:
         update takes, and every caller has something better to do with a
         "no" — queue the tap, skip the tick, say "busy". What they say
         stays with them.
+
+        While this process is being stopped (`selfupdate.stopping`) the
+        answer is always no: nothing may start an update in the shutdown
+        (third review of the self-update edge cases).
         """
+        if _being_stopped():
+            return False
         return self._update_lock.acquire(blocking=False)
 
     @property
@@ -462,11 +478,34 @@ class UpdateEngine:
         the drainer, whose own releases hand it on in turn. Those pass
         `kick=False`: the drain is already working the queue, and its
         next turn takes whatever came in.
+
+        While this process is being stopped (`selfupdate.stopping`, set
+        first thing by main.py's SIGTERM handler) the lock is kept too,
+        whoever releases: the drainer is not kicked, and whatever is queued
+        is named with the stop and dropped — it goes with the process.
+        `after` still runs: a self-update queued behind this one then hears
+        that it does not happen, because `selfupdate.start` says no in a
+        shutdown. Until the third review of the self-update edge
+        cases only the swap flag was asked here, and a stop during the
+        automatic self-update's pull of its own image gave the lock back
+        and kicked the drainer: a queued `web @nas` ran in the shutdown
+        (measured on 73505a7). The same for any release — a tap that ended
+        during the stop handed its queue on just the same.
         """
         try:
             swap = bool(getattr(self, "_swap_in_flight", False))
         except Exception:
             swap = False
+        if _being_stopped():
+            if not swap:
+                print("release_update: this process is being stopped — "
+                      "keeping the update lock")
+            try:
+                if after is not None:
+                    after()
+            finally:
+                self.drop_queue_for_swap("update_queue_dropped_stopping")
+            return
         if not swap:
             try:
                 self._update_lock.release()
@@ -977,6 +1016,9 @@ class UpdateEngine:
         Returns the thread it started, or None. Never raises: it runs
         from `release_update`, inside other flows' `finally`.
         """
+        # Nothing starts in a shutdown, whoever kicks (see `release_update`).
+        if _being_stopped():
+            return None
         # An engine assembled by hand without a queue (most fixtures
         # build one with `__new__`) has nothing to work off.
         if not getattr(self, "_update_queue", None) or getattr(
