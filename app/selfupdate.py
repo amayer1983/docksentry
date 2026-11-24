@@ -216,7 +216,18 @@ def start(ctx, target=None, reply=None, reply_to=None):
             swap = bool(getattr(ctx, "_swap_in_flight", False))
         except Exception:
             swap = False
-        if not swap:
+        if not swap and _being_stopped():
+            # A way out of `run` before any swap (our pull failed, nothing
+            # new, an error) while this process is being stopped: the lock
+            # stays with it, or the drainer starts a queued update in the
+            # shutdown. Review of 66de4bb, measured: a stop during the
+            # pull of our own image, the pull failed, and a queued
+            # `web @nas` ran. A reboot lands there most likely — the pull
+            # waits up to 300 s, and the daemon going down fails it.
+            print("Self-update: this process is being stopped — keeping "
+                  "the update lock")
+            _drop_queue(ctx, "update_queue_dropped_stopping")
+        elif not swap:
             ctx._update_lock.release()
             _kick_queue(ctx)
 

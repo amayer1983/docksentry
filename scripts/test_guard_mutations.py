@@ -5558,8 +5558,8 @@ GUARDED = [
 
     ("selfupdate.start's raw release is the one releaser exempt from the drain",
      "app/selfupdate.py",
-     "        if not swap:\n            ctx._update_lock.release()\n",
-     "        if not swap:\n            ctx._update_lock.release()\n"
+     "        elif not swap:\n            ctx._update_lock.release()\n",
+     "        elif not swap:\n            ctx._update_lock.release()\n"
      "            ctx.engine.kick_drain()\n",
      "test_update_lock_sites.py"),
 
@@ -6687,8 +6687,34 @@ GUARDED = [
 
     ('…and names the queue with the stop, not with a restart',
      'app/selfupdate.py',
+     '    _say_everywhere(ctx, ctx.t("selfupdate_stopped_instead"), reply_to)\n'
      '    _drop_queue(ctx, "update_queue_dropped_stopping")\n',
+     '    _say_everywhere(ctx, ctx.t("selfupdate_stopped_instead"), reply_to)\n'
      '    _drop_queue(ctx)\n',
+     'test_selfupdate_swap_queue.py'),
+
+    # Review of 66de4bb (probe Q1): a stop that begins while our own image
+    # is pulled, and `run` leaves before any swap.
+    ('a stop under way when the self-update leaves before any swap keeps '
+     'the lock, so no queued update starts in the shutdown',
+     'app/selfupdate.py',
+     '        if not swap and _being_stopped():\n',
+     '        if False:\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and names the queue with the stop there',
+     'app/selfupdate.py',
+     '                  "the update lock")\n'
+     '            _drop_queue(ctx, "update_queue_dropped_stopping")\n',
+     '                  "the update lock")\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…with the stop\'s words, not a restart\'s',
+     'app/selfupdate.py',
+     '                  "the update lock")\n'
+     '            _drop_queue(ctx, "update_queue_dropped_stopping")\n',
+     '                  "the update lock")\n'
+     '            _drop_queue(ctx)\n',
      'test_selfupdate_swap_queue.py'),
 
     ('…the stop\'s words reach the engine',

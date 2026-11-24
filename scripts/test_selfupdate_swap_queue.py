@@ -311,12 +311,14 @@ class SelfUpdateEnv:
     `helper_pull_ok=False` fails the `docker pull docker:cli` before it,
     "raise" makes it time out;
     `at_helper_pull` runs there, while the self-update holds the lock and
-    the swap flag is not up yet."""
+    the swap flag is not up yet. `at_own_pull` runs at the pull of our own
+    image, earlier still, and `own_pull_ok=False` fails that pull."""
 
     def __init__(self, world, found=True, launch_ok=True, stops=True,
                  marker=True, stop_at_launch=False, helper_pull_ok=True,
-                 at_helper_pull=None):
+                 at_helper_pull=None, at_own_pull=None, own_pull_ok=True):
         self.at_helper_pull = at_helper_pull
+        self.at_own_pull, self.own_pull_ok = at_own_pull, own_pull_ok
         self.world, self.found, self.launch_ok = world, found, launch_ok
         self.stops = stops
         self.marker = marker
@@ -341,6 +343,12 @@ class SelfUpdateEnv:
     def _run(self, args, **kw):
         a = list(args)
         ok = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        if a[:2] == ["docker", "pull"] and a[2:] != ["docker:cli"]:
+            if self.at_own_pull:
+                self.at_own_pull()
+            if not self.own_pull_ok:
+                return types.SimpleNamespace(returncode=1, stdout="",
+                                             stderr="daemon going down")
         if a == ["docker", "pull", "docker:cli"] and self.at_helper_pull:
             self.at_helper_pull()
         if (a == ["docker", "pull", "docker:cli"]
@@ -1104,6 +1112,68 @@ def stop_edge_checks():
                 and _corrected(own),
                 f"raised {raised!r}, flag {flag!r}, held {held!r}, telegram "
                 f"{tg!r}, marker {marker!r}, history {own!r}"))
+
+    # F (review of 66de4bb, probe Q1): the stop begins one step earlier,
+    # while our own image is pulled — the pull fails (the daemon going down
+    # on a host reboot), or it brings nothing new — with `web @nas` queued
+    # behind a self-update that started on a free lock. Until then `start`
+    # gave the lock back on these ways out and the queued update ran in the
+    # shutdown. No helper is involved, so the self-update's own answer
+    # stands (pull failed / up to date); the queue is named with the stop.
+    for what, kw in (("our own pull fails", dict(own_pull_ok=False)),
+                     ("our own pull brings nothing new", dict(found=False))):
+        for stop in (True, False):
+            w = World([P("web", "local"), P("web", "nas")])
+            try:
+                holder = {}
+
+                def at_own(stop=stop):
+                    if stop:
+                        holder["env"].stop_now()
+                    w.discord("update", ("container", "web"),
+                              ("host", "nas"))
+                env = SelfUpdateEnv(w, at_own_pull=at_own, **kw)
+                holder["env"] = env
+                with env:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        try:
+                            selfupdate.start(w.tg.selfupdate_ctx)
+                            raised = None
+                        except Exception as e:          # noqa: BLE001
+                            raised = f"{type(e).__name__}: {e}"
+                        w.settle(5)
+                    tg, plug = w.said("tg"), w.said("plug")
+                    held = w.eng.update_claimed
+                    marker, own = _su_records(w)
+                    updated, queue = list(w.updated), w.queue()
+            finally:
+                w.close()
+            if stop:
+                out.append((f"the stop begins and {what}: the lock stays "
+                            f"held, the queued update does not start",
+                            raised is None and held is True
+                            and updated == [] and queue == [],
+                            f"raised {raised!r}, held {held!r}, updated "
+                            f"{updated!r}, queue {queue!r}"))
+                out.append((f"…the queue is named as not run because of the "
+                            f"stop, and nothing claims a restart or that "
+                            f"updates go on ({what})",
+                            _has(tg, DROP_STOPPING.format("`web @nas`"))
+                            and not _has(tg + plug, "restarts now")
+                            and not _has(tg + plug, "queued updates go on")
+                            and not _has(tg + plug, STOPPED_INSTEAD),
+                            f"telegram {tg!r}, plugins {plug!r}"))
+                out.append((f"…and no marker or history row is left "
+                            f"({what})", not marker and own == [],
+                            f"marker {marker!r}, history {own!r}"))
+            else:
+                out.append((f"without a stop, {what}: the lock is free and "
+                            f"the queued update runs right after",
+                            raised is None and held is False
+                            and updated == ["nas:web"] and queue == []
+                            and not _has(tg + plug, "being stopped"),
+                            f"raised {raised!r}, held {held!r}, updated "
+                            f"{updated!r}, queue {queue!r}, telegram {tg!r}"))
 
     # D: main.py's handler sets the event first, before anything that can
     # fail or block.
