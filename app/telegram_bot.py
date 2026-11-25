@@ -4867,8 +4867,9 @@ class TelegramBot:
             # Docksentry. Bare `/start` is deliberately excluded (only
             # `/start <name>` routes here): it is the Telegram greeting,
             # handled below, not "start a container with no name". A
-            # stray suffix like `/stopx` becomes action `stopx`, which
-            # the core answers with "unknown action" rather than silence.
+            # stray suffix like bare `/stopx` lands here as well and,
+            # with no name after it, gets the same usage line (T2 pins
+            # that).
             self._cmd_lifecycle(text, checker, scheduler, user_id)
 
         elif text == "/selfupdate":
