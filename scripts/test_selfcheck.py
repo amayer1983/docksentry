@@ -446,13 +446,14 @@ _dc_audit = srcslice.section(dc, "def _cmd_audit", "\n    def ",
                              label="discord_bot.py: _cmd_audit")
 checks["…and in Discord"] = (
     _dc_audit is not None and "self._self_audit_text()" in _dc_audit)
-# The 400 characters behind the declaration's opening, as before.
-_decl_at = '{"name": "audit"'
-_decl = srcslice.section(dc, _decl_at, length=len(_decl_at) + 400,
-                         label="discord_bot.py: audit declaration")
+# The declaration is data since D1 (commands.COMMANDS, Discord's view in
+# discord_bot.COMMANDS), so the option itself is asked, not the source.
+import discord_bot as _dbot  # noqa: E402
+_audit_opts = [o for c in _dbot.COMMANDS if c["name"] == "audit"
+               for o in c.get("options", [])]
 checks["Discord no longer demands a container name"] = (
-    _decl is not None
-    and '"name": "container",' in _decl and '"required": False' in _decl)
+    any(o["name"] == "container" and o["required"] is False
+        for o in _audit_opts))
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

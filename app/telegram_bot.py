@@ -20,80 +20,17 @@ import changelog
 import container_info
 import selfrestart
 import selfupdate
+import commands
 from broadcast import Broadcast
 
 
-# ── Single source of truth for all bot commands ────────────────────────
-# Every command Docksentry exposes is described here ONCE. The two
-# downstream consumers — Telegram's `setMyCommands` (the `/`-autocomplete
-# picker) and the `/help` output — both derive from this list. Adding a
-# new command is a one-line edit; the picker and /help update in lockstep.
-#
-# Fields:
-#   name        — the slash command without the leading `/`
-#   picker_desc — short single-line description for the Telegram picker
-#                 (Telegram's UI only shows one line, ≤ ~80 chars works
-#                 best on mobile). Plain English — Telegram's picker is
-#                 keyed to the *user's Telegram client* language, not
-#                 the bot's `config.language`, so EN reaches everyone.
-#   help_key    — i18n key for the `/help` output line. Multiple
-#                 commands can share the same key when the help text
-#                 covers them as a group (start/stop/restart all share
-#                 `help_lifecycle`). Set to None to omit from `/help`.
-#
-# The order here is the order both surfaces render in.
-_BOT_COMMANDS = [
-    # (cmd-name, picker-description, summary-help-key, detail-help-key)
-    # detail-help-key drives `/help <cmd>` (#15) — a deeper per-command
-    # help block with synopsis, parameters, examples, side effects.
-    # Multiple commands can share a detail key (lifecycle, pin/unpin).
-    ("status",      "Container overview (add a name for details + action buttons)", "help_status",      "help_detail_status"),
-    ("check",       "Check for updates (add a name/glob to scope)",                   "help_check",       "help_detail_check"),
-    ("update",      "Update a container or glob — /update <name|*>",                   "help_update",      "help_detail_update"),
-    ("updates",     "Show pending updates",                                           "help_updates",     "help_detail_updates"),
-    ("cleanup",     "Remove unused images",                                           "help_cleanup",     "help_detail_cleanup"),
-    ("checkimages", "How much space /cleanup would free (dry-run)",                    "help_checkimages", "help_detail_checkimages"),
-    ("start",       "Start a stopped container — /start <name>",                      "help_lifecycle",   "help_detail_lifecycle"),
-    ("stop",        "Stop a running container — /stop <name>",                        "help_lifecycle",   "help_detail_lifecycle"),
-    # One entry, both meanings: `/restart <name>` restarts that
-    # container, bare `/restart` restarts Docksentry. Two entries under
-    # the same name looked tidier in the table and was wrong —
-    # setMyCommands takes 29 and stores 28, silently dropping one, so
-    # the picker showed a description for a command that no longer
-    # matched what it did.
-    ("restart",     "Restart a container — /restart <name>, or Docksentry itself with no name", "help_lifecycle",   "help_detail_lifecycle"),
-    ("maintenance", "Pause auto-updates — /maintenance 2h or /maintenance off",       "help_maintenance", "help_detail_maintenance"),
-    ("history",     "Recent update history",                                          "help_history",     "help_detail_history"),
-    ("events",      "Recent container events (crashes, OOM, health flips)",           "help_events",      "help_detail_events"),
-    ("groups",      "Show container groups — /groups or /groups <name>",              "help_groups",      "help_detail_groups"),
-    ("pin",         "Skip updates for a container — /pin <name>",                     "help_pin",         "help_detail_pin"),
-    ("unpin",       "Re-enable updates — /unpin <name>",                              "help_unpin",       "help_detail_pin"),
-    ("autoupdate",  "Toggle auto-update — /autoupdate <name>",                        "help_autoupdate",  "help_detail_autoupdate"),
-    ("cooldown",    "Per-container update cooldown — /cooldown <name> <seconds>",      "help_cooldown",    "help_detail_cooldown"),
-    ("protect",     "Protect a container from Stop — /protect <name>",                 "help_protect",     "help_detail_protect"),
-    ("setlink",     "Set repo/changelog link — /setlink <name> <url>",                 "help_setlink",     "help_detail_setlink"),
-    ("audit",       "Audit a container, or Docksentry itself when you name none",      "help_audit",       "help_detail_audit"),
-    ("backup",      "Send a backup of settings, groups and pins as a file",           "help_backup",      "help_detail_backup"),
-    # These three existed on Discord only. Two front ends answering
-    # different questions is a support burden nobody signed up for.
-    ("restore",     "Restore from a backup — send the file, or attach it here",       "help_restore",     "help_detail_restore"),
-    # Five things the Web UI could do and the chat could not. All five
-    # are container state, which is exactly what the chat is for — the
-    # Web UI is the place you go when you are already at a desk.
-    ("note",        "Attach a note to a container — /note <name> <text>",             "help_note",        "help_detail_note"),
-    ("trustrunning","Accept running-but-unhealthy for a container",                   "help_trustrunning","help_detail_trustrunning"),
-    ("askmajor",    "Ask before applying a major update — /askmajor <name>",          "help_askmajor",    "help_detail_askmajor"),
-    ("testchannel", "Send a test notification to every channel",                      "help_testchannel", "help_detail_testchannel"),
-    ("hosts",       "Show the hosts this instance manages",                           "help_hosts",       "help_detail_hosts"),
-    ("updateall",   "Update every container with a pending update",                   "help_updateall",   "help_detail_updateall"),
-    ("selfupdate",  "Update the bot itself (add a version to pin)",                   "help_selfupdate",  "help_detail_selfupdate"),
-    ("changelog",   "What's new in versions ahead of yours",                          "help_changelog",   "help_detail_changelog"),
-    ("debug",       "Toggle debug mode",                                              "help_debug",       "help_detail_debug"),
-    ("logs",        "Last 30 log lines — /logs <name>",                               "help_logs",        "help_detail_logs"),
-    ("lang",        "Switch bot language — /lang en or /lang de",                     "help_lang",        "help_detail_lang"),
-    ("settings",    "Show current settings",                                          "help_settings",    "help_detail_settings"),
-    ("help",        "Show all commands (or /help <cmd> for details)",                 "help_help",        "help_detail_help"),
-]
+# ── All bot commands ───────────────────────────────────────────────────
+# Declared once, in `commands.COMMANDS`, together with their Discord
+# side. This is Telegram's view of it: `(name, picker_desc, help_key,
+# detail_key)` per command, in the order the picker and `/help` render
+# in. Telegram's `setMyCommands` and `/help` (and `/help <cmd>`, #15)
+# both read it, so they update in lockstep.
+_BOT_COMMANDS = commands.telegram_view()
 
 
 #: Telegram rejects anything over 4096 characters. Kept well under it so a

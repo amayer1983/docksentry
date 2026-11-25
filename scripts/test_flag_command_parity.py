@@ -194,10 +194,14 @@ for cmd, key in (("/trustrunning", 'FLAGS["trustrunning"]'),
         and "self._store_for(host)" not in body
         and "self._resolve_container(" not in body)
 
+# The option is data since D1 (commands.COMMANDS → discord_bot.COMMANDS).
+import discord_bot as _dbot  # noqa: E402
+_cool = [o for c in _dbot.COMMANDS if c["name"] == "cooldown"
+         for o in c.get("options", [])]
 checks["Discord /cooldown can list too"] = (
     'partial=arg or None' in db
-    and '{"name": "container", "description": "Container to configure",\n'
-        '          "type": 3, "required": False}' in db)
+    and any(o["name"] == "container" and o["required"] is False
+            for o in _cool))
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

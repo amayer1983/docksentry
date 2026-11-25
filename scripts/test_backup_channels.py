@@ -154,7 +154,11 @@ dsrc = open(os.path.join(os.path.dirname(__file__), "..", "app",
 def dsrc_now():
     return dsrc
 
-checks["Discord has the command"] = '{"name": "backup"' in dsrc
+# The declaration lives in commands.COMMANDS since D1; Discord's list is
+# its view, so the data is what is asked, not the source text.
+import discord_bot as _dbot  # noqa: E402
+checks["Discord has the command"] = (
+    "backup" in {c["name"] for c in _dbot.COMMANDS})
 checks["…dispatched like the rest"] = 'return self._cmd_backup(data)' in dsrc
 checks["…and it says it already answered"] = (
     "return ANSWERED" in dsrc and "if text is ANSWERED:" in dsrc)
@@ -402,7 +406,8 @@ checks["…the marker is consumed, not left to fire twice"] = (
     "os.unlink(config.restart_request_file)" in msrc)
 
 checks["/restart is reachable without restoring something first"] = (
-    '("restart",' in tsrc_head() and 'text.startswith("/restart")' in tsrc_head())
+    "restart" in {c[0] for c in telegram_bot._BOT_COMMANDS}
+    and 'text.startswith("/restart")' in tsrc_head())
 
 # ═══ the two front ends agree about what a command is ════════════════
 # `/restart` was added to the Telegram table as a second entry under a

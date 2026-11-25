@@ -48,6 +48,39 @@ if tg != dc:
     print(f"  → only Telegram: {sorted(tg - dc)}")
     print(f"  → only Discord : {sorted(dc - tg)}")
 
+# Since D1 the two lists are not kept in step, they are one list: each is
+# a view of commands.COMMANDS. Asked twice — the module-level assignment
+# is the view call (a literal pasted back in would pass the comparison
+# below until somebody edits one side), and what it produced is the view.
+import commands  # noqa: E402
+
+
+def _assigned_call(path, target):
+    """`module.func` of the module-level `target = module.func()`, or None."""
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    for node in tree.body:
+        if (isinstance(node, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == target
+                        for t in node.targets)):
+            v = node.value
+            if (isinstance(v, ast.Call) and not v.args and not v.keywords
+                    and isinstance(v.func, ast.Attribute)
+                    and isinstance(v.func.value, ast.Name)):
+                return f"{v.func.value.id}.{v.func.attr}"
+            return None
+    return None
+
+
+checks["both views come from commands.COMMANDS"] = (
+    _assigned_call(os.path.join(APP, "telegram_bot.py"), "_BOT_COMMANDS")
+    == "commands.telegram_view"
+    and _assigned_call(os.path.join(APP, "discord_bot.py"), "COMMANDS")
+    == "commands.discord_view"
+    and _BOT_COMMANDS == commands.telegram_view()
+    and [c["name"] for c in COMMANDS]
+    == [c["name"] for c in commands.discord_view()]
+    and {c.name for c in commands.COMMANDS} == tg)
+
 # Every Telegram command reaches a handler, and every Discord one too.
 tsrc = open(os.path.join(APP, "telegram_bot.py"), encoding="utf-8").read()
 dsrc = open(os.path.join(APP, "discord_bot.py"), encoding="utf-8").read()

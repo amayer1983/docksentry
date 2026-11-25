@@ -266,6 +266,62 @@ GUARDED = [
      "        pass  # out.append(c)",
      "test_discord_bot.py"),
 
+    # D1: one declaration per command in app/commands.py; Telegram's and
+    # Discord's lists are views of it, byte-identical to the old literals.
+    ("Telegram's command list is the declaration's Telegram view",
+     "app/telegram_bot.py",
+     "_BOT_COMMANDS = commands.telegram_view()\n",
+     "_BOT_COMMANDS = commands.telegram_view()[1:]\n",
+     "test_command_table.py"),
+
+    ("Discord's registered commands are the declaration's Discord view",
+     "app/discord_bot.py",
+     "COMMANDS = commands.discord_view()\n",
+     "COMMANDS = commands.discord_view()[1:]\n",
+     "test_command_table.py"),
+
+    ("both command lists are assigned from the view, not pasted in",
+     "app/telegram_bot.py",
+     "_BOT_COMMANDS = commands.telegram_view()\n",
+     "_BOT_COMMANDS = list(commands.telegram_view())\n",
+     "test_channel_parity.py"),
+
+    ("the Telegram view keeps the (name, picker, help, detail) shape",
+     "app/commands.py",
+     "    return [(c.name, c.picker_desc, c.help_key, c.detail_key)\n",
+     "    return [(c.name, c.picker_desc, c.help_key, c.help_key)\n",
+     "test_command_table.py"),
+
+    ("Discord's commands go out in the order they always did",
+     "app/commands.py",
+     "    for name in DISCORD_ORDER:\n",
+     "    for name in sorted(DISCORD_ORDER):\n",
+     "test_command_table.py"),
+
+    ("a Discord command without options carries no options key",
+     "app/commands.py",
+     "        if c.discord_options:\n",
+     "        if True:\n",
+     "test_command_table.py"),
+
+    ("marking autocomplete on Discord's copy leaves the declaration alone",
+     "app/commands.py",
+     "            d[\"options\"] = [copy.deepcopy(o) for o in c.discord_options]\n",
+     "            d[\"options\"] = list(c.discord_options)\n",
+     "test_command_table.py"),
+
+    ("/audit's declared targeting is the read without a Discord option",
+     "app/commands.py",
+     "            targeting=\"read_no_option\"),\n",
+     "            targeting=\"read\"),\n",
+     "test_command_table.py"),
+
+    ("/stop is declared as asking first",
+     "app/commands.py",
+     "            targeting=\"write\", confirm=True),\n",
+     "            targeting=\"write\"),\n",
+     "test_command_table.py"),
+
     ("every language file carries the same keys as English",
      "app/lang/de.json",
      '"status_queued"',
