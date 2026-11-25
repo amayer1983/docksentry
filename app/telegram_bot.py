@@ -3783,6 +3783,137 @@ class TelegramBot:
         )
         return None
 
+    # The flag family, one method per command; the elif chain in
+    # _handle_message only picks which one. Every `_cmd_*` method takes
+    # the same four arguments the dispatcher has, whether it reads them
+    # or not, so the chain hands off to any of them the same way.
+
+    def _cmd_pin(self, text, checker, scheduler, user_id):
+        import container_flags
+        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        if host_err:
+            self.send_message(host_err)
+            return
+        argv = raw_arg.split()
+        self._emit(container_flags.apply_flag(
+            container_flags.FLAGS["pin"], targets or [None],
+            store_for=self._store_for, backend_for=self._backend_for,
+            partial=argv[0] if argv else None),
+            hint=hint)
+
+    def _cmd_unpin(self, text, checker, scheduler, user_id):
+        import container_flags
+        raw_arg, targets, host_err = self._state_targets(text)
+        if host_err:
+            self.send_message(host_err)
+            return
+        argv = raw_arg.split()
+        hint = self._host_hint_for(text)
+        if not argv:
+            self.send_message(self.t("unpin_usage") + hint)
+            return
+        self._emit(container_flags.apply_flag(
+            container_flags.FLAGS["unpin"], targets or [None],
+            store_for=self._store_for, partial=argv[0]), hint=hint)
+
+    def _cmd_autoupdate(self, text, checker, scheduler, user_id):
+        import container_flags
+        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        if host_err:
+            self.send_message(host_err)
+            return
+        argv = raw_arg.split()
+        self._emit(container_flags.apply_flag(
+            container_flags.FLAGS["autoupdate"], targets or [None],
+            store_for=self._store_for, backend_for=self._backend_for,
+            partial=argv[0] if argv else None),
+            hint=hint)
+
+    def _cmd_cooldown(self, text, checker, scheduler, user_id):
+        import container_flags
+        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        if host_err:
+            self.send_message(host_err)
+            return
+        argv = raw_arg.split()
+        self._emit(container_flags.set_cooldown(
+            targets or [None], store_for=self._store_for,
+            backend_for=self._backend_for,
+            partial=argv[0] if argv else None,
+            seconds=argv[1] if len(argv) > 1 else None),
+            hint=hint)
+
+    def _cmd_protect(self, text, checker, scheduler, user_id):
+        import container_flags
+        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        if host_err:
+            self.send_message(host_err)
+            return
+        argv = raw_arg.split()
+        self._emit(container_flags.apply_flag(
+            container_flags.FLAGS["protect"], targets or [None],
+            store_for=self._store_for, backend_for=self._backend_for,
+            partial=argv[0] if argv else None),
+            hint=hint)
+
+    def _cmd_note(self, text, checker, scheduler, user_id):
+        import container_flags
+        raw_arg, targets, host_err = self._state_targets(text)
+        if host_err:
+            self.send_message(host_err)
+            return
+        argv = raw_arg.split(maxsplit=1)
+        hint = self._host_hint_for(text)
+        if not argv:
+            self.send_message(self.t("note_usage") + hint)
+            return
+        self._emit(container_flags.set_note(
+            targets or [None], store_for=self._store_for,
+            backend_for=self._backend_for, partial=argv[0],
+            text=argv[1].strip() if len(argv) > 1 else ""), hint=hint)
+
+    def _cmd_trustrunning(self, text, checker, scheduler, user_id):
+        import container_flags
+        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        if host_err:
+            self.send_message(host_err)
+            return
+        argv = raw_arg.split()
+        self._emit(container_flags.apply_flag(
+            container_flags.FLAGS["trustrunning"], targets or [None],
+            store_for=self._store_for, backend_for=self._backend_for,
+            partial=argv[0] if argv else None),
+            hint=hint)
+
+    def _cmd_askmajor(self, text, checker, scheduler, user_id):
+        import container_flags
+        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        if host_err:
+            self.send_message(host_err)
+            return
+        argv = raw_arg.split()
+        self._emit(container_flags.apply_flag(
+            container_flags.FLAGS["askmajor"], targets or [None],
+            store_for=self._store_for, backend_for=self._backend_for,
+            partial=argv[0] if argv else None),
+            hint=hint)
+
+    def _cmd_setlink(self, text, checker, scheduler, user_id):
+        import container_flags
+        raw_arg, targets, host_err = self._state_targets(text)
+        if host_err:
+            self.send_message(host_err)
+            return
+        argv = raw_arg.split(maxsplit=1)
+        if not argv:
+            self.send_message(self.t("setlink_usage"))
+            return
+        self._emit(container_flags.set_link(
+            targets or [None], store_for=self._store_for,
+            backend_for=self._backend_for, partial=argv[0].strip(),
+            url=argv[1].strip() if len(argv) > 1 else ""),
+            hint=self._host_hint_for(text))
+
     def _handle_message(self, message, checker, scheduler):
         text = message.get("text", "")
         user_id = str(message.get("from", {}).get("id", ""))
@@ -4675,114 +4806,28 @@ class TelegramBot:
                               + "\n".join(lines))
 
         elif text.startswith("/pin"):
-            import container_flags
-            raw_arg, targets, host_err, hint = self._flag_targets(text)
-            if host_err:
-                self.send_message(host_err)
-                return
-            argv = raw_arg.split()
-            self._emit(container_flags.apply_flag(
-                container_flags.FLAGS["pin"], targets or [None],
-                store_for=self._store_for, backend_for=self._backend_for,
-                partial=argv[0] if argv else None),
-                hint=hint)
+            self._cmd_pin(text, checker, scheduler, user_id)
 
         elif text.startswith("/unpin"):
-            import container_flags
-            raw_arg, targets, host_err = self._state_targets(text)
-            if host_err:
-                self.send_message(host_err)
-                return
-            argv = raw_arg.split()
-            hint = self._host_hint_for(text)
-            if not argv:
-                self.send_message(self.t("unpin_usage") + hint)
-                return
-            self._emit(container_flags.apply_flag(
-                container_flags.FLAGS["unpin"], targets or [None],
-                store_for=self._store_for, partial=argv[0]), hint=hint)
+            self._cmd_unpin(text, checker, scheduler, user_id)
 
         elif text.startswith("/autoupdate"):
-            import container_flags
-            raw_arg, targets, host_err, hint = self._flag_targets(text)
-            if host_err:
-                self.send_message(host_err)
-                return
-            argv = raw_arg.split()
-            self._emit(container_flags.apply_flag(
-                container_flags.FLAGS["autoupdate"], targets or [None],
-                store_for=self._store_for, backend_for=self._backend_for,
-                partial=argv[0] if argv else None),
-                hint=hint)
+            self._cmd_autoupdate(text, checker, scheduler, user_id)
 
         elif text.startswith("/cooldown"):
-            import container_flags
-            raw_arg, targets, host_err, hint = self._flag_targets(text)
-            if host_err:
-                self.send_message(host_err)
-                return
-            argv = raw_arg.split()
-            self._emit(container_flags.set_cooldown(
-                targets or [None], store_for=self._store_for,
-                backend_for=self._backend_for,
-                partial=argv[0] if argv else None,
-                seconds=argv[1] if len(argv) > 1 else None),
-                hint=hint)
+            self._cmd_cooldown(text, checker, scheduler, user_id)
 
         elif text.startswith("/protect"):
-            import container_flags
-            raw_arg, targets, host_err, hint = self._flag_targets(text)
-            if host_err:
-                self.send_message(host_err)
-                return
-            argv = raw_arg.split()
-            self._emit(container_flags.apply_flag(
-                container_flags.FLAGS["protect"], targets or [None],
-                store_for=self._store_for, backend_for=self._backend_for,
-                partial=argv[0] if argv else None),
-                hint=hint)
+            self._cmd_protect(text, checker, scheduler, user_id)
 
         elif text.startswith("/note"):
-            import container_flags
-            raw_arg, targets, host_err = self._state_targets(text)
-            if host_err:
-                self.send_message(host_err)
-                return
-            argv = raw_arg.split(maxsplit=1)
-            hint = self._host_hint_for(text)
-            if not argv:
-                self.send_message(self.t("note_usage") + hint)
-                return
-            self._emit(container_flags.set_note(
-                targets or [None], store_for=self._store_for,
-                backend_for=self._backend_for, partial=argv[0],
-                text=argv[1].strip() if len(argv) > 1 else ""), hint=hint)
+            self._cmd_note(text, checker, scheduler, user_id)
 
         elif text.startswith("/trustrunning"):
-            import container_flags
-            raw_arg, targets, host_err, hint = self._flag_targets(text)
-            if host_err:
-                self.send_message(host_err)
-                return
-            argv = raw_arg.split()
-            self._emit(container_flags.apply_flag(
-                container_flags.FLAGS["trustrunning"], targets or [None],
-                store_for=self._store_for, backend_for=self._backend_for,
-                partial=argv[0] if argv else None),
-                hint=hint)
+            self._cmd_trustrunning(text, checker, scheduler, user_id)
 
         elif text.startswith("/askmajor"):
-            import container_flags
-            raw_arg, targets, host_err, hint = self._flag_targets(text)
-            if host_err:
-                self.send_message(host_err)
-                return
-            argv = raw_arg.split()
-            self._emit(container_flags.apply_flag(
-                container_flags.FLAGS["askmajor"], targets or [None],
-                store_for=self._store_for, backend_for=self._backend_for,
-                partial=argv[0] if argv else None),
-                hint=hint)
+            self._cmd_askmajor(text, checker, scheduler, user_id)
 
         elif text.startswith("/testchannel"):
             # The one command that is more useful from the chat than from
@@ -4975,20 +5020,7 @@ class TelegramBot:
             self.send_message("\n".join(lines))
 
         elif text.startswith("/setlink"):
-            import container_flags
-            raw_arg, targets, host_err = self._state_targets(text)
-            if host_err:
-                self.send_message(host_err)
-                return
-            argv = raw_arg.split(maxsplit=1)
-            if not argv:
-                self.send_message(self.t("setlink_usage"))
-                return
-            self._emit(container_flags.set_link(
-                targets or [None], store_for=self._store_for,
-                backend_for=self._backend_for, partial=argv[0].strip(),
-                url=argv[1].strip() if len(argv) > 1 else ""),
-                hint=self._host_hint_for(text))
+            self._cmd_setlink(text, checker, scheduler, user_id)
 
         elif text.startswith("/groups ") and len(text.split(maxsplit=1)) > 1:
             raw_arg, targets, host_err = self._resolve_targets(

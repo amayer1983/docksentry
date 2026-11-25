@@ -185,6 +185,13 @@ for cmd, key in (("/trustrunning", 'FLAGS["trustrunning"]'),
     body = srcslice.section(tb, f'elif text.startswith("{cmd}")',
                             "\n        elif text",
                             label=f"telegram_bot.py: {cmd} branch")
+    # Since D2 the branch is one call into `_cmd_<name>`; what the
+    # command does is in that method, so the check reads it there.
+    _meth = f"_cmd_{cmd[1:]}"
+    if body is not None and f"self.{_meth}(" in body:
+        from telegram_bot import TelegramBot  # noqa: E402
+        body = srcslice.method_source(
+            TelegramBot, _meth, label=f"telegram_bot.py: {cmd} → {_meth}")
     checks[f"Telegram {cmd} goes through the core"] = (
         body is not None and key in body)
     # And nothing is assembled beside it: no store call, no hand-built

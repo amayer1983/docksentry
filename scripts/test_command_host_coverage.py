@@ -24,6 +24,11 @@ import re
 import sys
 
 APP = os.path.join(os.path.dirname(__file__), "..", "app")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, APP)
+import srcslice  # noqa: E402
+from telegram_bot import TelegramBot  # noqa: E402
+
 src = open(os.path.join(APP, "telegram_bot.py"), encoding="utf-8").read()
 
 checks = {}
@@ -40,6 +45,18 @@ for i, (cmd, pos) in enumerate(hits):
     end = hits[i + 1][1] if i + 1 < len(hits) else pos + 4000
     blocks.setdefault(cmd, "")
     blocks[cmd] += src[pos:end]
+
+# Since D2 a branch may be one line that hands off to a `_cmd_*` method;
+# the routing then lives in the method, so the block is followed into
+# it. A call to a method that is not there is a FAIL line, not a
+# silently empty body.
+_CALL = re.compile(r"self\.(_cmd_[a-z_]+)\(")
+for cmd in list(blocks):
+    for name in dict.fromkeys(_CALL.findall(blocks[cmd])):
+        body = srcslice.method_source(
+            TelegramBot, name, label=f"telegram_bot.py: {cmd} → {name}")
+        if body is not None:
+            blocks[cmd] += "\n" + body
 
 # Commands that operate on a specific container / a host's runtime, and
 # therefore MUST be host-aware. (Instance-global commands — /settings,
@@ -87,9 +104,7 @@ for cmd in ("/logs", "/audit"):
         and "self.backend.run(" not in body and "self.backend.logs(" not in body)
 
 # ── behavioural: /logs and /audit reach a remote container ───────────
-sys.path.insert(0, APP)
 import types
-from telegram_bot import TelegramBot
 
 def make_bot(registry):
     b = TelegramBot.__new__(TelegramBot)

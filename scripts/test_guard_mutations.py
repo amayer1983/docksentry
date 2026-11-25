@@ -334,6 +334,77 @@ GUARDED = [
      "                ),\n            targeting=\"write\", confirm=True),\n",
      "test_command_table.py"),
 
+    # Since D2 the flag family's branches are one call each into a
+    # `_cmd_*` method. Calling a sibling instead is the mistake a move
+    # like that makes, and the Telegram matrix sees it in the replies.
+    ("Telegram /pin runs its own command, not /autoupdate",
+     "app/telegram_bot.py",
+     "            self._cmd_pin(text, checker, scheduler, user_id)\n",
+     "            self._cmd_autoupdate(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /unpin runs its own command, not /pin",
+     "app/telegram_bot.py",
+     "            self._cmd_unpin(text, checker, scheduler, user_id)\n",
+     "            self._cmd_pin(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /autoupdate runs its own command, not /protect",
+     "app/telegram_bot.py",
+     "            self._cmd_autoupdate(text, checker, scheduler, user_id)\n",
+     "            self._cmd_protect(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /cooldown runs its own command, not /pin",
+     "app/telegram_bot.py",
+     "            self._cmd_cooldown(text, checker, scheduler, user_id)\n",
+     "            self._cmd_pin(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /protect runs its own command, not /askmajor",
+     "app/telegram_bot.py",
+     "            self._cmd_protect(text, checker, scheduler, user_id)\n",
+     "            self._cmd_askmajor(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /note runs its own command, not /setlink",
+     "app/telegram_bot.py",
+     "            self._cmd_note(text, checker, scheduler, user_id)\n",
+     "            self._cmd_setlink(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /trustrunning runs its own command, not /askmajor",
+     "app/telegram_bot.py",
+     "            self._cmd_trustrunning(text, checker, scheduler, user_id)\n",
+     "            self._cmd_askmajor(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /askmajor runs its own command, not /trustrunning",
+     "app/telegram_bot.py",
+     "            self._cmd_askmajor(text, checker, scheduler, user_id)\n",
+     "            self._cmd_trustrunning(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /setlink runs its own command, not /note",
+     "app/telegram_bot.py",
+     "            self._cmd_setlink(text, checker, scheduler, user_id)\n",
+     "            self._cmd_note(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    # The host-coverage audit reads the method a branch hands off to;
+    # without that, a one-line branch has no router in it to find.
+    ("the host-coverage audit follows a branch into its _cmd_ method",
+     "scripts/test_command_host_coverage.py",
+     '            blocks[cmd] += "\\n" + body\n',
+     "            pass\n",
+     "test_command_host_coverage.py"),
+
+    ("the flag parity check reads each command's method, not its one-line branch",
+     "scripts/test_flag_command_parity.py",
+     '    if body is not None and f"self.{_meth}(" in body:\n',
+     "    if False:\n",
+     "test_flag_command_parity.py"),
+
     ("every language file carries the same keys as English",
      "app/lang/de.json",
      '"status_queued"',
