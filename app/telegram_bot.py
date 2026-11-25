@@ -3914,6 +3914,154 @@ class TelegramBot:
             url=argv[1].strip() if len(argv) > 1 else ""),
             hint=self._host_hint_for(text))
 
+    # Lifecycle, self-restart, self-update, hosts, restore and backup,
+    # one method per branch, same signature as the flag family above.
+
+    def _cmd_restart_self(self, text, checker, scheduler, user_id):
+        # Something I asked for after the restore button shipped: a
+        # restart you can only reach by restoring something first is
+        # a restart you cannot reach.
+        self.restart_self(checker)
+
+    def _cmd_lifecycle(self, text, checker, scheduler, user_id):
+        import lifecycle
+        parts = text.split(maxsplit=1)
+        action = parts[0][1:]                       # strip the slash
+        raw_arg = parts[1].strip() if len(parts) > 1 else ""
+        # Lifecycle commands intervene, so with no `@host` token they
+        # stay on the local machine (#7) — stopping the wrong box's
+        # container because you forgot where you were is exactly the
+        # accident this default prevents.
+        arg, targets, host_err = self._resolve_targets(raw_arg, write=True)
+        if host_err:
+            self.send_message(host_err)
+            return
+        hint = self._host_hint(raw_arg)
+        targets = targets or [None]
+        core = dict(backend_for=self._backend_for,
+                    checker_for=lambda h: self._checker_for(h, checker),
+                    store_for=self._store_for,
+                    update_running=self.update_running)
+        if action != "stop":
+            self._emit(lifecycle.act(action, targets, partial=arg,
+                                     **core), hint=hint)
+            return
+        # A stop asks first. Start and restart do not: a container
+        # that comes back up is a decision you can take back, and a
+        # stopped one stays stopped until somebody notices.
+        outcome, work = lifecycle.plan("stop", targets, partial=arg,
+                                       **core)
+        if outcome.fatal is not None or not work:
+            self._emit(outcome, hint=hint)          # nothing to ask about
+            return
+        self._emit(outcome, hint=hint)              # per-host refusals
+        self._offer_stop(arg, raw_arg,
+                         lifecycle.confirm_question("stop", work,
+                                                    partial=arg),
+                         hint=hint, asker=user_id)
+
+    def _cmd_selfupdate(self, text, checker, scheduler, user_id):
+        self._handle_selfupdate()
+
+    def _cmd_selfupdate_to(self, text, checker, scheduler, user_id):
+        # /selfupdate <version> — pin to a specific release.
+        # /selfupdate previous — last released version older than current.
+        # See #12. The handler validates the target and refuses
+        # malformed input before triggering the helper container.
+        parts = text.split(maxsplit=1)
+        target = parts[1].strip() if len(parts) > 1 else None
+        self._handle_selfupdate(target=target)
+
+    def _cmd_hosts(self, text, checker, scheduler, user_id):
+        # `/hosts check <endpoint>` — half of what @LeeNX asked for
+        # in #7: "I feel like there should be a agent setup step and
+        # tests that can be done before adding the hub dockSentry
+        # pointing at the agent host."
+        #
+        # The tests, not the agent. He described an agent setup step
+        # and there is no agent; calling this "the step he asked
+        # for" would be claiming more than was built. What it does
+        # do is answer on screen rather than in a log, and work
+        # before the endpoint is in DOCKER_HOSTS at all — which is
+        # the whole point of a pre-flight.
+        _parts = text.split()
+        # `lower()`, because `/hosts Check …` used to fall through to
+        # the host list without a word — the reader then sees the
+        # answer to a question he did not ask. Telegram's own
+        # commands are case-sensitive, a typed sub-word is not.
+        if len(_parts) > 1 and _parts[1].lower() == "check":
+            if len(_parts) < 3:
+                self.send_message(self.t("hostcheck_usage"))
+                return
+            if len(_parts) > 3:
+                # An endpoint has no spaces in it. Silently using
+                # the first word and dropping the rest answers about
+                # something the reader did not type.
+                self.send_message(self.t("hostcheck_usage"))
+                return
+            # On a thread, like every other command that waits on a
+            # network. `_handle_message` runs inside the `getUpdates`
+            # loop, and the pre-flight asks four questions with a
+            # 30-second timeout each — so an endpoint behind a packet
+            # filter used to stop the bot answering anything at all
+            # for up to two minutes, repeatable by anyone allowed to
+            # command it. Discord already did it right: it acks
+            # first and works in a pool.
+            _ep = _parts[2]
+
+            def _probe():
+                self.send_message(self._hostcheck_text(_ep))
+
+            threading.Thread(target=_probe, daemon=True).start()
+            return
+        if not self.hosts or not getattr(self.hosts, "is_multi", False):
+            self.send_message(self.t("hosts_single"))
+            return
+        lines = [self.t("hosts_header")]
+        for h in self.hosts:
+            where = "local" if h.is_local else h.endpoint
+            lines.append(f"• `{h.name}` — `{where}`")
+        self.send_message("\n".join(lines))
+
+    def _cmd_restore(self, text, checker, scheduler, user_id):
+        # The file is what does the work; this exists so the command
+        # picker offers it and says how. A document sent with the
+        # command as its caption arrives here too — Telegram puts a
+        # caption in `caption`, not `text`, so the attachment branch in
+        # _handle_message has already handled it and we never get here.
+        self.send_message(self.t("restore_how"))
+
+    def _cmd_backup(self, text, checker, scheduler, user_id):
+        # Hand the backup over in the one place he is already
+        # standing (#2, @famewolf): "Can we get a /backup option in
+        # telegram that sends the backup as a file VIA telegram?"
+        # Restoring used to mean reaching a browser on the machine
+        # you are trying to repair — which is exactly the machine you
+        # cannot reach when it matters.
+        #
+        # The chat is already the trusted channel: CHAT_ID plus the
+        # allow-list gate every command, and this one goes back to
+        # that same chat and nowhere else. It still carries webhook
+        # URLs and a password hash, so it is worth saying out loud
+        # rather than shipping quietly.
+        try:
+            import backup as _backup
+            from version import VERSION as _V
+            data = _backup.payload(self.config, self.store, _V)
+            name = _backup.filename(self.config)
+        except Exception as e:
+            self.send_message(self.t("backup_failed", error=str(e)[:120]))
+            return
+        if self.send_document(name, data, self.t("backup_caption")):
+            # Same bundle, written next to the data as well — a copy
+            # in the volume is worth having and costs nothing here.
+            try:
+                _backup.write_local(self.config, self.store, _V)
+            except Exception:
+                pass
+        else:
+            self.send_message(self.t("backup_send_failed"))
+
     def _handle_message(self, message, checker, scheduler):
         text = message.get("text", "")
         user_id = str(message.get("from", {}).get("id", ""))
@@ -4705,11 +4853,7 @@ class TelegramBot:
         # Exact match here, so `/restart web` and `/restartx` still go
         # exactly where they went before.
         elif text == "/restart":
-            # Something I asked for after the restore button shipped: a
-            # restart you can only reach by restoring something first is
-            # a restart you cannot reach.
-            self.restart_self(checker)
-            return
+            self._cmd_restart_self(text, checker, scheduler, user_id)
         # Container lifecycle commands — start / stop / restart.
         # Same partial-name matching as /pin / /logs. Stop and restart
         # refuse on the Docksentry container itself (#16 / #17). Code
@@ -4724,53 +4868,13 @@ class TelegramBot:
             # not "start a container with no name". A stray suffix like
             # `/stopx` becomes action `stopx`, which the core answers with
             # "unknown action" rather than silence.
-            import lifecycle
-            parts = text.split(maxsplit=1)
-            action = parts[0][1:]                       # strip the slash
-            raw_arg = parts[1].strip() if len(parts) > 1 else ""
-            # Lifecycle commands intervene, so with no `@host` token they
-            # stay on the local machine (#7) — stopping the wrong box's
-            # container because you forgot where you were is exactly the
-            # accident this default prevents.
-            arg, targets, host_err = self._resolve_targets(raw_arg, write=True)
-            if host_err:
-                self.send_message(host_err)
-                return
-            hint = self._host_hint(raw_arg)
-            targets = targets or [None]
-            core = dict(backend_for=self._backend_for,
-                        checker_for=lambda h: self._checker_for(h, checker),
-                        store_for=self._store_for,
-                        update_running=self.update_running)
-            if action != "stop":
-                self._emit(lifecycle.act(action, targets, partial=arg,
-                                         **core), hint=hint)
-                return
-            # A stop asks first. Start and restart do not: a container
-            # that comes back up is a decision you can take back, and a
-            # stopped one stays stopped until somebody notices.
-            outcome, work = lifecycle.plan("stop", targets, partial=arg,
-                                           **core)
-            if outcome.fatal is not None or not work:
-                self._emit(outcome, hint=hint)          # nothing to ask about
-                return
-            self._emit(outcome, hint=hint)              # per-host refusals
-            self._offer_stop(arg, raw_arg,
-                             lifecycle.confirm_question("stop", work,
-                                                        partial=arg),
-                             hint=hint, asker=user_id)
+            self._cmd_lifecycle(text, checker, scheduler, user_id)
 
         elif text == "/selfupdate":
-            self._handle_selfupdate()
+            self._cmd_selfupdate(text, checker, scheduler, user_id)
 
         elif text.startswith("/selfupdate "):
-            # /selfupdate <version> — pin to a specific release.
-            # /selfupdate previous — last released version older than current.
-            # See #12. The handler validates the target and refuses
-            # malformed input before triggering the helper container.
-            parts = text.split(maxsplit=1)
-            target = parts[1].strip() if len(parts) > 1 else None
-            self._handle_selfupdate(target=target)
+            self._cmd_selfupdate_to(text, checker, scheduler, user_id)
 
         elif text.startswith("/lang"):
             from i18n import available_languages, get_translator
@@ -4837,64 +4941,9 @@ class TelegramBot:
             self.announce(self.t("testchannel_message"))
             return
         elif text.startswith("/hosts"):
-            # `/hosts check <endpoint>` — half of what @LeeNX asked for
-            # in #7: "I feel like there should be a agent setup step and
-            # tests that can be done before adding the hub dockSentry
-            # pointing at the agent host."
-            #
-            # The tests, not the agent. He described an agent setup step
-            # and there is no agent; calling this "the step he asked
-            # for" would be claiming more than was built. What it does
-            # do is answer on screen rather than in a log, and work
-            # before the endpoint is in DOCKER_HOSTS at all — which is
-            # the whole point of a pre-flight.
-            _parts = text.split()
-            # `lower()`, because `/hosts Check …` used to fall through to
-            # the host list without a word — the reader then sees the
-            # answer to a question he did not ask. Telegram's own
-            # commands are case-sensitive, a typed sub-word is not.
-            if len(_parts) > 1 and _parts[1].lower() == "check":
-                if len(_parts) < 3:
-                    self.send_message(self.t("hostcheck_usage"))
-                    return
-                if len(_parts) > 3:
-                    # An endpoint has no spaces in it. Silently using
-                    # the first word and dropping the rest answers about
-                    # something the reader did not type.
-                    self.send_message(self.t("hostcheck_usage"))
-                    return
-                # On a thread, like every other command that waits on a
-                # network. `_handle_message` runs inside the `getUpdates`
-                # loop, and the pre-flight asks four questions with a
-                # 30-second timeout each — so an endpoint behind a packet
-                # filter used to stop the bot answering anything at all
-                # for up to two minutes, repeatable by anyone allowed to
-                # command it. Discord already did it right: it acks
-                # first and works in a pool.
-                _ep = _parts[2]
-
-                def _probe():
-                    self.send_message(self._hostcheck_text(_ep))
-
-                threading.Thread(target=_probe, daemon=True).start()
-                return
-            if not self.hosts or not getattr(self.hosts, "is_multi", False):
-                self.send_message(self.t("hosts_single"))
-                return
-            lines = [self.t("hosts_header")]
-            for h in self.hosts:
-                where = "local" if h.is_local else h.endpoint
-                lines.append(f"• `{h.name}` — `{where}`")
-            self.send_message("\n".join(lines))
-            return
+            self._cmd_hosts(text, checker, scheduler, user_id)
         elif text.startswith("/restore"):
-            # The file is what does the work; this exists so the command
-            # picker offers it and says how. A document sent with the
-            # command as its caption arrives here too — Telegram puts a
-            # caption in `caption`, not `text`, so the attachment branch
-            # above has already handled it and we never get here.
-            self.send_message(self.t("restore_how"))
-            return
+            self._cmd_restore(text, checker, scheduler, user_id)
         elif text.startswith("/updateall"):
             # `/updateall @nas` used to drop the `@nas` on the floor and
             # update every host — the argument was never parsed at all,
@@ -4930,36 +4979,7 @@ class TelegramBot:
                                   checker, snapshot=_snapshot)
             return
         elif text.startswith("/backup"):
-            # Hand the backup over in the one place he is already
-            # standing (#2, @famewolf): "Can we get a /backup option in
-            # telegram that sends the backup as a file VIA telegram?"
-            # Restoring used to mean reaching a browser on the machine
-            # you are trying to repair — which is exactly the machine you
-            # cannot reach when it matters.
-            #
-            # The chat is already the trusted channel: CHAT_ID plus the
-            # allow-list gate every command, and this one goes back to
-            # that same chat and nowhere else. It still carries webhook
-            # URLs and a password hash, so it is worth saying out loud
-            # rather than shipping quietly.
-            try:
-                import backup as _backup
-                from version import VERSION as _V
-                data = _backup.payload(self.config, self.store, _V)
-                name = _backup.filename(self.config)
-            except Exception as e:
-                self.send_message(self.t("backup_failed", error=str(e)[:120]))
-                return
-            if self.send_document(name, data, self.t("backup_caption")):
-                # Same bundle, written next to the data as well — a copy
-                # in the volume is worth having and costs nothing here.
-                try:
-                    _backup.write_local(self.config, self.store, _V)
-                except Exception:
-                    pass
-            else:
-                self.send_message(self.t("backup_send_failed"))
-            return
+            self._cmd_backup(text, checker, scheduler, user_id)
         elif text.startswith("/audit"):
             # Which non-default inspect fields a recreate would NOT carry
             # over. The finding lives in the core, so Telegram and Discord

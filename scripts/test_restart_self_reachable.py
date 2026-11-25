@@ -23,6 +23,8 @@ import sys
 
 APP = os.path.join(os.path.dirname(__file__), "..", "app")
 sys.path.insert(0, APP)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import srcslice  # noqa: E402
 
 checks = {}
 src = open(os.path.join(APP, "telegram_bot.py"), encoding="utf-8").read()
@@ -86,8 +88,18 @@ ln, _ = winner("/restart")
 checks["bare /restart lands on the self-restart branch"] = ln == _restart_line
 
 body = src.split("\n")[_restart_line:_restart_line + 8]
+# Since D3 the branch is one call into `_cmd_restart_self`, and the name
+# of that method alone would satisfy a search for "restart_self". So the
+# branch is followed into the method it calls, and the call that does the
+# work is what is looked for.
+for _meth in dict.fromkeys(re.findall(r"self\.(_cmd_[a-z_]+)\(",
+                                      "\n".join(body))):
+    _m = srcslice.section(src, f"    def {_meth}(self", "\n    def ",
+                          label=f"telegram_bot.py: {_meth}")
+    if _m is not None:
+        body += _m.split("\n")
 checks["…which is the one that restarts the bot"] = any(
-    "restart_self" in b for b in body)
+    "self.restart_self(" in b for b in body)
 
 ln, _ = winner("/restart web")
 checks["/restart <name> still lands on the lifecycle branch"] = ln == _lifecycle

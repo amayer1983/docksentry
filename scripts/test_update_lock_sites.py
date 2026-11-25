@@ -277,8 +277,9 @@ UPDATE_RUNNING_READS = {
     ("telegram_bot.py", "TelegramBot._handle_callback"):
         (2, "lifecycle buttons pass it to lifecycle._guard"),
     ("telegram_bot.py", "TelegramBot._handle_message"):
-        (5, "pre-gates: /check --dry-run, /check <name>, /update, /check; "
-            "/start|stop|restart pass it to lifecycle"),
+        (4, "pre-gates: /check --dry-run, /check <name>, /update, /check"),
+    ("telegram_bot.py", "TelegramBot._cmd_lifecycle"):
+        (1, "/start|stop|restart pass it to lifecycle"),
     ("discord_bot.py", "DiscordBot._cmd_check"): (1, "pre-gate for /check"),
     ("discord_bot.py", "DiscordBot._cmd_lifecycle"):
         (1, "passed to lifecycle._guard"),

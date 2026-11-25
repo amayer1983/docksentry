@@ -415,6 +415,68 @@ GUARDED = [
      "                self._store_for(host)\n",
      "test_flag_command_parity.py"),
 
+    # D3: bare /restart, the lifecycle commands, /selfupdate, /hosts,
+    # /restore and /backup are one call each into a `_cmd_*` method too.
+    ("Telegram bare /restart restarts Docksentry, not a container",
+     "app/telegram_bot.py",
+     "            self._cmd_restart_self(text, checker, scheduler, user_id)\n",
+     "            self._cmd_lifecycle(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /stop, /start and /restart <name> run the lifecycle "
+     "command, not the self-restart",
+     "app/telegram_bot.py",
+     "            self._cmd_lifecycle(text, checker, scheduler, user_id)\n",
+     "            self._cmd_restart_self(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram bare /selfupdate runs the self-update, not the self-restart",
+     "app/telegram_bot.py",
+     "            self._cmd_selfupdate(text, checker, scheduler, user_id)\n",
+     "            self._cmd_restart_self(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /selfupdate <version> keeps the version it was given",
+     "app/telegram_bot.py",
+     "            self._cmd_selfupdate_to(text, checker, scheduler, user_id)\n",
+     "            self._cmd_selfupdate(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /hosts runs its own command, not /restore",
+     "app/telegram_bot.py",
+     "            self._cmd_hosts(text, checker, scheduler, user_id)\n",
+     "            self._cmd_restore(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /restore runs its own command, not /hosts",
+     "app/telegram_bot.py",
+     "            self._cmd_restore(text, checker, scheduler, user_id)\n",
+     "            self._cmd_hosts(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /backup runs its own command, not /restore",
+     "app/telegram_bot.py",
+     "            self._cmd_backup(text, checker, scheduler, user_id)\n",
+     "            self._cmd_restore(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    # The method's name contains "restart_self", so the reachability
+    # check has to read the method, not the one-line branch.
+    ("the bare-/restart reachability check reads the method the branch "
+     "calls",
+     "scripts/test_restart_self_reachable.py",
+     '        body += _m.split("\\n")\n',
+     "        pass\n",
+     "test_restart_self_reachable.py"),
+
+    ("…and that method is the one that restarts the bot",
+     "app/telegram_bot.py",
+     "        # a restart you cannot reach.\n"
+     "        self.restart_self(checker)\n",
+     "        # a restart you cannot reach.\n"
+     "        pass\n",
+     "test_restart_self_reachable.py"),
+
     ("every language file carries the same keys as English",
      "app/lang/de.json",
      '"status_queued"',
@@ -635,8 +697,8 @@ GUARDED = [
 
     ("/hosts check reaches the pre-flight in Telegram",
      "app/telegram_bot.py",
-     "                    self.send_message(self._hostcheck_text(_ep))",
-     '                    self.send_message("x")',
+     "                self.send_message(self._hostcheck_text(_ep))",
+     '                self.send_message("x")',
      "test_hostcheck.py"),
 
     ("…and the Discord option reaches it too",
@@ -1235,8 +1297,8 @@ GUARDED = [
 
     ("a slow pre-flight does not stop the Telegram bot answering",
      "app/telegram_bot.py",
-     "                threading.Thread(target=_probe, daemon=True).start()",
-     "                _probe()",
+     "            threading.Thread(target=_probe, daemon=True).start()",
+     "            _probe()",
      "test_hostcheck.py"),
 
     ("a failed update rolls back to the old container",
@@ -2395,10 +2457,10 @@ GUARDED = [
 
     ('/stop on Telegram asks before it stops anything',
      'app/telegram_bot.py',
-     '            if action != "stop":\n'
-     '                self._emit(lifecycle.act(action, targets, partial=arg,',
-     '            if True:\n'
-     '                self._emit(lifecycle.act(action, targets, partial=arg,',
+     '        if action != "stop":\n'
+     '            self._emit(lifecycle.act(action, targets, partial=arg,',
+     '        if True:\n'
+     '            self._emit(lifecycle.act(action, targets, partial=arg,',
      'test_stop_confirms.py'),
 
     ('a Discord 404 that is not the webhook being gone keeps a private '
