@@ -4860,14 +4860,15 @@ class TelegramBot:
         # path is shared with the inline buttons in /status <name>.
         elif text.startswith("/stop") or text.startswith("/restart") \
                 or text.startswith("/start "):
-            # Bare `/stop` and `/restart` land here too, so they answer
-            # with the usage line instead of the silence a trailing-space
-            # match left them in — `/logs` and `/audit` already did. Bare
-            # `/start` is deliberately excluded (only `/start <name>`
-            # routes here): it is the Telegram greeting, handled below,
-            # not "start a container with no name". A stray suffix like
-            # `/stopx` becomes action `stopx`, which the core answers with
-            # "unknown action" rather than silence.
+            # Bare `/stop` lands here too, so it answers with the usage
+            # line instead of the silence a trailing-space match left it
+            # in — `/logs` and `/audit` already did. Bare `/restart` never
+            # gets this far: the exact match above takes it and restarts
+            # Docksentry. Bare `/start` is deliberately excluded (only
+            # `/start <name>` routes here): it is the Telegram greeting,
+            # handled below, not "start a container with no name". A
+            # stray suffix like `/stopx` becomes action `stopx`, which
+            # the core answers with "unknown action" rather than silence.
             self._cmd_lifecycle(text, checker, scheduler, user_id)
 
         elif text == "/selfupdate":
