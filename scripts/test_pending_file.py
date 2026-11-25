@@ -472,9 +472,8 @@ _run = srcslice.method_source(telegram_bot.TelegramBot, "run_updates",
                               label="Telegram run_updates")
 TG_SECTIONS = [
     ("Telegram /updates",
-     srcslice.section(_tg_src, '        elif text == "/updates" or (',
-                      '        elif text == "/debug":',
-                      label="Telegram /updates"),
+     srcslice.method_source(telegram_bot.TelegramBot, "_cmd_updates",
+                            label="Telegram /updates"),
      ("_pending.read(", "_pending.entries_for(")),
     ("Telegram \"I'll do it manually\"",
      srcslice.section(_tg_src, '        elif data == "update_skip":',

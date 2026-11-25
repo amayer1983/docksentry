@@ -4062,6 +4062,338 @@ class TelegramBot:
         else:
             self.send_message(self.t("backup_send_failed"))
 
+    # /status (both forms), /changelog (both forms) and /updates. Same
+    # signature as the families above; /status <arg> returns None once
+    # it has answered, or ("/status", targets) for `/status @host`,
+    # which _handle_message hands on to the overview.
+
+    def _cmd_status_arg(self, text, checker, scheduler, user_id):
+        partial = text.split(maxsplit=1)[1].strip()
+        # `@host` narrows, `@all` widens; without a token a read like
+        # this looks at every managed host (#7).
+        partial, status_targets, host_err = self._resolve_targets(
+            partial, write=False)
+        if host_err:
+            self.send_message(host_err)
+            return
+        if not partial:
+            # `/status @nas` — a host was named but no container, so
+            # this is the overview for that host. Hand the targets back;
+            # _handle_message runs the overview with them.
+            return "/status", status_targets
+        else:
+            # A container the user asks about lives on ONE host as a
+            # rule, so a host that doesn't have it stays quiet and only
+            # a sweep that found nothing anywhere answers "not found"
+            # — otherwise every /status would drag a tail of misses
+            # behind it (#7).
+            shown = False
+            first_err = None
+            import container_flags
+            # Glob → a compact one-line-per-match overview (#40, @LeeNX).
+            # Read-only, so no action buttons; use /status <name> for the
+            # full single-container detail.
+            glob = self._is_glob(partial)
+
+            def _show(one):
+                nonlocal shown, first_err
+                if one.error is not None:
+                    first_err = first_err or self.t(
+                        one.error.key, **one.error.params)
+                if not one.names:
+                    return
+                if glob:
+                    self._send_glob_status(one.host, partial, one.names)
+                    shown = True
+                    return
+                gone = self._send_status_detail(
+                    one.host, one.names[0], checker)
+                if gone:
+                    first_err = first_err or gone
+                else:
+                    shown = True
+            # A dead host's timeout and a refused SSH come back as
+            # `unreachable` instead of raising out of here or reading
+            # as "not found" / "no containers match" (W3, W4); the
+            # walk goes on to the next host either way.
+            # A read (W7): ten seconds for a remote host's listing, and
+            # a host found dead a moment ago is named, not waited on.
+            unreachable = container_flags.find_on_hosts(
+                status_targets or [None],
+                backend_for=self._backend_for, arg=partial,
+                use_cache=True, remote_timeout=10,
+                on_host=_show, t=self.t).unreachable
+            tail = self._lookup_tail(shown, first_err, unreachable)
+            if tail:
+                self.send_message(tail)
+            return
+
+    def _cmd_status_overview(self, text, checker, scheduler, user_id,
+                             status_targets=None):
+        if status_targets is None:
+            # Bare `/status` — every managed host (#7); None on a
+            # single-host install, i.e. just the local machine.
+            _, status_targets, _ = self._resolve_targets("", write=False)
+        # The walk is the core's (W5): one host after the other, `ps -q`
+        # and `inspect` at ten seconds each, a dead or refused host
+        # listed with its SSH hint instead of taking the overview down
+        # (#2). `status_targets` None on a single-host install → one
+        # pseudo-host through the bot's own backend, untagged. What
+        # stays here is the answer: counts, summary, uptime, queue,
+        # chunking.
+        import status_render
+        inspected, unreachable = status_render.collect_overview(
+            status_targets, backend_for=self._backend_for, t=self.t,
+            use_cache=True)
+        total = len(inspected)
+        healthy = 0
+        unhealthy = 0
+        running = 0
+        containers = []
+
+        from datetime import datetime as _dt, timezone as _tz
+
+        for _host, cfg in inspected:
+            name = (cfg.get("Name") or "?").lstrip("/")
+            image = (cfg.get("Config") or {}).get("Image", "?")
+            state = cfg.get("State") or {}
+            health = (state.get("Health") or {}).get("Status", "")
+
+            # Uptime from StartedAt — same logic as container_info.state
+            started_at = state.get("StartedAt", "")
+            uptime = "?"
+            if state.get("Running") and started_at:
+                try:
+                    s = _dt.fromisoformat(started_at.replace("Z", "+00:00"))
+                    delta = _dt.now(_tz.utc) - s
+                    secs = int(delta.total_seconds())
+                    if secs < 60:
+                        uptime = f"{secs}s"
+                    elif secs < 3600:
+                        uptime = f"{secs // 60}m {secs % 60}s"
+                    elif secs < 86400:
+                        uptime = f"{secs // 3600}h {(secs % 3600) // 60}m"
+                    else:
+                        d = secs // 86400
+                        h = (secs % 86400) // 3600
+                        uptime = f"{d}d {h}h"
+                except (ValueError, AttributeError):
+                    pass
+
+            # Determine health icon from State.Health.Status (Docker+Podman)
+            if health == "healthy":
+                icon = "🟢"
+                healthy += 1
+            elif health == "unhealthy":
+                icon = "🔴"
+                unhealthy += 1
+            elif health == "starting":
+                icon = "🟡"
+                running += 1
+            else:
+                icon = "⚪"
+                running += 1
+
+            containers.append(f"{icon} `{name}`{self._host_tag(_host)}"
+                              f"\n     ⏱ {uptime} · 📦 `{image}`")
+
+        # Summary line
+        summary = f"📊 *{total}* {self.t('status_containers')}"
+        for _name, _why in unreachable:
+            summary += "\n" + self.t("status_host_unreachable",
+                                     host=_name, error=_why)
+        if healthy:
+            summary += f" · 🟢 {healthy}"
+        if unhealthy:
+            summary += f" · 🔴 {unhealthy}"
+        if running:
+            summary += f" · ⚪ {running}"
+
+        # Bot uptime
+        import time as _t
+        bot_uptime_s = int(_t.time() - self.start_time)
+        days = bot_uptime_s // 86400
+        hours = (bot_uptime_s % 86400) // 3600
+        mins = (bot_uptime_s % 3600) // 60
+        if days > 0:
+            bot_uptime = f"{days}d {hours}h {mins}m"
+        elif hours > 0:
+            bot_uptime = f"{hours}h {mins}m"
+        else:
+            bot_uptime = f"{mins}m"
+
+        # Pinned & auto-update counts
+        pinned_count = len(self._get_pinned())
+        auto_count = len(self._get_autoupdate())
+
+        header = (
+            f"{self.t('container_status')}\n\n"
+            f"{summary}\n"
+            f"🤖 {self.t('status_bot_uptime')}: {bot_uptime}\n"
+        )
+        if pinned_count:
+            header += f"📌 {self.t('status_pinned')}: {pinned_count}\n"
+        if auto_count:
+            header += f"⚡ {self.t('status_autoupdate')}: {auto_count}\n"
+
+        # What is waiting to run. The queue lives in memory and was
+        # reported nowhere at all, so the only way to learn that
+        # something was in it was to press its button again and be
+        # told "already in the queue" — which is how an entry
+        # stranded from a previous day came to light on 23.10.2026.
+        # Anything the program is holding on your behalf belongs on
+        # the page that claims to say what it is doing.
+        queued = self.engine.queued_updates()
+        if queued:
+            from notify_retry import _ago
+            header += f"🕒 {self.t('status_queued')}: " + ", ".join(
+                f"{self._key_label(k)} ({_ago(w)})" for k, w in queued
+            ) + "\n"
+
+        header += f"\n{'─' * 28}\n\n"
+
+        # Split into chunks if message exceeds Telegram's 4096 char limit
+        full_msg = header + "\n".join(containers)
+        if len(full_msg) <= 4000:
+            self.send_message(full_msg)
+        else:
+            # Send header first, then containers in chunks
+            self.send_message(header.rstrip())
+            chunk = ""
+            for c in containers:
+                if len(chunk) + len(c) + 1 > 3500:
+                    self.send_message(chunk)
+                    chunk = ""
+                chunk += c + "\n"
+            if chunk.strip():
+                self.send_message(chunk)
+
+    def _cmd_changelog(self, text, checker, scheduler, user_id):
+        from version import VERSION
+        self.send_message(self.t("changelog_fetching"))
+        ok, content = changelog.fetch()
+        if not ok:
+            self.send_message(self.t("changelog_fetch_failed", error=content))
+            return
+        # The core decides which of the three things to say; this only
+        # lays it out. Discord asks the same question and renders the
+        # same three cases — they used to decide separately and drifted
+        # (#63, @NotRetarded).
+        rep = changelog.report(content, VERSION)
+        if rep["kind"] == "unknown":
+            self.send_message(self.t("changelog_up_to_date", version=VERSION))
+            return
+        if rep["kind"] == "current":
+            # Up to date — but show what the version you're ON brought,
+            # so a post-/selfupdate "what did I just get?" is answerable
+            # (#2, @famewolf).
+            v, d, body = rep["current"]
+            self.send_message(
+                self.t("changelog_current", version=v, date=d)
+                + "\n" + changelog.render_body(body, bold="*"))
+            return
+        # Build the message entry-by-entry and stop at the cap so we
+        # never truncate mid-`*bold*` (which would leave an unpaired
+        # asterisk and force the Markdown-fallback retry path).
+        new_entries = rep["entries"]
+        header = self.t("changelog_title", count=len(new_entries), current=VERSION)
+        parts = [header]
+        total_len = len(header)
+        truncated = False
+        cap = 3800  # leaves headroom for truncation footer + BOT_LABEL
+        for version, date, body in new_entries:
+            chunk = f"\n*v{version}* — {date}\n{changelog.render_body(body, bold='*')}"
+            if total_len + len(chunk) > cap:
+                truncated = True
+                break
+            parts.append(chunk)
+            total_len += len(chunk)
+        msg = "\n".join(parts)
+        if truncated:
+            msg += "\n\n" + self.t(
+                "changelog_truncated",
+                url="https://github.com/amayer1983/docksentry/blob/main/CHANGELOG.md",
+            )
+        self.send_message(msg)
+
+    def _cmd_changelog_container(self, text, checker, scheduler, user_id):
+        # /changelog <container> — link-only (#14). We don't try to
+        # fetch + parse arbitrary container changelogs because
+        # projects use too many different formats (Keep-a-Changelog,
+        # GitHub Releases, plain HISTORY.md, none at all) for the
+        # result to be reliable. Instead, point the user at the
+        # upstream source repo via OCI labels, or at the registry
+        # overview page as a fallback. Honest > half-broken.
+        parts = text.split(maxsplit=1)
+        partial = parts[1].strip() if len(parts) > 1 else ""
+        resolved, err = self._resolve_container(partial)
+        if not resolved:
+            self.send_message(err)
+            return
+        # Get the image ref for the registry fallback
+        try:
+            ir = self.backend.run(
+                ["inspect", "--format", "{{.Config.Image}}", resolved], timeout=5)
+            image_ref = ir.stdout.strip() if ir.returncode == 0 else ""
+        except subprocess.SubprocessError:
+            image_ref = ""
+        # Go through the shared resolver, NOT straight to
+        # container_source_url: this path used to skip both the
+        # `docksentry.link` label and the stored /setlink override
+        # entirely, so a user who set a link saw the OCI label here
+        # while notifications showed their link. `help_detail_setlink`
+        # promised the opposite ("drives BOTH the /changelog output
+        # AND the repo link") — this makes the promise true.
+        source_url, kind = self.link_resolver.resolve_link_with_kind(resolved, image_ref)
+        if kind in ("label", "manual", "source"):
+            # An explicitly configured link is at least as good as an
+            # OCI source label, so it gets the same wording.
+            self.send_message(self.t(
+                "changelog_container_source",
+                name=resolved, url=source_url,
+            ))
+        elif kind == "url":
+            self.send_message(self.t(
+                "changelog_container_url_only",
+                name=resolved, url=source_url,
+            ))
+        elif kind == "registry":
+            self.send_message(self.t(
+                "changelog_container_registry_fallback",
+                name=resolved, url=source_url,
+            ))
+        else:
+            self.send_message(self.t(
+                "changelog_container_none",
+                name=resolved,
+            ))
+
+    def _cmd_updates(self, text, checker, scheduler, user_id):
+        parts = text.split(maxsplit=1)
+        _, targets, host_err = self._resolve_targets(
+            parts[1].strip() if len(parts) > 1 else "", write=False)
+        if host_err:
+            self.send_message(host_err)
+            return
+        # A missing file and one nothing can read both list nothing;
+        # the unreadable one used to raise out of here unanswered.
+        import pending as _pending
+        pending = _pending.read(self.config.pending_file)
+        if targets is not None:
+            # The pending file holds every host's entries (#7);
+            # show the ones belonging to the targeted hosts, and
+            # say which host each is on via _display_name.
+            pending = _pending.entries_for(pending,
+                                           [h.name for h in targets])
+        if pending:
+            if targets is None:
+                names = [f"• `{u['name']}`" for u in pending]
+            else:
+                names = [f"• {self._display_name(u)}" for u in pending]
+            self.send_message(self.t("pending_title") + "\n" + "\n".join(names))
+            return
+        self.send_message(self.t("no_pending"))
+
     def _handle_message(self, message, checker, scheduler):
         text = message.get("text", "")
         user_id = str(message.get("from", {}).get("id", ""))
@@ -4130,209 +4462,19 @@ class TelegramBot:
 
         # The hosts a /status is aimed at (#7). Stays None on a single-host
         # install and until the argument has been parsed, which is what the
-        # arg-less branch below reads it as ("not resolved yet").
+        # overview (_cmd_status_overview) reads it as ("not resolved yet").
         status_targets = None
         # `/status <name>` — per-container detail with inline action
         # buttons. The arg-less `/status` keeps the overview behaviour.
         if text.startswith("/status ") and len(text.split(maxsplit=1)) > 1:
-            partial = text.split(maxsplit=1)[1].strip()
-            # `@host` narrows, `@all` widens; without a token a read like
-            # this looks at every managed host (#7).
-            partial, status_targets, host_err = self._resolve_targets(
-                partial, write=False)
-            if host_err:
-                self.send_message(host_err)
+            fall = self._cmd_status_arg(text, checker, scheduler, user_id)
+            if fall is None:
                 return
-            if not partial:
-                # `/status @nas` — a host was named but no container, so
-                # this is the overview for that host. Fall through to the
-                # arg-less branch below, which picks up `status_targets`.
-                text = "/status"
-            else:
-                # A container the user asks about lives on ONE host as a
-                # rule, so a host that doesn't have it stays quiet and only
-                # a sweep that found nothing anywhere answers "not found"
-                # — otherwise every /status would drag a tail of misses
-                # behind it (#7).
-                shown = False
-                first_err = None
-                import container_flags
-                # Glob → a compact one-line-per-match overview (#40, @LeeNX).
-                # Read-only, so no action buttons; use /status <name> for the
-                # full single-container detail.
-                glob = self._is_glob(partial)
-
-                def _show(one):
-                    nonlocal shown, first_err
-                    if one.error is not None:
-                        first_err = first_err or self.t(
-                            one.error.key, **one.error.params)
-                    if not one.names:
-                        return
-                    if glob:
-                        self._send_glob_status(one.host, partial, one.names)
-                        shown = True
-                        return
-                    gone = self._send_status_detail(
-                        one.host, one.names[0], checker)
-                    if gone:
-                        first_err = first_err or gone
-                    else:
-                        shown = True
-                # A dead host's timeout and a refused SSH come back as
-                # `unreachable` instead of raising out of here or reading
-                # as "not found" / "no containers match" (W3, W4); the
-                # walk goes on to the next host either way.
-                # A read (W7): ten seconds for a remote host's listing, and
-                # a host found dead a moment ago is named, not waited on.
-                unreachable = container_flags.find_on_hosts(
-                    status_targets or [None],
-                    backend_for=self._backend_for, arg=partial,
-                    use_cache=True, remote_timeout=10,
-                    on_host=_show, t=self.t).unreachable
-                tail = self._lookup_tail(shown, first_err, unreachable)
-                if tail:
-                    self.send_message(tail)
-                return
+            text, status_targets = fall
 
         if text == "/status":
-            if status_targets is None:
-                # Bare `/status` — every managed host (#7); None on a
-                # single-host install, i.e. just the local machine.
-                _, status_targets, _ = self._resolve_targets("", write=False)
-            # The walk is the core's (W5): one host after the other, `ps -q`
-            # and `inspect` at ten seconds each, a dead or refused host
-            # listed with its SSH hint instead of taking the overview down
-            # (#2). `status_targets` None on a single-host install → one
-            # pseudo-host through the bot's own backend, untagged. What
-            # stays here is the answer: counts, summary, uptime, queue,
-            # chunking.
-            import status_render
-            inspected, unreachable = status_render.collect_overview(
-                status_targets, backend_for=self._backend_for, t=self.t,
-                use_cache=True)
-            total = len(inspected)
-            healthy = 0
-            unhealthy = 0
-            running = 0
-            containers = []
-
-            from datetime import datetime as _dt, timezone as _tz
-
-            for _host, cfg in inspected:
-                name = (cfg.get("Name") or "?").lstrip("/")
-                image = (cfg.get("Config") or {}).get("Image", "?")
-                state = cfg.get("State") or {}
-                health = (state.get("Health") or {}).get("Status", "")
-
-                # Uptime from StartedAt — same logic as container_info.state
-                started_at = state.get("StartedAt", "")
-                uptime = "?"
-                if state.get("Running") and started_at:
-                    try:
-                        s = _dt.fromisoformat(started_at.replace("Z", "+00:00"))
-                        delta = _dt.now(_tz.utc) - s
-                        secs = int(delta.total_seconds())
-                        if secs < 60:
-                            uptime = f"{secs}s"
-                        elif secs < 3600:
-                            uptime = f"{secs // 60}m {secs % 60}s"
-                        elif secs < 86400:
-                            uptime = f"{secs // 3600}h {(secs % 3600) // 60}m"
-                        else:
-                            d = secs // 86400
-                            h = (secs % 86400) // 3600
-                            uptime = f"{d}d {h}h"
-                    except (ValueError, AttributeError):
-                        pass
-
-                # Determine health icon from State.Health.Status (Docker+Podman)
-                if health == "healthy":
-                    icon = "🟢"
-                    healthy += 1
-                elif health == "unhealthy":
-                    icon = "🔴"
-                    unhealthy += 1
-                elif health == "starting":
-                    icon = "🟡"
-                    running += 1
-                else:
-                    icon = "⚪"
-                    running += 1
-
-                containers.append(f"{icon} `{name}`{self._host_tag(_host)}"
-                                  f"\n     ⏱ {uptime} · 📦 `{image}`")
-
-            # Summary line
-            summary = f"📊 *{total}* {self.t('status_containers')}"
-            for _name, _why in unreachable:
-                summary += "\n" + self.t("status_host_unreachable",
-                                         host=_name, error=_why)
-            if healthy:
-                summary += f" · 🟢 {healthy}"
-            if unhealthy:
-                summary += f" · 🔴 {unhealthy}"
-            if running:
-                summary += f" · ⚪ {running}"
-
-            # Bot uptime
-            import time as _t
-            bot_uptime_s = int(_t.time() - self.start_time)
-            days = bot_uptime_s // 86400
-            hours = (bot_uptime_s % 86400) // 3600
-            mins = (bot_uptime_s % 3600) // 60
-            if days > 0:
-                bot_uptime = f"{days}d {hours}h {mins}m"
-            elif hours > 0:
-                bot_uptime = f"{hours}h {mins}m"
-            else:
-                bot_uptime = f"{mins}m"
-
-            # Pinned & auto-update counts
-            pinned_count = len(self._get_pinned())
-            auto_count = len(self._get_autoupdate())
-
-            header = (
-                f"{self.t('container_status')}\n\n"
-                f"{summary}\n"
-                f"🤖 {self.t('status_bot_uptime')}: {bot_uptime}\n"
-            )
-            if pinned_count:
-                header += f"📌 {self.t('status_pinned')}: {pinned_count}\n"
-            if auto_count:
-                header += f"⚡ {self.t('status_autoupdate')}: {auto_count}\n"
-
-            # What is waiting to run. The queue lives in memory and was
-            # reported nowhere at all, so the only way to learn that
-            # something was in it was to press its button again and be
-            # told "already in the queue" — which is how an entry
-            # stranded from a previous day came to light on 23.10.2026.
-            # Anything the program is holding on your behalf belongs on
-            # the page that claims to say what it is doing.
-            queued = self.engine.queued_updates()
-            if queued:
-                from notify_retry import _ago
-                header += f"🕒 {self.t('status_queued')}: " + ", ".join(
-                    f"{self._key_label(k)} ({_ago(w)})" for k, w in queued
-                ) + "\n"
-
-            header += f"\n{'─' * 28}\n\n"
-
-            # Split into chunks if message exceeds Telegram's 4096 char limit
-            full_msg = header + "\n".join(containers)
-            if len(full_msg) <= 4000:
-                self.send_message(full_msg)
-            else:
-                # Send header first, then containers in chunks
-                self.send_message(header.rstrip())
-                chunk = ""
-                for c in containers:
-                    if len(chunk) + len(c) + 1 > 3500:
-                        self.send_message(chunk)
-                        chunk = ""
-                    chunk += c + "\n"
-                if chunk.strip():
-                    self.send_message(chunk)
+            self._cmd_status_overview(text, checker, scheduler, user_id,
+                                      status_targets)
 
         elif text in ("/check --dry-run", "/check dry-run", "/dryrun"):
             # Dry run: detect updates and show what applying them WOULD do
@@ -4615,134 +4757,17 @@ class TelegramBot:
             self._run_full_check(checker, targets)
 
         elif text == "/changelog":
-            from version import VERSION
-            self.send_message(self.t("changelog_fetching"))
-            ok, content = changelog.fetch()
-            if not ok:
-                self.send_message(self.t("changelog_fetch_failed", error=content))
-                return
-            # The core decides which of the three things to say; this only
-            # lays it out. Discord asks the same question and renders the
-            # same three cases — they used to decide separately and drifted
-            # (#63, @NotRetarded).
-            rep = changelog.report(content, VERSION)
-            if rep["kind"] == "unknown":
-                self.send_message(self.t("changelog_up_to_date", version=VERSION))
-                return
-            if rep["kind"] == "current":
-                # Up to date — but show what the version you're ON brought,
-                # so a post-/selfupdate "what did I just get?" is answerable
-                # (#2, @famewolf).
-                v, d, body = rep["current"]
-                self.send_message(
-                    self.t("changelog_current", version=v, date=d)
-                    + "\n" + changelog.render_body(body, bold="*"))
-                return
-            # Build the message entry-by-entry and stop at the cap so we
-            # never truncate mid-`*bold*` (which would leave an unpaired
-            # asterisk and force the Markdown-fallback retry path).
-            new_entries = rep["entries"]
-            header = self.t("changelog_title", count=len(new_entries), current=VERSION)
-            parts = [header]
-            total_len = len(header)
-            truncated = False
-            cap = 3800  # leaves headroom for truncation footer + BOT_LABEL
-            for version, date, body in new_entries:
-                chunk = f"\n*v{version}* — {date}\n{changelog.render_body(body, bold='*')}"
-                if total_len + len(chunk) > cap:
-                    truncated = True
-                    break
-                parts.append(chunk)
-                total_len += len(chunk)
-            msg = "\n".join(parts)
-            if truncated:
-                msg += "\n\n" + self.t(
-                    "changelog_truncated",
-                    url="https://github.com/amayer1983/docksentry/blob/main/CHANGELOG.md",
-                )
-            self.send_message(msg)
+            self._cmd_changelog(text, checker, scheduler, user_id)
 
         elif text.startswith("/changelog "):
-            # /changelog <container> — link-only (#14). We don't try to
-            # fetch + parse arbitrary container changelogs because
-            # projects use too many different formats (Keep-a-Changelog,
-            # GitHub Releases, plain HISTORY.md, none at all) for the
-            # result to be reliable. Instead, point the user at the
-            # upstream source repo via OCI labels, or at the registry
-            # overview page as a fallback. Honest > half-broken.
-            parts = text.split(maxsplit=1)
-            partial = parts[1].strip() if len(parts) > 1 else ""
-            resolved, err = self._resolve_container(partial)
-            if not resolved:
-                self.send_message(err)
-                return
-            # Get the image ref for the registry fallback
-            try:
-                ir = self.backend.run(
-                    ["inspect", "--format", "{{.Config.Image}}", resolved], timeout=5)
-                image_ref = ir.stdout.strip() if ir.returncode == 0 else ""
-            except subprocess.SubprocessError:
-                image_ref = ""
-            # Go through the shared resolver, NOT straight to
-            # container_source_url: this path used to skip both the
-            # `docksentry.link` label and the stored /setlink override
-            # entirely, so a user who set a link saw the OCI label here
-            # while notifications showed their link. `help_detail_setlink`
-            # promised the opposite ("drives BOTH the /changelog output
-            # AND the repo link") — this makes the promise true.
-            source_url, kind = self.link_resolver.resolve_link_with_kind(resolved, image_ref)
-            if kind in ("label", "manual", "source"):
-                # An explicitly configured link is at least as good as an
-                # OCI source label, so it gets the same wording.
-                self.send_message(self.t(
-                    "changelog_container_source",
-                    name=resolved, url=source_url,
-                ))
-            elif kind == "url":
-                self.send_message(self.t(
-                    "changelog_container_url_only",
-                    name=resolved, url=source_url,
-                ))
-            elif kind == "registry":
-                self.send_message(self.t(
-                    "changelog_container_registry_fallback",
-                    name=resolved, url=source_url,
-                ))
-            else:
-                self.send_message(self.t(
-                    "changelog_container_none",
-                    name=resolved,
-                ))
+            self._cmd_changelog_container(text, checker, scheduler, user_id)
 
         # `/updates [@host]` — the `@host` form only exists with several
         # hosts managed, so on a single-host install the condition is
         # literally the old `text == "/updates"` and `/updates foo` keeps
         # falling through to wherever it fell through before.
         elif text == "/updates" or (self._multi() and text.startswith("/updates ")):
-            parts = text.split(maxsplit=1)
-            _, targets, host_err = self._resolve_targets(
-                parts[1].strip() if len(parts) > 1 else "", write=False)
-            if host_err:
-                self.send_message(host_err)
-                return
-            # A missing file and one nothing can read both list nothing;
-            # the unreadable one used to raise out of here unanswered.
-            import pending as _pending
-            pending = _pending.read(self.config.pending_file)
-            if targets is not None:
-                # The pending file holds every host's entries (#7);
-                # show the ones belonging to the targeted hosts, and
-                # say which host each is on via _display_name.
-                pending = _pending.entries_for(pending,
-                                               [h.name for h in targets])
-            if pending:
-                if targets is None:
-                    names = [f"• `{u['name']}`" for u in pending]
-                else:
-                    names = [f"• {self._display_name(u)}" for u in pending]
-                self.send_message(self.t("pending_title") + "\n" + "\n".join(names))
-                return
-            self.send_message(self.t("no_pending"))
+            self._cmd_updates(text, checker, scheduler, user_id)
 
         elif text == "/debug":
             self.config.debug = not self.config.debug

@@ -477,6 +477,67 @@ GUARDED = [
      "        pass\n",
      "test_restart_self_reachable.py"),
 
+    # D4: /status (both forms), /changelog (both forms) and /updates are
+    # methods. /status <arg> is the one branch that can hand over to
+    # another: `/status @nas` names a host and no container, and the
+    # overview runs with that host's targets.
+    ("Telegram bare /status runs the overview, not /updates",
+     "app/telegram_bot.py",
+     "            self._cmd_status_overview(text, checker, scheduler, user_id,\n"
+     "                                      status_targets)\n",
+     "            self._cmd_updates(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /status @host hands its targets to the overview",
+     "app/telegram_bot.py",
+     "                                      status_targets)\n",
+     "                                      None)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("…which /status <arg> gives back for a host without a container",
+     "app/telegram_bot.py",
+     '            return "/status", status_targets\n',
+     '            return "/status", None\n',
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /status @host goes on to the overview",
+     "app/telegram_bot.py",
+     "            text, status_targets = fall\n",
+     "            status_targets = fall[1]\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("the /status overview is a plain if, so the fall-through reaches it",
+     "app/telegram_bot.py",
+     '        if text == "/status":\n',
+     '        elif text == "/status":\n',
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /status <name> answers once, no overview after it",
+     "app/telegram_bot.py",
+     "            if fall is None:\n"
+     "                return\n",
+     "            if fall is None:\n"
+     '                fall = ("/status", None)\n',
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /changelog runs its own command, not /changelog <name>",
+     "app/telegram_bot.py",
+     "            self._cmd_changelog(text, checker, scheduler, user_id)\n",
+     "            self._cmd_changelog_container(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /changelog <name> runs its own command, not /changelog",
+     "app/telegram_bot.py",
+     "            self._cmd_changelog_container(text, checker, scheduler, user_id)\n",
+     "            self._cmd_changelog(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /updates runs its own command, not /changelog",
+     "app/telegram_bot.py",
+     "            self._cmd_updates(text, checker, scheduler, user_id)\n",
+     "            self._cmd_changelog(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
     ("every language file carries the same keys as English",
      "app/lang/de.json",
      '"status_queued"',
@@ -3442,8 +3503,8 @@ GUARDED = [
 
     ("Telegram /status <name> names the hosts that did not answer",
      'app/telegram_bot.py',
-     '                    on_host=_show, t=self.t).unreachable\n',
-     '                    on_host=_show, t=self.t).unreachable[:0]\n',
+     '                on_host=_show, t=self.t).unreachable\n',
+     '                on_host=_show, t=self.t).unreachable[:0]\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("Telegram /check <name> names the hosts that did not answer",
@@ -3565,8 +3626,8 @@ GUARDED = [
 
     ("Telegram /status <glob> names the hosts that did not answer",
      'app/telegram_bot.py',
-     '                    on_host=_show, t=self.t).unreachable\n',
-     '                    on_host=_show, t=self.t).unreachable[:0 if glob else None]\n',
+     '                on_host=_show, t=self.t).unreachable\n',
+     '                on_host=_show, t=self.t).unreachable[:0 if glob else None]\n',
      'test_telegram_dispatch_matrix.py'),
 
     # W5: the /status overview's host walk moved out of Telegram into
@@ -3685,18 +3746,18 @@ GUARDED = [
 
     ("Telegram /status renders what the core walk found",
      'app/telegram_bot.py',
-     '            inspected, unreachable = status_render.collect_overview(\n'
-     '                status_targets, backend_for=self._backend_for, t=self.t,\n'
-     '                use_cache=True)\n',
-     '            inspected, unreachable = [], []\n',
+     '        inspected, unreachable = status_render.collect_overview(\n'
+     '            status_targets, backend_for=self._backend_for, t=self.t,\n'
+     '            use_cache=True)\n',
+     '        inspected, unreachable = [], []\n',
      'test_status_overview_core.py'),
 
     ("…and so do T2's /status rows",
      'app/telegram_bot.py',
-     '            inspected, unreachable = status_render.collect_overview(\n'
-     '                status_targets, backend_for=self._backend_for, t=self.t,\n'
-     '                use_cache=True)\n',
-     '            inspected, unreachable = [], []\n',
+     '        inspected, unreachable = status_render.collect_overview(\n'
+     '            status_targets, backend_for=self._backend_for, t=self.t,\n'
+     '            use_cache=True)\n',
+     '        inspected, unreachable = [], []\n',
      'test_telegram_dispatch_matrix.py'),
 
     # W5d: Discord's /status overview walks collect_overview too, so both
@@ -4576,10 +4637,10 @@ GUARDED = [
 
     ("Telegram /status takes the cache",
      'app/telegram_bot.py',
-     '                status_targets, backend_for=self._backend_for, t=self.t,\n'
-     '                use_cache=True)\n',
-     '                status_targets, backend_for=self._backend_for, t=self.t,\n'
-     '                use_cache=False)\n',
+     '            status_targets, backend_for=self._backend_for, t=self.t,\n'
+     '            use_cache=True)\n',
+     '            status_targets, backend_for=self._backend_for, t=self.t,\n'
+     '            use_cache=False)\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("Telegram /check takes the cache",
@@ -4625,14 +4686,14 @@ GUARDED = [
 
     ("Telegram /status <name> takes the cache",
      'app/telegram_bot.py',
-     '                    use_cache=True, remote_timeout=10,\n',
-     '                    use_cache=False, remote_timeout=10,\n',
+     '                use_cache=True, remote_timeout=10,\n',
+     '                use_cache=False, remote_timeout=10,\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("Telegram /status <name> asks a remote host with ten seconds",
      'app/telegram_bot.py',
-     '                    use_cache=True, remote_timeout=10,\n',
-     '                    use_cache=True,\n',
+     '                use_cache=True, remote_timeout=10,\n',
+     '                use_cache=True,\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("Telegram /update <name>'s lookup is a write: no cache, no short probe",
@@ -5110,14 +5171,14 @@ GUARDED = [
 
     ('/updates answers an unreadable pending file instead of raising',
      'app/telegram_bot.py',
-     '            pending = _pending.read(self.config.pending_file)\n',
-     '            pending = json.load(open(self.config.pending_file, encoding="utf-8"))\n',
+     '        pending = _pending.read(self.config.pending_file)\n',
+     '        pending = json.load(open(self.config.pending_file, encoding="utf-8"))\n',
      'test_telegram_dispatch_matrix.py'),
 
     ('/updates @host lists that host\'s pending entries only',
      'app/telegram_bot.py',
-     '                                               [h.name for h in targets])\n',
-     '                                               ["local"])\n',
+     '                                           [h.name for h in targets])\n',
+     '                                           ["local"])\n',
      'test_telegram_dispatch_matrix.py'),
 
     ('"I\'ll do it manually" keeps the other hosts\' pending entries',

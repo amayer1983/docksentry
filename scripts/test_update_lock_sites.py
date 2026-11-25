@@ -466,7 +466,7 @@ BUSY_MESSAGES = {
     ("telegram_bot.py", "TelegramBot._handle_message",
      "update_already_running"): (4, "pre-gate: /check --dry-run, "
                                     "/check <name>, /update, /check"),
-    ("telegram_bot.py", "TelegramBot._handle_message",
+    ("telegram_bot.py", "TelegramBot._cmd_status_overview",
      "status_queued"): (1, "queue: /status shows it"),
     ("telegram_bot.py", "TelegramBot._handle_message",
      "update_busy_glob_unchecked"): (1, "queue: a busy glob, the rest "
