@@ -272,7 +272,8 @@ class UpdateEngine:
     def enqueue_update(self, key):
         """Queue a container key. Returns its 1-based position, or 0 when
         it is already queued, or -1 when the queue is full, or -2 while a
-        self-update swaps (nothing goes on then).
+        self-update swaps, or -3 while this process is being stopped
+        (nothing goes on then).
 
         The swap flag is read here, under the queue's lock, and not only
         by the caller beforehand: a request that had passed the caller's
@@ -280,10 +281,21 @@ class UpdateEngine:
         named and dropped it, and the restart took it unnamed (Q16i,
         measured on 2ddd2a0). The swap raises the flag before its drop
         takes this lock, so an entry is either named by the drop or
-        refused here."""
+        refused here.
+
+        The stop the same way (fifth review of the self-update edge
+        cases): an update that ends in the stop keeps the lock and names
+        the queue it leaves, and a request after that was answered
+        "queued — position 1" and went with the process unnamed — the
+        sweep returns early while the lock is held (measured on ef42cf3).
+        main.py raises `selfupdate.stopping` before anything else, so an
+        entry is either on the queue before the stop's drop takes this
+        lock, or refused here."""
         with self._update_queue_lock:
             if getattr(self, "_swap_in_flight", False):
                 return -2
+            if _being_stopped():
+                return -3
             if key in self._update_queue:
                 return 0
             if len(self._update_queue) >= self.UPDATE_QUEUE_MAX:
@@ -303,15 +315,20 @@ class UpdateEngine:
 
         `{key: answer}` with `enqueue_update`'s answers — the 1-based
         position, 0 for a key already queued, -1 for a key that needed a
-        place it did not get, -2 for every key while a self-update swaps. When the new keys do not all fit, none of
-        them goes in and each of them gets -1: half a request on the
-        queue is a request nobody made. A key named twice is one entry.
+        place it did not get, -2 for every key while a self-update swaps,
+        -3 for every key while this process is being stopped. When the
+        new keys do not all fit, none of them goes in and each of them
+        gets -1: half a request on the queue is a request nobody made. A
+        key named twice is one entry.
         """
         out = {}
         with self._update_queue_lock:
             if getattr(self, "_swap_in_flight", False):
                 # As `enqueue_update`: none of it while a swap runs (-2).
                 return {k: -2 for k in dict.fromkeys(keys)}
+            if _being_stopped():
+                # As `enqueue_update`: none of it in a stop (-3).
+                return {k: -3 for k in dict.fromkeys(keys)}
             new = []
             for k in dict.fromkeys(keys):
                 if k in self._update_queue:
@@ -597,6 +614,9 @@ class UpdateEngine:
                                  (`held_back`, Q16f)
           update_refused_selfupdate   {}: Docksentry is swapping itself
                                  for a new image, nothing is queued (Q16h)
+          update_refused_stopping     {}: Docksentry is being stopped,
+                                 nothing is queued (fifth review of the
+                                 self-update edge cases)
 
         A key and its parameters, never a sentence: every connection
         adds the container's name and says it in its own words, and
@@ -642,7 +662,8 @@ class UpdateEngine:
         an unreadable pin list refuses the whole request, every key with
         `update_refused_pin_list`. During a self-update's swap the queue
         refuses every new key (-2), answered `update_refused_selfupdate`
-        (Q16h; by the queue under its own lock since Q16i).
+        (Q16h; by the queue under its own lock since Q16i); in a stop it
+        refuses every new key (-3), answered `update_refused_stopping`.
         """
         if self.claim_update():
             return True, []
@@ -824,6 +845,9 @@ class UpdateEngine:
         if pos == -2:
             # The swap began after the caller's own look (Q16i).
             return "update_refused_selfupdate", {}
+        if pos == -3:
+            # This process is being stopped: a queue would go with it.
+            return "update_refused_stopping", {}
         if pos == 0:
             # How long it has been sitting there, because "already in
             # the queue" alone reads as "you already pressed this" — and
@@ -1021,10 +1045,11 @@ class UpdateEngine:
         stop and dropped, as a release in the stop does. Until the fourth
         review of the self-update edge cases a kick in the stop just said
         None: a queue the stop found with the lock free — behind a
-        scheduled pass that held the drainer when a tap ended, or a
-        request answered "queued" during the stop — went with the process
-        and nobody was told (measured on 2a41a6f). Not while a swap is
-        under way: the swap names its queue itself, with the restart.
+        scheduled pass that held the drainer when a tap ended — went with
+        the process and nobody was told (measured on 2a41a6f). Not while a
+        swap is under way: the swap names its queue itself, with the
+        restart. Nothing new reaches the queue in a stop (`enqueue_update`,
+        -3), so what this names was queued before the stop began.
         """
         if _being_stopped():
             if not getattr(self, "_swap_in_flight", False):

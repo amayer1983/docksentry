@@ -2536,6 +2536,9 @@ class DiscordBot:
         if any(a == "update_refused_selfupdate" for _k, a, _p in outcomes):
             # A self-update is swapping (Q16h): nothing was queued.
             return [self.t("update_refused_selfupdate")]
+        if any(a == "update_refused_stopping" for _k, a, _p in outcomes):
+            # Docksentry is being stopped: nothing was queued either.
+            return [self.t("update_refused_stopping")]
         full = next((p for _k, a, p in outcomes
                      if a == "update_queue_full"), None)
         if full is not None:

@@ -130,6 +130,12 @@ STOPPED_INSTEAD = ("❌ The self-update did not happen: Docksentry is being "
 REFUSED_STOPPING = ("❌ The self-update did not start: Docksentry is being "
                     "stopped. Start it again once Docksentry is running "
                     "again.")
+#: An update asked for while this process is being stopped (fifth review):
+#: refused by the queue, not answered "queued" and then lost with the
+#: process.
+REFUSED_STOP_Q = ("❌ No update was started: Docksentry is being stopped, "
+                  "so nothing was queued either. Start it again once "
+                  "Docksentry is running again.")
 DEQUEUED = "starting the queued self-update"
 DROP_STOPPING = ("⚠️ Docksentry is being stopped, so these queued updates "
                  "did not run: {}. They stay in the update list — start them "
@@ -1057,9 +1063,11 @@ def stop_edge_checks():
             holder = {}
 
             def at_pull(stop=not kw.get("stop_at_launch")):
+                # Queued first, then the stop: since the fifth review the
+                # queue refuses anything new once the stop has begun.
+                w.discord("update", ("container", "web"), ("host", "nas"))
                 if stop:
                     holder["env"].stop_now()
-                w.discord("update", ("container", "web"), ("host", "nas"))
             env = SelfUpdateEnv(w, at_helper_pull=at_pull, **kw)
             holder["env"] = env
             with env:
@@ -1138,10 +1146,12 @@ def stop_edge_checks():
                 holder = {}
 
                 def at_own(stop=stop):
-                    if stop:
-                        holder["env"].stop_now()
+                    # Queued first, then the stop (the queue refuses in a
+                    # stop since the fifth review).
                     w.discord("update", ("container", "web"),
                               ("host", "nas"))
+                    if stop:
+                        holder["env"].stop_now()
                 env = SelfUpdateEnv(w, at_own_pull=at_own, **kw)
                 holder["env"] = env
                 with env:
@@ -1396,10 +1406,12 @@ def auto_checks():
                 holder = {}
 
                 def at_own(stop=stop):
-                    if stop:
-                        holder["env"].stop_now()
+                    # Queued first, then the stop (the queue refuses in a
+                    # stop since the fifth review).
                     w.discord("update", ("container", "web"),
                               ("host", "nas"))
+                    if stop:
+                        holder["env"].stop_now()
                 env = SelfUpdateEnv(w, at_own_pull=at_own, **kw)
                 holder["env"] = env
                 with env:
@@ -1588,14 +1600,16 @@ def stop_queue_checks():
                         f"{queue!r}, updated {updated!r}"))
 
     # A request that comes in during the stop, with the lock free: the
-    # claim says no, it is queued, and the next sweep names it.
+    # claim says no, and since the fifth review the queue refuses it too,
+    # so the next sweep has nothing to name.
     w = World([P("web", "local"), P("web", "nas")])
     try:
         env = SelfUpdateEnv(w)
         with env:
             env.stop_now()
             with contextlib.redirect_stdout(io.StringIO()):
-                w.discord("update", ("container", "web"), ("host", "nas"))
+                answer = w.discord("update", ("container", "web"),
+                                   ("host", "nas"))
                 queued = w.queue()
                 n0 = len(w.events)
                 w.eng.sweep_queue(w.eng.kick_drain)
@@ -1604,12 +1618,14 @@ def stop_queue_checks():
             updated, queue = list(w.updated), w.queue()
     finally:
         w.close()
-    out.append(("a request queued during the stop is named by the next "
-                "sweep, and does not run",
-                queued == ["nas/web"] and queue == [] and updated == []
-                and _has(said, DROP_STOPPING.format("`web @nas`")),
-                f"queued {queued!r}, queue {queue!r}, updated {updated!r}, "
-                f"said {said!r}"))
+    out.append(("a request during the stop with the lock free is refused "
+                "because of the stop, nothing queued, the next sweep says "
+                "nothing, nothing runs",
+                REFUSED_STOP_Q in answer and "queued —" not in answer
+                and queued == [] and queue == [] and updated == []
+                and not _has(said, "being stopped"),
+                f"answer {answer!r}, queued {queued!r}, queue {queue!r}, "
+                f"updated {updated!r}, said {said!r}"))
 
     # While a swap is under way the swap names the queue itself, with a
     # restart (`drop_queue_for_swap`); a kick in the stop leaves it to it.
@@ -1633,6 +1649,135 @@ def stop_queue_checks():
                 kicked is None and queue == ["nas/web"]
                 and not _has(said, "being stopped"),
                 f"kicked {kicked!r}, queue {queue!r}, said {said!r}"))
+    return out
+
+
+def stop_refuse_checks():
+    """Fifth review of the self-update edge cases (scratchpad probe
+    rvfu5/q1.py), measured on ef42cf3: SIGTERM during a running update.
+    The update ends in the stop, its release keeps the lock and names the
+    queue. A request after that was answered "queued — position 1", and
+    nothing named it again: the sweep returns early while the lock is
+    held, so it went with the process without a word. Now the queue
+    refuses everything new in a stop, under its own lock, on every way
+    in."""
+    out = []
+    w = World([P("web", "local"), P("web", "nas"),
+               P("db", "nas", "postgres:16")])
+    try:
+        env = SelfUpdateEnv(w)
+        with env:
+            entered, release = w.block_on("local:web")
+            w.tg_tap("update_one:web")
+            entered.wait(10)
+            env.stop_now()
+            with contextlib.redirect_stdout(io.StringIO()):
+                release.set()
+                w.settle(10)
+                held = w.eng.update_claimed
+                n0 = len(w.events)
+                w.tg_tap_join("update_one:nas/web")
+                tap = w.said("tg", n0)
+                r_web = w.web_post("/api/update", ("name", "nas/db"))
+                r_bulk = w.web_post("/api/bulk", ("action", "update"),
+                                    ("names", "nas/db,nas/web"))
+                r_dc = w.discord("update", ("container", "db"),
+                                 ("host", "nas"))
+                n1 = len(w.events)
+                w.tg_tap_join("update_all")
+                all_tg, all_toast = w.said("tg", n1), w.said("toast", n1)
+                queue = w.queue()
+                n2 = len(w.events)
+                w.eng.sweep_queue(w.eng.kick_drain)
+                w.settle(5)
+                after = w.said(since=n2)
+            updated = list(w.updated)
+    finally:
+        w.close()
+    out.append(("an update that ends in the stop keeps the lock (the case "
+                "the sweep cannot reach)", held is True, f"held {held!r}"))
+    out.append(("…a tap after it is refused because of the stop, not queued",
+                _has(tap, REFUSED_STOP_Q) and not _has(tap, "queued —"),
+                f"said {tap!r}"))
+    out.append(("…the Web row and bulk buttons send the page to its stop "
+                "banner",
+                r_web == "/?update=stopping" and r_bulk == "/?update=stopping",
+                f"row {r_web!r}, bulk {r_bulk!r}"))
+    out.append(("…Discord /update says it",
+                REFUSED_STOP_Q in r_dc and "queued" not in r_dc.replace(
+                    "nothing was queued", ""),
+                f"discord {r_dc!r}"))
+    out.append(("…Telegram 'Update all' says it once, its toast says not "
+                "started",
+                sum(REFUSED_STOP_Q in t for t in all_tg) == 1
+                and _has(all_toast, "Not started"),
+                f"said {all_tg!r}, toast {all_toast!r}"))
+    out.append(("…the queue stays empty, a sweep has nothing to name, and "
+                "nothing ran but the first tap",
+                queue == [] and not _has(after, "being stopped")
+                and updated == ["local:web"],
+                f"queue {queue!r}, said after the sweep {after!r}, updated "
+                f"{updated!r}"))
+
+    # The engine, for one key and for several, with the lock held and
+    # free; a swap under way keeps its own refusal (it names the queue
+    # with the restart, and its words are the truer ones then).
+    import selfupdate
+    w = World([P("web", "local"), P("web", "nas")])
+    try:
+        rows = {}
+
+        def ask(name, call):
+            # A claim that wins is given back at once: the rows below
+            # take the lock themselves, and a ratchet mutation that lets
+            # a stop claim must turn this red, not hang it.
+            r = rows[name] = call()
+            if r[0] is True:
+                w.eng._update_lock.release()
+        try:
+            selfupdate.stopping.set()
+            ask("free one", lambda: w.eng.claim_or_queue("db"))
+            ask("free many", lambda: w.eng.claim_or_queue_many(
+                ["web", "nas/web"]))
+            got = w.eng._update_lock.acquire(timeout=5)
+            ask("held one", lambda: w.eng.claim_or_queue("db"))
+            ask("held many", lambda: w.eng.claim_or_queue_many(
+                ["web", "nas/web"]))
+            w.eng._swap_in_flight = True
+            ask("swap one", lambda: w.eng.claim_or_queue("db"))
+            ask("swap many", lambda: w.eng.claim_or_queue_many(["web"]))
+            w.eng._swap_in_flight = False
+            q_stop = w.queue()
+            selfupdate.stopping.clear()
+            ask("after one", lambda: w.eng.claim_or_queue("db"))
+            q_after = w.queue()
+            w.eng.drop_queued_updates()
+            if got:
+                w.eng._update_lock.release()
+        finally:
+            selfupdate.stopping.clear()
+            w.eng._swap_in_flight = False
+    finally:
+        w.close()
+
+    def _a(r):
+        return ([a for _k, a, _p in r[1]] if isinstance(r[1], list)
+                else [r[1]])
+    stop_ok = all(_a(rows[k]) and set(_a(rows[k])) == {"update_refused_stopping"}
+                  and rows[k][0] is False
+                  for k in ("free one", "free many", "held one", "held many"))
+    out.append(("engine: in a stop one key and several are refused with "
+                "the stop's key, lock free or held, nothing queued",
+                stop_ok and q_stop == [],
+                f"rows {rows!r}, queue {q_stop!r}"))
+    out.append(("…a swap under way keeps its own refusal",
+                _a(rows["swap one"]) == ["update_refused_selfupdate"]
+                and _a(rows["swap many"]) == ["update_refused_selfupdate"],
+                f"swap {rows['swap one']!r} / {rows['swap many']!r}"))
+    out.append(("…and without a stop the same busy lock queues again",
+                rows["after one"][:2] == (False, "update_queued")
+                and q_after == ["db"],
+                f"after {rows['after one']!r}, queue {q_after!r}"))
     return out
 
 
@@ -2023,7 +2168,8 @@ def main():
     sink = io.StringIO()
     try:
         for part in (swap_checks, stop_edge_checks, auto_checks,
-                     stop_queue_checks, handover_checks,
+                     stop_queue_checks, stop_refuse_checks,
+                     handover_checks,
                      already_done_checks,
                      drain_words_checks, major_checks,
                      snapshot_label_checks):

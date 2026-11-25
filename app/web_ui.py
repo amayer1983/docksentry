@@ -4521,7 +4521,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             if _upd in ("started", "gone", "pinlist", "queued",
                         "already_queued", "queue_full", "same_running",
                         "host_unknown", "pending_unreadable", "held",
-                        "pinned", "restarting"):
+                        "pinned", "restarting", "stopping"):
                 _calm = _upd in ("started", "queued", "already_queued",
                                  "same_running")
                 _kind = "card" if _calm else "card-warn"
@@ -7434,6 +7434,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             if "update_refused_selfupdate" in answers:
                 # A self-update is swapping and nothing was queued (Q16h).
                 return "/?update=restarting"
+            if "update_refused_stopping" in answers:
+                # Docksentry is being stopped and nothing was queued.
+                return "/?update=stopping"
             if "update_queue_full" in answers:
                 # The engine answers a request that does not fit as a
                 # whole: nothing of it went on the queue.

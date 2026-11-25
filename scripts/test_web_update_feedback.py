@@ -490,6 +490,13 @@ checks["…that Docksentry is updating itself and nothing was queued"] = (
     "Docksentry is updating itself right now and restarts in a moment — "
     "nothing was queued. Try again once it's back." in _page
     and "Updating itself" in _page and "card-warn" in _page)
+# Docksentry is being stopped (fifth review of the self-update edge
+# cases): nothing was started or queued, in words written here.
+_page = _status_page("/?update=stopping")
+checks["…that Docksentry is being stopped and nothing was queued"] = (
+    "Docksentry is being stopped — no update was started, and nothing was "
+    "queued either. Start it again once Docksentry is running again."
+    in _page and "Being stopped" in _page and "card-warn" in _page)
 _page = _status_page("/?update=host_unknown")
 checks["…that the host is not one this instance manages"] = (
     _fmt("web_update_host_unknown") in _page

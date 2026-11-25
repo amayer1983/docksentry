@@ -2009,6 +2009,9 @@ class TelegramBot:
             # Refused as a whole: the process is about to be replaced
             # (Q16h), and a queue would go with it.
             return self.t("update_refused_selfupdate")
+        if any(a == "update_refused_stopping" for _k, a, _p in outcomes):
+            # The same while the process is being stopped.
+            return self.t("update_refused_stopping")
         full = next((p for _k, a, p in outcomes
                      if a == "update_queue_full"), None)
         if full is not None:

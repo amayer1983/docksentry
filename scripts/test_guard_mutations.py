@@ -6118,8 +6118,8 @@ GUARDED = [
 
     ("the page knows the 'pinned' answer",
      'app/web_ui.py',
-     '                        "pinned", "restarting"):\n',
-     '                        "restarting"):\n',
+     '                        "pinned", "restarting", "stopping"):\n',
+     '                        "restarting", "stopping"):\n',
      'test_web_update_feedback.py'),
 
     ("…says the held count under 'already updating'",
@@ -6246,8 +6246,8 @@ GUARDED = [
 
     ('…which the page knows',
      'app/web_ui.py',
-     '                        "pinned", "restarting"):\n',
-     '                        "pinned"):\n',
+     '                        "pinned", "restarting", "stopping"):\n',
+     '                        "pinned", "stopping"):\n',
      'test_web_update_feedback.py'),
 
     ('a self-update that gives its lock back by hand kicks the drainer, so w'
@@ -6836,7 +6836,7 @@ GUARDED = [
     # stop finds with the lock free went unnamed, and a queued /selfupdate
     # said "starting" right before "did not happen".
     ('a kick in the stop names the queue and drops it: behind a held '
-     'drainer, or a request queued during the stop',
+     'drainer',
      'app/update_engine.py',
      '                    self.drop_queue_for_swap("update_queue_dropped_stopping")\n'
      '                except Exception as e:                      # noqa: BLE001\n'
@@ -6896,6 +6896,74 @@ GUARDED = [
      '    if False:\n'
      '        # Nothing starts in a shutdown',
      'test_selfupdate_swap_queue.py'),
+
+    # Fifth review (probe rvfu5/q1.py, measured on ef42cf3): an update that
+    # ends in the stop keeps the lock, and a request after it was answered
+    # "queued — position 1" and lost with the process. The queue refuses
+    # in a stop now, on every way in.
+    ('in a stop the queue refuses one new key under its own lock',
+     'app/update_engine.py',
+     '            if _being_stopped():\n'
+     '                return -3\n',
+     '            if False:\n'
+     '                return -3\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and several, all of them',
+     'app/update_engine.py',
+     '            if _being_stopped():\n'
+     '                # As `enqueue_update`: none of it in a stop (-3).\n',
+     '            if False:\n'
+     '                # As `enqueue_update`: none of it in a stop (-3).\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…answered with the stop\'s own key',
+     'app/update_engine.py',
+     '        if pos == -3:\n',
+     '        if pos == -4:\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…Telegram says the stop refusal once for a batch',
+     'app/telegram_bot.py',
+     '        if any(a == "update_refused_stopping" for _k, a, _p in outcomes):\n',
+     '        if False:\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…Discord says the stop refusal',
+     'app/discord_bot.py',
+     '        if any(a == "update_refused_stopping" for _k, a, _p in outcomes):\n',
+     '        if False:\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…the Web UI sends the page to its stop banner',
+     'app/web_ui.py',
+     '            if "update_refused_stopping" in answers:\n',
+     '            if False:\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…which the page knows (stop)',
+     'app/web_ui.py',
+     '                        "pinned", "restarting", "stopping"):\n',
+     '                        "pinned", "restarting"):\n',
+     'test_web_update_feedback.py'),
+
+    ('…the stop refusal in every language',
+     'app/lang/tr.json',
+     '  "update_refused_stopping": ',
+     '  "update_refused_stoppingx": ',
+     'test_lang_parity.py'),
+
+    ('…and its banner',
+     'app/lang/hi.json',
+     '  "web_update_stopping": ',
+     '  "web_update_stoppingx": ',
+     'test_lang_parity.py'),
+
+    ('…with its title',
+     'app/lang/ja.json',
+     '  "web_update_stopping_title": ',
+     '  "web_update_stopping_titlex": ',
+     'test_lang_parity.py'),
     ('a Web UI locked without a password says so in its 401',
      'app/web_ui.py',
      '            if locked_without_password(config):\n'
