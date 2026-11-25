@@ -1179,12 +1179,18 @@ class UpdateEngine:
             # through to the drop. Without this the queue was dropped
             # "because a self-update restarts first" and that self-update
             # stayed queued (Q13 review, measured).
-            if (not handed_on and self._queued_selfupdate
+            if (self._queued_selfupdate
                     and not getattr(self, "_swap_in_flight", False)):
-                handed_on = True
-                if self.claim_update():
-                    self.release_update(after=after, kick=False)
-                    continue
+                if not handed_on:
+                    handed_on = True
+                    if self.claim_update():
+                        self.release_update(after=after, kick=False)
+                        continue
+                # Asked on every turn, not only before the first hand-on:
+                # a second self-update queued later in the same run
+                # waits for another host just the same, and the queue
+                # was dropped under "restarts now" for it (P1 review,
+                # measured).
                 if self.update_claimed:
                     # Another host is still updating (P1). The self-update
                     # waits for it and then takes every host; so does

@@ -7301,9 +7301,12 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             local container from the remote one's image, which is exactly
             the accident this indirection exists to prevent.
 
-            There is still exactly ONE lock, held across every host: two
-            hosts' recreates may be independent, but the pending file, the
-            history file and the self-update swap they all touch are not.
+            Since P1 the claim covers the hosts of `keys` only
+            (`_start_web_update` claims with `keys=keys`, and this gives
+            back the same), so another host's update may run beside this
+            one. What they both touch has a lock of its own: the pending
+            file `pending.LOCK`, the history file `path_lock`; a
+            self-update still waits for every host and then takes them all.
             """
             from container_store import split_host_key
             engine = bot.engine

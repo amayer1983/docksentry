@@ -6,8 +6,9 @@ while the local batch ran queued it behind containers it has nothing to
 do with, and "Update all" for two hosts ran them one after the other on
 one thread. My decision of 19.11.2026: the lock is one per host. A host
 never runs twice at once, every host works its own queue off, and what
-needs everything — the self-update, a cleanup — waits until no host is
-updating and then takes them all.
+needs everything takes them all: the self-update waits until no host is
+updating, a cleanup asked for while one is still answers "busy" (not
+waiting, as the decision says — open for my confirmation).
 
 Driven here on a real `UpdateEngine` with a real host registry, real
 threads, the real queue and drainers, the real `run_keys` and batch,
@@ -23,8 +24,9 @@ once:
 
 * `pending_updates.json` — a single update rewrote it from a copy read
   before its update; two hosts finishing close together put each
-  other's entry back (`run_keys`, the check's merge, the scheduled
-  pass's rewrite);
+  other's entry back (`run_keys`, the check's merge). The scheduled
+  pass's rewrite is not driven here: the pass holds every host, and
+  it does not take `pending.LOCK`;
 * the update history — read, appended, written: one of two entries
   finishing in the same moment was lost;
 * the crash-recovery journal — one file for every host: the second
@@ -446,6 +448,81 @@ checks["…the last one does, and it holds every host while it runs"] = (
 checks["…and what queued behind it runs after it, nothing dropped"] = (
     nas_ok and drained3 and w.starts("srv30") == [("srv30", "app")]
     and not any("did not run" in str(x) for x in eng.broadcast.said))
+
+# A drainer that already handed one self-update on in this run (the one
+# queued with the lock free, `check_selfupdate_auto`'s) and finds a second
+# one waiting for another host. Until the P1 review it skipped the "another
+# host is busy" look because it had handed on once, and dropped its queue
+# as "restarts now" for a self-update that had not run yet (measured on
+# 0351e8f: `b @nas` dropped, the self-update ran afterwards).
+eng, w, reg, cfg = build(pending=[("local", "web"), ("nas", "a"),
+                                  ("nas", "b")])
+ctx = selfupdate.Context(eng, cfg, say=lambda text, skip=(): None)
+eng.selfupdate_ctx = ctx
+ran = []
+selfupdate.run = lambda c, target=None, reply_to=None: ran.append(1)
+try:
+    quiet(eng.claim_update, keys=["nas/x"])
+    quiet(eng.enqueue_updates, ["nas/a", "nas/b"])
+    eng._queued_selfupdate = (None,)        # queued with the lock free
+    w.go.clear()
+    quiet(eng.release_update, keys=["nas/x"])   # → the nas drainer
+    a_runs = w.wait_for(lambda: ("nas", "a") in w.starts())
+    tap = quiet(eng.claim_or_queue, "web")      # local busy now
+    quiet(selfupdate.start, ctx)                # waits for local
+    second_waits = eng._queued_selfupdate is not None and len(ran) == 1
+    w.go.set()
+    nas_left = w.wait_for(lambda: "nas" not in (eng._drainers or {}))
+    kept = [k for k, _w in eng.queued_updates()] == ["nas/b"]
+    attempt(quiet, eng.release_update,
+            after=lambda: selfupdate.run_queued(ctx), keys=["web"])
+    drained_h = join_drainers(eng)
+finally:
+    selfupdate.run = _real_run
+checks["a drainer that handed one self-update on keeps its queue when a "
+       "second one waits for another host"] = (
+    a_runs and tap[0] is True and second_waits and nas_left and kept
+    and not any("did not run" in str(x) for x in eng.broadcast.said))
+checks["…and that queue runs once the self-update has"] = (
+    a_runs and drained_h and len(ran) == 2
+    and w.starts("nas") == [("nas", "a"), ("nas", "b")])
+
+# A host's batch that crashes while another host still updates cancels
+# the queued self-update, as a crash always did (`run_queued`): restarting
+# on top of a batch whose state is unknown is what the rule is there to
+# prevent. Measured on 0351e8f: the self-update stayed queued through the
+# crash and ran at the other host's ordinary release.
+eng, w, reg, cfg = build(pending=[("local", "web"), ("nas", "a")])
+said = []
+ctx = selfupdate.Context(eng, cfg, say=lambda text, skip=(): said.append(
+    text))
+ran = []
+selfupdate.run = lambda c, target=None, reply_to=None: ran.append(1)
+after = lambda: selfupdate.run_queued(ctx)   # noqa: E731
+try:
+    quiet(eng.claim_update, keys=["web"])
+    quiet(eng.claim_update, keys=["nas/a"])
+    quiet(selfupdate.start, ctx)
+    su_waits = eng._queued_selfupdate is not None
+    try:
+        try:
+            raise RuntimeError("nas batch crashed")
+        finally:
+            attempt(quiet, eng.release_update, after=after, keys=["nas/a"])
+    except RuntimeError:
+        pass
+    gone = eng._queued_selfupdate is None
+    told = any("cancelled" in s_ for s_ in said)
+    local_held = eng.host_busy("local") and not eng.host_busy("nas")
+    attempt(quiet, eng.release_update, after=after, keys=["web"])
+finally:
+    selfupdate.run = _real_run
+checks["a crash on one host while another still updates cancels the "
+       "queued self-update and says so"] = (
+    su_waits and gone and told and local_held)
+checks["…and the other host's release does not start it after all"] = (
+    su_waits and ran == []
+    and not any("starting the queued self-update" in s_ for s_ in said))
 
 # ═════ 4. a cleanup does not run beside any host's update ═══════════════
 eng, w, reg, cfg = build()

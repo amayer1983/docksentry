@@ -15,12 +15,17 @@ run an `nginx`, and a removal matching on the name alone would take both.
 
 The write is atomic, and since P1 the merge is too, for everyone who
 holds `LOCK` across their read and their write: `remove` does, and so
-do the single update's removal (`UpdateEngine.run_keys`), the scheduled
-pass's rewrite and the checker's (`check_all`). Until P1 two writers
-finishing at the same moment each read the old list and the later one
-won; with one update at a time that was a check racing an update, and
-with hosts updating side by side it is two updates, every time two of
-them end close together.
+do the single update's removal (`UpdateEngine.run_keys`) and the
+checker's merge (`check_all`). Until P1 two writers finishing at the
+same moment each read the old list and the later one won; with one
+update at a time that was a check racing an update, and with hosts
+updating side by side it is two updates, every time two of them end
+close together.
+
+The scheduled pass's rewrite (`handle_autoupdates` in telegram_bot.py)
+does not hold it. The pass holds every host, so no update writes beside
+it; a check ending in the middle of it is the race it had before P1,
+which I have left as it was.
 """
 import json
 import os

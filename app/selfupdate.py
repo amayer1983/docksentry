@@ -298,6 +298,18 @@ def run_queued(ctx):
     q = ctx._queued_selfupdate
     if q is None:
         return
+    import sys as _sys
+    # A crash cancels it whoever else is still updating: asked after the
+    # "another host is busy" return below, a crash on nas while local
+    # still ran left it queued, and local's ordinary release started it
+    # on top of the crash (P1 review, measured on 0351e8f).
+    if _sys.exc_info()[0] is not None:
+        ctx._queued_selfupdate = None
+        try:
+            ctx.send_message(ctx.t("selfupdate_queue_cancelled"))
+        except Exception:
+            pass
+        return
     # Another host is still updating (P1): this release gave back one
     # host, not the lock. The self-update takes every host, so it waits
     # for the last one; that release calls this again. Taken off here, it
@@ -311,13 +323,6 @@ def run_queued(ctx):
     if busy:
         return
     ctx._queued_selfupdate = None
-    import sys as _sys
-    if _sys.exc_info()[0] is not None:
-        try:
-            ctx.send_message(ctx.t("selfupdate_queue_cancelled"))
-        except Exception:
-            pass
-        return
     try:
         # In a stop `start` says no at once, so "starting the queued
         # self-update" is not said first: the two lines contradicted each
