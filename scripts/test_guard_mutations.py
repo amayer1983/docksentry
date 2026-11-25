@@ -405,6 +405,16 @@ GUARDED = [
      "    if False:\n",
      "test_flag_command_parity.py"),
 
+    # The parity check reads the branch *and* the method: a store call
+    # put next to the one-line hand-off is logic of its own too.
+    ("Telegram /cooldown keeps no logic beside its call into the method",
+     "app/telegram_bot.py",
+     "            self._cmd_cooldown(text, checker, scheduler, user_id)\n",
+     "            self._cmd_cooldown(text, checker, scheduler, user_id)\n"
+     "            if False:\n"
+     "                self._store_for(host)\n",
+     "test_flag_command_parity.py"),
+
     ("every language file carries the same keys as English",
      "app/lang/de.json",
      '"status_queued"',
