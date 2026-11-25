@@ -263,7 +263,7 @@ COMMANDS = [
             discord_desc="Restore settings, groups and pins from a backup file",
             discord_options=(
                 _opt("file", "A Docksentry backup (.json)", type=11, required=True),),
-            targeting="none"),
+            targeting="none", confirm=True),
     # Five things the Web UI could do and the chat could not. All five
     # are container state, which is exactly what the chat is for — the
     # Web UI is the place you go when you are already at a desk.

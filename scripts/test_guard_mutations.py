@@ -322,6 +322,12 @@ GUARDED = [
      "            targeting=\"write\"),\n",
      "test_command_table.py"),
 
+    ("/restore is declared as asking first",
+     "app/commands.py",
+     "            targeting=\"none\", confirm=True),\n",
+     "            targeting=\"none\"),\n",
+     "test_command_table.py"),
+
     ("a write command offers Discord's host option",
      "app/commands.py",
      "                HOST_WRITE,),\n            targeting=\"write\", confirm=True),\n",

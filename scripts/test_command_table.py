@@ -493,9 +493,13 @@ EXPECTED_TARGETING = {
     "hosts": "none", "selfupdate": "none", "changelog": "none",
     "debug": "none", "lang": "none", "settings": "none", "help": "none",
 }
-#: Asks before acting on every channel: Telegram's /stop and Discord's
-#: /stop both hand back a button first (test_stop_confirms).
-EXPECTED_CONFIRM = {"stop"}
+#: Asks before acting on every channel. /stop: both hand back a button
+#: first (test_stop_confirms). /restore: the file is what does the work,
+#: and both channels answer it with an offer and a button, Telegram's
+#: restore_go:<token> and Discord's _new_confirmation("restore")
+#: (test_restore_parity). Discord's /updateall asks too, Telegram's
+#: does not, so it is not in here.
+EXPECTED_CONFIRM = {"stop", "restore"}
 
 
 def _sha(text):
@@ -635,7 +639,7 @@ for n in sorted(set(_tmap) | set(EXPECTED_TARGETING)):
     if _tmap.get(n) != EXPECTED_TARGETING.get(n):
         print(f"  → {n}: declared {_tmap.get(n)!r}, "
               f"expected {EXPECTED_TARGETING.get(n)!r}")
-checks["only /stop asks first on every channel"] = (
+checks["the commands that ask first on every channel are declared so"] = (
     bool(table) and {c.name for c in table if c.confirm} == EXPECTED_CONFIRM)
 
 
