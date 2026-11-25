@@ -4,9 +4,10 @@
 Telegram and Discord each used to keep their own list: Telegram a tuple
 per command for the `/` picker and `/help`, Discord a dict per command
 for the slash-command registration. They agreed because a test compared
-the two name sets, not because anything made them agree, and the
-seven-commands-on-one-side gap @NotRetarded found (#61) is what that
-looks like when it drifts.
+the two name sets, not because anything made them agree. Seven commands
+once existed on Telegram only, the same kind of gap @NotRetarded found
+in the auto-update notices (#61), where Discord got fewer messages than
+Telegram.
 
 So a command is one `Command` here, and both lists are views of the
 table: `telegram_view()` is what `telegram_bot._BOT_COMMANDS` used to be

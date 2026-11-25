@@ -322,6 +322,12 @@ GUARDED = [
      "            targeting=\"write\"),\n",
      "test_command_table.py"),
 
+    ("a write command offers Discord's host option",
+     "app/commands.py",
+     "                HOST_WRITE,),\n            targeting=\"write\", confirm=True),\n",
+     "                ),\n            targeting=\"write\", confirm=True),\n",
+     "test_command_table.py"),
+
     ("every language file carries the same keys as English",
      "app/lang/de.json",
      '"status_queued"',

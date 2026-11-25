@@ -647,9 +647,23 @@ checks["a command that names no host offers no Discord host option"] = (
     bool(table) and not [c.name for c in table
                          if c.targeting in ("none", "read_no_option")
                          and _has_host(c)])
-checks["…and every host option belongs to a command that targets"] = (
-    bool(table) and all(c.targeting not in ("none", "read_no_option")
-                        for c in table if _has_host(c)))
+# The other direction: a command that targets a host offers the option.
+# Two don't today, measured: Discord's /updates reads every host and
+# /groups calls _hosts_for(None), while Telegram narrows both with
+# @host. /audit reads opts["host"] without the option, which is why
+# it's read_no_option and not on this list. Equality on purpose: a
+# write command losing its host option goes red here, and so does one
+# of these two gaining it, so whoever closes the gap updates the set.
+KNOWN_NO_HOST_OPTION = {"updates", "groups"}
+_targets_without_host = {c.name for c in table
+                         if c.targeting not in ("none", "read_no_option")
+                         and not _has_host(c)}
+checks["…and every command that targets offers one, but /updates and /groups"] = (
+    bool(table) and _targets_without_host == KNOWN_NO_HOST_OPTION)
+if table and _targets_without_host != KNOWN_NO_HOST_OPTION:
+    print(f"  → targeting without a host option: "
+          f"{sorted(_targets_without_host)}, "
+          f"expected {sorted(KNOWN_NO_HOST_OPTION)}")
 checks["aliases are tuples and never shadow a command"] = (
     bool(table) and all(isinstance(c.aliases, tuple) for c in table)
     and not ({a for c in table for a in c.aliases} & set(names)))
