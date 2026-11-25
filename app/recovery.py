@@ -115,8 +115,19 @@ def recover_interrupted_update(config, backend, t=None, host=None):
     except (TypeError, ValueError):
         age = 0
 
+    # Which `web` it was, on an install where every host may have one.
+    label = name if host in (None, "", "local") else f"{name} @{host}"
+
     try:
         present = _names(backend)
+    except Exception as e:                                  # noqa: BLE001
+        # The host does not answer yet — a NAS coming up slower than
+        # Docksentry after a power cut. Nothing was touched, so the note
+        # stays for the next boot. Until the P1 review it was deleted
+        # here, and no later boot looked again (measured on c896381).
+        return _t("recovery_failed", name=label, old=old_name) + f" ({e})"[:120]
+
+    try:
         live = name in present
         backup = old_name in present
 
@@ -149,24 +160,24 @@ def recover_interrupted_update(config, backend, t=None, host=None):
             # Neither name exists. Something removed both, and inventing a
             # container here would be guesswork.
             clear_inflight(config, host)
-            return _t("recovery_gone", name=name)
+            return _t("recovery_gone", name=label)
 
         if age > INFLIGHT_TRUST_SECONDS:
             # Old enough that the operator has had time to act. Say so;
             # do not move their containers around on a day-old note.
             clear_inflight(config, host)
-            return _t("recovery_stale", name=name, old=old_name)
+            return _t("recovery_stale", name=label, old=old_name)
 
         r = backend.rename(old_name, name, timeout=15)
         if getattr(r, "returncode", 1) != 0:
             clear_inflight(config, host)
-            return _t("recovery_failed", name=name, old=old_name)
+            return _t("recovery_failed", name=label, old=old_name)
         backend.run(["start", name], timeout=60)
         clear_inflight(config, host)
-        return _t("recovery_restored", name=name)
+        return _t("recovery_restored", name=label)
     except Exception as e:                                  # pragma: no cover
         clear_inflight(config, host)
-        return _t("recovery_failed", name=name, old=old_name) + f" ({e})"[:120]
+        return _t("recovery_failed", name=label, old=old_name) + f" ({e})"[:120]
 
 
 def _names(backend):

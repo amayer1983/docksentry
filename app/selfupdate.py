@@ -60,6 +60,13 @@ import changelog
 #: the lock, and nothing drains the queue, once the stop has begun.
 stopping = threading.Event()
 
+#: Held while `run_queued` reads the queued self-update, decides and takes
+#: it off. The two last hosts giving back at the same moment both read
+#: it, both found every host free and both started it; the one that lost
+#: found the lock taken and queued it again with nobody left to hand it
+#: on (P1 review, 3 of 12000 runs of two threads on c896381).
+_TAKE = threading.Lock()
+
 class Context:
     """What a self-update needs from whoever drives it, in one object.
 
@@ -295,34 +302,43 @@ def run_queued(ctx):
     would be reckless and could kill the process before the error
     message ever goes out — so the queued self-update is CANCELLED
     with an honest message instead (#2 follow-up, @famewolf)."""
-    q = ctx._queued_selfupdate
-    if q is None:
+    if ctx._queued_selfupdate is None:
         return
     import sys as _sys
-    # A crash cancels it whoever else is still updating: asked after the
-    # "another host is busy" return below, a crash on nas while local
-    # still ran left it queued, and local's ordinary release started it
-    # on top of the crash (P1 review, measured on 0351e8f).
-    if _sys.exc_info()[0] is not None:
-        ctx._queued_selfupdate = None
+    # Read, decide and take it off in one step (`_TAKE`); what it says
+    # and the start come after, outside it.
+    with _TAKE:
+        q = ctx._queued_selfupdate
+        if q is None:
+            return
+        # A crash cancels it whoever else is still updating: asked after
+        # the "another host is busy" return below, a crash on nas while
+        # local still ran left it queued, and local's ordinary release
+        # started it on top of the crash (P1 review, measured on 0351e8f).
+        crashed = _sys.exc_info()[0] is not None
+        if crashed:
+            ctx._queued_selfupdate = None
+        else:
+            # Another host is still updating (P1): this release gave back
+            # one host, not the lock. The self-update takes every host, so
+            # it waits for the last one; that release calls this again.
+            # Taken off here, it said "starting the queued self-update" and
+            # then "queued" again. Not in a stop: the stop keeps the lock
+            # whoever releases, and the queued self-update is to hear
+            # there that it does not happen.
+            try:
+                busy = ctx._update_lock.locked() and not _being_stopped()
+            except Exception:                               # noqa: BLE001
+                busy = False
+            if busy:
+                return
+            ctx._queued_selfupdate = None
+    if crashed:
         try:
             ctx.send_message(ctx.t("selfupdate_queue_cancelled"))
         except Exception:
             pass
         return
-    # Another host is still updating (P1): this release gave back one
-    # host, not the lock. The self-update takes every host, so it waits
-    # for the last one; that release calls this again. Taken off here, it
-    # said "starting the queued self-update" and then "queued" again.
-    # Not in a stop: the stop keeps the lock whoever releases, and the
-    # queued self-update is to hear there that it does not happen.
-    try:
-        busy = ctx._update_lock.locked() and not _being_stopped()
-    except Exception:                                       # noqa: BLE001
-        busy = False
-    if busy:
-        return
-    ctx._queued_selfupdate = None
     try:
         # In a stop `start` says no at once, so "starting the queued
         # self-update" is not said first: the two lines contradicted each

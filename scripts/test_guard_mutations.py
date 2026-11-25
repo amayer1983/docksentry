@@ -7066,10 +7066,10 @@ GUARDED = [
 
     ('…and is taken off only once the last host is given back',
      'app/selfupdate.py',
-     '    if busy:\n'
-     '        return\n'
-     '    ctx._queued_selfupdate = None',
-     '    ctx._queued_selfupdate = None',
+     '            if busy:\n'
+     '                return\n'
+     '            ctx._queued_selfupdate = None',
+     '            ctx._queued_selfupdate = None',
      'test_parallel_hosts.py'),
 
     ('…while the queue behind it waits instead of being dropped',
@@ -7100,10 +7100,41 @@ GUARDED = [
     ('a crashed batch cancels the queued self-update, even while another '
      'host still updates',
      'app/selfupdate.py',
-     '    if _sys.exc_info()[0] is not None:\n'
-     '        ctx._queued_selfupdate = None\n',
-     '    if False:\n'
-     '        ctx._queued_selfupdate = None\n',
+     '        crashed = _sys.exc_info()[0] is not None\n',
+     '        crashed = False\n',
+     'test_parallel_hosts.py'),
+
+    # Second P1 review: the two last hosts giving back at the same moment
+    # both started the queued self-update, the loser queued it again with
+    # the lock free (3 of 12000 runs of two threads on c896381). The
+    # mutation takes the lock around read-decide-take away.
+    ('two hosts giving back at the same moment start the queued '
+     'self-update once',
+     'app/selfupdate.py',
+     '    with _TAKE:\n',
+     '    if True:\n',
+     'test_parallel_hosts.py'),
+
+    # Second P1 review: a cleanup claims every host, so it is busy while
+    # any one still updates and no host starts while it prunes. The
+    # first mutation claims one host, the second gives the claim back
+    # before the prune.
+    ('a cleanup does not run beside any host still updating',
+     'app/update_engine.py',
+     '        if not self.claim_update():\n'
+     '            return None, "cleanup_busy"\n',
+     '        if not self.claim_update(hosts=["local"]):\n'
+     '            return None, "cleanup_busy"\n',
+     'test_parallel_hosts.py'),
+
+    ('…and no host starts an update while it prunes',
+     'app/update_engine.py',
+     '        try:\n'
+     '            return checker.cleanup_images()\n'
+     '        finally:\n'
+     '            self.release_update(after=after)\n',
+     '        self.release_update(after=after)\n'
+     '        return checker.cleanup_images()\n',
      'test_parallel_hosts.py'),
 
     ('every host with queued entries gets a drainer of its own',
@@ -7196,6 +7227,24 @@ GUARDED = [
      'app/recovery.py',
      '            msg = recover_interrupted_update(config, h.backend, t,\n',
      '            msg = recover_interrupted_update(config, list(hosts)[0].backend, t,\n',
+     'test_parallel_hosts.py'),
+
+    # Second P1 review: a host that did not answer at boot lost its
+    # journal, and the message said `web` without the host (measured on
+    # c896381).
+    ('a host unreachable at boot keeps its journal for the next boot',
+     'app/recovery.py',
+     '        # here, and no later boot looked again (measured on c896381).\n'
+     '        return _t(',
+     '        # here, and no later boot looked again (measured on c896381).\n'
+     '        clear_inflight(config, host)\n'
+     '        return _t(',
+     'test_parallel_hosts.py'),
+
+    ('…and the recovery message names the host',
+     'app/recovery.py',
+     '    label = name if host in (None, "", "local") else f"{name} @{host}"\n',
+     '    label = name\n',
      'test_parallel_hosts.py'),
 
     ('…for every managed host',

@@ -2080,6 +2080,12 @@ class UpdateEngine:
 
         `after` is the caller's self-update handoff; it runs once the
         lock is back, and only when this cleanup had it.
+
+        Since P1 the claim is every host: busy while any host still
+        updates, and no host starts while it prunes
+        (test_parallel_hosts.py, section 4). It answers busy
+        rather than waiting — my decision of 19.11. says "wait", and that
+        is still open.
         """
         if not self.claim_update():
             return None, "cleanup_busy"

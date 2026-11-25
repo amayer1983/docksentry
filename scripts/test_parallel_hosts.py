@@ -3,12 +3,15 @@
 
 Until P1 there was one update lock for every host. Tapping `web @nas`
 while the local batch ran queued it behind containers it has nothing to
-do with, and "Update all" for two hosts ran them one after the other on
-one thread. My decision of 19.11.2026: the lock is one per host. A host
+do with. My decision of 19.11.2026: the lock is one per host. A host
 never runs twice at once, every host works its own queue off, and what
 needs everything takes them all: the self-update waits until no host is
 updating, a cleanup asked for while one is still answers "busy" (not
-waiting, as the decision says — open for my confirmation).
+waiting, as the decision says — open for my confirmation). What runs
+side by side are separate requests for different hosts: one request
+over several hosts ("Update all" in Telegram, the Web UI's bulk update,
+Discord's /updateall) holds all of them and still runs its host
+batches one after the other on one thread.
 
 Driven here on a real `UpdateEngine` with a real host registry, real
 threads, the real queue and drainers, the real `run_keys` and batch,
@@ -461,6 +464,10 @@ ctx = selfupdate.Context(eng, cfg, say=lambda text, skip=(): None)
 eng.selfupdate_ctx = ctx
 ran = []
 selfupdate.run = lambda c, target=None, reply_to=None: ran.append(1)
+# Red, not a traceback, on a tree without per-host claims: the defaults
+# stand until the section gets that far.
+a_runs = second_waits = nas_left = kept = drained_h = False
+tap = (False,)
 try:
     quiet(eng.claim_update, keys=["nas/x"])
     quiet(eng.enqueue_updates, ["nas/a", "nas/b"])
@@ -477,6 +484,9 @@ try:
     attempt(quiet, eng.release_update,
             after=lambda: selfupdate.run_queued(ctx), keys=["web"])
     drained_h = join_drainers(eng)
+except Exception as e:                                      # noqa: BLE001
+    print(f"  (a second self-update after a handoff: broke on {e!r})",
+          file=_OUT)
 finally:
     selfupdate.run = _real_run
 checks["a drainer that handed one self-update on keeps its queue when a "
@@ -499,6 +509,7 @@ ctx = selfupdate.Context(eng, cfg, say=lambda text, skip=(): said.append(
 ran = []
 selfupdate.run = lambda c, target=None, reply_to=None: ran.append(1)
 after = lambda: selfupdate.run_queued(ctx)   # noqa: E731
+su_waits = gone = told = local_held = False
 try:
     quiet(eng.claim_update, keys=["web"])
     quiet(eng.claim_update, keys=["nas/a"])
@@ -515,6 +526,9 @@ try:
     told = any("cancelled" in s_ for s_ in said)
     local_held = eng.host_busy("local") and not eng.host_busy("nas")
     attempt(quiet, eng.release_update, after=after, keys=["web"])
+except Exception as e:                                      # noqa: BLE001
+    print(f"  (a crash while another host updates: broke on {e!r})",
+          file=_OUT)
 finally:
     selfupdate.run = _real_run
 checks["a crash on one host while another still updates cancels the "
@@ -523,6 +537,72 @@ checks["a crash on one host while another still updates cancels the "
 checks["…and the other host's release does not start it after all"] = (
     su_waits and ran == []
     and not any("starting the queued self-update" in s_ for s_ in said))
+
+# The two last hosts giving back at the same moment both call
+# `run_queued`. It read the queued self-update, found every host free
+# and only then took it off, with nothing around the three steps: both
+# started it, and the one that lost found the lock taken and queued it
+# again with nobody left to hand it on — "starting the queued
+# self-update" twice, then "queued" (P1 review: 3 of 12000 runs of two
+# threads on c896381). Made to happen every time here: the lock as
+# `run_queued` sees it waits at a meeting point for both callers, up to
+# a second, then answers what the real lock says.
+
+
+class _Meet:
+    def __init__(self, real):
+        self.real = real
+        self.met = threading.Barrier(2, timeout=1.0)
+
+    def locked(self):
+        try:
+            self.met.wait()
+        except threading.BrokenBarrierError:
+            pass
+        return self.real.locked()
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
+class _MeetCtx(selfupdate.Context):
+    @property
+    def _update_lock(self):
+        return self._meet
+
+
+eng, w, reg, cfg = build(pending=[("local", "web"), ("nas", "a")])
+said = []
+ctx = _MeetCtx(eng, cfg, say=lambda text, skip=(): said.append(text))
+ctx._meet = _Meet(eng._update_lock)
+ran = []
+selfupdate.run = lambda c, target=None, reply_to=None: ran.append(1)
+after = lambda: selfupdate.run_queued(ctx)   # noqa: E731
+su_waits_m = False
+try:
+    _c1 = attempt(quiet, eng.claim_update, keys=["web"])
+    _c2 = attempt(quiet, eng.claim_update, keys=["nas/a"])
+    quiet(selfupdate.start, ctx)
+    su_waits_m = (_c1 == (True, True) and _c2 == (True, True)
+                  and eng._queued_selfupdate is not None)
+    if su_waits_m:
+        _rel = [threading.Thread(target=attempt, args=(
+            eng.release_update,), kwargs={"after": after, "keys": [k]})
+            for k in ("web", "nas/a")]
+        with contextlib.redirect_stdout(io.StringIO()):
+            [t_.start() for t_ in _rel]
+            [t_.join(10) for t_ in _rel]
+except Exception as e:                                      # noqa: BLE001
+    print(f"  (two last releases at once: broke on {e!r})", file=_OUT)
+finally:
+    selfupdate.run = _real_run
+checks["two hosts giving back at the same moment start the queued "
+       "self-update once"] = (
+    su_waits_m and len(ran) == 1
+    and sum("starting the queued self-update" in s_ for s_ in said) == 1)
+checks["…and leave nothing queued, with every host free"] = (
+    su_waits_m and eng._queued_selfupdate is None
+    and not eng._update_lock.locked())
 
 # ═════ 4. a cleanup does not run beside any host's update ═══════════════
 eng, w, reg, cfg = build()
@@ -751,6 +831,44 @@ checks["…and the next boot brings it back on that host, not on this one"] = (
     _ok_rec and "rename web_old web" in _bn.calls
     and not any(c.startswith(("rename", "rm")) for c in _bl.calls)
     and recovery.read_inflight(cfg, "nas") is None if _ok_rec else False)
+
+
+# A host that cannot be reached at boot — the NAS coming up slower than
+# Docksentry after a power cut. Its journal was deleted with the "could
+# not be restored" message, so no later boot looked again, and the
+# message said `web` on an install where every host may have one (P1
+# review, measured on c896381). Kept now, and the host named.
+class _Down(_Backend):
+    def ps(self, all=False, fmt="", timeout=30):
+        self.calls.append("ps")
+        return types.SimpleNamespace(returncode=1, stdout="",
+                                     stderr="Cannot connect")
+
+
+_jn._mark_inflight("web", "web_old", "web:2")
+_bd = _Down({"web_old"})
+_reg7d = Registry([types.SimpleNamespace(name="local", backend=_Backend(
+    {"web"})), types.SimpleNamespace(name="nas", backend=_bd)])
+_ok_d, _msg_d = attempt(getattr(recovery, "recover_interrupted_updates",
+                                None) or (lambda *a, **k: 1 / 0), cfg,
+                        _reg7d, t=lambda k, **kw: f"{k} {kw}")
+_kept_d = _ok_d and recovery.read_inflight(cfg, "nas") is not None
+checks["a host unreachable at boot keeps its journal for the next boot"] = (
+    _kept_d and str(_msg_d).startswith("recovery_failed")
+    and not any(c.startswith(("rename", "rm")) for c in _bd.calls))
+checks["…and the message names the host"] = (
+    _ok_d and "web @nas" in str(_msg_d))
+_bu = _Backend({"web_old"})
+_ok_u, _msg_u = attempt(getattr(recovery, "recover_interrupted_updates",
+                                None) or (lambda *a, **k: 1 / 0), cfg,
+                        Registry([types.SimpleNamespace(name="nas",
+                                                        backend=_bu)]),
+                        t=lambda k, **kw: f"{k} {kw}")
+checks["…which brings it back once the host answers"] = (
+    _kept_d and _ok_u and "rename web_old web" in _bu.calls
+    and str(_msg_u).startswith("recovery_restored")
+    and "web @nas" in str(_msg_u)
+    and recovery.read_inflight(cfg, "nas") is None)
 
 # ═════ 8. shared state: the cooldown a single update owes ═══════════════
 eng, w, reg, cfg = build(pending=[("local", "web"), ("nas", "web"),
