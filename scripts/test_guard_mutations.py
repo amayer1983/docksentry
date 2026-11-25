@@ -399,7 +399,7 @@ GUARDED = [
      "            pass\n",
      "test_command_host_coverage.py"),
 
-    ("the flag parity check reads each command's method, not its one-line branch",
+    ("the flag parity check reads each command's method on top of its one-line branch",
      "scripts/test_flag_command_parity.py",
      '    if body is not None and f"self.{_meth}(" in body:\n',
      "    if False:\n",

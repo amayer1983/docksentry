@@ -6733,7 +6733,7 @@ Does the suite actually hold the promises, or only run near them?
 - Telegram /askmajor runs its own command, not /trustrunning
 - Telegram /setlink runs its own command, not /note
 - the host-coverage audit follows a branch into its _cmd_ method
-- the flag parity check reads each command's method, not its one-line branch
+- the flag parity check reads each command's method on top of its one-line branch
 - Telegram /cooldown keeps no logic beside its call into the method
 - every language file carries the same keys as English
 - a cleanup grace of zero means none, not the default
