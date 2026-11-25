@@ -222,12 +222,26 @@ def _wait_until(cond, seconds=5.0):
 
 
 def _join_drainer(e, seconds=10.0):
-    """Wait for the engine's drainer, and any it started on its way out."""
+    """Wait for the engine's drainer, and any it started on its way out.
+
+    An empty slot alone is not "done": the drainer gives its slot back
+    and only then sweeps, so between the two `_drainer` reads None while
+    the thread is still about to start the next one. Reading that as the
+    end let "a drain that raised is not restarted by itself" miss its
+    mutation in a full ratchet run on 25.11.2026 (8 of 8 caught when run
+    alone). So every drainer seen here is joined to its end too.
+    """
     end = _time.monotonic() + seconds
+    seen = []
     while _time.monotonic() < end:
         t = getattr(e, "_drainer", None)
+        if t is not None and t not in seen:
+            seen.append(t)
         if t is None:
-            return True
+            alive = [s for s in seen if s.is_alive()]
+            if not alive:
+                return True
+            t = alive[0]
         try:
             t.join(0.05)
         except RuntimeError:              # not started: a mutated kick
