@@ -71,8 +71,8 @@ GUARDED = [
     # The sweep's rules are the engine's since Q9.
     ("the sweep leaves the queue alone while somebody holds the lock",
      "app/update_engine.py",
-     "            if self.update_claimed:\n                return",
-     "            if False:\n                return",
+     '            if self.update_claimed and (\n',
+     '            if False and (\n',
      "test_update_queue_sweep.py"),
 
     ("the sweep does not call the drain when nothing is queued",
@@ -107,10 +107,8 @@ GUARDED = [
 
     ('a drained entry forgets its timestamp',
      'app/update_engine.py',
-     '            key = self._update_queue.pop(0)\n'
-     '            self._last_taken = (key, self._queued_at.pop(key, None))',
-     '            key = self._update_queue.pop(0)\n'
-     '            self._last_taken = (key, self._queued_at.get(key))',
+     '            taken[key] = self._queued_at.pop(key, None)\n',
+     '            taken[key] = self._queued_at.get(key)\n',
      'test_update_queue_sweep.py'),
 
     ("the 'already queued' answer says how long",
@@ -1265,14 +1263,18 @@ GUARDED = [
     # Q7: the engine claims or queues; a connection only translates.
     ("a tap on a free lock claims it in the engine",
      "app/update_engine.py",
-     "        if self.claim_update():\n            return True, None, {}\n",
-     "        if False:\n            return True, None, {}\n",
+     '        if self.claim_update(keys=[container_key]):\n'
+     '            return True, None, {}\n',
+     '        if False:\n'
+     '            return True, None, {}\n',
      "test_update_queue.py"),
 
     ("a request for several containers takes one claim, and queues nothing",
      "app/update_engine.py",
-     "        if self.claim_update():\n            return True, []\n",
-     "        if False:\n            return True, []\n",
+     '        if self.claim_update(keys=keys):\n'
+     '            return True, []\n',
+     '        if False:\n'
+     '            return True, []\n',
      "test_update_queue.py"),
 
     ("a batch goes on the queue whole or not at all",
@@ -1510,7 +1512,7 @@ GUARDED = [
 
     ('…because the batch remembers its last recreate past its end',
      'app/update_engine.py',
-     '            self._last_recreate = (u_host, cur_group, u["name"], _now(self))\n',
+     '            recreated[u_host] = (u_host, cur_group, u["name"], _now(self))\n',
      '            pass\n',
      'test_telegram_callback_matrix.py'),
 
@@ -1569,10 +1571,10 @@ GUARDED = [
      '                self._wait_after_last_recreate(host_name, name)\n                if starting is not None:\n                    starting(key, target)\n',
      'test_single_update_report.py'),
 
-    ("no group pause for another host's member of the same group id",
+    ('a recreate on another host owes nothing: no group pause for its member of the same group id, no cooldown (P1)',
      'app/update_engine.py',
-     '        if l_group and host_name == l_host:\n',
-     '        if l_group:\n',
+     '        last = (getattr(self, "_last_recreate", None) or {}).get(host_name)\n',
+     '        last = next(iter((getattr(self, "_last_recreate", None) or {}).values()), None)\n',
      'test_single_update_report.py'),
 
     ("a group head's cascade after a tap is said on Telegram",
@@ -2564,10 +2566,13 @@ GUARDED = [
     # anchor there. Since Q3 the hand-over is the door's `after`.
     ("…and a Web update hands a queued self-update over after its release",
      "app/web_ui.py",
-     "            finally:\n"
-     "                engine.release_update(after=bot._run_queued_selfupdate)\n",
-     "            finally:\n"
-     "                engine.release_update()\n",
+     '            finally:\n'
+     '                # The hosts the handler claimed for `keys` (P1).\n'
+     '                engine.release_update(after=bot._run_queued_selfupdate,\n'
+     '                                      keys=keys)\n',
+     '            finally:\n'
+     '                # The hosts the handler claimed for `keys` (P1).\n'
+     '                engine.release_update(keys=keys)\n',
      "test_web_action_matrix.py"),
 
     # Q3: the Web worker and the banner's question go through the
@@ -2776,17 +2781,20 @@ GUARDED = [
     ("the Web worker gives back the claim it was handed, even with "
      "nothing to do",
      "app/web_ui.py",
-     "            finally:\n"
-     "                engine.release_update(after=bot._run_queued_selfupdate)\n",
-     "            finally:\n"
-     "                pass\n",
+     '            finally:\n'
+     '                # The hosts the handler claimed for `keys` (P1).\n'
+     '                engine.release_update(after=bot._run_queued_selfupdate,\n'
+     '                                      keys=keys)\n',
+     '            finally:\n'
+     '                pass\n',
      "test_web_multihost.py"),
     ("a Web worker that cannot start gives the claim back",
      "app/web_ui.py",
-     "                    # No worker, so nobody else gives the claim back.\n"
-     "                    engine.release_update(after=bot._run_queued_selfupdate)\n",
-     "                    # No worker, so nobody else gives the claim back.\n"
-     "                    pass\n",
+     '                    # No worker, so nobody else gives the claim back.\n'
+     '                    engine.release_update(after=bot._run_queued_selfupdate,\n'
+     '                                          keys=keys)\n',
+     '                    # No worker, so nobody else gives the claim back.\n'
+     '                    pass\n',
      "test_web_update_feedback.py"),
     ("the status page says where a queued click went",
      "app/web_ui.py",
@@ -2839,10 +2847,10 @@ GUARDED = [
     # replace every site but keep the one lock.
     ("a new place that takes the update lock is noticed",
      "app/update_engine.py",
-     "        self._update_lock = threading.Lock()\n",
-     "        self._update_lock = threading.Lock()\n"
-     "        self._update_lock.acquire(blocking=False)\n"
-     "        self._update_lock.release()\n",
+     '        self._update_lock = HostLocks()\n',
+     '        self._update_lock = HostLocks()\n'
+     '        self._update_lock.acquire(blocking=False)\n'
+     '        self._update_lock.release()\n',
      "test_update_lock_sites.py"),
 
     # Follow-up to T6: asking the lock through a reader helper is counted
@@ -2882,12 +2890,10 @@ GUARDED = [
     # through it; the promises are the door's own.
     ("the update lock stays held while the self-update swaps",
      "app/update_engine.py",
-     "        if not swap:\n"
-     "            try:\n"
-     "                self._update_lock.release()\n",
-     "        if True:\n"
-     "            try:\n"
-     "                self._update_lock.release()\n",
+     '        if not swap:\n'
+     '            names = _claim_host_names(keys, hosts)\n',
+     '        if True:\n'
+     '            names = _claim_host_names(keys, hosts)\n',
      "test_update_lock_door.py"),
 
     ("…and a swap flag that raises does not keep it held instead",
@@ -2916,8 +2922,8 @@ GUARDED = [
 
     ("a claim on the update lock never waits",
      "app/update_engine.py",
-     "        return self._update_lock.acquire(blocking=False)\n",
-     "        return self._update_lock.acquire(timeout=1)\n",
+     '            return lock.acquire(blocking=False)\n',
+     '            return lock.acquire(timeout=1)\n',
      "test_update_lock_door.py"),
 
     ("giving back a lock nobody holds leaves it free for the next claim",
@@ -2931,17 +2937,17 @@ GUARDED = [
 
     ("the door keeps no state of its own next to the lock",
      "app/update_engine.py",
-     "        return self._update_lock.acquire(blocking=False)\n",
-     "        self._door_claims = 1\n"
-     "        return self._update_lock.acquire(blocking=False)\n",
+     '            return lock.acquire(blocking=False)\n',
+     '            self._door_claims = 1\n'
+     '            return lock.acquire(blocking=False)\n',
      "test_update_lock_door.py"),
 
     ("…and a `with update_claim()` that lost gives back nobody's lock",
      "app/update_engine.py",
-     "            if claimed:\n"
-     "                self.release_update(after=after)\n",
-     "            if True:\n"
-     "                self.release_update(after=after)\n",
+     '            if claimed:\n'
+     '                self.release_update(after=after, keys=keys, hosts=hosts)\n',
+     '            if True:\n'
+     '                self.release_update(after=after, keys=keys, hosts=hosts)\n',
      "test_update_lock_door.py"),
 
     ("the bot's update lock is the engine's, not one of its own",
@@ -4496,8 +4502,9 @@ GUARDED = [
 
     ('a Discord update hands a queued self-update on through the door',
      'app/discord_bot.py',
-     '        self.engine.release_update(after=self._hand_on_selfupdate)\n',
-     '        self.engine.release_update()\n',
+     '        self.engine.release_update(after=self._hand_on_selfupdate,\n'
+     '                                   keys=keys)\n',
+     '        self.engine.release_update(keys=keys)\n',
      'test_discord_bot.py'),
 
     # Q15: a busy /update and a confirmed /updateall are queued on the
@@ -4776,8 +4783,10 @@ GUARDED = [
 
     ('a bare name in a pending removal means the local host',
      'app/pending.py',
-     '    wanted = {(LOCAL_HOST, k) if isinstance(k, str) else tuple(k)\n              for k in keys}\n',
-     '    wanted = {tuple(k)\n              for k in keys}\n',
+     '        wanted = {(LOCAL_HOST, k) if isinstance(k, str) else tuple(k)\n'
+     '                  for k in keys}\n',
+     '        wanted = {tuple(k)\n'
+     '                  for k in keys}\n',
      'test_pending_file.py'),
 
     ('a pending removal keeps entries that are not dicts',
@@ -4788,8 +4797,14 @@ GUARDED = [
 
     ('a pending removal leaves a file it cannot read alone',
      'app/pending.py',
-     '    data = load(path)\n    if data is None:\n        return None\n    wanted',
-     '    data = load(path)\n    if data is None:\n        data = []\n    wanted',
+     '        data = load(path)\n'
+     '        if data is None:\n'
+     '            return None\n'
+     '        wanted',
+     '        data = load(path)\n'
+     '        if data is None:\n'
+     '            data = []\n'
+     '        wanted',
      'test_pending_file.py'),
 
     ('a pending removal that empties the file deletes it when asked',
@@ -4878,8 +4893,8 @@ GUARDED = [
 
     ('…and deletes the pending file when it is done',
      'app/telegram_bot.py',
-     '                _pending.clear(pending_file)\n',
-     '                pass\n',
+     '                        delete_when_empty=True)\n',
+     '                        delete_when_empty=False)\n',
      'test_telegram_callback_matrix.py'),
 
     ('/updates answers an unreadable pending file instead of raising',
@@ -5070,51 +5085,58 @@ GUARDED = [
     # between sent the entry to the back with a second "queued".
     ("a drained entry whose claim is lost keeps its place at the head",
      "app/update_engine.py",
-     "            if not self.claim_update():\n"
-     "                # Something else holds it.",
-     "            if not self.claim_update():\n"
-     "                self.enqueue_update(self.take_queued_update())\n"
-     "                return\n"
-     "                # Something else holds it.",
+     '            if not self.claim_update(hosts=[mine]):\n'
+     '                # Something else holds it.',
+     '            if not self.claim_update(hosts=[mine]):\n'
+     '                self.enqueue_update(self.take_queued_update(host=mine))\n'
+     '                return\n'
+     '                # Something else holds it.',
      "test_update_queue.py"),
 
     ("…and the drain holds its claim through the entry",
      "app/update_engine.py",
-     "            key = self.take_queued_update()\n            if key is None:\n"
-     "                # Emptied between",
-     "            self._update_lock.release()\n"
-     "            key = self.take_queued_update()\n            if key is None:\n"
-     "                # Emptied between",
+     '            key = self.take_queued_update(host=mine)\n'
+     '            if key is None:\n'
+     '                # Emptied between',
+     '            self.release_update(hosts=[mine], kick=False)\n'
+     '            key = self.take_queued_update(host=mine)\n'
+     '            if key is None:\n'
+     '                # Emptied between',
      "test_update_queue.py"),
 
     ("…and gives it back after each entry",
      "app/update_engine.py",
-     "            self.release_update(after=after, kick=False)\n\n"
-     "    def _drop_for_selfupdate(",
-     "            pass\n\n"
-     "    def _drop_for_selfupdate(",
+     '            self.release_update(after=after, kick=False, hosts=[mine])\n'
+     '\n'
+     '    def _drop_for_selfupdate(',
+     '            pass\n'
+     '\n'
+     '    def _drop_for_selfupdate(',
      "test_update_queue.py"),
 
     ("…handing each release the connection's after()",
      "app/update_engine.py",
-     "            self.release_update(after=after, kick=False)\n\n"
-     "    def _drop_for_selfupdate(",
-     "            self.release_update(after=None, kick=False)\n\n"
-     "    def _drop_for_selfupdate(",
+     '            self.release_update(after=after, kick=False, hosts=[mine])\n'
+     '\n'
+     '    def _drop_for_selfupdate(',
+     '            self.release_update(after=None, kick=False, hosts=[mine])\n'
+     '\n'
+     '    def _drop_for_selfupdate(',
      "test_update_queue.py"),
 
     ("…and does not claim at all for an empty queue",
      "app/update_engine.py",
-     "            if not self.has_queued_updates():\n                return\n"
-     "            # Claimed per entry",
-     "            # Claimed per entry",
+     '            if not self.has_queued_updates(mine):\n'
+     '                return\n'
+     '            # Claimed per entry',
+     '            # Claimed per entry',
      "test_update_queue.py"),
 
     ("a queue emptied between the drain's look and its claim gives the claim back",
      "app/update_engine.py",
-     "                # Emptied between the look and the claim.\n"
-     "                self.release_update(after=after, kick=False)\n",
-     "                # Emptied between the look and the claim.\n",
+     '                # Emptied between the look and the claim.\n'
+     '                self.release_update(after=after, kick=False, hosts=[mine])\n',
+     '                # Emptied between the look and the claim.\n',
      "test_update_queue.py"),
 
     # Q10 review: the rest was named and dropped before the self-update
@@ -5123,27 +5145,27 @@ GUARDED = [
     # there kept the update lock for good.
     ("a drained entry is given back before anything is said about it",
      "app/update_engine.py",
-     "            # this entry runs from this release, through `after`, and the\n"
-     "            # top of the loop then sees whether it is restarting.\n"
-     "            self.release_update(after=after, kick=False)\n",
-     "            # this entry runs from this release, through `after`, and the\n"
-     "            # top of the loop then sees whether it is restarting.\n"
-     "            if self._drop_for_selfupdate(say):\n"
-     "                self.release_update(after=after, kick=False)\n"
-     "                return\n"
-     "            self.release_update(after=after, kick=False)\n",
+     '            # this entry runs from this release, through `after`, and the\n'
+     '            # top of the loop then sees whether it is restarting.\n'
+     '            self.release_update(after=after, kick=False, hosts=[mine])\n',
+     '            # this entry runs from this release, through `after`, and the\n'
+     '            # top of the loop then sees whether it is restarting.\n'
+     '            if self._drop_for_selfupdate(say):\n'
+     '                self.release_update(after=after, kick=False, hosts=[mine])\n'
+     '                return\n'
+     '            self.release_update(after=after, kick=False, hosts=[mine])\n',
      "test_update_queue.py"),
 
     ("…a self-update after a drained entry that does not restart drops nothing",
      "app/update_engine.py",
-     "            # top of the loop then sees whether it is restarting.\n"
-     "            self.release_update(after=after, kick=False)\n",
-     "            # top of the loop then sees whether it is restarting.\n"
-     "            _su = self._queued_selfupdate\n"
-     "            self.release_update(after=after, kick=False)\n"
-     "            if _su:\n"
-     "                self.drop_queued_updates()\n"
-     "                return\n",
+     '            # top of the loop then sees whether it is restarting.\n'
+     '            self.release_update(after=after, kick=False, hosts=[mine])\n',
+     '            # top of the loop then sees whether it is restarting.\n'
+     '            _su = self._queued_selfupdate\n'
+     '            self.release_update(after=after, kick=False, hosts=[mine])\n'
+     '            if _su:\n'
+     '                self.drop_queued_updates()\n'
+     '                return\n',
      "test_update_queue.py"),
 
     ("…and a swap under way names the rest it takes with it",
@@ -5172,9 +5194,9 @@ GUARDED = [
 
     ("…nor left holding the lock",
      "app/update_engine.py",
-     "                self.release_update(after=after, kick=False)\n"
-     "                if not isinstance(e, Exception):\n",
-     "                if not isinstance(e, Exception):\n",
+     '                self.release_update(after=after, kick=False, hosts=[mine])\n'
+     '                if not isinstance(e, Exception):\n',
+     '                if not isinstance(e, Exception):\n',
      "test_update_queue.py"),
 
     # Since Q13 a drained entry is the engine's `_drain_one`, which runs
@@ -5182,11 +5204,11 @@ GUARDED = [
     ('a drained entry does not claim for itself',
      'app/update_engine.py',
      '        seam = self._seam()\n'
-     '        taken = getattr(self, "_last_taken", None)',
+     '        since = self._taken_since(key)',
      '        if not self.claim_update():\n'
      '            return None\n'
      '        seam = self._seam()\n'
-     '        taken = getattr(self, "_last_taken", None)',
+     '        since = self._taken_since(key)',
      'test_update_queue.py'),
 
     ("…nor give back the drain's claim",
@@ -5198,14 +5220,14 @@ GUARDED = [
 
     ("…and the drainer hands each release the engine's self-update hand-over",
      "app/update_engine.py",
-     "                             after=after or self._hand_on_selfupdate)\n",
-     "                             after=after)\n",
+     '                             after=after or self._hand_on_selfupdate,\n',
+     '                             after=after,\n',
      "test_update_queue.py"),
 
     ("…or the after() of the release that kicked it",
      "app/update_engine.py",
-     "                             after=after or self._hand_on_selfupdate)\n",
-     "                             after=self._hand_on_selfupdate)\n",
+     '                             after=after or self._hand_on_selfupdate,\n',
+     '                             after=self._hand_on_selfupdate,\n',
      "test_update_queue.py"),
 
     ("…which starts a self-update queued behind a drained entry",
@@ -5464,20 +5486,19 @@ GUARDED = [
      "                engine.kick_drain()\n",
      "test_update_queue_sweep.py"),
 
-    ("two kicks at once start one drainer",
+    ('two kicks at once start one drainer for a host',
      "app/update_engine.py",
-     "                if (getattr(self, \"_drainer\", None) is not None\n"
-     "                        or not self._update_queue):\n",
-     "                if not self._update_queue:\n",
-     "test_update_queue_sweep.py"),
+     '                    if h in drainers or (hosts is not None\n',
+     '                    if (hosts is not None\n',
+     "test_parallel_hosts.py"),
 
     ("…and the drainer gives the slot back when it is done",
      "app/update_engine.py",
-     "            with self._update_queue_lock:\n"
-     "                self._drainer = None\n"
-     "        # Not after a drain that raised",
-     "            pass\n"
-     "        # Not after a drain that raised",
+     '            with self._update_queue_lock:\n'
+     '                (getattr(self, "_drainers", None) or {}).pop(host, None)\n'
+     '        # Not after a drain that raised',
+     '            pass\n'
+     '        # Not after a drain that raised',
      "test_update_queue_sweep.py"),
 
     ("every release works off what queued behind it",
@@ -5596,7 +5617,7 @@ GUARDED = [
      '                                    pos=params.get("pos", 0)))\n',
      '                lines.append(self.t("update_batch_line_queued", name=name,\n'
      '                                    pos=1))\n',
-     'test_telegram_callback_matrix.py'),
+     'test_parallel_hosts.py'),
 
     ("…and one already waiting is told so, not given a place",
      'app/telegram_bot.py',
@@ -6047,15 +6068,15 @@ GUARDED = [
 
     ('"Update all" keeps a held entry in the pending file',
      'app/telegram_bot.py',
-     '                                           if pending_key(u) not in held])\n',
-     '                                           ])\n',
+     '                                       if pending_key(u) not in held])\n',
+     '                                       ])\n',
      'test_queue_held_back.py'),
 
     ('…also when it read the whole file (bare update_all, /updateall), which '
      'it used to clear',
      'app/telegram_bot.py',
-     '            if from_snapshot or held:\n',
-     '            if from_snapshot:\n',
+     '                                       if pending_key(u) not in held])\n',
+     '                                       ])\n',
      'test_queue_held_back.py'),
 
     ("…because each host's batch hands back what it held",
@@ -6377,7 +6398,7 @@ GUARDED = [
 
     ('…which the drain knows for the entry it took',
      'app/update_engine.py',
-     '        since = taken[1] if taken and taken[0] == key else None\n',
+     '        since = self._taken_since(key)\n',
      '        since = None\n',
      'test_selfupdate_swap_queue.py'),
 
@@ -6819,8 +6840,8 @@ GUARDED = [
      'app/update_engine.py',
      '        if _being_stopped():\n'
      '            return False\n'
-     '        return self._update_lock.acquire(blocking=False)\n',
-     '        return self._update_lock.acquire(blocking=False)\n',
+     '        names = _claim_host_names(keys, hosts)\n',
+     '        names = _claim_host_names(keys, hosts)\n',
      'test_selfupdate_swap_queue.py'),
 
     ('…and no drainer starts, whoever kicks',
@@ -7001,6 +7022,204 @@ GUARDED = [
      '    if False:\n'
      '        return False\n',
      'test_web_locked_hint.py'),
+
+    # P1: updates on different hosts run side by side. The door takes the
+    # named hosts, not the whole lock.
+    ("an update on one host does not wait for another host's",
+     'app/update_engine.py',
+     '        return lock.try_hosts(names)\n',
+     '        return lock.acquire(blocking=False)\n',
+     'test_parallel_hosts.py'),
+
+    ('a host never runs two updates at once',
+     'app/update_engine.py',
+     '            if self._whole or (self._hosts & names):\n',
+     '            if self._whole:\n',
+     'test_parallel_hosts.py'),
+
+    ('nothing takes every host while one host is held',
+     'app/update_engine.py',
+     '        return not self._whole and not self._hosts\n',
+     '        return not self._whole\n',
+     'test_parallel_hosts.py'),
+
+    ('…and no host is taken while every host is held',
+     'app/update_engine.py',
+     '            if self._whole or (self._hosts & names):\n'
+     '                return False\n',
+     '            if (self._hosts & names):\n'
+     '                return False\n',
+     'test_parallel_hosts.py'),
+
+    ('giving one host back leaves the others held',
+     'app/update_engine.py',
+     '            self._hosts -= names\n',
+     '            self._hosts.clear()\n',
+     'test_parallel_hosts.py'),
+
+    ('a self-update waiting for a busy host keeps other hosts from starting',
+     'app/update_engine.py',
+     '        if getattr(self, "_queued_selfupdate", None) and lock.locked():\n'
+     '            return False\n',
+     '',
+     'test_parallel_hosts.py'),
+
+    ('…and is taken off only once the last host is given back',
+     'app/selfupdate.py',
+     '    if busy:\n'
+     '        return\n'
+     '    ctx._queued_selfupdate = None',
+     '    ctx._queued_selfupdate = None',
+     'test_parallel_hosts.py'),
+
+    ('…while the queue behind it waits instead of being dropped',
+     'app/update_engine.py',
+     '                if self.update_claimed:\n'
+     '                    # Another host is still updating (P1).',
+     '                if False:\n'
+     '                    # Another host is still updating (P1).',
+     'test_parallel_hosts.py'),
+
+    ('every host with queued entries gets a drainer of its own',
+     'app/update_engine.py',
+     '                    first = first or t\n',
+     '                    first = first or t\n'
+     '                    break\n',
+     'test_parallel_hosts.py'),
+
+    ('a drainer claims its own host only',
+     'app/update_engine.py',
+     '            if not self.claim_update(hosts=[mine]):\n',
+     '            if not self.claim_update():\n',
+     'test_parallel_hosts.py'),
+
+    ("…and takes only its own host's entries",
+     'app/update_engine.py',
+     '                if host is None or _host_of_key(k) == host:\n',
+     '                if True:\n',
+     'test_parallel_hosts.py'),
+
+    ('a queued place is counted on its own host',
+     'app/update_engine.py',
+     '        if _host_of_key(k) == host:\n'
+     '            place += 1\n',
+     '        if True:\n'
+     '            place += 1\n',
+     'test_parallel_hosts.py'),
+
+    ("a request queued over a busy and a free host starts the free host's part at once",
+     'app/update_engine.py',
+     '        if any(p > 0 for p in positions.values()):\n'
+     '            _kick_free_hosts(self)\n',
+     '',
+     'test_parallel_hosts.py'),
+
+    ('an entry queued on a free host while another is busy is swept',
+     'app/update_engine.py',
+     '                    or all(self.host_busy(h) for h in self.queued_hosts())):\n',
+     '                    or True):\n',
+     'test_parallel_hosts.py'),
+
+    # P1: what only the one lock protected, each kept apart per host or
+    # given a lock of its own.
+    ('a single update takes its entry out of a pending file read again, not of its old copy',
+     'app/update_engine.py',
+     '                    if fresh is not None:\n'
+     '                        updates = fresh\n',
+     '                    if False:\n'
+     '                        updates = fresh\n',
+     'test_parallel_hosts.py'),
+
+    ("…under the file's lock",
+     'app/update_engine.py',
+     '                with _pending.LOCK:\n'
+     '                    fresh = _pending.load(pending_file)\n',
+     '                with __import__("threading").Lock():\n'
+     '                    fresh = _pending.load(pending_file)\n',
+     'test_parallel_hosts.py'),
+
+    ("a removal from the pending file holds the file's lock",
+     'app/pending.py',
+     '    with LOCK:\n'
+     '        data = load(path)\n',
+     '    with threading.Lock():\n'
+     '        data = load(path)\n',
+     'test_parallel_hosts.py'),
+
+    ('a check merges its result into the pending file under the same lock',
+     'app/update_checker.py',
+     '        with _pending_merge.LOCK:\n',
+     '        with __import__("threading").Lock():\n',
+     'test_parallel_hosts.py'),
+
+    ("two hosts' history entries written at once are both kept",
+     'app/update_checker.py',
+     '        with path_lock(self.config.history_file):\n',
+     '        with __import__("threading").Lock():\n',
+     'test_parallel_hosts.py'),
+
+    ('every host has its own crash-recovery journal',
+     'app/recovery.py',
+     '    if not path or host in (None, "", "local"):\n'
+     '        return path\n',
+     '    if True:\n'
+     '        return path\n',
+     'test_parallel_hosts.py'),
+
+    ('…and the next boot recovers each on its own host',
+     'app/recovery.py',
+     '            msg = recover_interrupted_update(config, h.backend, t,\n',
+     '            msg = recover_interrupted_update(config, list(hosts)[0].backend, t,\n',
+     'test_parallel_hosts.py'),
+
+    ('…for every managed host',
+     'app/main.py',
+     '        recovery_msg = recover_interrupted_updates(config, host_registry, t)\n',
+     '        recovery_msg = recover_interrupted_updates(config, [host_registry.local], t)\n',
+     'test_parallel_hosts.py'),
+
+    ("a batch on another thread does not reset this one's 'already pruned'",
+     'app/update_engine.py',
+     '_BATCH = threading.local()\n',
+     '_BATCH = threading\n',
+     'test_parallel_hosts.py'),
+
+    ('a remote batch prunes the local disk only while every host is held',
+     'app/update_engine.py',
+     '    return bool(getattr(getattr(engine, "_update_lock", None), "whole", True))\n',
+     '    return True\n',
+     'test_parallel_hosts.py'),
+
+    ("a drain names 'already updated' from its own entry's queue time",
+     'app/update_engine.py',
+     '            taken[key] = self._queued_at.pop(key, None)\n',
+     '            taken.clear()\n'
+     '            taken[key] = self._queued_at.pop(key, None)\n',
+     'test_parallel_hosts.py'),
+
+    ("Telegram's tap gives back the host it claimed",
+     'app/telegram_bot.py',
+     '            self.engine.release_update(after=self._run_queued_selfupdate,\n'
+     '                                       keys=[container_key])\n'
+     '\n'
+     '    def _single_update_skipped(',
+     '            self.engine.release_update(after=self._run_queued_selfupdate)\n'
+     '\n'
+     '    def _single_update_skipped(',
+     'test_parallel_hosts.py'),
+
+    ("Telegram's 'Update all' runs only the hosts it claimed",
+     'app/telegram_bot.py',
+     '                    updates = [u for u in updates if isinstance(u, dict)\n'
+     '                               and pending_host(u) in claimed_hosts]\n',
+     '                    pass\n',
+     'test_parallel_hosts.py'),
+
+    ("…and leaves an entry another host's check wrote meanwhile in the file",
+     'app/telegram_bot.py',
+     '            self._remove_from_pending([pending_key(u) for u in updates\n',
+     '            _pending.clear(pending_file) or self._remove_from_pending([pending_key(u) for u in updates\n',
+     'test_parallel_hosts.py'),
 
 ]
 

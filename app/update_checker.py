@@ -2382,7 +2382,7 @@ class UpdateChecker:
         """
         try:
             from container_store import atomic_write_json
-            path = getattr(self.config, "inflight_file", "")
+            path = self._inflight_path()
             if path:
                 atomic_write_json(path, {
                     "name": name, "old_name": old_name, "image": image,
@@ -2392,10 +2392,18 @@ class UpdateChecker:
         except Exception as e:
             self._debug(f"  Could not journal the in-flight update: {e}")
 
+    def _inflight_path(self):
+        """This host's journal file (`recovery.inflight_path`): one per
+        host since P1, so two hosts recreating side by side do not write
+        over, or delete, each other's note."""
+        from recovery import inflight_path
+        return inflight_path(self.config, getattr(
+            getattr(self, "backend", None), "name", None))
+
     def _clear_inflight(self):
         """The swap landed, one way or the other."""
         try:
-            path = getattr(self.config, "inflight_file", "")
+            path = self._inflight_path()
             if path and os.path.exists(path):
                 os.unlink(path)
         except OSError as e:
@@ -2418,18 +2426,23 @@ class UpdateChecker:
         _host = getattr(self.backend, "name", _LOCAL) or _LOCAL
         if _host != _LOCAL:
             entry["host"] = _host
-        history = []
-        if os.path.exists(self.config.history_file):
-            try:
-                with open(self.config.history_file, encoding="utf-8") as f:
-                    history = json.load(f)
-            except (json.JSONDecodeError, IOError):
-                pass
-        history.append(entry)
-        # Keep last 100 entries — atomic write (v1.22.1)
-        history = history[-100:]
-        from container_store import atomic_write_json
-        atomic_write_json(self.config.history_file, history, indent=2)
+        # Read, appended and written under the file's lock (P1): two
+        # hosts finishing an update in the same moment each read the old
+        # list, and the later write lost the other's entry — its update
+        # was gone from the history and from "already updated" (Q16i).
+        from container_store import atomic_write_json, path_lock
+        with path_lock(self.config.history_file):
+            history = []
+            if os.path.exists(self.config.history_file):
+                try:
+                    with open(self.config.history_file, encoding="utf-8") as f:
+                        history = json.load(f)
+                except (json.JSONDecodeError, IOError):
+                    pass
+            history.append(entry)
+            # Keep last 100 entries — atomic write (v1.22.1)
+            history = history[-100:]
+            atomic_write_json(self.config.history_file, history, indent=2)
 
     @staticmethod
     def _own_id_candidates():
@@ -3677,47 +3690,52 @@ class UpdateChecker:
                 return []
             return data if isinstance(data, list) else []
 
-        if only is None:
-            # A full scan is authoritative for THIS host only. With several
-            # hosts managed, each one scans on its own schedule, so wiping
-            # the whole file here would delete the other hosts' pending
-            # updates — and with them their Web UI badges and buttons.
-            prev = _read_pending()
-            # An unreadable pin list makes `get_running_containers` skip
-            # every container, so this run checked nothing and `updates`
-            # is empty — and an empty result from a full scan reads as
-            # "everything is up to date". That wiped this host's whole
-            # pending list, badges and buttons with it, on top of
-            # stopping the updates. Nothing here re-verified anything,
-            # so nothing here may drop an entry either.
-            if pin_unreadable:
-                failed_checks |= {u.get("name") for u in prev
-                                  if isinstance(u, dict)
-                                  and _host_of(u) == host_name
-                                  and u.get("name")}
-            merged, carried = merge_pending(prev, updates, failed_checks,
-                                            host_name, _host_of)
-            if carried:
-                self._debug(f"  Kept {carried} pending update(s) whose "
-                            f"check could not be completed this run")
-            atomic_write_json(self.config.pending_file, merged)
-        else:
-            # A scoped run only knows about the containers it actually
-            # checked. Writing `updates` wholesale here would wipe every
-            # OTHER container's pending entry — and with it its update
-            # badge and update button in the Web UI. So: replace the
-            # entries of the checked names, pass the rest through
-            # untouched. A missing/corrupt file is treated as empty, same
-            # as everywhere else that reads this file.
-            checked = {c["name"] for c in containers}
-            # Only OUR host's entries for the checked names get replaced —
-            # another host may legitimately run a container of the same name.
-            merged = [u for u in _read_pending()
-                      if isinstance(u, dict)
-                      and not (_host_of(u) == host_name
-                               and u.get("name") in checked)]
-            merged.extend(updates)
-            atomic_write_json(self.config.pending_file, merged)
+        # Read, merged and written under the file's lock (P1): an update
+        # finishing on another host takes its own entry out meanwhile, and
+        # a merge from a copy read before that put it back.
+        import pending as _pending_merge
+        with _pending_merge.LOCK:
+            if only is None:
+                # A full scan is authoritative for THIS host only. With several
+                # hosts managed, each one scans on its own schedule, so wiping
+                # the whole file here would delete the other hosts' pending
+                # updates — and with them their Web UI badges and buttons.
+                prev = _read_pending()
+                # An unreadable pin list makes `get_running_containers` skip
+                # every container, so this run checked nothing and `updates`
+                # is empty — and an empty result from a full scan reads as
+                # "everything is up to date". That wiped this host's whole
+                # pending list, badges and buttons with it, on top of
+                # stopping the updates. Nothing here re-verified anything,
+                # so nothing here may drop an entry either.
+                if pin_unreadable:
+                    failed_checks |= {u.get("name") for u in prev
+                                      if isinstance(u, dict)
+                                      and _host_of(u) == host_name
+                                      and u.get("name")}
+                merged, carried = merge_pending(prev, updates, failed_checks,
+                                                host_name, _host_of)
+                if carried:
+                    self._debug(f"  Kept {carried} pending update(s) whose "
+                                f"check could not be completed this run")
+                atomic_write_json(self.config.pending_file, merged)
+            else:
+                # A scoped run only knows about the containers it actually
+                # checked. Writing `updates` wholesale here would wipe every
+                # OTHER container's pending entry — and with it its update
+                # badge and update button in the Web UI. So: replace the
+                # entries of the checked names, pass the rest through
+                # untouched. A missing/corrupt file is treated as empty, same
+                # as everywhere else that reads this file.
+                checked = {c["name"] for c in containers}
+                # Only OUR host's entries for the checked names get replaced —
+                # another host may legitimately run a container of the same name.
+                merged = [u for u in _read_pending()
+                          if isinstance(u, dict)
+                          and not (_host_of(u) == host_name
+                                   and u.get("name") in checked)]
+                merged.extend(updates)
+                atomic_write_json(self.config.pending_file, merged)
         self._debug(f"Found {len(updates)} updates.")
 
         # Send the debug trace to Telegram ONLY when a check actually

@@ -33,8 +33,25 @@ import time
 INFLIGHT_TRUST_SECONDS = 24 * 3600
 
 
-def read_inflight(config):
+def inflight_path(config, host=None):
+    """The journal file for `host`'s update in flight.
+
+    One per host since P1. Until then there was one file for every host,
+    and with hosts updating side by side the second recreate overwrote
+    the first one's note and the first one to finish deleted the other's:
+    a kill in that window left a container stopped and renamed with no
+    note to bring it back. The local host keeps the file it always had,
+    so a single-host install reads and writes exactly what it did."""
     path = getattr(config, "inflight_file", "")
+    if not path or host in (None, "", "local"):
+        return path
+    safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in host)
+    root, ext = os.path.splitext(path)
+    return f"{root}.{safe}{ext}"
+
+
+def read_inflight(config, host=None):
+    path = inflight_path(config, host)
     if not path or not os.path.exists(path):
         return None
     try:
@@ -44,29 +61,48 @@ def read_inflight(config):
         return None
 
 
-def clear_inflight(config):
+def clear_inflight(config, host=None):
     try:
-        path = getattr(config, "inflight_file", "")
+        path = inflight_path(config, host)
         if path and os.path.exists(path):
             os.unlink(path)
     except OSError:
         pass
 
 
-def recover_interrupted_update(config, backend, t=None):
+def recover_interrupted_updates(config, hosts, t=None):
+    """`recover_interrupted_update` for every managed host, each with
+    its own journal and its own backend (P1). Returns the messages, one
+    per line; "" when there is nothing to say. Never raises."""
+    out = []
+    for h in hosts or ():
+        try:
+            msg = recover_interrupted_update(config, h.backend, t,
+                                             host=h.name)
+        except Exception as e:                              # pragma: no cover
+            msg = ""
+            print(f"Recovery check for {getattr(h, 'name', '?')} failed "
+                  f"(non-fatal): {e}")
+        if msg:
+            out.append(msg)
+    return "\n".join(out)
+
+
+def recover_interrupted_update(config, backend, t=None, host=None):
     """Finish or report an update that was cut off mid-swap.
 
-    Returns a user-facing message, or "" when there is nothing to say.
-    Never raises: this runs on the startup path and a failure here must
-    not stop Docksentry from coming up.
+    `host` names whose journal to read (`inflight_path`); `backend` must
+    be that host's. Returns a user-facing message, or "" when there is
+    nothing to say. Never raises: this runs on the startup path and a
+    failure here must not stop Docksentry from coming up.
     """
-    rec = read_inflight(config)
+    rec = read_inflight(config, host)
     if not rec:
         return ""
     name = rec.get("name") or ""
     old_name = rec.get("old_name") or f"{name}_old"
     if not name:
-        clear_inflight(config)
+        clear_inflight(config, host)
         return ""
 
     def _t(key, **kw):
@@ -106,30 +142,30 @@ def recover_interrupted_update(config, backend, t=None):
             # because a container someone else named that way is theirs.
             if backup:
                 backend.rm(old_name, force=True, timeout=30)
-            clear_inflight(config)
+            clear_inflight(config, host)
             return ""
 
         if not backup:
             # Neither name exists. Something removed both, and inventing a
             # container here would be guesswork.
-            clear_inflight(config)
+            clear_inflight(config, host)
             return _t("recovery_gone", name=name)
 
         if age > INFLIGHT_TRUST_SECONDS:
             # Old enough that the operator has had time to act. Say so;
             # do not move their containers around on a day-old note.
-            clear_inflight(config)
+            clear_inflight(config, host)
             return _t("recovery_stale", name=name, old=old_name)
 
         r = backend.rename(old_name, name, timeout=15)
         if getattr(r, "returncode", 1) != 0:
-            clear_inflight(config)
+            clear_inflight(config, host)
             return _t("recovery_failed", name=name, old=old_name)
         backend.run(["start", name], timeout=60)
-        clear_inflight(config)
+        clear_inflight(config, host)
         return _t("recovery_restored", name=name)
     except Exception as e:                                  # pragma: no cover
-        clear_inflight(config)
+        clear_inflight(config, host)
         return _t("recovery_failed", name=name, old=old_name) + f" ({e})"[:120]
 
 

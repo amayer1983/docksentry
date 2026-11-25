@@ -1925,7 +1925,9 @@ class TelegramBot:
                     self.engine.drop_group_mates(last_group,
                                                  group_of=self._group_of)
         finally:
-            self.engine.release_update(after=self._run_queued_selfupdate)
+            # The host the tap claimed, and no other (P1).
+            self.engine.release_update(after=self._run_queued_selfupdate,
+                                       keys=[container_key])
 
     def _single_update_skipped(self, container_key, why):
         """The sentence for a tap the engine found nothing to run for:
@@ -2149,7 +2151,7 @@ class TelegramBot:
         # taken the prompt's buttons away, so the answer brings them back:
         # without them "confirm it again" had nothing to tap on Telegram
         # until the next auto pass prompted again.
-        if not self.engine.claim_update():
+        if not self.engine.claim_update(keys=[container_key]):
             self.send_message(self.t(
                 "major_confirm_busy", name=name,
                 tag=self._entry_host_tag({"host": host_name})),
@@ -2189,7 +2191,8 @@ class TelegramBot:
             if success:
                 store.remove_pending_major(name)
         finally:
-            self.engine.release_update(after=self._run_queued_selfupdate)
+            self.engine.release_update(after=self._run_queued_selfupdate,
+                                       keys=[container_key])
 
     def _restart_group_dependents(self, *a, **k):
         return self.engine._restart_group_dependents(*a, **k)
@@ -3106,6 +3109,16 @@ class TelegramBot:
                 # empty and get the answer below; the unreadable one used
                 # to raise inside the thread, after the toast.
                 updates = _pending.read(pending_file)
+                if keys:
+                    # Only the hosts this claimed (P1). A check can write a
+                    # host into the file between the look above and here,
+                    # and that host is not ours: another update may be
+                    # running on it. Its entries stay for the next run.
+                    claimed_hosts = {pending_host(u) for u in asked
+                                     if isinstance(u, dict)
+                                     and u.get("name")}
+                    updates = [u for u in updates if isinstance(u, dict)
+                               and pending_host(u) in claimed_hosts]
 
             if not updates:
                 decide("refused")
@@ -3171,19 +3184,21 @@ class TelegramBot:
                 cleaned = cleaned or bool(
                     getattr(self.engine, "_batch_cleaned", False))
 
-            if from_snapshot or held:
-                # Remove only the processed containers from pending —
-                # the file may hold others the snapshot didn't include,
-                # including same-named ones on other hosts (#7) — and
-                # none the batch held back.
-                self._remove_from_pending([pending_key(u) for u in updates
-                                           if pending_key(u) not in held])
-            else:
-                _pending.clear(pending_file)
+            # Remove only the processed containers from pending — the
+            # file may hold others the snapshot didn't include, including
+            # same-named ones on other hosts (#7) — and none the batch held
+            # back. The bare "Update all" too since P1: it used to clear the
+            # file, and another host's update or check may have written it
+            # while this ran. The file still goes once nothing is left.
+            self._remove_from_pending([pending_key(u) for u in updates
+                                       if pending_key(u) not in held])
 
             self.send_message(self.t("update_result") + "\n\n" + "\n".join(results))
         finally:
-            self.engine.release_update(after=self._run_queued_selfupdate)
+            # The hosts it claimed (P1); none named is the whole lock,
+            # as the claim was.
+            self.engine.release_update(after=self._run_queued_selfupdate,
+                                       keys=keys)
 
     # ── pending_updates.json, keyed by (host, container) ───────────────
     # The file holds EVERY managed host's pending updates in one flat list

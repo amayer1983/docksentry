@@ -227,6 +227,7 @@ class Row:
         self.cfg, self.store = cfg, store
         # As main.py wires them.
         engine = UpdateEngine(cfg, store, hosts=registry)
+        m.serial_drainers(engine)       # one table on every run (P1)
         bot = TelegramBot(cfg, store, engine, hosts=registry)
         bot.backend = self.backends["local"]
         bot.start_time = 0

@@ -401,9 +401,9 @@ def _queued_engine(eng, pending_entries, checker):
     # three keys need, and a hang is not red.
     _take, _taken = eng.take_queued_update, []
 
-    def _bounded_take():
+    def _bounded_take(host=None):
         _taken.append(1)
-        return _take() if len(_taken) <= 50 else None
+        return _take(host=host) if len(_taken) <= 50 else None
 
     eng.take_queued_update = _bounded_take
     fd, path = tempfile.mkstemp(suffix=".json")
@@ -527,8 +527,8 @@ def _door_spy(e, events):
     """Record the engine's claims and releases, and let them through."""
     real_claim, real_release = e.claim_update, e.release_update
 
-    def claim():
-        won = real_claim()
+    def claim(**kw):
+        won = real_claim(**kw)
         events.append(("claim", won))
         return won
 
@@ -759,7 +759,7 @@ e = engine()
 ev = []
 _door_spy(e, ev)
 _looks = iter([True])
-e.has_queued_updates = lambda: next(_looks, False)
+e.has_queued_updates = lambda host=None: next(_looks, False)
 _ran = []
 said = _drain_q10(e, _ran.append, after=lambda: ev.append(("after",)))
 checks["engine: a queue emptied between the look and the claim gives it back"] = (
@@ -1213,8 +1213,11 @@ drain = srcslice.section(esrc, "    def drain_queue(self", "\n    def ",
 # lock or puts an entry back on the queue. A second claim since the
 # Q13 review: once, to hand on a self-update stranded behind a release
 # that passed no `after` (driven in test_update_queue_sweep).
+# Since P1 the per-entry claim names its host and nothing else; the
+# stranded self-update still takes the whole lock.
 checks["the drain claims through the door, per entry and for a stranded self-update"] = (
-    drain is not None and drain.count("self.claim_update()") == 2
+    drain is not None and drain.count("self.claim_update()") == 1
+    and drain.count("self.claim_update(hosts=[mine])") == 1
     and "_update_lock" not in drain)
 checks["…and never puts an entry back on the queue"] = (
     drain is not None and "enqueue_update" not in drain)

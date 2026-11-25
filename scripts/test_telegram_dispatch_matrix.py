@@ -511,6 +511,34 @@ def build_world(setup, env=None):
     return cfg, store, managed, registry, backends, data
 
 
+def serial_drainers(engine):
+    """Run `engine`'s queue drainers one after another, in the order
+    they were started, for a table that has to come out the same on
+    every run.
+
+    Since P1 each host's queue has its own drainer, and a release that
+    finds two hosts' entries starts two threads at once: their lines
+    landed in either order, and one row of the callback matrix came out
+    five different ways in 80 runs (measured 25.11.2026). This keeps the
+    real drainers, the real claims and the real order within each host;
+    only one host's drainer waits for the one started before it. That
+    two hosts DO run side by side is test_parallel_hosts.py's business,
+    on unserialised drainers. Works on an engine whose drainer takes
+    one argument (before P1) as well."""
+    real = engine._drain_on_thread
+    started, lock = [], threading.Lock()
+
+    def one_after_another(*a, **kw):
+        me = threading.current_thread()
+        with lock:
+            before = list(started)
+            started.append(me)
+        for t in before:
+            t.join(30)
+        return real(*a, **kw)
+    engine._drain_on_thread = one_after_another
+
+
 def build(setup):
     """A real bot for `setup`. Returns (bot, local_checker, backends, log)."""
     from telegram_bot import TelegramBot
@@ -549,6 +577,7 @@ def build(setup):
     bot.engine.broadcast = seam
     if registry is None:
         bot.engine.local_checker = managed[0].checker
+    serial_drainers(bot.engine)
     _seed_pending(cfg, setup)
     return bot, managed[0].checker, backends, log, data
 

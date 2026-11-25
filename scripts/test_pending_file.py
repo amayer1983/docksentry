@@ -482,7 +482,10 @@ TG_SECTIONS = [
                       label="Telegram update_skip"),
      ("pending_store.read(", "pending_store.write(", "pending_store.clear(")),
     ("Engine run_keys' rewrite", _single, ("_pending.write(",)),
-    ("Telegram run_updates' delete", _run, ("_pending.clear(",)),
+    # Since P1 "Update all" no longer clears the file: it takes out what
+    # it ran, through the shared removal (`pending.remove`), and the file
+    # goes once nothing is left.
+    ("Telegram run_updates' removal", _run, ("self._remove_from_pending(",)),
     ("Telegram auto-update rewrite", _auto, ("_pending.read(",
                                             "_pending.write(")),
 ]

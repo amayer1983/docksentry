@@ -178,10 +178,13 @@ checks["…and Telegram says each of them once"] = (
     and len(_results(said, "web @nas")) == 1)
 checks["…and 'all done' is said once, after the last of them"] = (
     [s for s in said if _all_done in s] == [said[-1]])
+# The tapped db first; then local's and nas's queued entries, each host
+# on its own drainer since P1, so between the two hosts in no set order.
+_ran_q = [b for k, b, _ in row.log if k == "ran"]
 checks["…and the queue is worked off"] = (
     row.bot.engine.queued_updates() == []
-    and [b for k, b, _ in row.log if k == "ran"]
-    == ["local:db", "local:web", "nas:web"])
+    and _ran_q[:1] == ["local:db"]
+    and sorted(_ran_q[1:]) == ["local:web", "nas:web"])
 _done(row)
 
 # ── queued, worked off by the poll loop's sweep ──────────────────────
@@ -724,7 +727,8 @@ row.do(("group", "nas", "g2", ["web", "media"]))
 
 def _waits(last, host, name, now):
     got = []
-    eng._last_recreate = last
+    # One last recreate per host since P1, kept under its own host.
+    eng._last_recreate = {last[0]: last} if last else {}
     eng._clock = lambda: now
     eng._sleep = got.append
     with contextlib.redirect_stdout(io.StringIO()):
@@ -745,9 +749,13 @@ checks["…and nothing once both have passed"] = (
 checks["…no pause for a container outside that group"] = (
     _waits(("local", "g1", "web", 1000.0), "local", "other", 1000.0)
     == [60])
-checks["…nor for a container in another host's group"] = (
+# Since P1 a recreate on another host owes nothing at all, its cooldown
+# included: the cooldown protects the machine it ran on, and with hosts
+# updating side by side the last recreate anywhere was as often as not
+# another host's.
+checks["…nor anything for a container on another host, its group or not"] = (
     _waits(("local", "g1", "web", 1000.0), "nas", "media", 1000.0)
-    == [60])
+    == [])
 checks["…and no wait at all with nothing run before"] = (
     _waits(None, "local", "db", 1000.0) == [])
 # Group ids are global in the raw store and the per-host views only
@@ -763,7 +771,7 @@ checks["…nor for another host's member of a group id that spans hosts"] = (
     "media" in (row.bot._store_for("nas").get_groups().get("g3") or {})
     .get("containers", [])
     and _waits(("local", "g3", "web", 1000.0), "nas", "media", 1000.0)
-    == [60])
+    == [])
 _done(row)
 
 # ── a host that stops answering (Q11c review) ───────────────────────

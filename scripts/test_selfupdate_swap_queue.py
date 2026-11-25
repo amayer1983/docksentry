@@ -210,8 +210,19 @@ class World:
             g = world.gate
             if g is not None and key == g[0]:
                 world.gate = None
+                # The other hosts are busy too while this one is held
+                # (P1): every host has its own lock now, and these rows
+                # queue another host's container behind the held one. A
+                # flow elsewhere holds them, taken and given back raw so
+                # nothing here kicks or hands anything on.
+                lock = world.eng._update_lock
+                others = {h.name for h in world.reg} - {ch.backend.name}
+                held = bool(others) and getattr(lock, "try_hosts",
+                                                lambda _h: False)(others)
                 g[1].set()
                 g[2].wait(20)
+                if held:
+                    lock.release_hosts(others)
             ok, msg = world.orig_uc(ch, name, image, *a, **kw)
             # Into the update history, as the real `update_container`
             # writes it on every outcome: the drain decides "already
@@ -628,9 +639,12 @@ def swap_checks():
                         f"telegram {tg!r}, plugins {plug!r}"))
             out.append((f"…the queue is not called 'did not run', and it "
                         f"runs: both queued updates are done",
+                        # The two queued ones on their own hosts'
+                        # drainers since P1, in no set order between them.
                         not _has(said, "queued updates did not run")
-                        and w.updated[:3] == ["local:web", "nas:web",
-                                              "local:db"],
+                        and w.updated[:1] == ["local:web"]
+                        and sorted(w.updated[1:3]) == ["local:db",
+                                                       "nas:web"],
                         f"said {said!r}, updated {w.updated!r}"))
             out.append((f"…flag down, lock free, the next tap runs",
                         flag is False and held is False
@@ -1808,9 +1822,12 @@ def handover_checks():
             queued = w.queue()
             go.set()
             th.join(10)
-            # No sweep: only what the release itself starts.
-            d = w.eng._drainer
-            if d is not None:
+            # No sweep: only what the release itself starts — one drainer
+            # per host since P1, so every one of them.
+            for _ in range(20):
+                d = w.eng._drainer
+                if d is None:
+                    break
                 d.join(10)
             ran = list(w.updated)
         out.append(("a self-update that finds nothing: what queued during "

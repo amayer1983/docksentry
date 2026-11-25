@@ -123,12 +123,16 @@ LOCK_OPS = {
     # ── claims ──
     # Claims through the engine's claim-or-queue (Q7): busy, the engine
     # queues the tap and this only translates the answer.
+    # Since P1 every claim and release names the hosts it is for (the
+    # keys' hosts); one naming nothing is the whole lock.
     ("telegram_bot.py", "TelegramBot._run_single_update"):
         ("CLAIM", ["claim_or_queue(container_key)",
-                   "release_update(after=self._run_queued_selfupdate)"]),
+                   "release_update(after=self._run_queued_selfupdate, "
+                   "keys=[container_key])"]),
     ("telegram_bot.py", "TelegramBot._confirm_major_update"):
-        ("CLAIM", ["claim_update()",
-                   "release_update(after=self._run_queued_selfupdate)"]),
+        ("CLAIM", ["claim_update(keys=[container_key])",
+                   "release_update(after=self._run_queued_selfupdate, "
+                   "keys=[container_key])"]),
     ("telegram_bot.py", "TelegramBot.handle_autoupdates"):
         ("CLAIM", ["claim_update()",
                    "release_update(after=self._run_queued_selfupdate)"]),
@@ -145,7 +149,8 @@ LOCK_OPS = {
     # through the engine's claim-or-queue (Q16); one claim runs it free.
     ("telegram_bot.py", "TelegramBot.run_updates"):
         ("CLAIM", ["claim_or_queue_many(keys)",
-                   "release_update(after=self._run_queued_selfupdate)"]),
+                   "release_update(after=self._run_queued_selfupdate, "
+                   "keys=keys)"]),
     # Discord's /update and confirmed /updateall claim through the
     # engine's claim-or-queue (Q15): busy, their containers are queued
     # and the answer says where.
@@ -166,7 +171,8 @@ LOCK_OPS = {
     # own release only runs when the thread cannot start.
     ("web_ui.py", "create_handler.WebHandler._start_web_update"):
         ("CLAIM", ["claim_or_queue_many(keys)",
-                   "release_update(after=bot._run_queued_selfupdate)"]),
+                   "release_update(after=bot._run_queued_selfupdate, "
+                   "keys=keys)"]),
     # Sanctioned raw site (Q3): the self-update keeps its own raw claim by
     # design, because it keeps the lock past its own return once the
     # helper container is launched. RAW_CLAIMS below says it is the only
@@ -185,12 +191,17 @@ LOCK_OPS = {
     # drainer (`kick_drain`) below. The second claim and fourth release
     # (Q13 review) hand on a self-update that waits with the lock free,
     # stranded behind a release that passed no `after`.
+    # Since P1 the per-entry claim and its releases name the drain's one
+    # host (`mine`); the hand-over of a stranded self-update still takes
+    # and gives back the whole lock, and when another host holds it the
+    # drain only looks (`update_claimed`) and leaves the queue.
     ("update_engine.py", "UpdateEngine.drain_queue"):
-        ("CLAIM", ["claim_update()", "claim_update()",
+        ("CLAIM", ["claim_update()", "claim_update(hosts=[mine])",
                    "release_update(after=after, kick=False)",
-                   "release_update(after=after, kick=False)",
-                   "release_update(after=after, kick=False)",
-                   "release_update(after=after, kick=False)"]),
+                   "release_update(after=after, kick=False, hosts=[mine])",
+                   "release_update(after=after, kick=False, hosts=[mine])",
+                   "release_update(after=after, kick=False, hosts=[mine])",
+                   "update_claimed"]),
     # ── readers ──
     # Only looks since Q4. As a probe it took the lock for a moment, and
     # a real claim landing in that moment was refused.
@@ -201,32 +212,44 @@ LOCK_OPS = {
     # all hand it `kick_drain`. Asks the door like the Web banner does.
     ("update_engine.py", "UpdateEngine.sweep_queue"):
         ("READER", ["update_claimed"]),
+    # Whether one host is held (P1), for the sweep and the queue's kick
+    # of free hosts. A plain lock (a stand-in engine) is the whole lock.
+    ("update_engine.py", "_host_busy"):
+        ("READER", ["holds", "locked"]),
+    # A queued self-update waits while any host is still held (P1).
+    ("selfupdate.py", "run_queued"):
+        ("READER", ["locked"]),
     # ── release helper ──
     # Release through the door, then hand on a queued self-update.
     # Discord's two update commands give the lock back only through here.
     ("discord_bot.py", "DiscordBot._release_lock"):
-        ("RELEASE", ["release_update(after=self._hand_on_selfupdate)"]),
+        ("RELEASE", ["release_update(after=self._hand_on_selfupdate, "
+                     "keys=keys)"]),
     # The Web worker runs under the claim `_start_web_update` took for it
     # and gives it back in its finally (Q14), with the same self-update
     # hand-over as the chats. Driven through `_start_web_update`.
     ("web_ui.py", "create_handler.WebHandler._run_web_update_batch"):
-        ("RELEASE", ["release_update(after=bot._run_queued_selfupdate)"]),
+        ("RELEASE", ["release_update(after=bot._run_queued_selfupdate, "
+                     "keys=keys)"]),
     # ── the door ──
+    # Whole, or the named hosts (P1); while a self-update waits behind a
+    # held host, no host claim (`locked`).
     ("update_engine.py", "UpdateEngine.claim_update"):
-        ("DOOR", ["acquire(blocking=False)"]),
+        ("DOOR", ["acquire(blocking=False)", "locked", "try_hosts"]),
     ("update_engine.py", "UpdateEngine.release_update"):
-        ("DOOR", ["release"]),
+        ("DOOR", ["release", "release_hosts"]),
     ("update_engine.py", "UpdateEngine.update_claim"):
-        ("DOOR", ["claim_update()", "release_update(after=after)"]),
+        ("DOOR", ["claim_update(keys=keys, hosts=hosts)",
+                  "release_update(after=after, keys=keys, hosts=hosts)"]),
     ("update_engine.py", "UpdateEngine.update_claimed"):
         ("DOOR", ["locked"]),
     # Claim, or queue and say why not (Q7). Driven by test_update_queue.py
     # (every answer, single and many) and, through Telegram's tap, by the
     # drive below.
     ("update_engine.py", "UpdateEngine.claim_or_queue"):
-        ("DOOR", ["claim_update()"]),
+        ("DOOR", ["claim_update(keys=[container_key])"]),
     ("update_engine.py", "UpdateEngine.claim_or_queue_many"):
-        ("DOOR", ["claim_update()"]),
+        ("DOOR", ["claim_update(keys=keys)"]),
 }
 
 #: Functions outside update_engine.py that take the lock with a raw
@@ -237,6 +260,9 @@ RAW_CLAIMS = {("selfupdate.py", "start")}
 #: Functions that mention the lock without operating on it.
 LOCK_MENTIONS = {
     ("update_engine.py", "UpdateEngine.__init__"): "builds the one lock",
+    ("update_engine.py", "_may_prune_local"):
+        "asks whether the lock is held whole, before a remote batch "
+        "prunes the local disk (P1)",
     ("telegram_bot.py", "TelegramBot._update_lock"):
         "read-only property onto engine._update_lock",
     ("selfupdate.py", "Context._update_lock"):
@@ -331,8 +357,23 @@ QUEUE_CALLEES = QUEUE_FEEDERS + ("take_queued_update", "drain_queue",
 #: its own table, the queue helpers are in QUEUE_CALLS), so a new reader
 #: listed there brings its callers along.
 #: Empty since Q14: the Web handler's `_update_lock_held` pre-gate is
-#: gone, the handler claims or queues instead.
-LOCK_HELPER_CALLS = {}
+#: gone, the handler claims or queues instead. Since P1 two readers again:
+#: whether one host is held, and the queued self-update's look before it
+#: is taken off (every front end's hand-over calls it).
+LOCK_HELPER_CALLS = {
+    ("update_engine.py", "UpdateEngine.host_busy", "_host_busy"):
+        (1, "the engine's public question, for one host"),
+    ("update_engine.py", "_kick_free_hosts", "_host_busy"):
+        (1, "only free hosts get a drainer when a request queues"),
+    ("update_engine.py", "UpdateEngine.kick_drain", "_host_busy"):
+        (1, "no drainer for a host somebody else holds"),
+    ("telegram_bot.py", "TelegramBot._run_queued_selfupdate", "run_queued"):
+        (1, "Telegram's hand-over of a queued self-update"),
+    ("discord_bot.py", "DiscordBot._hand_on_selfupdate", "run_queued"):
+        (1, "Discord's hand-over"),
+    ("update_engine.py", "UpdateEngine._hand_on_selfupdate", "run_queued"):
+        (1, "the drainer's hand-over"),
+}
 
 
 def _helper_callees():
@@ -698,8 +739,6 @@ def _on_engine(func):
 def _door_form(call):
     """How a call to the door is recorded: what it hands over, spelled out."""
     c = _callee(call)
-    if c == DOOR_CLAIM:
-        return "claim_update()"
     args = [ast.unparse(a) for a in call.args] + [
         f"{k.arg}={ast.unparse(k.value)}" if k.arg else
         f"**{ast.unparse(k.value)}" for k in call.keywords]
@@ -771,7 +810,8 @@ def enumerate_sites(app=None):
                     c = _callee(n)
                     f = n.func
                     if isinstance(f, ast.Attribute) and c in (
-                            "acquire", "release", "locked") \
+                            "acquire", "release", "locked", "try_hosts",
+                            "release_hosts", "holds") \
                             and _is_lock(f.value, aliases):
                         ops[(rel, qual)].append(
                             _acquire_form(n) if c == "acquire" else c)
@@ -850,8 +890,9 @@ def enumeration_checks(found):
                     f"×{helpers.get(k, 0)}",
                     helpers.get(k, 0) == want_h.get(k, 0),
                     f"expected ×{want_h.get(k, 0)}"))
+    _want_callees = sorted({k[2] for k in LOCK_HELPER_CALLS})
     out.append((f"the lock-helper callees are {_helper_callees()}",
-                _helper_callees() == [],
+                _helper_callees() == _want_callees,
                 "a READER/PROBE was added or renamed in LOCK_OPS; "
                 "check LOCK_HELPER_CALLS"))
     # No app code asks the lock through a helper any more (Q14 took the
@@ -1056,6 +1097,19 @@ def _queued(w):
     w.engine.enqueue_update("web")
 
 
+def _queued_selfupdate_waits(w):
+    import selfupdate
+    w.engine._queued_selfupdate = (None,)
+    real, selfupdate.start = selfupdate.start, lambda *a, **k: None
+    try:
+        selfupdate.run_queued(w.ctx)
+    finally:
+        selfupdate.start = real
+    waits = w.engine._queued_selfupdate is not None
+    w.engine._queued_selfupdate = None
+    return waits
+
+
 def _telegram_off(w):
     w.row.cfg.bot_token = ""
 
@@ -1119,6 +1173,15 @@ DRIVES = [
     (("update_engine.py", "UpdateEngine.update_running"),
      "busy question", None,
      lambda w: w.engine.update_running),
+    # One host held? (P1). Held whole, every host is.
+    (("update_engine.py", "_host_busy"),
+     "is local busy", None,
+     lambda w: __import__("update_engine")._host_busy(w.engine, "local")),
+    # A queued self-update is taken off only once no host is held (P1).
+    # True: it is still waiting. Its start is the environment here.
+    (("selfupdate.py", "run_queued"),
+     "queued self-update hand-over", None,
+     lambda w: _queued_selfupdate_waits(w)),
     # The engine's one drainer (Q13): a thread of its own, joined by the
     # drive like every thread a site starts.
     (("update_engine.py", "UpdateEngine.drain_queue"),
@@ -1311,6 +1374,12 @@ def drive_checks():
             releasers.add(site)
             rec, esc = drive(prepare, call, held=False, during=True)
             want = 0 if site in NO_DRAIN else 1
+            if site[1].endswith((".drain_queue", ".sweep_queue")):
+                # The drive's own drainer works local's `web`, and QKEY
+                # is nas's: since P1 a host's entries get that host's
+                # drainer, so that is a second one (and still one per
+                # host).
+                want = 2
             left = [QKEY] if site in NO_DRAIN else []
             ok = (rec["drains"] == want and rec["queue_after"] == left
                   and not esc and "raised" not in rec
@@ -1503,6 +1572,10 @@ EXPECTED_BUSY = {
     # Q10: the drain claims now, so held it is a claim that skips —
     # nothing said, nothing run, the entry still at the head. Same record
     # as the probe's apart from the kind.
+    (('update_engine.py', '_host_busy'), 'is local busy'):
+        {'kind': 'SAYS_BUSY', 'lock_after': 'held', 'returned': True},
+    (('selfupdate.py', 'run_queued'), 'queued self-update hand-over'):
+        {'kind': 'SAYS_BUSY', 'lock_after': 'held', 'returned': True},
     (('update_engine.py', 'UpdateEngine.drain_queue'),
      'drain with web queued'):
         {'kind': 'SKIP', 'lock_after': 'held', 'queue_after': ['web']},

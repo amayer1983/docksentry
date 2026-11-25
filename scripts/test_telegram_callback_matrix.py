@@ -784,8 +784,10 @@ _Q16_MULTI_KB = ("[🔄 web (?)→update_one:web] [🔄 web @nas (?)→"
 def _q16_spec():
     from update_engine import UpdateEngine
     mx = UpdateEngine.UPDATE_QUEUE_MAX
+    # Each first on its own host's queue (P1): every host works its own
+    # entries off.
     both = "\n".join([_Q16_HEAD, _q16_line("web", 1),
-                      _q16_line("web @nas", 2)])
+                      _q16_line("web @nas", 1)])
     full = (f"⚠️ The update queue is full ({mx}) — none of these 2 was "
             "queued; anything already waiting keeps its place. Try again "
             "once it has worked through.")
@@ -823,7 +825,7 @@ def _q16_spec():
         ("already queued", ("multi",)):
             (3, "\n".join([_Q16_HEAD,
                            "• `web` — already waiting for 0s",
-                           _q16_line("web @nas", 2)]), ["web", "nas/web"]),
+                           _q16_line("web @nas", 1)]), ["web", "nas/web"]),
         ("nothing pending", m.SETUPS):
             (2, "⚠️ No pending updates found.", []),
         # Not in the table: 49 queued keys would fill a screen of it.
@@ -2226,7 +2228,7 @@ EXPECTED = {
                         '🕒 Another update is running right now. These wait in the queue '
                         'and run when their turn comes:\n'
                         '• `web` — position 1\n'
-                        '• `web @nas` — position 2'],
+                        '• `web @nas` — position 1'],
                 'hosts': {},
                 'events': [],
                 'raised': None},
@@ -2284,7 +2286,7 @@ EXPECTED = {
                         '🕒 Another update is running right now. These wait in the queue '
                         'and run when their turn comes:\n'
                         '• `web` — position 1\n'
-                        '• `web @nas` — position 2'],
+                        '• `web @nas` — position 1'],
                 'hosts': {},
                 'events': [],
                 'raised': None},
@@ -2348,7 +2350,7 @@ EXPECTED = {
                         '🕒 Another update is running right now. These wait in the queue '
                         'and run when their turn comes:\n'
                         '• `web` — position 1\n'
-                        '• `web @nas` — position 2'],
+                        '• `web @nas` — position 1'],
                 'hosts': {},
                 'events': [],
                 'raised': None},
@@ -3864,7 +3866,7 @@ EXPECTED = {
                 'out': ['🕒 Another update is running right now. These wait in the queue '
                         'and run when their turn comes:\n'
                         '• `web` — position 1\n'
-                        '• `web @nas` — position 2'],
+                        '• `web @nas` — position 1'],
                 'hosts': {},
                 'events': [],
                 'raised': None},
@@ -3956,7 +3958,7 @@ EXPECTED = {
                         '🕒 Another update is running right now. These wait in the queue '
                         'and run when their turn comes:\n'
                         '• `web` — position 1\n'
-                        '• `web @nas` — position 2'],
+                        '• `web @nas` — position 1'],
                 'hosts': {},
                 'events': [],
                 'raised': None},

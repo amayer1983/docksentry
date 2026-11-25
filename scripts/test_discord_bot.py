@@ -219,12 +219,12 @@ class FakeEngine:
         #: What was on the queue each time a release kicked the drainer.
         self.kicks = []
 
-    def claim_update(self):
-        ok = UpdateEngine.claim_update(self)
+    def claim_update(self, **kw):
+        ok = UpdateEngine.claim_update(self, **kw)
         self.claims += bool(ok)
         return ok
 
-    def kick_drain(self, after=None):
+    def kick_drain(self, after=None, hosts=None):
         """The release's hand-off to the engine's drainer, recorded. The
         drainer itself is the engine's and runs for real in the Discord
         matrix (T4, the `… then released` rows)."""
@@ -853,8 +853,9 @@ checks["…and the pending file is untouched"] = (
 checks["…and the container is on the engine's queue"] = (
     engine.queued() == ["web"])
 out = call("update", container="web", host="nas")
-checks["another host's container queues behind it, position 2"] = (
-    "`web @nas` is queued — position 2" in out
+# Its place on its own host's queue (P1): every host works its own off.
+checks["another host's container is that host's first, position 1"] = (
+    "`web @nas` is queued — position 1" in out
     and engine.queued() == ["web", "nas/web"])
 out = call("update", container="web")
 checks["the same one again says it is already waiting"] = (
@@ -1067,7 +1068,7 @@ engine._update_lock.acquire()
 out = press(confirm_id)
 checks["a confirmed /updateall host:all queues every approved container"] = (
     engine.queued() == ["web", "nas/web", "nas/plex"]
-    and "`plex @nas` is queued — position 3" in out)
+    and "`plex @nas` is queued — position 2" in out)
 engine._update_lock.release()
 engine._update_queue.clear()
 

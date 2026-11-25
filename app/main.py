@@ -250,7 +250,7 @@ def main():
     # that the marker is ABSENT after a hard kill (#2, @NotRetarded, whose
     # Docksentry exited 137 and said nothing about it).
     from recovery import (consume_marker, previous_run_died,
-                          recover_interrupted_update)
+                          recover_interrupted_updates)
     hard_kill = previous_run_died(config)
 
     restart_signal = None
@@ -815,7 +815,9 @@ def main():
     # a service that is down comes back before the next check runs.
     recovery_msg = ""
     try:
-        recovery_msg = recover_interrupted_update(config, backend, t)
+        # Every host's own journal, on that host (P1): one file for all
+        # of them was overwritten by whichever recreate came second.
+        recovery_msg = recover_interrupted_updates(config, host_registry, t)
         if recovery_msg:
             print(f"Recovery: {recovery_msg}")
     except Exception as e:

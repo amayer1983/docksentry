@@ -14,10 +14,13 @@ into a neutral engine: the engine now OWNS the lock and the two flags, and
 keeps working unchanged. No orchestration logic moves yet — the engine is
 purely the lock/flag owner in this step.
 
-The one hard invariant: there is exactly ONE `Lock()` object. The bot's
+The one hard invariant: there is exactly ONE lock object. The bot's
 `_update_lock` is a read-only view onto `self.engine._update_lock`; nothing
 constructs a second lock. A second lock would reopen the #53 TOCTOU window
-(double-recreate), so identity here is load-bearing.
+(double-recreate), so identity here is load-bearing. Since P1 that one
+object holds one lock per host (`HostLocks`): updates on different hosts
+run side by side, one host never runs two, and the self-update and a
+cleanup still take every host at once.
 """
 
 import contextlib
@@ -38,6 +41,68 @@ def _being_stopped():
         return selfupdate.stopping.is_set()
     except Exception:                                       # noqa: BLE001
         return False
+
+
+def _host_of_key(key):
+    """The host a queue key names: `web` → local, `nas/web` → nas."""
+    from container_store import split_host_key
+    return split_host_key(key)[0] or LOCAL_HOST
+
+
+def _claim_host_names(keys=None, hosts=None):
+    """The host names a claim with `keys` (container keys) and `hosts`
+    (names or `ManagedHost`s) is for, or None for the whole lock — which
+    is also what a claim naming nothing gets. Module functions, these
+    few, for the stand-in engines the tests build by borrowing the
+    door's methods: a borrowed method still finds them."""
+    names = {host_name_of(h) for h in (hosts or ())}
+    names |= {_host_of_key(k) for k in (keys or ())}
+    return frozenset(names) or None
+
+
+def _place_on_host(queue, key):
+    """`key`'s 1-based place among the entries of its own host in
+    `queue` — the place it waits in, since every host works its own
+    entries off (P1). Read under the queue's lock. On one host it is the
+    place in the whole queue, as it always was."""
+    host = _host_of_key(key)
+    place = 0
+    for k in queue:
+        if _host_of_key(k) == host:
+            place += 1
+        if k == key:
+            return place
+    return place
+
+
+def _host_busy(engine, name):
+    """True while `name` is held on `engine`'s lock — on its own, or
+    with everything. A plain lock (a stand-in engine) is the whole lock."""
+    lock = engine._update_lock
+    if not hasattr(lock, "holds"):
+        return lock.locked()
+    return lock.holds(host_name_of(name))
+
+
+def _kick_free_hosts(engine):
+    """Start a drainer for every host with queued entries that nobody
+    holds (P1). An entry queued on a free host — a request spanning a
+    busy host and a free one goes on the queue whole — would otherwise
+    wait for some release elsewhere, or for the next sweep. Never
+    raises; an engine without a drainer has nothing to start."""
+    kick = getattr(engine, "kick_drain", None)
+    qlock = getattr(engine, "_update_queue_lock", None)
+    if kick is None or qlock is None:
+        return
+    try:
+        with qlock:
+            hosts = dict.fromkeys(_host_of_key(k)
+                                  for k in engine._update_queue)
+        free = {h for h in hosts if not _host_busy(engine, h)}
+        if free:
+            kick(hosts=free)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Queue drain could not start: {clip(e)}")
 
 
 def host_name_of(host):
@@ -109,6 +174,26 @@ def _now(engine=None):
     return (getattr(engine, "_clock", None) or _t.monotonic)()
 
 
+def _may_prune_local(engine, u_host):
+    """Whether a batch for `u_host` may prune the LOCAL disk between its
+    updates (the proactive prune in `_process_update_batch`).
+
+    That prune measures and cleans this machine, and `docker image prune
+    -a` goes by when an image was built, not when it was pulled: run
+    while another update on this machine is between its pull and its
+    run, it can delete the image that update is about to start (why
+    `cleanup_guarded` takes the whole lock). Until P1 every batch held
+    the whole lock, so that other update could not exist. Now a batch for
+    another host prunes this machine only while the lock is held whole —
+    the scheduled pass — and a batch for this machine holds this machine
+    itself. A module function for the stand-in `self`s the tests drive
+    the batch with, as `_report_result` is.
+    """
+    if u_host in (None, "", LOCAL_HOST):
+        return True
+    return bool(getattr(getattr(engine, "_update_lock", None), "whole", True))
+
+
 def _report_result(engine, name, image, success, detail, source_url=""):
     """One finished container, out through the seam.
 
@@ -134,6 +219,108 @@ def _report_result(engine, name, image, success, detail, source_url=""):
     if notifier:
         notifier.send_update_result(name, image, success, detail,
                                     source_url=source_url)
+
+
+class HostLocks:
+    """The update lock, one per host (P1).
+
+    Until P1 this was a single `threading.Lock`, and an update on one
+    host made every other host wait: tapping `web @nas` while the local
+    batch ran queued it behind containers it has nothing to do with.
+
+    It still looks like that lock to everybody who takes it whole —
+    `acquire`, `release`, `locked`, `with` — and taken whole it is every
+    host at once: the self-update, a cleanup, the scheduled pass, the
+    automatic self-update check. `try_hosts(names)` takes those hosts and
+    nothing else, all of them or none, never waiting; `release_hosts`
+    gives them back. A host is never held twice; nothing is taken whole
+    while a host is held, and no host while it is held whole.
+
+    One condition guards the state, so `acquire(blocking=True)` (what a
+    `with` does, and what the tests' holders do) waits for everything to
+    be free, as the old lock did.
+    """
+
+    def __init__(self):
+        self._cond = threading.Condition(threading.Lock())
+        self._whole = False
+        self._hosts = set()
+
+    def _free(self):
+        return not self._whole and not self._hosts
+
+    def acquire(self, blocking=True, timeout=-1):
+        with self._cond:
+            if blocking:
+                ok = self._cond.wait_for(
+                    self._free, None if timeout is None or timeout < 0
+                    else timeout)
+            else:
+                ok = self._free()
+            if ok:
+                self._whole = True
+            return ok
+
+    def release(self):
+        with self._cond:
+            if not self._whole:
+                raise RuntimeError("release unlocked lock")
+            self._whole = False
+            self._cond.notify_all()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+        return False
+
+    def locked(self):
+        """True while anything is held: the whole lock or any host."""
+        with self._cond:
+            return not self._free()
+
+    @property
+    def whole(self):
+        """True while it is held whole."""
+        with self._cond:
+            return self._whole
+
+    def try_hosts(self, names):
+        """Take every host in `names`, or none of them. Never waits."""
+        names = set(names)
+        with self._cond:
+            if self._whole or (self._hosts & names):
+                return False
+            self._hosts |= names
+            return True
+
+    def release_hosts(self, names):
+        """Give back hosts `try_hosts` took. Raises RuntimeError, as a
+        plain lock does, for one that is not held."""
+        names = set(names)
+        with self._cond:
+            if not names <= self._hosts:
+                raise RuntimeError("release of a host that is not held")
+            self._hosts -= names
+            self._cond.notify_all()
+
+    def holds(self, name):
+        """True while `name` is held, on its own or with everything."""
+        with self._cond:
+            return self._whole or name in self._hosts
+
+    def held_hosts(self):
+        """The hosts held one by one (a copy); empty when held whole."""
+        with self._cond:
+            return set(self._hosts)
+
+
+#: Per thread: whether this thread's last batch pruned (see
+#: `UpdateEngine._batch_cleaned`). Keyed by engine inside, since one
+#: thread may drive more than one engine (the tests do).
+_BATCH = threading.local()
 
 
 class UpdateEngine:
@@ -184,7 +371,10 @@ class UpdateEngine:
         # scheduler's auto-update pass (handle_autoupdates, scheduler
         # thread). acquire(blocking=False) makes the check-and-claim atomic
         # (the old bool had a TOCTOU window) and covers every entry point.
-        self._update_lock = threading.Lock()
+        # Per host since P1 (`HostLocks`): an update claims the hosts it
+        # touches, and what needs everything — the self-update, a
+        # cleanup, the scheduled pass — takes it whole.
+        self._update_lock = HostLocks()
         # A /selfupdate requested while the lock is held (container batch
         # in progress) is queued instead of killing the batch mid-flight
         # (#2, @famewolf). Holds the 1-tuple `(target,)` or None.
@@ -204,11 +394,12 @@ class UpdateEngine:
         # what it is dropping and why.
         self._update_queue = []
         self._update_queue_lock = threading.Lock()
-        #: The one thread working the queue off, or None (`kick_drain`).
-        #: Read and set under `_update_queue_lock`. Read with getattr
-        #: wherever it is read, so an engine assembled by hand without
-        #: `__init__` simply has none running.
-        self._drainer = None
+        #: The threads working the queue off, one per host at most
+        #: (`kick_drain`, P1): `{host name: thread}`. Read and set under
+        #: `_update_queue_lock`. Read with getattr wherever it is read,
+        #: so an engine assembled by hand without `__init__` simply has
+        #: none running. `_drainer` names one of them, or None.
+        self._drainers = {}
         #: How many holds keep the drainer back (`hold_drain`), and the
         #: kick that landed while one did: None, or `(after,)`. Both under
         #: `_update_queue_lock`.
@@ -227,9 +418,16 @@ class UpdateEngine:
         #: key -> when it was queued, for the 'already queued' answer
         #: and for /status. Cleared with the entry it belongs to.
         self._queued_at = {}
-        #: `(key, when it was queued)` of the entry the drain took last,
-        #: so its report can ask the update history "since then" (Q16i).
-        self._last_taken = None
+        #: `{key: when it was queued}` for the entries a drain took and
+        #: has not reported yet, so the report can ask the update history
+        #: "since then" (Q16i). Per key since P1: with a drainer per host,
+        #: one "last taken" was the other host's entry as often as not.
+        self._last_taken = {}
+        #: `{host: (host, group, name, when)}` of the last recreate on
+        #: each host (`_process_update_batch`), for the wait a single
+        #: update owes the one before it (`_wait_after_last_recreate`).
+        #: Per host since P1: a cooldown protects its own machine.
+        self._last_recreate = {}
         # Which container the held lock is currently busy with, and what
         # it is moving to: `{host key: target version}`. `update_running`
         # above already says "an update is in flight" but cannot say for
@@ -308,7 +506,7 @@ class UpdateEngine:
             # stranded from the previous day looked on my
             # own instance on 23.10.2026.
             self._queued_at[key] = time.time()
-            return len(self._update_queue)
+            return _place_on_host(self._update_queue, key)
 
     def enqueue_updates(self, keys):
         """Queue several keys as one request: all of them or none.
@@ -343,17 +541,41 @@ class UpdateEngine:
             for k in new:
                 self._update_queue.append(k)
                 self._queued_at[k] = now
-                out[k] = len(self._update_queue)
+                out[k] = _place_on_host(self._update_queue, k)
         return out
 
-    def take_queued_update(self):
-        """Pop the next queued key, or None."""
+    def queued_hosts(self):
+        """The hosts with something on the queue, in the order their
+        first entry stands."""
         with self._update_queue_lock:
-            if not self._update_queue:
+            return list(dict.fromkeys(_host_of_key(k)
+                                      for k in self._update_queue))
+
+    def take_queued_update(self, host=None):
+        """Pop the next queued key — the next of `host`'s, when given —
+        or None."""
+        with self._update_queue_lock:
+            for i, k in enumerate(self._update_queue):
+                if host is None or _host_of_key(k) == host:
+                    break
+            else:
                 return None
-            key = self._update_queue.pop(0)
-            self._last_taken = (key, self._queued_at.pop(key, None))
+            key = self._update_queue.pop(i)
+            taken = getattr(self, "_last_taken", None)
+            if not isinstance(taken, dict):
+                taken = self._last_taken = {}
+            taken[key] = self._queued_at.pop(key, None)
             return key
+
+    def _taken_since(self, key):
+        """When the entry the drain took for `key` was queued, or None;
+        forgotten once asked."""
+        lock = getattr(self, "_update_queue_lock", None)
+        with (lock if lock is not None else contextlib.nullcontext()):
+            taken = getattr(self, "_last_taken", None)
+            if not isinstance(taken, dict):
+                return None
+            return taken.pop(key, None)
 
     def drop_queued_updates(self, predicate=None):
         """Remove and return queued keys matching `predicate` (all if None)."""
@@ -385,9 +607,11 @@ class UpdateEngine:
                 return None
             return max(0.0, time.time() - self._queued_at.get(key, time.time()))
 
-    def has_queued_updates(self):
+    def has_queued_updates(self, host=None):
         with self._update_queue_lock:
-            return bool(self._update_queue)
+            if host is None:
+                return bool(self._update_queue)
+            return any(_host_of_key(k) == host for k in self._update_queue)
 
     def mark_updating(self, key, version=""):
         """Note that `key` is being updated right now, to `version`.
@@ -424,8 +648,9 @@ class UpdateEngine:
 
     @property
     def update_running(self):
-        """True while any update flow holds the lock. Read-only view kept
-        for the /check race-guard and any external callers.
+        """True while any update flow holds the lock — on any host, since
+        P1. Read-only view kept for the /check race-guard and any
+        external callers.
 
         Only looks. It used to take the lock and give it straight back,
         and a real claim landing between those two calls was refused
@@ -433,8 +658,15 @@ class UpdateEngine:
         return self._update_lock.locked()
 
     # ── The one door to the update lock ────────────────────────────────
-    def claim_update(self):
+    def claim_update(self, *, keys=None, hosts=None):
         """Take the update lock, or return False. Never waits.
+
+        Since P1 the lock is one per host (`HostLocks`). `keys` (container
+        keys) or `hosts` name the hosts to take — all of them or none —
+        and an update on one host no longer waits for another's. Naming
+        nothing takes the whole lock, every host, as every claim did
+        before. What is released must name the same hosts
+        (`release_update`).
 
         Everything that changes containers goes through this one lock:
         the scheduler's unattended batch, a single tap, "Update all", a
@@ -454,7 +686,25 @@ class UpdateEngine:
         """
         if _being_stopped():
             return False
-        return self._update_lock.acquire(blocking=False)
+        names = _claim_host_names(keys, hosts)
+        lock = self._update_lock
+        if names is None or not hasattr(lock, "try_hosts"):
+            # Whole: the self-update check, a cleanup, the scheduled
+            # pass — or an engine a test built on a plain lock, where
+            # every claim is the whole lock as it was before P1.
+            return lock.acquire(blocking=False)
+        # A self-update waits for every host to be free and then takes
+        # them all (my decision of 19.11.2026). While it waits behind a
+        # host that is still busy, no other host is claimed: with two
+        # hosts taking turns it would never find them all free.
+        if getattr(self, "_queued_selfupdate", None) and lock.locked():
+            return False
+        return lock.try_hosts(names)
+
+    def host_busy(self, name):
+        """True while `name` is held — on its own, or with everything.
+        Only looks, like `update_claimed`."""
+        return _host_busy(self, name)
 
     @property
     def update_claimed(self):
@@ -466,8 +716,12 @@ class UpdateEngine:
         """
         return self._update_lock.locked()
 
-    def release_update(self, *, after=None, kick=True):
+    def release_update(self, *, after=None, kick=True, keys=None,
+                       hosts=None):
         """Give the update lock back, then run `after` (if given).
+
+        `keys` / `hosts` name the hosts the claim took (`claim_update`);
+        naming nothing gives back the whole lock.
 
         Kept held while the self-update's helper is swapping the
         container: this process is about to be stopped and nothing may
@@ -524,8 +778,13 @@ class UpdateEngine:
                 self.drop_queue_for_swap("update_queue_dropped_stopping")
             return
         if not swap:
+            names = _claim_host_names(keys, hosts)
             try:
-                self._update_lock.release()
+                if names is None or not hasattr(self._update_lock,
+                                                "release_hosts"):
+                    self._update_lock.release()
+                else:
+                    self._update_lock.release_hosts(names)
             except RuntimeError:
                 print("release_update: the update lock was not held "
                       "— nothing to give back")
@@ -537,19 +796,19 @@ class UpdateEngine:
                 self.kick_drain(after=after)
 
     @contextlib.contextmanager
-    def update_claim(self, after=None):
+    def update_claim(self, after=None, *, keys=None, hosts=None):
         """`claim_update` / `release_update` as a `with` block.
 
         Yields whether the lock was claimed. Only a claim that won is
         released (and only then does `after` run); a crash inside gives
         the lock back and goes on.
         """
-        claimed = self.claim_update()
+        claimed = self.claim_update(keys=keys, hosts=hosts)
         try:
             yield claimed
         finally:
             if claimed:
-                self.release_update(after=after)
+                self.release_update(after=after, keys=keys, hosts=hosts)
 
     def drop_queue_for_swap(self, key="update_queue_dropped_selfupdate"):
         """Take everything off the queue and name it, to every channel,
@@ -622,7 +881,7 @@ class UpdateEngine:
         adds the container's name and says it in its own words, and
         `since_seconds` stays raw so each renders it as it likes.
         """
-        if self.claim_update():
+        if self.claim_update(keys=[container_key]):
             return True, None, {}
         # A self-update's swap (Q16h) is refused by the queue itself,
         # under its own lock (`enqueue_update`, -2): a look here first
@@ -642,14 +901,19 @@ class UpdateEngine:
             self._unqueue_held({container_key: why})
             return (False,) + self._held_answer(why)
         pos = self.enqueue_update(container_key)
+        if pos > 0:
+            _kick_free_hosts(self)
         return (False,) + self._queue_answer(container_key, pos)
 
     def claim_or_queue_many(self, keys):
         """`claim_or_queue` for one request that names several containers.
 
-        ONE claim for the whole request: `(True, [])` when the lock was
-        free, and the caller runs every key under it — a batch never
-        queues behind itself. Otherwise `(False, outcomes)`, one
+        ONE claim for the whole request: `(True, [])` when every host it
+        names was free (P1: those hosts, not the others), and the caller
+        runs every key under it and releases with the same keys — a batch
+        never queues behind itself. One busy host queues the whole
+        request; the entries of hosts that are free start at once, each
+        host's on its own drainer. Otherwise `(False, outcomes)`, one
         `(key, i18n key, params)` per distinct key in the order asked,
         with the same keys as `claim_or_queue`. The new keys go on the
         queue all together or not at all (`enqueue_updates`); when they
@@ -665,7 +929,7 @@ class UpdateEngine:
         (Q16h; by the queue under its own lock since Q16i); in a stop it
         refuses every new key (-3), answered `update_refused_stopping`.
         """
-        if self.claim_update():
+        if self.claim_update(keys=keys):
             return True, []
         keys = list(dict.fromkeys(keys))
         running = self.updating
@@ -698,6 +962,8 @@ class UpdateEngine:
         if -1 in positions.values():
             return False, [(k,) + self._queue_answer(k, -1) for k in keys]
         self._unqueue_held(held)
+        if any(p > 0 for p in positions.values()):
+            _kick_free_hosts(self)
         return False, [
             (k,) + (self._held_answer(held[k]) if k in held
                     else self._queue_answer(
@@ -861,8 +1127,12 @@ class UpdateEngine:
 
     # ── Working the queue off ───────────────────────────────────────────
     def drain_queue(self, run_one, *, group_of, say, last_group=None,
-                    after=None):
+                    after=None, host=None):
         """Run whatever was queued while an update held the lock.
+
+        `host` is the host whose entries this drain works off, claiming
+        that host and no other (P1); None takes, each turn, the host of
+        the entry at the head of the queue.
 
         `run_one(key)` updates one container and returns the group a
         failure of it takes down, or None. It runs under the drain's
@@ -915,6 +1185,15 @@ class UpdateEngine:
                 if self.claim_update():
                     self.release_update(after=after, kick=False)
                     continue
+                if self.update_claimed:
+                    # Another host is still updating (P1). The self-update
+                    # waits for it and then takes every host; so does
+                    # this queue, which stays as it is. That host's
+                    # release starts the self-update and kicks the
+                    # drainers again. Dropped here, the queue was named
+                    # "a self-update restarts first" for a self-update
+                    # that had not even run.
+                    return
             if self._drop_for_selfupdate(say):
                 return
             # A failed container takes its group-mates with it: the group
@@ -925,7 +1204,11 @@ class UpdateEngine:
             if last_group:
                 self.drop_group_mates(last_group, group_of=group_of, say=say)
                 last_group = None
-            if not self.has_queued_updates():
+            mine = host
+            if mine is None:
+                heads = self.queued_hosts()
+                mine = heads[0] if heads else LOCAL_HOST
+            if not self.has_queued_updates(mine):
                 return
             # Claimed per entry rather than held across the whole queue,
             # so the scheduler and a queued self-update can still get in
@@ -934,15 +1217,16 @@ class UpdateEngine:
             # claiming it again; anybody landing in that moment sent the
             # entry to the back of the queue with a second "queued at
             # position N" (Q10, measured in test_update_queue).
-            if not self.claim_update():
+            # Only this host's (P1): the other hosts work theirs off.
+            if not self.claim_update(hosts=[mine]):
                 # Something else holds it. Nothing was taken, so the entry
                 # keeps its place at the head; whoever holds the lock now,
                 # or the next sweep, works the queue off.
                 return
-            key = self.take_queued_update()
+            key = self.take_queued_update(host=mine)
             if key is None:
                 # Emptied between the look and the claim.
-                self.release_update(after=after, kick=False)
+                self.release_update(after=after, kick=False, hosts=[mine])
                 return
             try:
                 last_group = run_one(key)
@@ -950,7 +1234,7 @@ class UpdateEngine:
                 # Given back inside the handler, so `after` still sees the
                 # crash: `selfupdate.run_queued` cancels a queued
                 # self-update after one rather than restart on top of it.
-                self.release_update(after=after, kick=False)
+                self.release_update(after=after, kick=False, hosts=[mine])
                 if not isinstance(e, Exception):
                     raise
                 say("entry_failed", {"key": key, "error": str(e)})
@@ -961,7 +1245,7 @@ class UpdateEngine:
             # for the life of the process. A self-update queued during
             # this entry runs from this release, through `after`, and the
             # top of the loop then sees whether it is restarting.
-            self.release_update(after=after, kick=False)
+            self.release_update(after=after, kick=False, hosts=[mine])
 
     def _drop_for_selfupdate(self, say):
         """True when a self-update is waiting or swapping, after taking
@@ -1014,8 +1298,22 @@ class UpdateEngine:
         return mates
 
     # ── The one drainer (Q13) ───────────────────────────────────────────
-    def kick_drain(self, after=None):
+    @property
+    def _drainer(self):
+        """One of the running drainers, or None when none runs."""
+        lock = getattr(self, "_update_queue_lock", None)
+        with (lock if lock is not None else contextlib.nullcontext()):
+            for t in (getattr(self, "_drainers", None) or {}).values():
+                return t
+        return None
+
+    def kick_drain(self, after=None, hosts=None):
         """Work the queue off on a thread of its own, unless one already is.
+
+        One drainer per host since P1, each claiming only its own host
+        (`drain_queue(host=…)`): an entry for `web @nas` no longer waits
+        behind the local queue. `hosts` limits the kick to those hosts;
+        None is every host with something queued.
 
         Every release of the lock ends here (`release_update`), and so
         do both sweeps, the Telegram poll loop's and the scheduler's
@@ -1024,10 +1322,10 @@ class UpdateEngine:
         — the end of a single update, and the poll loop — so an install
         with Telegram switched off never ran a queued update at all.
 
-        At most one drainer runs. The slot is taken under the queue's
-        own lock, so two releases at the same moment start one thread,
-        and a kick while it works starts nothing: the running one takes
-        the new entry on its next turn. Its own releases do not kick
+        At most one drainer runs per host. Its slot is taken under the
+        queue's own lock, so two releases at the same moment start one
+        thread for a host, and a kick while it works starts nothing: the
+        running one takes the new entry on its next turn. Its own releases do not kick
         (`kick=False`, see `drain_queue`). While a scheduled pass holds
         it back (`hold_drain`) a kick is kept, not started, and the end of
         the pass starts it.
@@ -1070,20 +1368,38 @@ class UpdateEngine:
                     # kick waits for its end (`hold_drain`).
                     self._held_kick = (after,)
                     return None
-                if (getattr(self, "_drainer", None) is not None
-                        or not self._update_queue):
-                    return None
-                t = threading.Thread(target=self._drain_on_thread,
-                                     args=(after,), name="update-queue-drain",
-                                     daemon=True)
-                # Started under the lock and only then put in the slot,
-                # so nobody reading the slot finds a thread that has not
-                # started. `start` only waits for the thread to exist;
-                # its first look at the queue waits for this lock, and so
-                # does its giving the slot back.
-                t.start()
-                self._drainer = t
-            return t
+                drainers = getattr(self, "_drainers", None)
+                if drainers is None:
+                    drainers = self._drainers = {}
+                first = None
+                for h in dict.fromkeys(_host_of_key(k)
+                                       for k in self._update_queue):
+                    if h in drainers or (hosts is not None
+                                         and h not in hosts):
+                        continue
+                    if (_host_busy(self, h)
+                            and not getattr(self, "_swap_in_flight", False)):
+                        # Somebody else holds that host; their release
+                        # kicks again. A drainer started now would only
+                        # lose its claim, and on its way out its sweep
+                        # would start the next one for as long as that
+                        # host stayed busy (P1). Not during a swap: then
+                        # the drainer is the one that names what will not
+                        # run (`_drop_for_selfupdate`).
+                        continue
+                    t = threading.Thread(target=self._drain_on_thread,
+                                         args=(after, h),
+                                         name="update-queue-drain",
+                                         daemon=True)
+                    # Started under the lock and only then put in the
+                    # slot, so nobody reading the slot finds a thread that
+                    # has not started. `start` only waits for the thread
+                    # to exist; its first look at the queue waits for this
+                    # lock, and so does its giving the slot back.
+                    t.start()
+                    drainers[h] = t
+                    first = first or t
+            return first
         except Exception as e:                              # noqa: BLE001
             print(f"Queue drain could not start: {e}")
             return None
@@ -1140,8 +1456,9 @@ class UpdateEngine:
             return None
         return self.kick_drain(after=kept[0])
 
-    def _drain_on_thread(self, after):
-        """The drainer's body: `drain_queue` with the engine's own hooks.
+    def _drain_on_thread(self, after, host=None):
+        """The drainer's body: `drain_queue` with the engine's own hooks,
+        for `host`'s entries (None: whichever stands at the head).
 
         On its way out it gives the slot back and sweeps once. A drain
         that lost its claim to somebody else leaves the entry for that
@@ -1152,13 +1469,14 @@ class UpdateEngine:
         try:
             self.drain_queue(self._drain_one, group_of=self._group_of_key,
                              say=self._say_drain,
-                             after=after or self._hand_on_selfupdate)
+                             after=after or self._hand_on_selfupdate,
+                             host=host)
             finished = True
         except Exception as e:                              # noqa: BLE001
             print(f"Queue drain failed: {clip(e)}")
         finally:
             with self._update_queue_lock:
-                self._drainer = None
+                (getattr(self, "_drainers", None) or {}).pop(host, None)
         # Not after a drain that raised: the same entry would raise again
         # on a new thread, as often as this could start one.
         if finished:
@@ -1180,8 +1498,7 @@ class UpdateEngine:
         Q16f) and its pending entry stays.
         """
         seam = self._seam()
-        taken = getattr(self, "_last_taken", None)
-        since = taken[1] if taken and taken[0] == key else None
+        since = self._taken_since(key)
         # Pinned or excluded while it waited (Q16f): it was queued before
         # the pin, or a label says so now. Off the queue already (the
         # drain took it), said to every channel, and the pending entry
@@ -1421,8 +1738,13 @@ class UpdateEngine:
             # Somebody is working: they will either drain it themselves
             # or leave it for the next sweep. Racy by nature and
             # harmless — the drain claims per entry and leaves the entry
-            # where it is if it loses.
-            if self.update_claimed:
+            # where it is if it loses. Per host since P1: an entry whose
+            # host is free is drained while another host is busy — but
+            # not while a self-update waits for that other host, which
+            # takes every host once they are free.
+            if self.update_claimed and (
+                    getattr(self, "_queued_selfupdate", None)
+                    or all(self.host_busy(h) for h in self.queued_hosts())):
                 return
             drain()
         except Exception as e:                              # pragma: no cover
@@ -1452,13 +1774,16 @@ class UpdateEngine:
         happened between a tap and what was queued behind it. In the
         same order as the batch: the cooldown first, then the pause.
         """
-        last = getattr(self, "_last_recreate", None)
+        # This host's last recreate only (P1): a cooldown protects the
+        # machine it ran on, and with hosts updating side by side the
+        # last recreate anywhere was as often as not another host's.
+        last = (getattr(self, "_last_recreate", None) or {}).get(host_name)
         if not last:
             return
         l_host, l_group, l_name, at = last
         cooldown = host_store(self, l_host).get_cooldown(l_name) or 0
         pause = 0
-        if l_group and host_name == l_host:
+        if l_group:
             groups = host_store(self, host_name).get_groups() or {}
             g = groups.get(l_group) or {}
             if name in (g.get("containers") or []):
@@ -1564,16 +1889,13 @@ class UpdateEngine:
         * `pending_file` is the file to read and rewrite; this engine's
           own config names it when None.
 
-        The file is read once, before the first key, and each write
-        comes from that copy: whatever another writer puts in the file
-        while several keys run is overwritten by the next key's write.
-        One key per call, as Telegram calls it today, still has that gap
-        across its whole `update_container` (minutes): an entry another
-        writer takes out meanwhile comes back with this key's write
-        (measured in the Q11a review). With one update at a time that
-        never mattered; once hosts update in parallel (P1), two calls
-        rewrite the shared file from their own copies, and this
-        read-modify-write is where that has to be fixed. A host that
+        The file is read once, before the first key, to find the
+        entries; each removal reads it again and writes it under
+        `pending.LOCK` (P1). Until P1 each write came from that first
+        copy, and an entry another writer took out during the minutes of
+        an `update_container` came back with this key's write (measured
+        in the Q11a review) — with hosts updating side by side, two of
+        these calls did that to each other. A host that
         stops answering is a failure like any other: the batch takes a
         netns snapshot that raises as that container's failure. A key
         that raises past its own report (the file write failing, a
@@ -1706,10 +2028,21 @@ class UpdateEngine:
                         if line not in said:
                             note(key, line)
                 # Matched on (host, name): another host's same-named
-                # entry must survive.
-                updates = [u for u in updates
-                           if _pending.key_of(u) != (host_name, name)]
-                _pending.write(pending_file, updates)
+                # entry must survive. Read again and written under the
+                # file's lock (P1): this copy is from before the update,
+                # minutes ago, and another host's update finishing in the
+                # meantime took its own entry out — written from here it
+                # came back. A file gone since then has nothing left in
+                # it; one that cannot be read gets this copy, as before.
+                with _pending.LOCK:
+                    fresh = _pending.load(pending_file)
+                    if fresh is not None:
+                        updates = fresh
+                    elif not os.path.exists(pending_file):
+                        updates = []
+                    updates = [u for u in updates
+                               if _pending.key_of(u) != (host_name, name)]
+                    _pending.write(pending_file, updates)
                 written = True
                 results.append((key, target, success, msg, last_group))
                 if not updates and done is not None:
@@ -2025,6 +2358,22 @@ class UpdateEngine:
             return "\n".join(lines)
         verb = "recreated/restarted" if recreated else "restarted"
         return f"🔁 `{head_name}` dependents {verb}: {ok_str}"
+
+    @property
+    def _batch_cleaned(self):
+        """Whether the last batch on THIS thread pruned between its
+        updates (`_process_update_batch`). Per thread since P1: "Update
+        all" reads it after each host's batch to prune once per run, and
+        a batch starting on another thread — another host's update,
+        running beside it — reset the one shared flag underneath it."""
+        return bool((getattr(_BATCH, "cleaned", None) or {}).get(id(self)))
+
+    @_batch_cleaned.setter
+    def _batch_cleaned(self, value):
+        done = getattr(_BATCH, "cleaned", None)
+        if done is None:
+            done = _BATCH.cleaned = {}
+        done[id(self)] = bool(value)
 
     def _maybe_cooldown(self, name, more_remaining, host=None):
         """After recreating `name`, pause for its configured update cooldown
@@ -2364,7 +2713,8 @@ class UpdateEngine:
                             host=_host_of(u) or "local", message=_cmsg))
                     elif (proactive_cleanup
                           and getattr(self.config, "disk_warn_auto_cleanup", False)
-                          and not getattr(self, "_batch_cleaned", False)):
+                          and not getattr(self, "_batch_cleaned", False)
+                          and _may_prune_local(self, u_host)):
                         # Measurement and cleanup on the SAME machine:
                         # get_disk_usage() reads the local data dir no
                         # matter which checker it hangs off, so the prune
@@ -2439,7 +2789,10 @@ class UpdateEngine:
             # Remembered past the end of this batch: a single update run
             # right after it (a queued tap) waits what the next entry in
             # here would have waited — see `_wait_after_last_recreate`.
-            self._last_recreate = (u_host, cur_group, u["name"], _now(self))
+            recreated = getattr(self, "_last_recreate", None)
+            if not isinstance(recreated, dict):
+                recreated = self._last_recreate = {}
+            recreated[u_host] = (u_host, cur_group, u["name"], _now(self))
             self._maybe_cooldown(u["name"], more_remaining=idx < len(updates) - 1,
                                  host=u_host)
 

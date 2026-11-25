@@ -224,6 +224,7 @@ class Row:
         self.cfg = cfg
         # As main.py wires them.
         engine = UpdateEngine(cfg, store, hosts=registry)
+        m.serial_drainers(engine)       # one table on every run (P1)
         tg = TelegramBot(cfg, store, engine, hosts=registry)
         self.tg = tg                # W5d asks it for its own /status
         tg.backend = self.backends["local"]
@@ -1671,9 +1672,16 @@ def q15_checks(recs):
             rel = [st for st in steps if st["do"] == "release"]
             ask = [st for st in steps[:steps.index(rel[0])] if st.get("out")]
             said = queued.findall(ask[-1]["out"][-1]) if ask else []
-            yield (f"[{setup}] Q15 {name}: answered queued, places 1..n",
-                   bool(said) and [int(p) for _n, p in said]
-                   == list(range(1, len(said) + 1)))
+            # Places count per host since P1: each host works its own
+            # entries off, so `web` and `web @nas` are both first.
+            per_host = {}
+            for n_, p in said:
+                per_host.setdefault(n_.partition(" @")[2] or "local",
+                                    []).append(int(p))
+            yield (f"[{setup}] Q15 {name}: answered queued, places 1..n "
+                   f"on each host",
+                   bool(said) and all(ps == list(range(1, len(ps) + 1))
+                                      for ps in per_host.values()))
             out = rel[0].get("out", [])
             cards = [ln for ln in out if ln.startswith("[rest] <channel")]
             yield (f"[{setup}] Q15 {name}: the release runs each queued "
@@ -7522,7 +7530,7 @@ EXPECTED = {
                         'the channel instead.',
                         '<edit> **Update**\n'
                         '🕒 `web` is queued — position 1. It runs when its turn comes.\n'
-                        '🕒 `web @nas` is queued — position 2. It runs when its turn '
+                        '🕒 `web @nas` is queued — position 1. It runs when its turn '
                         'comes.\n'
                         'The result is posted in <#chan-1>, not here.\n'
                         '⚠️ No pending updates found. @dead\n'
@@ -8986,7 +8994,7 @@ EXPECTED = {
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
                         '<edit> **Update all**\n'
                         '🕒 `web` is queued — position 1. It runs when its turn comes.\n'
-                        '🕒 `web @nas` is queued — position 2. It runs when its turn '
+                        '🕒 `web @nas` is queued — position 1. It runs when its turn '
                         'comes.\n'
                         'The result is posted in <#chan-1>, not here.  []']},
                {'do': 'release',

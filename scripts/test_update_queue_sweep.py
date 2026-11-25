@@ -79,7 +79,10 @@ eng = _engine(clock)
 # ── the queue remembers when, not just what ──────────────────────────
 
 checks["a first queue gets position 1"] = eng.enqueue_update("srv40/portainer") == 1
-checks["a second gets position 2"] = eng.enqueue_update("srv30/portainer") == 2
+# Its place among its own host's entries (P1): every host works its own
+# entries off, so srv30's first one waits for nothing on srv40.
+checks["a second, on another host, is that host's position 1"] = (
+    eng.enqueue_update("srv30/portainer") == 1)
 # The two hosts must not collide: same container name, different host.
 checks["…because the two hosts are told apart"] = (
     len(eng.queued_updates()) == 2)
@@ -341,10 +344,12 @@ checks["…after its own after(): a queued self-update goes first"] = (
 # its claim still holds the slot; that release's kick then starts
 # nothing. The drainer sweeps once on its way out, so the entry is not
 # left for the next poll or pass.
+# Since P1 a kick starts no drainer for a host somebody holds, so the
+# claim is lost here the way it is in the wild: taken between the kick
+# and the drainer's own claim.
 eng10 = _qengine()
 _ran10 = []
 eng10._drain_one = lambda key: _ran10.append(key)
-eng10.claim_update()
 eng10.enqueue_update("a")
 _real_dq10 = eng10.drain_queue
 _calls10 = []
@@ -352,6 +357,8 @@ _calls10 = []
 
 def _dq10(*a, **k):
     _calls10.append(1)
+    if len(_calls10) == 1:
+        eng10.claim_update()            # somebody gets in first
     r = _real_dq10(*a, **k)
     if len(_calls10) == 1:
         # The holder lets go now, while this drainer still has the slot.

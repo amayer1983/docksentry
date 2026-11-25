@@ -2512,14 +2512,18 @@ class DiscordBot:
     # update's — never as an edit of this answer, which is spent by then.
     # Until Q15 the answer was "nothing was started, try again".
 
-    def _release_lock(self):
+    def _release_lock(self, keys=None):
         """Release the shared mutex, then hand on any self-update that
         queued up behind us — the same two-step every other front-end
         does (`web_ui`: release, then `bot._run_queued_selfupdate()`).
         Without the handoff a `/selfupdate` queued behind a
         Discord-triggered update would sit there until some other
-        front-end happened to release the lock next."""
-        self.engine.release_update(after=self._hand_on_selfupdate)
+        front-end happened to release the lock next.
+
+        `keys` are the container keys the claim named: their hosts are
+        what it took and what goes back (P1)."""
+        self.engine.release_update(after=self._hand_on_selfupdate,
+                                   keys=keys)
 
     def _queued_lines(self, outcomes, labels):
         """What a request the engine queued instead of claiming is told:
@@ -2706,7 +2710,7 @@ class DiscordBot:
                 if key not in held:
                     self._drop_pending([key])
         finally:
-            self._release_lock()
+            self._release_lock(list(labels))
         return self._clip("**Update**\n" + "\n".join(lines))
 
     # ── /updateall ────────────────────────────────────────────────
@@ -2819,7 +2823,7 @@ class DiscordBot:
                                     if (host_name_of(host), u["name"])
                                     not in held])
         finally:
-            self._release_lock()
+            self._release_lock(list(labels))
         # The note goes at the TOP, not after the results: `_clip` cuts the
         # tail, and "I did not update the four that turned up while you were
         # deciding" is the part that must survive a long answer.

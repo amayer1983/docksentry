@@ -152,9 +152,9 @@ class FakeEngine:
         self._queued_at = {}
         self._updating = {}
 
-    def claim_update(self):
+    def claim_update(self, **kw):
         # Counted, so "one claim runs the whole request" can be asked.
-        won = UpdateEngine.claim_update(self)
+        won = UpdateEngine.claim_update(self, **kw)
         self.claims += won
         return won
 

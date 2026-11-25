@@ -298,6 +298,18 @@ def run_queued(ctx):
     q = ctx._queued_selfupdate
     if q is None:
         return
+    # Another host is still updating (P1): this release gave back one
+    # host, not the lock. The self-update takes every host, so it waits
+    # for the last one; that release calls this again. Taken off here, it
+    # said "starting the queued self-update" and then "queued" again.
+    # Not in a stop: the stop keeps the lock whoever releases, and the
+    # queued self-update is to hear there that it does not happen.
+    try:
+        busy = ctx._update_lock.locked() and not _being_stopped()
+    except Exception:                                       # noqa: BLE001
+        busy = False
+    if busy:
+        return
     ctx._queued_selfupdate = None
     import sys as _sys
     if _sys.exc_info()[0] is not None:

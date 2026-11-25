@@ -13,18 +13,25 @@ empty list stays the caller's. Each caller's own filter (Discord's
 An entry's identity is `(host, name)`, not the name: two boxes may each
 run an `nginx`, and a removal matching on the name alone would take both.
 
-The write is atomic; the merge is not. Two writers finishing at the
-same moment each read the old list and the later one wins. Moving the
-removals here does not change that; it puts their arithmetic in one
-place.
-
-Not on this module yet: the checker's own read and rewrite
-(`check_all`).
+The write is atomic, and since P1 the merge is too, for everyone who
+holds `LOCK` across their read and their write: `remove` does, and so
+do the single update's removal (`UpdateEngine.run_keys`), the scheduled
+pass's rewrite and the checker's (`check_all`). Until P1 two writers
+finishing at the same moment each read the old list and the later one
+won; with one update at a time that was a check racing an update, and
+with hosts updating side by side it is two updates, every time two of
+them end close together.
 """
 import json
 import os
+import threading
 
 from container_store import LOCAL_HOST, atomic_write_json, entry_host
+
+#: Held across a read-modify-write of the file, by every writer that
+#: merges (see the module docstring). Reentrant, so `remove` can be
+#: called by somebody already holding it.
+LOCK = threading.RLock()
 
 
 def load(path):
@@ -100,15 +107,16 @@ def remove(path, keys, *, delete_when_empty):
     `delete_when_empty`, otherwise it is written as `[]`. The rewrite
     happens even when no key matched, as both removals always did.
     """
-    data = load(path)
-    if data is None:
-        return None
-    wanted = {(LOCAL_HOST, k) if isinstance(k, str) else tuple(k)
-              for k in keys}
-    remaining = [e for e in data
-                 if not isinstance(e, dict) or key_of(e) not in wanted]
-    if remaining or not delete_when_empty:
-        write(path, remaining)
-    else:
-        clear(path)
-    return remaining
+    with LOCK:
+        data = load(path)
+        if data is None:
+            return None
+        wanted = {(LOCAL_HOST, k) if isinstance(k, str) else tuple(k)
+                  for k in keys}
+        remaining = [e for e in data
+                     if not isinstance(e, dict) or key_of(e) not in wanted]
+        if remaining or not delete_when_empty:
+            write(path, remaining)
+        else:
+            clear(path)
+        return remaining

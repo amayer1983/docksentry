@@ -7375,7 +7375,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             except Exception as e:
                 print(f"Web UI update error: {e}")
             finally:
-                engine.release_update(after=bot._run_queued_selfupdate)
+                # The hosts the handler claimed for `keys` (P1).
+                engine.release_update(after=bot._run_queued_selfupdate,
+                                      keys=keys)
 
         def _start_web_update(self, keys, target, *args):
             """Claim the update lock for `keys` and start `target(*args)`
@@ -7411,7 +7413,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             finally:
                 if not started:
                     # No worker, so nobody else gives the claim back.
-                    engine.release_update(after=bot._run_queued_selfupdate)
+                    engine.release_update(after=bot._run_queued_selfupdate,
+                                          keys=keys)
             if "pin_list_unreadable" in held:
                 return "/?update=pinlist"
             if not started:
