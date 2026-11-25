@@ -125,6 +125,12 @@ HOST_SKIP = ("❌ `{}` did not run from the queue: host `{}` is not managed "
 STOPPED_INSTEAD = ("❌ The self-update did not happen: Docksentry is being "
                    "stopped, and the helper container did not start. The "
                    "container stays on the current version.")
+#: A self-update that `start` refuses because the stop has begun (fourth
+#: review): no helper was ever involved, so none "did not start".
+REFUSED_STOPPING = ("❌ The self-update did not start: Docksentry is being "
+                    "stopped. Start it again once Docksentry is running "
+                    "again.")
+DEQUEUED = "starting the queued self-update"
 DROP_STOPPING = ("⚠️ Docksentry is being stopped, so these queued updates "
                  "did not run: {}. They stay in the update list — start them "
                  "again once Docksentry is running again.")
@@ -1465,11 +1471,16 @@ def auto_checks():
                         and _has(plug, DROP_STOPPING.format("`web @nas`")),
                         f"telegram {tg!r}, plugins {plug!r}"))
         else:
+            # Fourth review: "starting the queued self-update" no longer
+            # comes first, and the refusal does not speak of a helper.
             out.append(("a self-update queued behind a tap that ends in the "
-                        "stop is said not to happen because of the stop, "
-                        "without pulling anything; the queue is named, "
-                        "nothing ran",
-                        _has(tg, STOPPED_INSTEAD) and _has(plug, STOPPED_INSTEAD)
+                        "stop is said not to start because of the stop, "
+                        "without pulling anything and without announcing "
+                        "its start first; the queue is named, nothing ran",
+                        _has(tg, REFUSED_STOPPING)
+                        and _has(plug, REFUSED_STOPPING)
+                        and not _has(tg + plug, DEQUEUED)
+                        and not _has(tg + plug, STOPPED_INSTEAD)
                         and not pulled and waiting is None and held is True
                         and updated == ["local:web"] and queue == []
                         and _has(tg, DROP_STOPPING.format("`web @nas`")),
@@ -1517,9 +1528,111 @@ def auto_checks():
                 f"{updated!r}, held {held!r}"))
     out.append(("…and a /selfupdate then says it does not happen because "
                 "of the stop, without taking the lock",
-                _has(su, STOPPED_INSTEAD) and not pulled and held is False
-                and not _has(su, "Checking"),
+                _has(su, REFUSED_STOPPING) and not pulled and held is False
+                and not _has(su, "Checking") and not _has(su, STOPPED_INSTEAD),
                 f"said {su!r}, launched {pulled!r}, held {held!r}"))
+    return out
+
+
+def stop_queue_checks():
+    """Fourth review of the self-update edge cases (scratchpad probe
+    p2.py), measured on 2a41a6f: the stop begins while the lock is free
+    but something is queued — a scheduled pass held the drainer between
+    two of its steps when a tap ended. `kick_drain` only said None in a
+    stop, so the end of the pass started nothing and nobody named the
+    queue: `web @nas` went with the process, unannounced. The same for a
+    request that came in during the stop and was answered "queued"."""
+    import selfupdate
+    out = []
+    for stop in (True, False):
+        w = World([P("web", "local"), P("web", "nas")])
+        try:
+            env = SelfUpdateEnv(w)
+            with env:
+                w.eng.hold_drain()          # a scheduled pass, mid-way
+                entered, release = w.block_on("local:web")
+                w.tg_tap("update_one:web")
+                entered.wait(10)
+                w.discord("update", ("container", "web"), ("host", "nas"))
+                release.set()
+                w.settle(5)
+                queued = w.queue()
+                if stop:
+                    env.stop_now()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    kicked = w.eng.let_drain_go()
+                    w.settle(10)
+                tg, plug = w.said("tg"), w.said("plug")
+                updated, queue = list(w.updated), w.queue()
+                held = w.eng.update_claimed
+        finally:
+            w.close()
+        if stop:
+            out.append(("a queue the stop finds with a free lock, behind a "
+                        "held drainer, is named as not run because of the "
+                        "stop, on every channel, and nothing runs",
+                        queued == ["nas/web"] and kicked is None
+                        and queue == [] and updated == ["local:web"]
+                        and held is False
+                        and _has(tg, DROP_STOPPING.format("`web @nas`"))
+                        and _has(plug, DROP_STOPPING.format("`web @nas`")),
+                        f"queued {queued!r}, kicked {kicked!r}, queue "
+                        f"{queue!r}, updated {updated!r}, held {held!r}, "
+                        f"telegram {tg!r}, plugins {plug!r}"))
+        else:
+            out.append(("…and without a stop the end of the pass runs it",
+                        queued == ["nas/web"] and kicked is not None
+                        and queue == [] and "nas:web" in updated
+                        and not _has(tg + plug, "being stopped"),
+                        f"queued {queued!r}, kicked {kicked!r}, queue "
+                        f"{queue!r}, updated {updated!r}"))
+
+    # A request that comes in during the stop, with the lock free: the
+    # claim says no, it is queued, and the next sweep names it.
+    w = World([P("web", "local"), P("web", "nas")])
+    try:
+        env = SelfUpdateEnv(w)
+        with env:
+            env.stop_now()
+            with contextlib.redirect_stdout(io.StringIO()):
+                w.discord("update", ("container", "web"), ("host", "nas"))
+                queued = w.queue()
+                n0 = len(w.events)
+                w.eng.sweep_queue(w.eng.kick_drain)
+                w.settle(5)
+            said = w.said(since=n0)
+            updated, queue = list(w.updated), w.queue()
+    finally:
+        w.close()
+    out.append(("a request queued during the stop is named by the next "
+                "sweep, and does not run",
+                queued == ["nas/web"] and queue == [] and updated == []
+                and _has(said, DROP_STOPPING.format("`web @nas`")),
+                f"queued {queued!r}, queue {queue!r}, updated {updated!r}, "
+                f"said {said!r}"))
+
+    # While a swap is under way the swap names the queue itself, with a
+    # restart (`drop_queue_for_swap`); a kick in the stop leaves it to it.
+    w = World([P("web", "local"), P("web", "nas")])
+    try:
+        env = SelfUpdateEnv(w)
+        with env:
+            w.eng.enqueue_update("nas/web")
+            w.eng._swap_in_flight = True
+            env.stop_now()
+            n0 = len(w.events)
+            with contextlib.redirect_stdout(io.StringIO()):
+                kicked = w.eng.kick_drain()
+            said = w.said(since=n0)
+            queue = w.queue()
+            w.eng._swap_in_flight = False
+    finally:
+        w.close()
+    out.append(("…but a kick in the stop while the swap is under way leaves "
+                "the queue to the swap's own words",
+                kicked is None and queue == ["nas/web"]
+                and not _has(said, "being stopped"),
+                f"kicked {kicked!r}, queue {queue!r}, said {said!r}"))
     return out
 
 
@@ -1910,7 +2023,7 @@ def main():
     sink = io.StringIO()
     try:
         for part in (swap_checks, stop_edge_checks, auto_checks,
-                     handover_checks,
+                     stop_queue_checks, handover_checks,
                      already_done_checks,
                      drain_words_checks, major_checks,
                      snapshot_label_checks):

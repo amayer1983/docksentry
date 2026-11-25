@@ -200,8 +200,10 @@ def start(ctx, target=None, reply=None, reply_to=None):
         # `UpdateEngine.claim_update`, which says no just the same. Until
         # the third review of these edge cases a /selfupdate (or one
         # queued behind a batch that ended in the stop) pulled our image
-        # first and only then found out (measured on 73505a7).
-        ctx.send_message(ctx.t("selfupdate_stopped_instead"))
+        # first and only then found out (measured on 73505a7). Its own
+        # sentence since the fourth review: nothing was pulled and no
+        # helper was involved, so "the helper did not start" was wrong.
+        ctx.send_message(ctx.t("selfupdate_refused_stopping"))
         return
     if not ctx._update_lock.acquire(blocking=False):
         # The route rides along: a self-update that waits half an hour
@@ -305,7 +307,11 @@ def run_queued(ctx):
             pass
         return
     try:
-        ctx.send_message(ctx.t("selfupdate_dequeued"))
+        # In a stop `start` says no at once, so "starting the queued
+        # self-update" is not said first: the two lines contradicted each
+        # other on every channel (fourth review, measured on 2a41a6f).
+        if not _being_stopped():
+            ctx.send_message(ctx.t("selfupdate_dequeued"))
         start(ctx, q[0], reply_to=(q[1] if len(q) > 1 else None))
     except Exception as e:
         print(f"Queued selfupdate error: {e}")

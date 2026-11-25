@@ -6789,8 +6789,10 @@ GUARDED = [
 
     ('…with the stop\'s words, not a restart\'s (any release)',
      'app/update_engine.py',
-     '                self.drop_queue_for_swap("update_queue_dropped_stopping")\n',
-     '                self.drop_queue_for_swap()\n',
+     '                self.drop_queue_for_swap("update_queue_dropped_stopping")\n'
+     '            return\n',
+     '                self.drop_queue_for_swap()\n'
+     '            return\n',
      'test_selfupdate_swap_queue.py'),
 
     ('…and still hands a queued self-update on, which then says it does '
@@ -6823,11 +6825,68 @@ GUARDED = [
 
     ('…and no drainer starts, whoever kicks',
      'app/update_engine.py',
-     '        if _being_stopped():\n'
+     '                    print(f"Could not name the queue the stop drops: {e}")\n'
      '            return None\n'
      '        # An engine assembled by hand without a queue',
+     '                    print(f"Could not name the queue the stop drops: {e}")\n'
      '        # An engine assembled by hand without a queue',
      'test_selfupdate_swap_queue.py'),
+
+    # Fourth review (probes p1.py, p2.py, measured on 2a41a6f): a queue the
+    # stop finds with the lock free went unnamed, and a queued /selfupdate
+    # said "starting" right before "did not happen".
+    ('a kick in the stop names the queue and drops it: behind a held '
+     'drainer, or a request queued during the stop',
+     'app/update_engine.py',
+     '                    self.drop_queue_for_swap("update_queue_dropped_stopping")\n'
+     '                except Exception as e:                      # noqa: BLE001\n'
+     '                    print(f"Could not name the queue the stop drops',
+     '                    pass\n'
+     '                except Exception as e:                      # noqa: BLE001\n'
+     '                    print(f"Could not name the queue the stop drops',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…with the stop\'s words, not a restart\'s (a kick)',
+     'app/update_engine.py',
+     '                    self.drop_queue_for_swap("update_queue_dropped_stopping")\n'
+     '                except Exception as e:                      # noqa: BLE001\n'
+     '                    print(f"Could not name the queue the stop drops',
+     '                    self.drop_queue_for_swap()\n'
+     '                except Exception as e:                      # noqa: BLE001\n'
+     '                    print(f"Could not name the queue the stop drops',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…but leaves the queue to the swap while one is under way',
+     'app/update_engine.py',
+     '            if not getattr(self, "_swap_in_flight", False):\n'
+     '                try:\n'
+     '                    self.drop_queue_for_swap("update_queue_dropped_stopping")\n',
+     '            if True:\n'
+     '                try:\n'
+     '                    self.drop_queue_for_swap("update_queue_dropped_stopping")\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('a self-update queued behind a batch that ends in the stop does not '
+     'announce its start first',
+     'app/selfupdate.py',
+     '        if not _being_stopped():\n'
+     '            ctx.send_message(ctx.t("selfupdate_dequeued"))\n',
+     '        if True:\n'
+     '            ctx.send_message(ctx.t("selfupdate_dequeued"))\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…and a self-update refused in the stop says so without a helper '
+     'that "did not start"',
+     'app/selfupdate.py',
+     '        ctx.send_message(ctx.t("selfupdate_refused_stopping"))\n',
+     '        ctx.send_message(ctx.t("selfupdate_stopped_instead"))\n',
+     'test_selfupdate_swap_queue.py'),
+
+    ('…that sentence in every language',
+     'app/lang/pl.json',
+     '  "selfupdate_refused_stopping": ',
+     '  "selfupdate_refused_stoppingx": ',
+     'test_lang_parity.py'),
 
     ('…and a /selfupdate says it does not happen because of the stop, '
      'without pulling or taking the lock',

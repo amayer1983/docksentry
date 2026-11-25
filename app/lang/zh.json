@@ -968,6 +968,7 @@
   "selfupdate_not_stopped": "❌ 自我更新没有进行：辅助容器已启动，但 {seconds} 秒后 Docksentry 仍在运行。它继续运行当前版本，可以重新开始更新。",
   "selfupdate_not_confirmed": "⚠️ 无法确认自我更新：辅助容器的启动在 {seconds} 秒内没有响应。Docksentry 暂时继续运行当前版本，可以重新开始更新。如果辅助容器最终还是启动了，Docksentry 很快会重启。",
   "selfupdate_stopped_instead": "❌ 自我更新没有进行：Docksentry 正在被停止，辅助容器没有启动。容器保持当前版本。",
+  "selfupdate_refused_stopping": "❌ 自我更新没有启动：Docksentry 正在被停止。Docksentry 重新运行后请重新启动它。",
   "notify_updates_title": "有 {count} 个 Docker 更新可用",
   "notify_updates_intro": "Docksentry 找到以下更新：",
   "notify_result_ok": "更新成功：{name}",

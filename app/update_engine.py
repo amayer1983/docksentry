@@ -1015,9 +1015,23 @@ class UpdateEngine:
 
         Returns the thread it started, or None. Never raises: it runs
         from `release_update`, inside other flows' `finally`.
+
+        While this process is being stopped nothing starts, whoever kicks
+        (see `release_update`), and whatever is queued is named with the
+        stop and dropped, as a release in the stop does. Until the fourth
+        review of the self-update edge cases a kick in the stop just said
+        None: a queue the stop found with the lock free — behind a
+        scheduled pass that held the drainer when a tap ended, or a
+        request answered "queued" during the stop — went with the process
+        and nobody was told (measured on 2a41a6f). Not while a swap is
+        under way: the swap names its queue itself, with the restart.
         """
-        # Nothing starts in a shutdown, whoever kicks (see `release_update`).
         if _being_stopped():
+            if not getattr(self, "_swap_in_flight", False):
+                try:
+                    self.drop_queue_for_swap("update_queue_dropped_stopping")
+                except Exception as e:                      # noqa: BLE001
+                    print(f"Could not name the queue the stop drops: {e}")
             return None
         # An engine assembled by hand without a queue (most fixtures
         # build one with `__new__`) has nothing to work off.

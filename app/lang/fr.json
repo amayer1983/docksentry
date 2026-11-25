@@ -968,6 +968,7 @@
   "selfupdate_not_stopped": "❌ La mise à jour automatique n'a pas eu lieu : l'auxiliaire a démarré, mais Docksentry tournait encore {seconds} secondes plus tard. Il continue avec la version actuelle, et les mises à jour peuvent être relancées.",
   "selfupdate_not_confirmed": "⚠️ La mise à jour automatique n'a pas pu être confirmée : le démarrage du conteneur auxiliaire n'a pas répondu en {seconds} secondes. Docksentry continue pour l'instant avec la version actuelle, et les mises à jour peuvent être relancées. Si l'auxiliaire a finalement démarré, Docksentry redémarre sous peu.",
   "selfupdate_stopped_instead": "❌ La mise à jour automatique n'a pas eu lieu : Docksentry est en cours d'arrêt, et le conteneur auxiliaire n'a pas démarré. Le conteneur reste sur la version actuelle.",
+  "selfupdate_refused_stopping": "❌ La mise à jour automatique n'a pas démarré : Docksentry est en cours d'arrêt. Relancez-la une fois que Docksentry tourne à nouveau.",
   "notify_updates_title": "{count} mise(s) à jour Docker disponible(s)",
   "notify_updates_intro": "Docksentry a trouvé des mises à jour pour :",
   "notify_result_ok": "Mise à jour réussie : {name}",

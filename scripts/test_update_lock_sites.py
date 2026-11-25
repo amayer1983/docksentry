@@ -377,6 +377,13 @@ BUSY_MESSAGES = {
      "update_queue_dropped_stopping"): (1, "queue: dropped because the "
                                            "process is being stopped, "
                                            "whoever releases"),
+    # …and by any kick in the stop with the lock free: a queue behind a
+    # held drainer, or a request queued during the stop (fourth review,
+    # measured on 2a41a6f).
+    ("update_engine.py", "UpdateEngine.kick_drain",
+     "update_queue_dropped_stopping"): (1, "queue: dropped because the "
+                                           "process is being stopped, "
+                                           "whoever kicks"),
     # The drain's and a failed tap's drop, since Q13 in one helper.
     ("update_engine.py", "UpdateEngine.drop_group_mates",
      "update_queue_skipped_group"): (1, "queue: group-mates of a failure"),

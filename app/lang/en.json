@@ -968,6 +968,7 @@
   "selfupdate_not_stopped": "❌ The self-update did not happen: the helper started, but Docksentry was still running {seconds} seconds later. It keeps running the current version, and updates can be started again.",
   "selfupdate_not_confirmed": "⚠️ The self-update could not be confirmed: the helper container's start did not answer within {seconds} seconds. Docksentry keeps running the current version for now, and updates can be started again. If the helper did start after all, Docksentry restarts shortly.",
   "selfupdate_stopped_instead": "❌ The self-update did not happen: Docksentry is being stopped, and the helper container did not start. The container stays on the current version.",
+  "selfupdate_refused_stopping": "❌ The self-update did not start: Docksentry is being stopped. Start it again once Docksentry is running again.",
   "notify_updates_title": "{count} Docker update(s) available",
   "notify_updates_intro": "Docksentry found updates for:",
   "notify_result_ok": "Update OK: {name}",

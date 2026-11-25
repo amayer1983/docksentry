@@ -968,6 +968,7 @@
   "selfupdate_not_stopped": "❌ De zelfupdate is niet gebeurd: de hulpcontainer is gestart, maar Docksentry draaide {seconds} seconden later nog steeds. Het draait verder op de huidige versie, en updates kunnen weer worden gestart.",
   "selfupdate_not_confirmed": "⚠️ De zelfupdate kon niet worden bevestigd: de start van de hulpcontainer gaf binnen {seconds} seconden geen antwoord. Docksentry draait voorlopig verder op de huidige versie, en updates kunnen weer worden gestart. Is de hulpcontainer toch gestart, dan herstart Docksentry zo meteen.",
   "selfupdate_stopped_instead": "❌ De zelfupdate is niet gebeurd: Docksentry wordt gestopt, en de hulpcontainer is niet gestart. De container blijft op de huidige versie.",
+  "selfupdate_refused_stopping": "❌ De zelfupdate is niet gestart: Docksentry wordt gestopt. Start hem opnieuw zodra Docksentry weer draait.",
   "notify_updates_title": "{count} Docker-update(s) beschikbaar",
   "notify_updates_intro": "Docksentry vond updates voor:",
   "notify_result_ok": "Update geslaagd: {name}",
