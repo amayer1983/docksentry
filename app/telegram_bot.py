@@ -122,6 +122,20 @@ def read_pending(path):
     return _pending.read(path)
 
 
+def _route(match, method, *extra, falls_through=False):
+    """One entry of `TelegramBot._TEXT_ROUTES`.
+
+    `match(bot, text)` decides whether the entry answers `text`. `method`
+    names the bot method that does, called as
+    `method(text, checker, scheduler, user_id, *values)`, where `extra`
+    lists which of the dispatcher's own values follow: "status_targets"
+    or "chat_id". A route that `falls_through` returns None once it has
+    answered, or (text, status_targets) for the walk to go on with from
+    the next entry; every other route ends the walk.
+    """
+    return (match, method, extra, falls_through)
+
+
 class TelegramBot:
     def __init__(self, config, container_store, engine=None, hosts=None):
         self.config = config
@@ -3783,10 +3797,10 @@ class TelegramBot:
         )
         return None
 
-    # The flag family, one method per command; the elif chain in
-    # _handle_message only picks which one. Every `_cmd_*` method takes
+    # The flag family, one method per command; the route table
+    # (_TEXT_ROUTES) only picks which one. Every `_cmd_*` method takes
     # the same four arguments the dispatcher has, whether it reads them
-    # or not, so the chain hands off to any of them the same way.
+    # or not, so the walk hands off to any of them the same way.
 
     def _cmd_pin(self, text, checker, scheduler, user_id):
         import container_flags
@@ -5054,6 +5068,93 @@ class TelegramBot:
                                            "chat": {"id": chat_id}}},
                               checker, snapshot=_snapshot)
 
+    # The typed commands, in the order the elif chain tested them before
+    # the core split (D7). `_handle_message` walks this list and the first
+    # entry whose predicate is true answers; nothing after it is tried.
+    # The order is load-bearing, and T2 (test_telegram_dispatch_matrix)
+    # pins every spelling it decides: bare `/restart` before the lifecycle
+    # entry, `/check --dry-run` before `/check <arg>`, `/update ` only with
+    # a space so `/updates` and `/updateall` go on to their own entries,
+    # and the prefix entries (`/pin`, `/lang`, `/hosts` …) take whatever
+    # starts with their word, `/ping` and `/pinned` included.
+    _TEXT_ROUTES = [
+        # `/status <name>` — per-container detail with inline action
+        # buttons. `/status @host` comes back as ("/status", targets) and
+        # the walk goes on to the overview below. The arg-less `/status`
+        # keeps the overview behaviour.
+        _route(lambda self, text: text.startswith("/status ") and len(text.split(maxsplit=1)) > 1,
+               "_cmd_status_arg", falls_through=True),
+        _route(lambda self, text: text == "/status", "_cmd_status_overview", "status_targets"),
+        _route(lambda self, text: text in ("/check --dry-run", "/check dry-run", "/dryrun"), "_cmd_check_dry_run"),
+        _route(lambda self, text: text.startswith("/check ") and len(text.split(maxsplit=1)) > 1, "_cmd_check_arg"),
+        _route(lambda self, text: text == "/update" or (text.startswith("/update ") and len(text.split(maxsplit=1)) > 1), "_cmd_update"),
+        _route(lambda self, text: text == "/check", "_cmd_check"),
+        _route(lambda self, text: text == "/changelog", "_cmd_changelog"),
+        _route(lambda self, text: text.startswith("/changelog "), "_cmd_changelog_container"),
+        # `/updates [@host]` — the `@host` form only exists with several
+        # hosts managed, so on a single-host install the condition is
+        # literally the old `text == "/updates"` and `/updates foo` keeps
+        # falling through to wherever it fell through before.
+        _route(lambda self, text: text == "/updates" or (self._multi() and text.startswith("/updates ")), "_cmd_updates"),
+        _route(lambda self, text: text == "/debug", "_cmd_debug"),
+        _route(lambda self, text: text.startswith("/maintenance"), "_cmd_maintenance"),
+        _route(lambda self, text: text == "/cleanup" or text.startswith("/cleanup "), "_cmd_cleanup"),
+        _route(lambda self, text: text == "/checkimages" or text.startswith("/checkimages "), "_cmd_checkimages"),
+        _route(lambda self, text: text == "/events", "_cmd_events"),
+        # Bare `/restart` restarts DOCKSENTRY, and it has to be tested
+        # for BEFORE the lifecycle entry below: that one matches
+        # `startswith("/restart")` without a space, so it swallowed the
+        # bare form too and this branch became unreachable the moment
+        # the bare forms were routed there (2f73b59 — in beta.20 and
+        # beta.21; 2.17.1 is unaffected). `/restart` then answered with
+        # the lifecycle usage line instead of restarting anything.
+        # Exact match here, so `/restart web` and `/restartx` still go
+        # exactly where they went before.
+        _route(lambda self, text: text == "/restart", "_cmd_restart_self"),
+        # Container lifecycle commands — start / stop / restart.
+        # Same partial-name matching as /pin / /logs. Stop and restart
+        # refuse on the Docksentry container itself (#16 / #17). Code
+        # path is shared with the inline buttons in /status <name>.
+        # Bare `/stop` lands here too, so it answers with the usage
+        # line instead of the silence a trailing-space match left it
+        # in — `/logs` and `/audit` already did. Bare `/restart` never
+        # gets this far: the exact match above takes it and restarts
+        # Docksentry. Bare `/start` is deliberately excluded (only
+        # `/start <name>` routes here): it is the Telegram greeting,
+        # handled below, not "start a container with no name". A
+        # stray suffix like bare `/stopx` lands here as well and,
+        # with no name after it, gets the same usage line (T2 pins
+        # that).
+        _route(lambda self, text: text.startswith("/stop") or text.startswith("/restart") or text.startswith("/start "), "_cmd_lifecycle"),
+        _route(lambda self, text: text == "/selfupdate", "_cmd_selfupdate"),
+        _route(lambda self, text: text.startswith("/selfupdate "), "_cmd_selfupdate_to"),
+        _route(lambda self, text: text.startswith("/lang"), "_cmd_lang"),
+        _route(lambda self, text: text == "/history", "_cmd_history"),
+        _route(lambda self, text: text.startswith("/pin"), "_cmd_pin"),
+        _route(lambda self, text: text.startswith("/unpin"), "_cmd_unpin"),
+        _route(lambda self, text: text.startswith("/autoupdate"), "_cmd_autoupdate"),
+        _route(lambda self, text: text.startswith("/cooldown"), "_cmd_cooldown"),
+        _route(lambda self, text: text.startswith("/protect"), "_cmd_protect"),
+        _route(lambda self, text: text.startswith("/note"), "_cmd_note"),
+        _route(lambda self, text: text.startswith("/trustrunning"), "_cmd_trustrunning"),
+        _route(lambda self, text: text.startswith("/askmajor"), "_cmd_askmajor"),
+        _route(lambda self, text: text.startswith("/testchannel"), "_cmd_testchannel"),
+        _route(lambda self, text: text.startswith("/hosts"), "_cmd_hosts"),
+        _route(lambda self, text: text.startswith("/restore"), "_cmd_restore"),
+        # The `Update all` press it synthesises carries the chat it was
+        # typed in, so /updateall gets the chat id on top.
+        _route(lambda self, text: text.startswith("/updateall"), "_cmd_updateall", "chat_id"),
+        _route(lambda self, text: text.startswith("/backup"), "_cmd_backup"),
+        _route(lambda self, text: text.startswith("/audit"), "_cmd_audit"),
+        _route(lambda self, text: text.startswith("/setlink"), "_cmd_setlink"),
+        _route(lambda self, text: text.startswith("/groups ") and len(text.split(maxsplit=1)) > 1, "_cmd_groups_arg"),
+        _route(lambda self, text: text == "/groups", "_cmd_groups"),
+        _route(lambda self, text: text == "/settings", "_cmd_settings"),
+        _route(lambda self, text: text.startswith("/logs"), "_cmd_logs"),
+        _route(lambda self, text: text.startswith("/help ") or text.startswith("/start "), "_cmd_help_detail"),
+        _route(lambda self, text: text == "/help" or text == "/start", "_cmd_help"),
+    ]
+
     def _handle_message(self, message, checker, scheduler):
         text = message.get("text", "")
         user_id = str(message.get("from", {}).get("id", ""))
@@ -5124,153 +5225,15 @@ class TelegramBot:
         # install and until the argument has been parsed, which is what the
         # overview (_cmd_status_overview) reads it as ("not resolved yet").
         status_targets = None
-        # `/status <name>` — per-container detail with inline action
-        # buttons. The arg-less `/status` keeps the overview behaviour.
-        if text.startswith("/status ") and len(text.split(maxsplit=1)) > 1:
-            fall = self._cmd_status_arg(text, checker, scheduler, user_id)
-            if fall is None:
+        # First route whose predicate is true answers; see _TEXT_ROUTES.
+        for match, method, extra, falls_through in self._TEXT_ROUTES:
+            if not match(self, text):
+                continue
+            values = {"status_targets": status_targets, "chat_id": chat_id}
+            out = getattr(self, method)(text, checker, scheduler, user_id,
+                                        *(values[name] for name in extra))
+            if not falls_through or out is None:
                 return
-            text, status_targets = fall
-
-        if text == "/status":
-            self._cmd_status_overview(text, checker, scheduler, user_id,
-                                      status_targets)
-
-        elif text in ("/check --dry-run", "/check dry-run", "/dryrun"):
-            self._cmd_check_dry_run(text, checker, scheduler, user_id)
-
-        elif text.startswith("/check ") and len(text.split(maxsplit=1)) > 1:
-            self._cmd_check_arg(text, checker, scheduler, user_id)
-
-        elif text == "/update" or (text.startswith("/update ") and len(text.split(maxsplit=1)) > 1):
-            self._cmd_update(text, checker, scheduler, user_id)
-
-        elif text == "/check":
-            self._cmd_check(text, checker, scheduler, user_id)
-
-        elif text == "/changelog":
-            self._cmd_changelog(text, checker, scheduler, user_id)
-
-        elif text.startswith("/changelog "):
-            self._cmd_changelog_container(text, checker, scheduler, user_id)
-
-        # `/updates [@host]` — the `@host` form only exists with several
-        # hosts managed, so on a single-host install the condition is
-        # literally the old `text == "/updates"` and `/updates foo` keeps
-        # falling through to wherever it fell through before.
-        elif text == "/updates" or (self._multi() and text.startswith("/updates ")):
-            self._cmd_updates(text, checker, scheduler, user_id)
-
-        elif text == "/debug":
-            self._cmd_debug(text, checker, scheduler, user_id)
-
-        elif text.startswith("/maintenance"):
-            self._cmd_maintenance(text, checker, scheduler, user_id)
-
-        elif text == "/cleanup" or text.startswith("/cleanup "):
-            self._cmd_cleanup(text, checker, scheduler, user_id)
-
-        elif text == "/checkimages" or text.startswith("/checkimages "):
-            self._cmd_checkimages(text, checker, scheduler, user_id)
-
-        elif text == "/events":
-            self._cmd_events(text, checker, scheduler, user_id)
-
-        # Bare `/restart` restarts DOCKSENTRY, and it has to be tested
-        # for BEFORE the lifecycle branch below: that one matches
-        # `startswith("/restart")` without a space, so it swallowed the
-        # bare form too and this branch became unreachable the moment
-        # the bare forms were routed there (2f73b59 — in beta.20 and
-        # beta.21; 2.17.1 is unaffected). `/restart` then answered with
-        # the lifecycle usage line instead of restarting anything.
-        # Exact match here, so `/restart web` and `/restartx` still go
-        # exactly where they went before.
-        elif text == "/restart":
-            self._cmd_restart_self(text, checker, scheduler, user_id)
-        # Container lifecycle commands — start / stop / restart.
-        # Same partial-name matching as /pin / /logs. Stop and restart
-        # refuse on the Docksentry container itself (#16 / #17). Code
-        # path is shared with the inline buttons in /status <name>.
-        elif text.startswith("/stop") or text.startswith("/restart") \
-                or text.startswith("/start "):
-            # Bare `/stop` lands here too, so it answers with the usage
-            # line instead of the silence a trailing-space match left it
-            # in — `/logs` and `/audit` already did. Bare `/restart` never
-            # gets this far: the exact match above takes it and restarts
-            # Docksentry. Bare `/start` is deliberately excluded (only
-            # `/start <name>` routes here): it is the Telegram greeting,
-            # handled below, not "start a container with no name". A
-            # stray suffix like bare `/stopx` lands here as well and,
-            # with no name after it, gets the same usage line (T2 pins
-            # that).
-            self._cmd_lifecycle(text, checker, scheduler, user_id)
-
-        elif text == "/selfupdate":
-            self._cmd_selfupdate(text, checker, scheduler, user_id)
-
-        elif text.startswith("/selfupdate "):
-            self._cmd_selfupdate_to(text, checker, scheduler, user_id)
-
-        elif text.startswith("/lang"):
-            self._cmd_lang(text, checker, scheduler, user_id)
-
-        elif text == "/history":
-            self._cmd_history(text, checker, scheduler, user_id)
-
-        elif text.startswith("/pin"):
-            self._cmd_pin(text, checker, scheduler, user_id)
-
-        elif text.startswith("/unpin"):
-            self._cmd_unpin(text, checker, scheduler, user_id)
-
-        elif text.startswith("/autoupdate"):
-            self._cmd_autoupdate(text, checker, scheduler, user_id)
-
-        elif text.startswith("/cooldown"):
-            self._cmd_cooldown(text, checker, scheduler, user_id)
-
-        elif text.startswith("/protect"):
-            self._cmd_protect(text, checker, scheduler, user_id)
-
-        elif text.startswith("/note"):
-            self._cmd_note(text, checker, scheduler, user_id)
-
-        elif text.startswith("/trustrunning"):
-            self._cmd_trustrunning(text, checker, scheduler, user_id)
-
-        elif text.startswith("/askmajor"):
-            self._cmd_askmajor(text, checker, scheduler, user_id)
-
-        elif text.startswith("/testchannel"):
-            self._cmd_testchannel(text, checker, scheduler, user_id)
-        elif text.startswith("/hosts"):
-            self._cmd_hosts(text, checker, scheduler, user_id)
-        elif text.startswith("/restore"):
-            self._cmd_restore(text, checker, scheduler, user_id)
-        elif text.startswith("/updateall"):
-            self._cmd_updateall(text, checker, scheduler, user_id, chat_id)
-        elif text.startswith("/backup"):
-            self._cmd_backup(text, checker, scheduler, user_id)
-        elif text.startswith("/audit"):
-            self._cmd_audit(text, checker, scheduler, user_id)
-
-        elif text.startswith("/setlink"):
-            self._cmd_setlink(text, checker, scheduler, user_id)
-
-        elif text.startswith("/groups ") and len(text.split(maxsplit=1)) > 1:
-            self._cmd_groups_arg(text, checker, scheduler, user_id)
-
-        elif text == "/groups":
-            self._cmd_groups(text, checker, scheduler, user_id)
-
-        elif text == "/settings":
-            self._cmd_settings(text, checker, scheduler, user_id)
-
-        elif text.startswith("/logs"):
-            self._cmd_logs(text, checker, scheduler, user_id)
-
-        elif text.startswith("/help ") or text.startswith("/start "):
-            self._cmd_help_detail(text, checker, scheduler, user_id)
-
-        elif text == "/help" or text == "/start":
-            self._cmd_help(text, checker, scheduler, user_id)
+            # The two-step route (`/status @host`): the walk goes on from
+            # the next entry with the text and targets it handed back.
+            text, status_targets = out

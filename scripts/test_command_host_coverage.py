@@ -20,43 +20,37 @@ redone by hand.
 """
 
 import os
-import re
 import sys
 
 APP = os.path.join(os.path.dirname(__file__), "..", "app")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP)
 import srcslice  # noqa: E402
+import tgroutes  # noqa: E402
 from telegram_bot import TelegramBot  # noqa: E402
-
-src = open(os.path.join(APP, "telegram_bot.py"), encoding="utf-8").read()
 
 checks = {}
 
-# Split the dispatcher into per-command blocks.
-pat = re.compile(r'(?:if|elif) text(?:\.startswith\(|\s*==)\s*"(/[a-z_]+) ?"')
-hits = [(m.group(1), m.start()) for m in pat.finditer(src)]
-if not hits:
-    # The dispatcher is no longer an if/elif chain on `text`. Every
-    # "exists" check below goes red; this says why.
-    print("  FAIL  telegram_bot.py: dispatcher: anchor not found")
-blocks = {}
-for i, (cmd, pos) in enumerate(hits):
-    end = hits[i + 1][1] if i + 1 < len(hits) else pos + 4000
-    blocks.setdefault(cmd, "")
-    blocks[cmd] += src[pos:end]
+# Per command, the methods that answer it. Since D7 `_handle_message`
+# walks a route table, so the table is asked (scripts/tgroutes.py): which
+# route answers the bare command, `<cmd> web` and `<cmd> web @nas`, with
+# one host and with several. The block of a command is the source of
+# every method those routes name. A route naming a method that is not
+# there is a FAIL line, not a silently empty body.
+_ROUTES = tgroutes.routes(TelegramBot)
 
-# Since D2 a branch may be one line that hands off to a `_cmd_*` method;
-# the routing then lives in the method, so the block is followed into
-# it. A call to a method that is not there is a FAIL line, not a
-# silently empty body.
-_CALL = re.compile(r"self\.(_cmd_[a-z_]+)\(")
-for cmd in list(blocks):
-    for name in dict.fromkeys(_CALL.findall(blocks[cmd])):
-        body = srcslice.method_source(
-            TelegramBot, name, label=f"telegram_bot.py: {cmd} → {name}")
-        if body is not None:
-            blocks[cmd] += "\n" + body
+
+def _methods(cmd):
+    names = []
+    for text in (cmd, f"{cmd} web", f"{cmd} web @nas"):
+        for multi in (False, True):
+            i = tgroutes.winner(text, _ROUTES, multi)
+            if i is not None and _ROUTES[i][1] not in names:
+                names.append(_ROUTES[i][1])
+    return names
+
+
+blocks = {}
 
 # Commands that operate on a specific container / a host's runtime, and
 # therefore MUST be host-aware. (Instance-global commands — /settings,
@@ -78,6 +72,14 @@ HOST_COMMANDS = [
 ROUTERS = ("_resolve_targets", "_state_targets", "host_checkers",
            "_handle_callback", "_backend_for", "_checker_for",
            "_store_for", "self.hosts", "status_render.collect_overview")
+
+for cmd in HOST_COMMANDS:
+    blocks[cmd] = ""
+    for name in _methods(cmd):
+        body = srcslice.method_source(
+            TelegramBot, name, label=f"telegram_bot.py: {cmd} → {name}")
+        if body is not None:
+            blocks[cmd] += "\n" + body
 
 for cmd in HOST_COMMANDS:
     body = blocks.get(cmd, "")
@@ -201,6 +203,74 @@ checks["/audit llama-server audits it on the remote host"] = (
 out = dispatch("/audit web")
 checks["/audit web audits it on local"] = (
     "`web`" in out and "@dock8520" not in out and "not found" not in out)
+
+# ── every declared host command reaches the host it is aimed at ──────
+# Driven through the real `_handle_message` on T2's world
+# (test_telegram_dispatch_matrix: five hosts with real Config, stores and
+# engine; only the container CLI and the Telegram transport stood in). The
+# list of commands is the declaration, not a list kept here: whatever
+# commands.COMMANDS gives a targeting other than "none" is driven, aimed
+# once at `nas` and once at `local`. Mostly the proof is the CLI that was
+# asked — nas's for the first, not for the second. Three commands read
+# stored state and ask no CLI at all; for them it is what came back.
+import commands  # noqa: E402
+import test_telegram_dispatch_matrix as t2  # noqa: E402
+
+DECLARED = ["/" + c.name for c in commands.COMMANDS if c.targeting != "none"]
+# /start and /restart <name> are answered by the lifecycle method the
+# /stop block above already reads.
+checks["the declared host commands are the ones this audit reads"] = (
+    sorted(DECLARED) == sorted(set(HOST_COMMANDS) | {"/start", "/restart"}))
+
+#: The forms that are not `<cmd> media @nas` / `<cmd> web @local`
+#: (`media` lives on nas only, `web` on both). /updateall takes a host
+#: and nothing else.
+AIMED = {"/updateall": (" @nas", " @local")}
+STATE_ONLY = ("/updates", "/groups", "/unpin")
+
+
+def _row(text):
+    rec, esc = t2.run_row("multi", text)
+    return rec, rec["raised"] is None and not esc
+
+
+for cmd in DECLARED:
+    if cmd in STATE_ONLY:
+        continue
+    at_nas, at_local = AIMED.get(cmd, (" media @nas", " web @local"))
+    rec, clean = _row(cmd + at_nas)
+    checks[f"{cmd}{at_nas} asks nas's CLI"] = clean and "nas" in rec["hosts"]
+    rec, clean = _row(cmd + at_local)
+    checks[f"{cmd}{at_local} asks local's CLI, not nas's"] = (
+        clean and "local" in rec["hosts"] and "nas" not in rec["hosts"])
+
+# /updates lists what is pending on the host it names.
+rec, clean = _row("/updates @nas")
+checks["/updates @nas lists nas's pending update"] = (
+    clean and any("`web` @nas" in o for o in rec["out"]))
+rec, clean = _row("/updates @local")
+checks["/updates @local lists local's, not nas's"] = (
+    clean and any("`web`" in o for o in rec["out"])
+    and not any("@nas" in o for o in rec["out"]))
+
+# /groups answers for the host it names.
+rec, clean = _row("/groups @nas")
+checks["/groups @nas answers for nas"] = (
+    clean and len(rec["out"]) == 1 and rec["out"][0].endswith("@nas"))
+rec, clean = _row("/groups @local")
+checks["/groups @local answers for local, not nas"] = (
+    clean and len(rec["out"]) == 1 and "@nas" not in rec["out"][0])
+
+# /unpin takes the pin off the host it names: pinned on nas, an unpin
+# aimed at nas finds it and one aimed at local does not.
+recs, esc = t2.run_seq("multi", ["/pin web @nas", "/unpin web @nas"])
+checks["/unpin web @nas takes off the pin nas holds"] = (
+    not esc and all(r["raised"] is None for r in recs)
+    and any("unpinned" in o and o.endswith("@nas") for o in recs[1]["out"]))
+recs, esc = t2.run_seq("multi", ["/pin web @nas", "/unpin web @local"])
+checks["/unpin web @local leaves nas's pin alone"] = (
+    not esc and all(r["raised"] is None for r in recs)
+    and len(recs[1]["out"]) == 1 and "unpinned" not in recs[1]["out"][0])
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

@@ -337,136 +337,142 @@ GUARDED = [
     # Since D2 the flag family's branches are one call each into a
     # `_cmd_*` method. Calling a sibling instead is the mistake a move
     # like that makes, and the Telegram matrix sees it in the replies.
+    # Since D7 the call is a route entry in `_TEXT_ROUTES`; the mutation
+    # names the sibling's method in the entry.
     ("Telegram /pin runs its own command, not /autoupdate",
      "app/telegram_bot.py",
-     "            self._cmd_pin(text, checker, scheduler, user_id)\n",
-     "            self._cmd_autoupdate(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/pin"), "_cmd_pin"),\n',
+     '        _route(lambda self, text: text.startswith("/pin"), "_cmd_autoupdate"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /unpin runs its own command, not /pin",
      "app/telegram_bot.py",
-     "            self._cmd_unpin(text, checker, scheduler, user_id)\n",
-     "            self._cmd_pin(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/unpin"), "_cmd_unpin"),\n',
+     '        _route(lambda self, text: text.startswith("/unpin"), "_cmd_pin"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /autoupdate runs its own command, not /protect",
      "app/telegram_bot.py",
-     "            self._cmd_autoupdate(text, checker, scheduler, user_id)\n",
-     "            self._cmd_protect(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/autoupdate"), "_cmd_autoupdate"),\n',
+     '        _route(lambda self, text: text.startswith("/autoupdate"), "_cmd_protect"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /cooldown runs its own command, not /pin",
      "app/telegram_bot.py",
-     "            self._cmd_cooldown(text, checker, scheduler, user_id)\n",
-     "            self._cmd_pin(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/cooldown"), "_cmd_cooldown"),\n',
+     '        _route(lambda self, text: text.startswith("/cooldown"), "_cmd_pin"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /protect runs its own command, not /askmajor",
      "app/telegram_bot.py",
-     "            self._cmd_protect(text, checker, scheduler, user_id)\n",
-     "            self._cmd_askmajor(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/protect"), "_cmd_protect"),\n',
+     '        _route(lambda self, text: text.startswith("/protect"), "_cmd_askmajor"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /note runs its own command, not /setlink",
      "app/telegram_bot.py",
-     "            self._cmd_note(text, checker, scheduler, user_id)\n",
-     "            self._cmd_setlink(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/note"), "_cmd_note"),\n',
+     '        _route(lambda self, text: text.startswith("/note"), "_cmd_setlink"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /trustrunning runs its own command, not /askmajor",
      "app/telegram_bot.py",
-     "            self._cmd_trustrunning(text, checker, scheduler, user_id)\n",
-     "            self._cmd_askmajor(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/trustrunning"), "_cmd_trustrunning"),\n',
+     '        _route(lambda self, text: text.startswith("/trustrunning"), "_cmd_askmajor"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /askmajor runs its own command, not /trustrunning",
      "app/telegram_bot.py",
-     "            self._cmd_askmajor(text, checker, scheduler, user_id)\n",
-     "            self._cmd_trustrunning(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/askmajor"), "_cmd_askmajor"),\n',
+     '        _route(lambda self, text: text.startswith("/askmajor"), "_cmd_trustrunning"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /setlink runs its own command, not /note",
      "app/telegram_bot.py",
-     "            self._cmd_setlink(text, checker, scheduler, user_id)\n",
-     "            self._cmd_note(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/setlink"), "_cmd_setlink"),\n',
+     '        _route(lambda self, text: text.startswith("/setlink"), "_cmd_note"),\n',
      "test_telegram_dispatch_matrix.py"),
 
-    # The host-coverage audit reads the method a branch hands off to;
-    # without that, a one-line branch has no router in it to find.
-    ("the host-coverage audit follows a branch into its _cmd_ method",
+    # The host-coverage audit reads the method a route names; without
+    # that, a command has no router in it to find.
+    ('the host-coverage audit reads the method each route names',
      "scripts/test_command_host_coverage.py",
      '            blocks[cmd] += "\\n" + body\n',
      "            pass\n",
      "test_command_host_coverage.py"),
 
-    ("the flag parity check reads each command's method on top of its one-line branch",
+    ('the flag parity check reads the method the route names, not just its name',
      "scripts/test_flag_command_parity.py",
-     '    if body is not None and f"self.{_meth}(" in body:\n',
-     "    if False:\n",
+     '    body = None if _meth is None else srcslice.method_source(\n'
+     '        TelegramBot, _meth, label=f"telegram_bot.py: {cmd} → {_meth}")\n',
+     '    body = _meth\n',
      "test_flag_command_parity.py"),
 
-    # The parity check reads the branch *and* the method: a store call
-    # put next to the one-line hand-off is logic of its own too.
-    ("Telegram /cooldown keeps no logic beside its call into the method",
+    # The parity check reads the method the route names: a store call
+    # put in there is logic of its own. Since D7 nothing of a command
+    # stands beside the route, so the method is the only place for it.
+    ('Telegram /cooldown keeps no store logic of its own beside the core',
      "app/telegram_bot.py",
-     "            self._cmd_cooldown(text, checker, scheduler, user_id)\n",
-     "            self._cmd_cooldown(text, checker, scheduler, user_id)\n"
-     "            if False:\n"
-     "                self._store_for(host)\n",
+     '    def _cmd_cooldown(self, text, checker, scheduler, user_id):\n'
+     '        import container_flags\n',
+     '    def _cmd_cooldown(self, text, checker, scheduler, user_id):\n'
+     '        if False:\n'
+     '            self._store_for(host)\n'
+     '        import container_flags\n',
      "test_flag_command_parity.py"),
 
     # D3: bare /restart, the lifecycle commands, /selfupdate, /hosts,
     # /restore and /backup are one call each into a `_cmd_*` method too.
     ("Telegram bare /restart restarts Docksentry, not a container",
      "app/telegram_bot.py",
-     "            self._cmd_restart_self(text, checker, scheduler, user_id)\n",
-     "            self._cmd_lifecycle(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/restart", "_cmd_restart_self"),\n',
+     '        _route(lambda self, text: text == "/restart", "_cmd_lifecycle"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /stop, /start and /restart <name> run the lifecycle "
      "command, not the self-restart",
      "app/telegram_bot.py",
-     "            self._cmd_lifecycle(text, checker, scheduler, user_id)\n",
-     "            self._cmd_restart_self(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/stop") or text.startswith("/restart") or text.startswith("/start "), "_cmd_lifecycle"),\n',
+     '        _route(lambda self, text: text.startswith("/stop") or text.startswith("/restart") or text.startswith("/start "), "_cmd_restart_self"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram bare /selfupdate runs the self-update, not the self-restart",
      "app/telegram_bot.py",
-     "            self._cmd_selfupdate(text, checker, scheduler, user_id)\n",
-     "            self._cmd_restart_self(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/selfupdate", "_cmd_selfupdate"),\n',
+     '        _route(lambda self, text: text == "/selfupdate", "_cmd_restart_self"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /selfupdate <version> keeps the version it was given",
      "app/telegram_bot.py",
-     "            self._cmd_selfupdate_to(text, checker, scheduler, user_id)\n",
-     "            self._cmd_selfupdate(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/selfupdate "), "_cmd_selfupdate_to"),\n',
+     '        _route(lambda self, text: text.startswith("/selfupdate "), "_cmd_selfupdate"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /hosts runs its own command, not /restore",
      "app/telegram_bot.py",
-     "            self._cmd_hosts(text, checker, scheduler, user_id)\n",
-     "            self._cmd_restore(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/hosts"), "_cmd_hosts"),\n',
+     '        _route(lambda self, text: text.startswith("/hosts"), "_cmd_restore"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /restore runs its own command, not /hosts",
      "app/telegram_bot.py",
-     "            self._cmd_restore(text, checker, scheduler, user_id)\n",
-     "            self._cmd_hosts(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/restore"), "_cmd_restore"),\n',
+     '        _route(lambda self, text: text.startswith("/restore"), "_cmd_hosts"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /backup runs its own command, not /restore",
      "app/telegram_bot.py",
-     "            self._cmd_backup(text, checker, scheduler, user_id)\n",
-     "            self._cmd_restore(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/backup"), "_cmd_backup"),\n',
+     '        _route(lambda self, text: text.startswith("/backup"), "_cmd_restore"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     # The method's name contains "restart_self", so the reachability
     # check has to read the method, not the one-line branch.
-    ("the bare-/restart reachability check reads the method the branch "
-     "calls",
+    ('the bare-/restart reachability check reads the method the route names',
      "scripts/test_restart_self_reachable.py",
-     '        body += _m.split("\\n")\n',
-     "        pass\n",
+     '_body = (None if _meth is None else srcslice.method_source(\n'
+     '    TelegramBot, _meth, label=f"telegram_bot.py: {_meth}"))\n',
+     '_body = _meth\n',
      "test_restart_self_reachable.py"),
 
     ("…and that method is the one that restarts the bot",
@@ -480,18 +486,18 @@ GUARDED = [
     # D4: /status (both forms), /changelog (both forms) and /updates are
     # methods. /status <arg> is the one branch that can hand over to
     # another: `/status @nas` names a host and no container, and the
-    # overview runs with that host's targets.
+    # overview runs with that host's targets. Since D7 that is the one
+    # route that falls through, and the walk in _handle_message goes on.
     ("Telegram bare /status runs the overview, not /updates",
      "app/telegram_bot.py",
-     "            self._cmd_status_overview(text, checker, scheduler, user_id,\n"
-     "                                      status_targets)\n",
-     "            self._cmd_updates(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/status", "_cmd_status_overview", "status_targets"),\n',
+     '        _route(lambda self, text: text == "/status", "_cmd_updates"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /status @host hands its targets to the overview",
      "app/telegram_bot.py",
-     "                                      status_targets)\n",
-     "                                      None)\n",
+     '            values = {"status_targets": status_targets, "chat_id": chat_id}\n',
+     '            values = {"status_targets": None, "chat_id": chat_id}\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("…which /status <arg> gives back for a host without a container",
@@ -502,140 +508,144 @@ GUARDED = [
 
     ("Telegram /status @host goes on to the overview",
      "app/telegram_bot.py",
-     "            text, status_targets = fall\n",
-     "            status_targets = fall[1]\n",
+     '            text, status_targets = out\n',
+     '            status_targets = out[1]\n',
      "test_telegram_dispatch_matrix.py"),
 
-    ("the /status overview is a plain if, so the fall-through reaches it",
+    ('the /status fall-through walks on to the overview',
      "app/telegram_bot.py",
-     '        if text == "/status":\n',
-     '        elif text == "/status":\n',
+     '               "_cmd_status_arg", falls_through=True),\n',
+     '               "_cmd_status_arg", falls_through=False),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /status <name> answers once, no overview after it",
      "app/telegram_bot.py",
-     "            if fall is None:\n"
-     "                return\n",
-     "            if fall is None:\n"
-     '                fall = ("/status", None)\n',
+     '            if not falls_through or out is None:\n'
+     '                return\n',
+     '            if not falls_through:\n'
+     '                return\n'
+     '            out = out or ("/status", None)\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /changelog runs its own command, not /changelog <name>",
      "app/telegram_bot.py",
-     "            self._cmd_changelog(text, checker, scheduler, user_id)\n",
-     "            self._cmd_changelog_container(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/changelog", "_cmd_changelog"),\n',
+     '        _route(lambda self, text: text == "/changelog", "_cmd_changelog_container"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /changelog <name> runs its own command, not /changelog",
      "app/telegram_bot.py",
-     "            self._cmd_changelog_container(text, checker, scheduler, user_id)\n",
-     "            self._cmd_changelog(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/changelog "), "_cmd_changelog_container"),\n',
+     '        _route(lambda self, text: text.startswith("/changelog "), "_cmd_changelog"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /updates runs its own command, not /changelog",
      "app/telegram_bot.py",
-     "            self._cmd_updates(text, checker, scheduler, user_id)\n",
-     "            self._cmd_changelog(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/updates" or (self._multi() and text.startswith("/updates ")), "_cmd_updates"),\n',
+     '        _route(lambda self, text: text == "/updates" or (self._multi() and text.startswith("/updates ")), "_cmd_changelog"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /debug runs its own command, not /settings",
      "app/telegram_bot.py",
-     "            self._cmd_debug(text, checker, scheduler, user_id)\n",
-     "            self._cmd_settings(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/debug", "_cmd_debug"),\n',
+     '        _route(lambda self, text: text == "/debug", "_cmd_settings"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /maintenance runs its own command, not /debug",
      "app/telegram_bot.py",
-     "            self._cmd_maintenance(text, checker, scheduler, user_id)\n",
-     "            self._cmd_debug(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/maintenance"), "_cmd_maintenance"),\n',
+     '        _route(lambda self, text: text.startswith("/maintenance"), "_cmd_debug"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /cleanup runs its own command, not /checkimages",
      "app/telegram_bot.py",
-     "            self._cmd_cleanup(text, checker, scheduler, user_id)\n",
-     "            self._cmd_checkimages(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/cleanup" or text.startswith("/cleanup "), "_cmd_cleanup"),\n',
+     '        _route(lambda self, text: text == "/cleanup" or text.startswith("/cleanup "), "_cmd_checkimages"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /checkimages runs its own command, not /cleanup",
      "app/telegram_bot.py",
-     "            self._cmd_checkimages(text, checker, scheduler, user_id)\n",
-     "            self._cmd_cleanup(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/checkimages" or text.startswith("/checkimages "), "_cmd_checkimages"),\n',
+     '        _route(lambda self, text: text == "/checkimages" or text.startswith("/checkimages "), "_cmd_cleanup"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /events runs its own command, not /history",
      "app/telegram_bot.py",
-     "            self._cmd_events(text, checker, scheduler, user_id)\n",
-     "            self._cmd_history(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/events", "_cmd_events"),\n',
+     '        _route(lambda self, text: text == "/events", "_cmd_history"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /lang runs its own command, not /settings",
      "app/telegram_bot.py",
-     "            self._cmd_lang(text, checker, scheduler, user_id)\n",
-     "            self._cmd_settings(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/lang"), "_cmd_lang"),\n',
+     '        _route(lambda self, text: text.startswith("/lang"), "_cmd_settings"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /history runs its own command, not /events",
      "app/telegram_bot.py",
-     "            self._cmd_history(text, checker, scheduler, user_id)\n",
-     "            self._cmd_events(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/history", "_cmd_history"),\n',
+     '        _route(lambda self, text: text == "/history", "_cmd_events"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /testchannel runs its own command, not /events",
      "app/telegram_bot.py",
-     "            self._cmd_testchannel(text, checker, scheduler, user_id)\n",
-     "            self._cmd_events(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/testchannel"), "_cmd_testchannel"),\n',
+     '        _route(lambda self, text: text.startswith("/testchannel"), "_cmd_events"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /audit runs its own command, not /logs",
      "app/telegram_bot.py",
-     "            self._cmd_audit(text, checker, scheduler, user_id)\n",
-     "            self._cmd_logs(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/audit"), "_cmd_audit"),\n',
+     '        _route(lambda self, text: text.startswith("/audit"), "_cmd_logs"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /groups <name> runs its own command, not /groups",
      "app/telegram_bot.py",
-     "            self._cmd_groups_arg(text, checker, scheduler, user_id)\n",
-     "            self._cmd_groups(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/groups ") and len(text.split(maxsplit=1)) > 1, "_cmd_groups_arg"),\n',
+     '        _route(lambda self, text: text.startswith("/groups ") and len(text.split(maxsplit=1)) > 1, "_cmd_groups"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /groups runs its own command, not /settings",
      "app/telegram_bot.py",
-     "            self._cmd_groups(text, checker, scheduler, user_id)\n",
-     "            self._cmd_settings(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/groups", "_cmd_groups"),\n',
+     '        _route(lambda self, text: text == "/groups", "_cmd_settings"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /settings runs its own command, not /debug",
      "app/telegram_bot.py",
-     "            self._cmd_settings(text, checker, scheduler, user_id)\n",
-     "            self._cmd_debug(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/settings", "_cmd_settings"),\n',
+     '        _route(lambda self, text: text == "/settings", "_cmd_debug"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /logs runs its own command, not /audit",
      "app/telegram_bot.py",
-     "            self._cmd_logs(text, checker, scheduler, user_id)\n",
-     "            self._cmd_audit(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/logs"), "_cmd_logs"),\n',
+     '        _route(lambda self, text: text.startswith("/logs"), "_cmd_audit"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /help <command> runs its own command, not /help",
      "app/telegram_bot.py",
-     "            self._cmd_help_detail(text, checker, scheduler, user_id)\n",
-     "            self._cmd_help(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/help ") or text.startswith("/start "), "_cmd_help_detail"),\n',
+     '        _route(lambda self, text: text.startswith("/help ") or text.startswith("/start "), "_cmd_help"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /help runs its own command, not /help <command>",
      "app/telegram_bot.py",
-     "            self._cmd_help(text, checker, scheduler, user_id)\n",
-     "            self._cmd_help_detail(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/help" or text == "/start", "_cmd_help"),\n',
+     '        _route(lambda self, text: text == "/help" or text == "/start", "_cmd_help_detail"),\n',
      "test_telegram_dispatch_matrix.py"),
 
-    # D5: the branch is one line now, and test_cleanup_shared reads it
-    # together with _cmd_cleanup — a loop beside the call is still seen.
-    ("Telegram /cleanup keeps no per-host loop beside its call into the method",
+    # D5: the branch is one line now; since D7 it is a route entry and
+    # test_cleanup_shared reads the method it names — a loop put there
+    # is seen.
+    ('Telegram /cleanup keeps no per-host loop of its own',
      "app/telegram_bot.py",
-     "            self._cmd_cleanup(text, checker, scheduler, user_id)\n",
-     "            for host in []:\n"
-     "                pass\n"
-     "            self._cmd_cleanup(text, checker, scheduler, user_id)\n",
+     '    def _cmd_cleanup(self, text, checker, scheduler, user_id):\n'
+     '        import container_flags\n',
+     '    def _cmd_cleanup(self, text, checker, scheduler, user_id):\n'
+     '        for host in []:\n'
+     '            pass\n'
+     '        import container_flags\n',
      "test_cleanup_shared.py"),
 
     ("Telegram /audit asks for an issue only about unknown fields",
@@ -653,39 +663,85 @@ GUARDED = [
     # D6: the check and update family as methods.
     ("Telegram /check --dry-run runs its own command, not /check",
      "app/telegram_bot.py",
-     "            self._cmd_check_dry_run(text, checker, scheduler, user_id)\n",
-     "            self._cmd_check(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text in ("/check --dry-run", "/check dry-run", "/dryrun"), "_cmd_check_dry_run"),\n',
+     '        _route(lambda self, text: text in ("/check --dry-run", "/check dry-run", "/dryrun"), "_cmd_check"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /check <name> runs its own command, not /update <name>",
      "app/telegram_bot.py",
-     "            self._cmd_check_arg(text, checker, scheduler, user_id)\n",
-     "            self._cmd_update(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/check ") and len(text.split(maxsplit=1)) > 1, "_cmd_check_arg"),\n',
+     '        _route(lambda self, text: text.startswith("/check ") and len(text.split(maxsplit=1)) > 1, "_cmd_update"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /update runs its own command, not /check <name>",
      "app/telegram_bot.py",
-     "            self._cmd_update(text, checker, scheduler, user_id)\n",
-     "            self._cmd_check_arg(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/update" or (text.startswith("/update ") and len(text.split(maxsplit=1)) > 1), "_cmd_update"),\n',
+     '        _route(lambda self, text: text == "/update" or (text.startswith("/update ") and len(text.split(maxsplit=1)) > 1), "_cmd_check_arg"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram bare /check runs its own command, not the dry run",
      "app/telegram_bot.py",
-     "            self._cmd_check(text, checker, scheduler, user_id)\n",
-     "            self._cmd_check_dry_run(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text == "/check", "_cmd_check"),\n',
+     '        _route(lambda self, text: text == "/check", "_cmd_check_dry_run"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /updateall runs its own command, not /update",
      "app/telegram_bot.py",
-     "            self._cmd_updateall(text, checker, scheduler, user_id, chat_id)\n",
-     "            self._cmd_update(text, checker, scheduler, user_id)\n",
+     '        _route(lambda self, text: text.startswith("/updateall"), "_cmd_updateall", "chat_id"),\n',
+     '        _route(lambda self, text: text.startswith("/updateall"), "_cmd_update"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /updateall's Update all press carries the chat it was typed in",
      "app/telegram_bot.py",
-     "            self._cmd_updateall(text, checker, scheduler, user_id, chat_id)\n",
-     "            self._cmd_updateall(text, checker, scheduler, user_id, None)\n",
+     '            values = {"status_targets": status_targets, "chat_id": chat_id}\n',
+     '            values = {"status_targets": status_targets, "chat_id": None}\n',
      "test_telegram_dispatch_matrix.py"),
+
+    # D7: the procedures that read the elif chain ask the route table
+    # now (scripts/tgroutes.py). The lookup has to pick the route the
+    # walk picks, the first that answers.
+    ("the tests' route lookup takes the first route that answers, as "
+     "the walk does",
+     "scripts/tgroutes.py",
+     "    for i, route in enumerate(table):\n",
+     "    for i, route in reversed(list(enumerate(table))):\n",
+     "test_restart_self_reachable.py"),
+
+    ("bare /restart is reachable without restoring something first",
+     "app/telegram_bot.py",
+     '        _route(lambda self, text: text == "/restart", "_cmd_restart_self"),\n',
+     '        _route(lambda self, text: False, "_cmd_restart_self"),\n',
+     "test_backup_channels.py"),
+
+    ("every declared Telegram command is answered by a route",
+     "app/telegram_bot.py",
+     '        _route(lambda self, text: text == "/help" or text == "/start", "_cmd_help"),\n',
+     '        _route(lambda self, text: text == "/help", "_cmd_help"),\n',
+     "test_channel_parity.py"),
+
+    # The host-coverage audit drives every command declared with a host
+    # reach through T2's world; the list is the declaration, so a
+    # command dropped from it would drop out of the audit unseen.
+    ("every command declared with a host reach is in the host-coverage "
+     "audit",
+     "app/commands.py",
+     "                HOST_READ,),\n            targeting=\"read\"),\n"
+     "    Command(\"lang\",",
+     "                HOST_READ,),\n            targeting=\"none\"),\n"
+     "    Command(\"lang\",",
+     "test_command_host_coverage.py"),
+
+    ("Telegram /updateall @host updates what that host has pending",
+     "app/telegram_bot.py",
+     "            _names = {h.name for h in _targets}\n",
+     "            _names = {self.hosts.local.name}\n",
+     "test_command_host_coverage.py"),
+
+    ("Telegram /unpin takes the pin off the host it names",
+     "app/telegram_bot.py",
+     'container_flags.FLAGS["unpin"], targets or [None],',
+     'container_flags.FLAGS["unpin"], [None],',
+     "test_command_host_coverage.py"),
 
     ("every language file carries the same keys as English",
      "app/lang/de.json",
@@ -2922,13 +2978,13 @@ GUARDED = [
      "test_srcslice.py"),
 
     # The Telegram command matrix (core split, T2). Bare `/restart` is
-    # the one branch whose position in the elif chain is its meaning:
-    # below the lifecycle prefix it answers with a usage line. D7 and D9
-    # move this condition; re-point the anchor when they do.
+    # the one route whose position in the table is its meaning: below
+    # the lifecycle prefix it answers with a usage line. D7 made it a
+    # route entry; D9 moves it again, re-point the anchor then.
     ("a typed command is answered from the branch its word names",
      "app/telegram_bot.py",
-     '        elif text == "/restart":\n',
-     "        elif False:\n",
+     '        _route(lambda self, text: text == "/restart", "_cmd_restart_self"),\n',
+     '        _route(lambda self, text: False, "_cmd_restart_self"),\n',
      "test_telegram_dispatch_matrix.py"),
 
     ("…and a call that gets past the matrix's stand-ins turns it red",

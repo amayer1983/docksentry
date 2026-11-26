@@ -182,19 +182,14 @@ db = open(os.path.join(APP, "discord_bot.py"), encoding="utf-8").read()
 for cmd, key in (("/trustrunning", 'FLAGS["trustrunning"]'),
                  ("/askmajor", 'FLAGS["askmajor"]'),
                  ("/cooldown", "set_cooldown(")):
-    body = srcslice.section(tb, f'elif text.startswith("{cmd}")',
-                            "\n        elif text",
-                            label=f"telegram_bot.py: {cmd} branch")
-    # Since D2 the branch is one call into `_cmd_<name>`; what the
-    # command does is in that method, so the check reads it there too.
-    # The branch text stays in: logic put next to the call must still
-    # be seen by the "no logic of its own" check.
-    _meth = f"_cmd_{cmd[1:]}"
-    if body is not None and f"self.{_meth}(" in body:
-        from telegram_bot import TelegramBot  # noqa: E402
-        _msrc = srcslice.method_source(
-            TelegramBot, _meth, label=f"telegram_bot.py: {cmd} → {_meth}")
-        body = None if _msrc is None else body + "\n" + _msrc
+    # Since D7 `_handle_message` walks a route table; the route that
+    # answers `<cmd> web` names the method, and what the command does is
+    # in that method, so that is what is read.
+    import tgroutes  # noqa: E402
+    from telegram_bot import TelegramBot  # noqa: E402
+    _meth = tgroutes.method_for(f"{cmd} web", tgroutes.routes(TelegramBot))
+    body = None if _meth is None else srcslice.method_source(
+        TelegramBot, _meth, label=f"telegram_bot.py: {cmd} → {_meth}")
     checks[f"Telegram {cmd} goes through the core"] = (
         body is not None and key in body)
     # And nothing is assembled beside it: no store call, no hand-built

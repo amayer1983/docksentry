@@ -165,19 +165,15 @@ checks["a host with no backend says so"] = (
 
 
 # ── both front ends go through it ────────────────────────────────────
-tb = open(os.path.join(APP, "telegram_bot.py"), encoding="utf-8").read()
 db = open(os.path.join(APP, "discord_bot.py"), encoding="utf-8").read()
-# Since D5 the branch is one line that hands off to `_cmd_cleanup`; the
-# branch and the method are read together, so a loop put beside the call
-# is as visible as one inside the method.
+# Since D7 `_handle_message` walks a route table and keeps nothing of a
+# command beside it; the route that answers `/cleanup` names the method,
+# and the method is what is read.
 from telegram_bot import TelegramBot              # noqa: E402
-tg_block = srcslice.section(tb, 'elif text == "/cleanup"',
-                            "\n        elif text ==",
-                            label="telegram_bot.py: /cleanup branch")
-_tg_meth = srcslice.method_source(TelegramBot, "_cmd_cleanup",
-                                  label="telegram_bot.py: _cmd_cleanup")
-tg_block = (None if tg_block is None or _tg_meth is None
-            else tg_block + "\n" + _tg_meth)
+import tgroutes                                   # noqa: E402
+_tg_meth = tgroutes.method_for("/cleanup", tgroutes.routes(TelegramBot))
+tg_block = None if _tg_meth is None else srcslice.method_source(
+    TelegramBot, _tg_meth, label=f"telegram_bot.py: /cleanup → {_tg_meth}")
 checks["Telegram /cleanup calls the core"] = (
     tg_block is not None and "container_flags.cleanup(" in tg_block)
 checks["…and keeps no per-host loop of its own"] = (

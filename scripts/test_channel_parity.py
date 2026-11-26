@@ -84,16 +84,22 @@ checks["both views come from commands.COMMANDS"] = (
 # Every Telegram command reaches a handler, and every Discord one too.
 tsrc = open(os.path.join(APP, "telegram_bot.py"), encoding="utf-8").read()
 dsrc = open(os.path.join(APP, "discord_bot.py"), encoding="utf-8").read()
-# `/stop`, `/start` and `/restart` are matched with a trailing space —
-# they take a container name, and the bare form is a different command
-# (or nothing). Accepting that spelling is not looseness: it is the
-# spelling the code uses, and the first version of this check reported
-# `stop` as unhandled because of it.
-missing_tg = [n for n in sorted(tg)
-              if f'text.startswith("/{n}")' not in tsrc
-              and f'text.startswith("/{n} ")' not in tsrc
-              and f'text == "/{n}"' not in tsrc]
-checks["every Telegram command has a handler"] = not missing_tg
+# Asked of the route table `_handle_message` walks (D7), not of the
+# source text: every declared command, typed bare, is answered by a
+# route, with one host and with several, and the method that route
+# names is there to be called. A spelling present only in a comment, or
+# a route behind one that swallows it, does not count.
+import tgroutes  # noqa: E402
+from telegram_bot import TelegramBot  # noqa: E402
+
+_routes = tgroutes.routes(TelegramBot)
+missing_tg = [n for n in [c.name for c in commands.COMMANDS]
+              if _routes is None
+              or not callable(getattr(
+                  TelegramBot,
+                  tgroutes.method_for(f"/{n}", _routes) or "-", None))]
+checks["every Telegram command has a handler"] = (
+    _routes is not None and not missing_tg)
 if missing_tg:
     print(f"  → no Telegram handler: {missing_tg}")
 

@@ -12,101 +12,77 @@ The branch that means "restart the bot" therefore has to be tested for
 BEFORE the lifecycle branch, and on an exact match so that `/restart
 web` and `/restartx` still go where they always went.
 
-This is checked by walking the dispatcher's conditions in source order
-and evaluating them against real inputs — the same thing Python does at
-run time — rather than by looking for a string that happens to be
-present somewhere.
+This is checked by asking the dispatcher's own route table: since D7
+`_handle_message` walks `_TEXT_ROUTES` in order and the first predicate
+that is true answers. The predicates are called against real inputs,
+the way the walk calls them (scripts/tgroutes.py), rather than looking
+for a string that happens to be present somewhere.
 """
 import os
-import re
 import sys
 
 APP = os.path.join(os.path.dirname(__file__), "..", "app")
 sys.path.insert(0, APP)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import srcslice  # noqa: E402
+import tgroutes  # noqa: E402
+from telegram_bot import TelegramBot  # noqa: E402
 
 checks = {}
-src = open(os.path.join(APP, "telegram_bot.py"), encoding="utf-8").read()
 
-# Every `if`/`elif` of the dispatcher chain, in order, with its full
-# condition (they can be continued over two lines with a backslash).
-chain = []
-lines = src.split("\n")
-for n, line in enumerate(lines):
-    m = re.match(r'^        (?:el)?if (text\b.*?):\s*$', line)
-    if m:
-        chain.append((n + 1, m.group(1)))
-        continue
-    m = re.match(r'^        (?:el)?if (text\b.*?)\s*\\$', line)
-    if m:
-        cont = lines[n + 1].strip().rstrip(":")
-        chain.append((n + 1, f"{m.group(1)} {cont}"))
-
-# Three guards run before the command chain and match anything starting
-# with a slash — the `-?` help alias, the auth gate, the `@botname`
-# strip. They are not command branches and must not be mistaken for the
-# winner, or every input would "land" on the first of them.
-chain = [(n, c) for n, c in chain if re.search(r'"/[a-z]', c)]
-
-checks["the dispatcher chain was found"] = len(chain) > 30
+table = tgroutes.routes(TelegramBot)
+checks["the route table was found, more than 30 routes"] = (
+    table is not None and len(table) > 30)
+table = table or []
 
 
-def winner(text_value):
-    """Which branch handles `text_value` — the first condition that is
-    true, exactly as the chain decides at run time."""
-    for lineno, cond in chain:
-        # `self._multi()` appears in one condition. Rather than guess it,
-        # evaluate the branch BOTH ways: if the answer is the same either
-        # way, the branch is decided for this input and we can move on.
-        # If it differs, this test cannot say which branch wins and must
-        # say so instead of quietly picking one.
-        expr = cond.replace("self._multi()", "_multi")
-        results = set()
-        for _multi in (True, False):
-            results.add(bool(eval(expr, {"__builtins__": {}},          # noqa: S307
-                                  {"text": text_value, "_multi": _multi})))
-        if len(results) != 1:
-            raise AssertionError(
-                f"line {lineno} depends on instance state for "
-                f"{text_value!r}: {cond}")
-        if results.pop():
-            return lineno, cond
-    return None, None
+def _route_of(method):
+    """Index of the route that names `method`, or None."""
+    return next((i for i, r in enumerate(table) if r[1] == method), None)
 
 
-_restart_line = next((n for n, c in chain if c == 'text == "/restart"'), 10**9)
-checks["the self-restart branch matches exactly, not by prefix"] = (
-    _restart_line < 10**9)
+def _answers(i, text):
+    """Whether route `i` alone answers `text`, the same either host count."""
+    if i is None:
+        return False
+    return (tgroutes.matches(table[i], text, False) is True
+            and tgroutes.matches(table[i], text, True) is True)
 
-_lifecycle = next((n for n, c in chain if 'startswith("/stop")' in c), None)
-checks["the lifecycle branch was found"] = _lifecycle is not None
-checks["self-restart is tested BEFORE the lifecycle branch"] = (
-    _restart_line < (_lifecycle or 0))
 
-ln, _ = winner("/restart")
-checks["bare /restart lands on the self-restart branch"] = ln == _restart_line
+_restart = _route_of("_cmd_restart_self")
+checks["the self-restart route matches exactly, not by prefix"] = (
+    _answers(_restart, "/restart")
+    and not _answers(_restart, "/restart web")
+    and not _answers(_restart, "/restartx")
+    and not _answers(_restart, "/restart "))
 
-body = src.split("\n")[_restart_line:_restart_line + 8]
-# Since D3 the branch is one call into `_cmd_restart_self`, and the name
-# of that method alone would satisfy a search for "restart_self". So the
-# branch is followed into the method it calls, and the call that does the
-# work is what is looked for.
-for _meth in dict.fromkeys(re.findall(r"self\.(_cmd_[a-z_]+)\(",
-                                      "\n".join(body))):
-    _m = srcslice.section(src, f"    def {_meth}(self", "\n    def ",
-                          label=f"telegram_bot.py: {_meth}")
-    if _m is not None:
-        body += _m.split("\n")
-checks["…which is the one that restarts the bot"] = any(
-    "self.restart_self(" in b for b in body)
+_lifecycle = _route_of("_cmd_lifecycle")
+checks["the lifecycle route was found"] = _lifecycle is not None
+checks["self-restart is tested BEFORE the lifecycle route"] = (
+    _restart is not None and _lifecycle is not None
+    and _restart < _lifecycle)
 
-ln, _ = winner("/restart web")
-checks["/restart <name> still lands on the lifecycle branch"] = ln == _lifecycle
-ln, _ = winner("/restartx")
-checks["/restartx is unchanged — still the lifecycle branch"] = ln == _lifecycle
-ln, _ = winner("/stop")
-checks["bare /stop keeps its usage line from the lifecycle branch"] = ln == _lifecycle
+checks["bare /restart lands on the self-restart route"] = (
+    _restart is not None and tgroutes.index_for("/restart", table) == _restart)
+
+# The route names a method; the name alone would satisfy a search for
+# "restart_self". So the method is read, and the call that does the work
+# is what is looked for.
+_meth = table[_restart][1] if _restart is not None else None
+_body = (None if _meth is None else srcslice.method_source(
+    TelegramBot, _meth, label=f"telegram_bot.py: {_meth}"))
+checks["…which is the one that restarts the bot"] = (
+    _body is not None and "self.restart_self(" in _body)
+
+checks["/restart <name> still lands on the lifecycle route"] = (
+    _lifecycle is not None
+    and tgroutes.index_for("/restart web", table) == _lifecycle)
+checks["/restartx is unchanged — still the lifecycle route"] = (
+    _lifecycle is not None
+    and tgroutes.index_for("/restartx", table) == _lifecycle)
+checks["bare /stop keeps its usage line from the lifecycle route"] = (
+    _lifecycle is not None
+    and tgroutes.index_for("/stop", table) == _lifecycle)
 
 for k, v in checks.items():
     print(("  ✅" if v else "  ❌"), k)

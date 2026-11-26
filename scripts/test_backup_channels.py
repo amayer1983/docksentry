@@ -405,9 +405,13 @@ checks["…and a stale request cannot mask a real one an hour later"] = (
 checks["…the marker is consumed, not left to fire twice"] = (
     "os.unlink(config.restart_request_file)" in msrc)
 
+# Asked of the route table `_handle_message` walks (D7): bare /restart
+# is answered by the self-restart route, not by the lifecycle one.
+import tgroutes  # noqa: E402
 checks["/restart is reachable without restoring something first"] = (
     "restart" in {c[0] for c in telegram_bot._BOT_COMMANDS}
-    and 'text.startswith("/restart")' in tsrc_head())
+    and tgroutes.method_for("/restart", tgroutes.routes(
+        telegram_bot.TelegramBot)) == "_cmd_restart_self")
 
 # ═══ the two front ends agree about what a command is ════════════════
 # `/restart` was added to the Telegram table as a second entry under a
