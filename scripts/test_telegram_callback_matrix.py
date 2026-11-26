@@ -270,70 +270,75 @@ PINNED_FOR = {
         "Q5: the emptied pending file is deleted, the tap says nothing pending",
 }
 
-#: Where each family lands, read against main at 8a74ba7
-#: (app/telegram_bot.py, `_handle_callback`). Printed above its rows by
-#: --snapshot, so a regenerated table keeps the review notes.
+#: Where each family lands in app/telegram_bot.py, first read against
+#: main at 8a74ba7. Since D8 each family is its own `_cb_<family>`
+#: method behind `_CALLBACK_ROUTES`, so the notes name methods rather
+#: than line numbers, which move with every slice. Printed above its rows
+#: by --snapshot, so a regenerated table keeps the review notes.
 BRANCH_NOTES = {
-    "unauthorised chat": ":3262 `_check_auth` refuses before the audit "
-        "seam and answers the toast only.",
-    "stop_cancel": ":3288 clears every live stop offer, so the token is "
-        "gone for the next press.",
-    "stop_go": ":3295 buttons off first, then the owner gate (fail closed), "
-        "the TTL, the pop; the press re-runs `lifecycle.act` with the "
-        "offer's own @token.",
-    "restore_cancel": ":3343 drops only its own token; the bare legacy "
-        "form drops nothing, so the offer still restores.",
-    "restore_go": ":3362 owner gate before the buttons come off; the "
-        "sweep at :3256 has already dropped an expired offer.",
-    "restart_self": ":3416 `restart_self` with the caller's checker.",
-    "update_all": ":3423 token → snapshot (stale answers and stops), bare "
-        "→ the whole pending file; `run_updates` on a thread with the "
-        "caller's (local) checker. Since Q12 it runs one batch per host, "
-        "in the order the hosts first appear, each with that host's "
-        "checker: the netns snapshot (`inspect --format`) and a group "
-        "head's cascade (wait_healthy, the dependents' restart) go to the "
-        "entry's own host. A host that stops answering fails its own entry "
-        "from the snapshot; a host the registry does not know keeps the "
-        "caller's checker and the batch refuses it. Since Q16 a busy lock "
-        "queues the whole set (snapshot, or the file for the bare form) "
-        "through `claim_or_queue_many` instead of 'already in progress'; "
-        "one key gets the tap's sentence, several a heading (naming what "
-        "is being updated, if anything) and a line each. Released through "
-        "the door, the drainer runs them.",
-    "update_skip": ":3451 multi keeps the other hosts' entries, single "
-        "deletes the file.",
-    "update_one": ":3479 rebuilds the keyboard without the tapped button "
-        "(`noop`), `_run_single_update` on a thread; it reassigns "
-        "`checker` to the tapped key's host (:1798). Until Q7b it handed "
-        "that one to the drain (:1929), and `_checker_for` returns the "
-        "caller's checker for the local host, so a queued local key ran on "
-        "nas's; now the drain gets the checker the tap was called with. "
-        "A pending key whose host the registry does not know (`gone`) "
-        "is refused in `run_keys` since Q11b: 'Unknown host', nothing "
-        "runs, the entry stays. Since Q11c `run_keys` runs each key "
-        "through the shared batch: the netns snapshot asks the tapped "
-        "key's own host (the extra `inspect --format`), a group head's "
-        "dependents are restarted, and a queued key waits the last "
-        "recreate's cooldown and its group's pause first.",
-    "queue": ":1825 lock busy → enqueue (position, then 'already in the "
-        "queue'). Since Q13 the engine's drainer works it off once the "
-        "tap that held the lock releases it, whatever that tap did: one "
-        "that ran nothing (key not listed, so on a single host the remote "
-        "tap) used to return before the drain, and the queued `db` waited "
-        "for the next sweep. Now it runs right after.",
-    "confirm_major": ":3497 on a thread, `_confirm_major_update`; busy "
-        "lock still refuses and does not queue (my decision for Q16), with "
-        "a sentence that says so and that the major still waits. A key "
-        "whose host the registry does not know (`gone`, and `nas` on a "
-        "single host) answers 'Unknown host' since Q11b, before anything "
-        "is looked up; nothing runs and the deferred major stays.",
-    "reject_major": ":3508 drops the deferred major in that host's store. "
-        "A key whose host the registry does not know (`gone`, and `nas` "
-        "on a single host) answers 'Unknown host' since Q11b, like "
-        "confirm_major: before, `_store_for` handed it the local store, "
-        "so the local `web`'s deferred major went and the chat said "
-        "'skipped'.",
-    "lifecycle": ":3520 local only; a bad split or action is a toast.",
+    "unauthorised chat": "`_handle_callback`: `_check_auth` refuses before "
+        "the audit seam and answers the toast only.",
+    "stop_cancel": "`_cb_stop_cancel` clears every live stop offer, so the "
+        "token is gone for the next press.",
+    "stop_go": "`_cb_stop_go`: buttons off first, then the owner gate (fail "
+        "closed), the TTL, the pop; the press re-runs `lifecycle.act` with "
+        "the offer's own @token.",
+    "restore_cancel": "`_cb_restore_cancel` drops only its own token; the "
+        "bare legacy form drops nothing, so the offer still restores.",
+    "restore_go": "`_cb_restore_go`: owner gate before the buttons come off; "
+        "the sweep at the top of `_handle_callback` has already dropped an "
+        "expired offer.",
+    "restart_self": "`_cb_restart_self`: `restart_self` with the caller's "
+        "checker.",
+    "update_all": "`_cb_update_all`: token → snapshot (stale answers and "
+        "stops), bare → the whole pending file; `run_updates` on a thread "
+        "with the caller's (local) checker. Since Q12 it runs one batch per "
+        "host, in the order the hosts first appear, each with that host's "
+        "checker: the netns snapshot (`inspect --format`) and a group head's "
+        "cascade (wait_healthy, the dependents' restart) go to the entry's "
+        "own host. A host that stops answering fails its own entry from the "
+        "snapshot; a host the registry does not know keeps the caller's "
+        "checker and the batch refuses it. Since Q16 a busy lock queues the "
+        "whole set (snapshot, or the file for the bare form) through "
+        "`claim_or_queue_many` instead of 'already in progress'; one key "
+        "gets the tap's sentence, several a heading (naming what is being "
+        "updated, if anything) and a line each. Released through the door, "
+        "the drainer runs them.",
+    "update_skip": "`_cb_update_skip`: multi keeps the other hosts' entries, "
+        "single deletes the file.",
+    "update_one": "`_cb_update_one` rebuilds the keyboard without the tapped "
+        "button (`noop`), `_run_single_update` on a thread; it reassigns "
+        "`checker` to the tapped key's host (in `_run_single_update`). Until "
+        "Q7b it handed that one to its own drain (`_drain_update_queue`, "
+        "gone since Q13), and `_checker_for` returns the caller's checker "
+        "for the local host, so a queued local key ran on nas's; now the "
+        "drain gets the checker the tap was called with. A pending key whose "
+        "host the registry does not know (`gone`) is refused in `run_keys` "
+        "since Q11b: 'Unknown host', nothing runs, the entry stays. Since "
+        "Q11c `run_keys` runs each key through the shared batch: the netns "
+        "snapshot asks the tapped key's own host (the extra `inspect "
+        "--format`), a group head's dependents are restarted, and a queued "
+        "key waits the last recreate's cooldown and its group's pause first.",
+    "queue": "`_run_single_update`: lock busy → enqueue (position, then "
+        "'already in the queue'). Since Q13 the engine's drainer works it "
+        "off once the tap that held the lock releases it, whatever that tap "
+        "did: one that ran nothing (key not listed, so on a single host the "
+        "remote tap) used to return before the drain, and the queued `db` "
+        "waited for the next sweep. Now it runs right after.",
+    "confirm_major": "`_cb_confirm_major`: on a thread, "
+        "`_confirm_major_update`; busy lock still refuses and does not queue "
+        "(my decision for Q16), with a sentence that says so and that the "
+        "major still waits. A key whose host the registry does not know "
+        "(`gone`, and `nas` on a single host) answers 'Unknown host' since "
+        "Q11b, before anything is looked up; nothing runs and the deferred "
+        "major stays.",
+    "reject_major": "`_cb_reject_major` drops the deferred major in that "
+        "host's store. A key whose host the registry does not know (`gone`, "
+        "and `nas` on a single host) answers 'Unknown host' since Q11b, like "
+        "confirm_major: before, `_store_for` handed it the local store, so "
+        "the local `web`'s deferred major went and the chat said 'skipped'.",
+    "lifecycle": "`_cb_lifecycle`: local only; a bad split or action is a "
+        "toast.",
     "/update": "typed, with the lock held (Q16): no lookup on a host and "
         "no `check_all`; the pending entries the pattern names (exactly, "
         "or as a glob) on the targeted hosts go to `run_updates` on a "
@@ -344,8 +349,8 @@ BRANCH_NOTES = {
         "free path (the file, or its `@host` part) goes through "
         "`_handle_callback` to `run_updates` and is queued. Without "
         "`@host` it is the local host on multi as well.",
-    "restart_deps": ":3548 local group, needs two members; the cascade "
-        "runs on a thread.",
+    "restart_deps": "`_cb_restart_deps`: local group, needs two members; the "
+        "cascade runs on a thread.",
     "noop": "no branch: nothing answers.",
     "unknown data": "no branch: nothing answers.",
 }
@@ -1074,8 +1079,8 @@ def main():
 # ── update leaves) from core-split after Q6, against q6_checks ──────
 EXPECTED = {
     # ── unauthorised chat ───────────────────────────────────────────
-    # :3262 `_check_auth` refuses before the audit seam and answers the
-    # toast only.
+    # `_handle_callback`: `_check_auth` refuses before the audit seam and
+    # answers the toast only.
     ('multi', 'unauthorised chat'): {'steps': [{'do': 'tap update_all 7 999',
                 'out': ['<api> getChat', '<toast> Not authorized.'],
                 'hosts': {},
@@ -1099,8 +1104,8 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── stop_cancel ─────────────────────────────────────────────────
-    # :3288 clears every live stop offer, so the token is gone for the next
-    # press.
+    # `_cb_stop_cancel` clears every live stop offer, so the token is gone
+    # for the next press.
     ('multi', 'stop_cancel'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
                         '\n'
@@ -1156,9 +1161,9 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── stop_go ─────────────────────────────────────────────────────
-    # :3295 buttons off first, then the owner gate (fail closed), the TTL,
-    # the pop; the press re-runs `lifecycle.act` with the offer's own
-    # @token.
+    # `_cb_stop_go`: buttons off first, then the owner gate (fail closed),
+    # the TTL, the pop; the press re-runs `lifecycle.act` with the offer's
+    # own @token.
     ('multi', 'stop_go owner'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
                         '\n'
@@ -1394,8 +1399,8 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── restore_cancel ──────────────────────────────────────────────
-    # :3343 drops only its own token; the bare legacy form drops nothing, so
-    # the offer still restores.
+    # `_cb_restore_cancel` drops only its own token; the bare legacy form
+    # drops nothing, so the offer still restores.
     ('multi', 'restore_cancel:<tok>'): {'steps': [{'do': 'upload 7',
                 'out': ['📥 *A backup arrived*\n'
                         '\n'
@@ -1521,8 +1526,8 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── restore_go ──────────────────────────────────────────────────
-    # :3362 owner gate before the buttons come off; the sweep at :3256 has
-    # already dropped an expired offer.
+    # `_cb_restore_go`: owner gate before the buttons come off; the sweep at
+    # the top of `_handle_callback` has already dropped an expired offer.
     ('multi', 'restore_go owner'): {'steps': [{'do': 'upload 7',
                 'out': ['📥 *A backup arrived*\n'
                         '\n'
@@ -1706,7 +1711,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── restart_self ────────────────────────────────────────────────
-    # :3416 `restart_self` with the caller's checker.
+    # `_cb_restart_self`: `restart_self` with the caller's checker.
     ('multi', 'restart_self'): {'steps': [{'do': 'tap restart_self',
                 'out': ['<unbutton>',
                         '<toast> Restarting…',
@@ -1736,19 +1741,20 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── update_all ──────────────────────────────────────────────────
-    # :3423 token → snapshot (stale answers and stops), bare → the whole
-    # pending file; `run_updates` on a thread with the caller's (local)
-    # checker. Since Q12 it runs one batch per host, in the order the hosts
-    # first appear, each with that host's checker: the netns snapshot
-    # (`inspect --format`) and a group head's cascade (wait_healthy, the
-    # dependents' restart) go to the entry's own host. A host that stops
-    # answering fails its own entry from the snapshot; a host the registry
-    # does not know keeps the caller's checker and the batch refuses it.
-    # Since Q16 a busy lock queues the whole set (snapshot, or the file for
-    # the bare form) through `claim_or_queue_many` instead of 'already in
-    # progress'; one key gets the tap's sentence, several a heading (naming
-    # what is being updated, if anything) and a line each. Released through
-    # the door, the drainer runs them.
+    # `_cb_update_all`: token → snapshot (stale answers and stops), bare →
+    # the whole pending file; `run_updates` on a thread with the caller's
+    # (local) checker. Since Q12 it runs one batch per host, in the order
+    # the hosts first appear, each with that host's checker: the netns
+    # snapshot (`inspect --format`) and a group head's cascade
+    # (wait_healthy, the dependents' restart) go to the entry's own host. A
+    # host that stops answering fails its own entry from the snapshot; a
+    # host the registry does not know keeps the caller's checker and the
+    # batch refuses it. Since Q16 a busy lock queues the whole set
+    # (snapshot, or the file for the bare form) through
+    # `claim_or_queue_many` instead of 'already in progress'; one key gets
+    # the tap's sentence, several a heading (naming what is being updated,
+    # if anything) and a line each. Released through the door, the drainer
+    # runs them.
     ('multi', 'update_all bare'): {'steps': [{'do': 'tap update_all',
                 'out': ['<unbutton>',
                         '<toast> Updates are starting...',
@@ -2446,7 +2452,8 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── update_skip ─────────────────────────────────────────────────
-    # :3451 multi keeps the other hosts' entries, single deletes the file.
+    # `_cb_update_skip`: multi keeps the other hosts' entries, single
+    # deletes the file.
     ('multi', 'update_skip'): {'steps': [{'do': 'notify None',
                 'out': ['🔄 *Docker Updates Available*\n'
                         '\n'
@@ -2499,18 +2506,19 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── update_one ──────────────────────────────────────────────────
-    # :3479 rebuilds the keyboard without the tapped button (`noop`),
-    # `_run_single_update` on a thread; it reassigns `checker` to the tapped
-    # key's host (:1798). Until Q7b it handed that one to the drain (:1929),
-    # and `_checker_for` returns the caller's checker for the local host, so
-    # a queued local key ran on nas's; now the drain gets the checker the
-    # tap was called with. A pending key whose host the registry does not
-    # know (`gone`) is refused in `run_keys` since Q11b: 'Unknown host',
-    # nothing runs, the entry stays. Since Q11c `run_keys` runs each key
-    # through the shared batch: the netns snapshot asks the tapped key's own
-    # host (the extra `inspect --format`), a group head's dependents are
-    # restarted, and a queued key waits the last recreate's cooldown and its
-    # group's pause first.
+    # `_cb_update_one` rebuilds the keyboard without the tapped button
+    # (`noop`), `_run_single_update` on a thread; it reassigns `checker` to
+    # the tapped key's host (in `_run_single_update`). Until Q7b it handed
+    # that one to its own drain (`_drain_update_queue`, gone since Q13), and
+    # `_checker_for` returns the caller's checker for the local host, so a
+    # queued local key ran on nas's; now the drain gets the checker the tap
+    # was called with. A pending key whose host the registry does not know
+    # (`gone`) is refused in `run_keys` since Q11b: 'Unknown host', nothing
+    # runs, the entry stays. Since Q11c `run_keys` runs each key through the
+    # shared batch: the netns snapshot asks the tapped key's own host (the
+    # extra `inspect --format`), a group head's dependents are restarted,
+    # and a queued key waits the last recreate's cooldown and its group's
+    # pause first.
     ('multi', 'update_one:web'): {'steps': [{'do': 'notify None',
                 'out': ['🔄 *Docker Updates Available*\n'
                         '\n'
@@ -3002,12 +3010,12 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── queue ───────────────────────────────────────────────────────
-    # :1825 lock busy → enqueue (position, then 'already in the queue').
-    # Since Q13 the engine's drainer works it off once the tap that held the
-    # lock releases it, whatever that tap did: one that ran nothing (key not
-    # listed, so on a single host the remote tap) used to return before the
-    # drain, and the queued `db` waited for the next sweep. Now it runs
-    # right after.
+    # `_run_single_update`: lock busy → enqueue (position, then 'already in
+    # the queue'). Since Q13 the engine's drainer works it off once the tap
+    # that held the lock releases it, whatever that tap did: one that ran
+    # nothing (key not listed, so on a single host the remote tap) used to
+    # return before the drain, and the queued `db` waited for the next
+    # sweep. Now it runs right after.
     ('multi', 'queue drain after a remote tap'): {'steps': [{'do': 'add_pending db postgres:16 local',
                 'out': [],
                 'hosts': {},
@@ -3433,12 +3441,12 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── confirm_major ───────────────────────────────────────────────
-    # :3497 on a thread, `_confirm_major_update`; busy lock still refuses
-    # and does not queue (my decision for Q16), with a sentence that says so
-    # and that the major still waits. A key whose host the registry does not
-    # know (`gone`, and `nas` on a single host) answers 'Unknown host' since
-    # Q11b, before anything is looked up; nothing runs and the deferred
-    # major stays.
+    # `_cb_confirm_major`: on a thread, `_confirm_major_update`; busy lock
+    # still refuses and does not queue (my decision for Q16), with a
+    # sentence that says so and that the major still waits. A key whose host
+    # the registry does not know (`gone`, and `nas` on a single host)
+    # answers 'Unknown host' since Q11b, before anything is looked up;
+    # nothing runs and the deferred major stays.
     ('multi', 'confirm_major:web'): {'steps': [{'do': 'major local web',
                 'out': [],
                 'hosts': {},
@@ -3998,11 +4006,11 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── reject_major ────────────────────────────────────────────────
-    # :3508 drops the deferred major in that host's store. A key whose host
-    # the registry does not know (`gone`, and `nas` on a single host)
-    # answers 'Unknown host' since Q11b, like confirm_major: before,
-    # `_store_for` handed it the local store, so the local `web`'s deferred
-    # major went and the chat said 'skipped'.
+    # `_cb_reject_major` drops the deferred major in that host's store. A
+    # key whose host the registry does not know (`gone`, and `nas` on a
+    # single host) answers 'Unknown host' since Q11b, like confirm_major:
+    # before, `_store_for` handed it the local store, so the local `web`'s
+    # deferred major went and the chat said 'skipped'.
     ('multi', 'reject_major:web'): {'steps': [{'do': 'major local web',
                 'out': [],
                 'hosts': {},
@@ -4113,7 +4121,7 @@ EXPECTED = {
                'majors': {'local': ['web']},
                'locked': False}},
     # ── lifecycle ───────────────────────────────────────────────────
-    # :3520 local only; a bad split or action is a toast.
+    # `_cb_lifecycle`: local only; a bad split or action is a toast.
     ('multi', 'lifecycle:stop:web'): {'steps': [{'do': 'tap lifecycle:stop:web',
                 'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
@@ -4209,7 +4217,8 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── restart_deps ────────────────────────────────────────────────
-    # :3548 local group, needs two members; the cascade runs on a thread.
+    # `_cb_restart_deps`: local group, needs two members; the cascade runs
+    # on a thread.
     ('multi', 'restart_deps:<gid>'): {'steps': [{'do': "group local g1 ['web', 'db']",
                 'out': [],
                 'hosts': {},

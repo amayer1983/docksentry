@@ -3153,6 +3153,18 @@ GUARDED = [
      '                getattr(self, method)(callback, data, user_id, None,\n                                      chat_id, checker, snapshot)\n',
      'test_telegram_callback_matrix.py'),
 
+    ('…the chat it came from',
+     "app/telegram_bot.py",
+     '                getattr(self, method)(callback, data, user_id, msg_id,\n                                      chat_id, checker, snapshot)\n',
+     '                getattr(self, method)(callback, data, user_id, msg_id,\n                                      None, checker, snapshot)\n',
+     'test_telegram_callback_matrix.py'),
+
+    ("…the caller's checker",
+     "app/telegram_bot.py",
+     '                getattr(self, method)(callback, data, user_id, msg_id,\n                                      chat_id, checker, snapshot)\n',
+     '                getattr(self, method)(callback, data, user_id, msg_id,\n                                      chat_id, None, snapshot)\n',
+     'test_telegram_callback_matrix.py'),
+
     ('…and the snapshot /updateall @host hands in',
      "app/telegram_bot.py",
      '                getattr(self, method)(callback, data, user_id, msg_id,\n                                      chat_id, checker, snapshot)\n',
