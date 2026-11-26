@@ -274,8 +274,10 @@ UPDATE_RUNNING_READS = {
     ("update_engine.py", "UpdateEngine.update_running"): (0, "the reader itself"),
     ("telegram_bot.py", "TelegramBot.update_running"):
         (1, "property onto engine.update_running"),
-    ("telegram_bot.py", "TelegramBot._handle_callback"):
-        (2, "lifecycle buttons pass it to lifecycle._guard"),
+    ("telegram_bot.py", "TelegramBot._cb_stop_go"):
+        (1, "the confirmed stop passes it to lifecycle._guard"),
+    ("telegram_bot.py", "TelegramBot._cb_lifecycle"):
+        (1, "lifecycle buttons pass it to lifecycle._guard"),
     ("telegram_bot.py", "TelegramBot._cmd_check_dry_run"):
         (1, "pre-gate for /check --dry-run"),
     ("telegram_bot.py", "TelegramBot._cmd_check_arg"):
@@ -494,7 +496,7 @@ BUSY_MESSAGES = {
     ("telegram_bot.py", "TelegramBot.run_updates",
      "update_queue_full"): (1, "queue: did not fit, the buttons come back"),
     # The "Update all" toast, once run_updates has decided (Q16f).
-    ("telegram_bot.py", "TelegramBot._handle_callback",
+    ("telegram_bot.py", "TelegramBot._cb_update_all",
      "updates_queued_cb"): (1, "queue: the toast for a queued Update all"),
     # Discord
     ("discord_bot.py", "DiscordBot._cmd_check",

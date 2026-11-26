@@ -3360,6 +3360,326 @@ class TelegramBot:
                     > self.STOP_CONFIRM_TTL]:
             pending.pop(tok, None)
 
+    # Telegram's button presses, one method per family of callback
+    # data (core split, D8). Each takes what `_handle_callback` has
+    # already worked out — the press, its data, who pressed, the
+    # message it sits under — plus the caller's checker and, for
+    # "Update all", the snapshot `/updateall @host` hands in.
+
+    def _cb_stop_cancel(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        self.answer_callback(callback["id"], self.t("chan_cancelled"))
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        getattr(self, "_pending_stops", {}).clear()
+
+    def _cb_stop_go(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        # Buttons off first, token popped, so a double tap cannot
+        # stop the same thing twice. Everything else is re-derived —
+        # `lifecycle.act` runs every guard again, because minutes may
+        # have passed since the question was asked.
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        _pending = getattr(self, "_pending_stops", {})
+        _tok = data.split(":", 1)[1]
+        rec = _pending.get(_tok)
+        # Fail closed, the way Discord does: no record, no recorded
+        # asker, or a different one, and nothing happens. A stop is
+        # not the place to be generous about who is allowed to answer.
+        if rec is not None and (not rec.get("user")
+                                or rec["user"] != user_id):
+            self.answer_callback(callback["id"],
+                                 self.t("chan_confirm_not_yours"))
+            return
+        if rec is not None and time.time() - rec.get("created", 0) > \
+                self.STOP_CONFIRM_TTL:
+            _pending.pop(_tok, None)
+            rec = None
+        else:
+            rec = _pending.pop(_tok, None)
+        if rec is None:
+            # The message keeps the answer; the toast only points at
+            # it. Saying the same sentence twice in a row reads like
+            # a glitch.
+            self.answer_callback(callback["id"], "⏳")
+            self.send_message(self.t("chan_confirm_expired"))
+            return
+        self.answer_callback(callback["id"],
+                             self.t("lifecycle_running", action="stop"))
+        import lifecycle
+        _arg, _targets, _err = self._resolve_targets(rec["raw"],
+                                                     write=True)
+        if _err:
+            self.send_message(_err)
+            return
+        self._emit(lifecycle.act(
+            "stop", _targets or [None],
+            backend_for=self._backend_for,
+            checker_for=lambda h: self._checker_for(h, checker),
+            store_for=self._store_for, partial=rec["arg"],
+            update_running=self.update_running),
+            hint=self._host_hint(rec["raw"]))
+
+    def _cb_restore_cancel(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        self.answer_callback(callback["id"], self.t("restore_cancelled"))
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        # Only this offer's record, not the whole table. A bare
+        # `clear()` was the first fix — `stop_cancel` does that and
+        # this did not — and it was wrong here for a reason the stop
+        # path does not have: an older offer's message keeps its
+        # buttons, so cancelling Monday's file wiped Tuesday's live
+        # token and the newer upload answered "that offer is gone".
+        # Measured on 17.10.2026. A token-less `restore_cancel` is
+        # an old message from before this change; clearing nothing
+        # is the safe reading of it.
+        _ctok = data.partition(":")[2]
+        _pend = getattr(self, "_pending_restores", None) or {}
+        if _ctok:
+            _pend.pop(_ctok, None)
+
+    def _cb_restore_go(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        # The press is the decision, not the file arriving.
+        #
+        # The ownership gate runs FIRST, and the order matters: the
+        # buttons used to come off before it, so a bystander's
+        # refused press took the owner's only way to confirm with
+        # it and the file had to be uploaded again. Measured on
+        # 17.10.2026 — Bob taps, the buttons vanish, the record
+        # stays, Alice has nothing left to press. A `/stop` can be
+        # re-typed; a restore needs the file back.
+        _rtok = data.split(":", 1)[1]
+        _rrec = (getattr(self, "_pending_restores", {}) or {}).get(_rtok)
+        if _rrec is not None and (not _rrec.get("user")
+                                  or _rrec["user"] != user_id):
+            self.answer_callback(callback["id"],
+                                 self.t("restore_not_yours"))
+            return
+        # Past the gate: buttons off, so a second tap cannot run it
+        # twice — the token is popped as well, so even a race only
+        # restores once.
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        # "Restoring…" only once it is going to restore. The toast
+        # went out before the record was looked at, so an expired
+        # or superseded token answered "Restoring…" and then "that
+        # offer is gone" — two sentences that contradict each
+        # other. `stop_go:` has always checked first and answered
+        # `⏳`; this now does the same.
+        #
+        # No deadline arithmetic here: `_sweep_restores()` at the
+        # top of `_handle_callback` has already dropped anything past the
+        # TTL, so an expired token simply is not in the table. A
+        # second comparison was there for a day and was dead code —
+        # and worse than dead, because it made the sweep and the
+        # deadline cover each other, so neither could be falsified
+        # on its own. One enforcement, one mutation that finds it.
+        if _rrec is None:
+            self.answer_callback(callback["id"], "⏳")
+            self.send_message(self.t("restore_expired"))
+            return
+        self.answer_callback(callback["id"], self.t("restore_running"))
+        text, ok = self._do_restore(_rtok)
+        # "Some settings only take effect after a restart" is a thing
+        # to *do*, not a thing to read — my own point when I
+        # tested this. So offer the restart rather than describing
+        # it. Only after a restore that actually applied something.
+        self.send_message(
+            text,
+            reply_markup=({"inline_keyboard": [[
+                {"text": self.t("restart_now_btn"),
+                 "callback_data": "restart_self"},
+            ]]} if ok else None))
+
+    def _cb_restart_self(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        self.answer_callback(callback["id"], self.t("restart_running"))
+        self.restart_self(checker)
+
+    def _cb_update_all(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        # Tokenised form (v1.23.3): "update_all:<token>" updates the
+        # exact container set that THIS notification showed, looked
+        # up from the per-notification snapshot. Bare "update_all"
+        # (no token) is the legacy form from notifications sent by
+        # older versions still sitting in the chat — fall back to the
+        # current pending file as before.
+        # `snapshot` may arrive pre-filtered from `/updateall @host`;
+        # the button path passes none and looks its own up by token.
+        if data.startswith("update_all:"):
+            token = data.split(":", 1)[1]
+            snapshot = self._update_snapshots.get(token)
+            if snapshot is None:
+                # Snapshot evicted (FIFO) or lost to a bot restart —
+                # the notification is stale. Tell the user rather
+                # than silently updating the wrong (current) set.
+                self.answer_callback(callback["id"],
+                                     self.t("update_snapshot_stale"))
+                if msg_id and chat_id:
+                    self.remove_buttons(chat_id, msg_id)
+                self.send_message(self.t("update_snapshot_stale_msg"))
+                return
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        # The toast once `run_updates` knows what happens, not
+        # before (Q16 review): "starting" over "queued" or "queue
+        # full" was the first thing the tap said, and wrong.
+        toasts = {"started": "updates_starting_cb",
+                  "queued": "updates_queued_cb"}
+
+        def decided(how, cb_id=callback["id"]):
+            self.answer_callback(cb_id, self.t(
+                toasts.get(how, "updates_not_started_cb")))
+        keyboard = (callback.get("message") or {}).get("reply_markup")
+        t = threading.Thread(target=self.run_updates,
+                             args=(checker,),
+                             kwargs={"updates": snapshot,
+                                     "decided": decided,
+                                     "keyboard": keyboard})
+        t.start()
+
+    def _cb_update_skip(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        self.answer_callback(callback["id"], self.t("ok_manual_cb"))
+        self.send_message(self.t("manual_message"))
+        # "I'll do it manually" dismisses the notification the user is
+        # looking at — not every host's queue. Deleting the whole file
+        # here silently cleared pending updates for boxes the user
+        # never saw, and they only reappeared on that host's next scan
+        # (#7). Without a registry there is exactly one host and this
+        # is the old behaviour.
+        # (The alias is from the one long `_handle_callback`, where
+        # `_pending` was the live stop offers.)
+        import pending as pending_store
+        if self.hosts and getattr(self.hosts, "is_multi", False):
+            from container_store import LOCAL_HOST as _LOCAL
+            keep = [u for u in pending_store.read(self.config.pending_file)
+                    if pending_host(u) != _LOCAL]
+            if keep:
+                pending_store.write(self.config.pending_file, keep)
+            else:
+                pending_store.clear(self.config.pending_file)
+        else:
+            pending_store.clear(self.config.pending_file)
+
+    def _cb_update_one(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        # The payload is a host key (#7): `nginx` locally, `nas/nginx`
+        # for a remote host. `_run_single_update` splits it; only the
+        # user-facing name is echoed back here.
+        from container_store import split_host_key
+        container_key = data.split(":", 1)[1]
+        container_name = split_host_key(container_key)[1]
+        self.answer_callback(callback["id"], f"Update {container_name}...")
+        # Remove only this button, keep the rest — rebuilt from the
+        # message's OWN keyboard so a host-scoped reply keeps its scope
+        # (a global pending re-read leaked every host's buttons, #7).
+        if msg_id and chat_id:
+            existing_kb = (callback.get("message", {})
+                           .get("reply_markup", {})
+                           .get("inline_keyboard", []))
+            self._remove_single_button(chat_id, msg_id, data, existing_kb)
+        t = threading.Thread(target=self._run_single_update, args=(checker, container_key))
+        t.start()
+
+    def _cb_confirm_major(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        from container_store import split_host_key
+        key = data.split(":", 1)[1]
+        name = split_host_key(key)[1]
+        self.answer_callback(callback["id"],
+                             self.t("major_confirming", name=name))
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        t = threading.Thread(target=self._confirm_major_update,
+                             args=(checker, key))
+        t.start()
+
+    def _cb_reject_major(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        from container_store import split_host_key
+        key = data.split(":", 1)[1]
+        host_name, name = split_host_key(key)
+        self.answer_callback(callback["id"],
+                             self.t("major_skipping", name=name))
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        # Same refusal as confirm_major: for a host that left
+        # DOCKER_HOSTS (or `nas/…` on a single host) `_store_for`
+        # hands back the local store, and the local namesake's
+        # deferred major would go.
+        if not self.engine._manages_host(host_name):
+            self.send_message(self._unknown_host_text(host_name))
+            return
+        self._store_for(host_name).remove_pending_major(name)
+        tag = self._entry_host_tag({"host": host_name})
+        self.send_message(self.t("major_skipped", name=name, tag=tag))
+
+    def _cb_lifecycle(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        # Inline-button action under /status <name>. Format:
+        # "lifecycle:<action>:<container_name>". Auth already
+        # passed at the top of _handle_callback.
+        try:
+            _, action, target = data.split(":", 2)
+        except ValueError:
+            self.answer_callback(callback["id"], "Bad action")
+            return
+        if action not in ("start", "stop", "restart"):
+            self.answer_callback(callback["id"], "Unknown action")
+            return
+        # Drop the buttons so the user can't double-fire while the
+        # action runs.
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        self.answer_callback(callback["id"], self.t("lifecycle_running", action=action))
+        # Local host only, and deliberately: the callback carries a
+        # bare container name, so a button under a remote container
+        # would act on the wrong box. `_build_status_detail` offers
+        # no buttons there for the same reason.
+        import lifecycle
+        self._emit(lifecycle.act(
+            action, [None], backend_for=self._backend_for,
+            checker_for=lambda h: self._checker_for(h, checker),
+            store_for=self._store_for, partial=target,
+            update_running=self.update_running))
+
+    def _cb_restart_deps(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        # Manual restart-dependents cascade from /groups <name>.
+        gid = data.split(":", 1)[1]
+        # Local-host groups only — that is the only place the button is
+        # offered (see `_build_group_detail`), and the cascade behind it
+        # runs local `docker` commands.
+        g = self._store_for(None).get_group(gid)
+        members = (g or {}).get("containers") or []
+        if not g or len(members) < 2:
+            self.answer_callback(callback["id"], "No dependents")
+            return
+        self.answer_callback(callback["id"], self.t("group_restarting_deps"))
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        head, deps = members[0], members[1:]
+        wait = int(g.get("wait_seconds", 30) or 30)
+
+        def _run():
+            self.send_message(self._restart_group_dependents(head, deps, checker, max_wait=wait))
+        threading.Thread(target=_run).start()
+
+    # In the order the if/elif chain asked, first match answers. No two
+    # predicates match the same data today, so the order is kept for
+    # the reader, not because a press depends on it. Data no route
+    # answers is dropped without a reply, as before.
+    _CALLBACK_ROUTES = [
+        (lambda self, data: data == "stop_cancel", "_cb_stop_cancel"),
+        (lambda self, data: data.startswith("stop_go:"), "_cb_stop_go"),
+        (lambda self, data: data.startswith("restore_cancel"), "_cb_restore_cancel"),
+        (lambda self, data: data.startswith("restore_go:"), "_cb_restore_go"),
+        (lambda self, data: data == "restart_self", "_cb_restart_self"),
+        (lambda self, data: data == "update_all" or data.startswith("update_all:"), "_cb_update_all"),
+        (lambda self, data: data == "update_skip", "_cb_update_skip"),
+        (lambda self, data: data.startswith("update_one:"), "_cb_update_one"),
+        (lambda self, data: data.startswith("confirm_major:"), "_cb_confirm_major"),
+        (lambda self, data: data.startswith("reject_major:"), "_cb_reject_major"),
+        (lambda self, data: data.startswith("lifecycle:"), "_cb_lifecycle"),
+        (lambda self, data: data.startswith("restart_deps:"), "_cb_restart_deps"),
+    ]
+
     def _handle_callback(self, callback, checker, snapshot=None):
         self._sweep_restores()
         data = callback.get("data", "")
@@ -3393,300 +3713,11 @@ class TelegramBot:
         except Exception:
             pass
 
-        if data == "stop_cancel":
-            self.answer_callback(callback["id"], self.t("chan_cancelled"))
-            if msg_id and chat_id:
-                self.remove_buttons(chat_id, msg_id)
-            getattr(self, "_pending_stops", {}).clear()
-            return
-
-        if data.startswith("stop_go:"):
-            # Buttons off first, token popped, so a double tap cannot
-            # stop the same thing twice. Everything else is re-derived —
-            # `lifecycle.act` runs every guard again, because minutes may
-            # have passed since the question was asked.
-            if msg_id and chat_id:
-                self.remove_buttons(chat_id, msg_id)
-            _pending = getattr(self, "_pending_stops", {})
-            _tok = data.split(":", 1)[1]
-            rec = _pending.get(_tok)
-            # Fail closed, the way Discord does: no record, no recorded
-            # asker, or a different one, and nothing happens. A stop is
-            # not the place to be generous about who is allowed to answer.
-            if rec is not None and (not rec.get("user")
-                                    or rec["user"] != user_id):
-                self.answer_callback(callback["id"],
-                                     self.t("chan_confirm_not_yours"))
+        for match, method in self._CALLBACK_ROUTES:
+            if match(self, data):
+                getattr(self, method)(callback, data, user_id, msg_id,
+                                      chat_id, checker, snapshot)
                 return
-            if rec is not None and time.time() - rec.get("created", 0) > \
-                    self.STOP_CONFIRM_TTL:
-                _pending.pop(_tok, None)
-                rec = None
-            else:
-                rec = _pending.pop(_tok, None)
-            if rec is None:
-                # The message keeps the answer; the toast only points at
-                # it. Saying the same sentence twice in a row reads like
-                # a glitch.
-                self.answer_callback(callback["id"], "⏳")
-                self.send_message(self.t("chan_confirm_expired"))
-                return
-            self.answer_callback(callback["id"],
-                                 self.t("lifecycle_running", action="stop"))
-            import lifecycle
-            _arg, _targets, _err = self._resolve_targets(rec["raw"],
-                                                         write=True)
-            if _err:
-                self.send_message(_err)
-                return
-            self._emit(lifecycle.act(
-                "stop", _targets or [None],
-                backend_for=self._backend_for,
-                checker_for=lambda h: self._checker_for(h, checker),
-                store_for=self._store_for, partial=rec["arg"],
-                update_running=self.update_running),
-                hint=self._host_hint(rec["raw"]))
-            return
-
-        if data.startswith("restore_cancel"):
-            self.answer_callback(callback["id"], self.t("restore_cancelled"))
-            if msg_id and chat_id:
-                self.remove_buttons(chat_id, msg_id)
-            # Only this offer's record, not the whole table. A bare
-            # `clear()` was the first fix — `stop_cancel` does that and
-            # this did not — and it was wrong here for a reason the stop
-            # path does not have: an older offer's message keeps its
-            # buttons, so cancelling Monday's file wiped Tuesday's live
-            # token and the newer upload answered "that offer is gone".
-            # Measured on 17.10.2026. A token-less `restore_cancel` is
-            # an old message from before this change; clearing nothing
-            # is the safe reading of it.
-            _ctok = data.partition(":")[2]
-            _pend = getattr(self, "_pending_restores", None) or {}
-            if _ctok:
-                _pend.pop(_ctok, None)
-            return
-
-        if data.startswith("restore_go:"):
-            # The press is the decision, not the file arriving.
-            #
-            # The ownership gate runs FIRST, and the order matters: the
-            # buttons used to come off before it, so a bystander's
-            # refused press took the owner's only way to confirm with
-            # it and the file had to be uploaded again. Measured on
-            # 17.10.2026 — Bob taps, the buttons vanish, the record
-            # stays, Alice has nothing left to press. A `/stop` can be
-            # re-typed; a restore needs the file back.
-            _rtok = data.split(":", 1)[1]
-            _rrec = (getattr(self, "_pending_restores", {}) or {}).get(_rtok)
-            if _rrec is not None and (not _rrec.get("user")
-                                      or _rrec["user"] != user_id):
-                self.answer_callback(callback["id"],
-                                     self.t("restore_not_yours"))
-                return
-            # Past the gate: buttons off, so a second tap cannot run it
-            # twice — the token is popped as well, so even a race only
-            # restores once.
-            if msg_id and chat_id:
-                self.remove_buttons(chat_id, msg_id)
-            # "Restoring…" only once it is going to restore. The toast
-            # went out before the record was looked at, so an expired
-            # or superseded token answered "Restoring…" and then "that
-            # offer is gone" — two sentences that contradict each
-            # other. `stop_go:` has always checked first and answered
-            # `⏳`; this now does the same.
-            #
-            # No deadline arithmetic here: `_sweep_restores()` at the
-            # top of this method has already dropped anything past the
-            # TTL, so an expired token simply is not in the table. A
-            # second comparison was there for a day and was dead code —
-            # and worse than dead, because it made the sweep and the
-            # deadline cover each other, so neither could be falsified
-            # on its own. One enforcement, one mutation that finds it.
-            if _rrec is None:
-                self.answer_callback(callback["id"], "⏳")
-                self.send_message(self.t("restore_expired"))
-                return
-            self.answer_callback(callback["id"], self.t("restore_running"))
-            text, ok = self._do_restore(_rtok)
-            # "Some settings only take effect after a restart" is a thing
-            # to *do*, not a thing to read — my own point when I
-            # tested this. So offer the restart rather than describing
-            # it. Only after a restore that actually applied something.
-            self.send_message(
-                text,
-                reply_markup=({"inline_keyboard": [[
-                    {"text": self.t("restart_now_btn"),
-                     "callback_data": "restart_self"},
-                ]]} if ok else None))
-            return
-
-        if data == "restart_self":
-            if msg_id and chat_id:
-                self.remove_buttons(chat_id, msg_id)
-            self.answer_callback(callback["id"], self.t("restart_running"))
-            self.restart_self(checker)
-            return
-
-        if data == "update_all" or data.startswith("update_all:"):
-            # Tokenised form (v1.23.3): "update_all:<token>" updates the
-            # exact container set that THIS notification showed, looked
-            # up from the per-notification snapshot. Bare "update_all"
-            # (no token) is the legacy form from notifications sent by
-            # older versions still sitting in the chat — fall back to the
-            # current pending file as before.
-            # `snapshot` may arrive pre-filtered from `/updateall @host`;
-            # the button path passes none and looks its own up by token.
-            if data.startswith("update_all:"):
-                token = data.split(":", 1)[1]
-                snapshot = self._update_snapshots.get(token)
-                if snapshot is None:
-                    # Snapshot evicted (FIFO) or lost to a bot restart —
-                    # the notification is stale. Tell the user rather
-                    # than silently updating the wrong (current) set.
-                    self.answer_callback(callback["id"],
-                                         self.t("update_snapshot_stale"))
-                    if msg_id and chat_id:
-                        self.remove_buttons(chat_id, msg_id)
-                    self.send_message(self.t("update_snapshot_stale_msg"))
-                    return
-            if msg_id and chat_id:
-                self.remove_buttons(chat_id, msg_id)
-            # The toast once `run_updates` knows what happens, not
-            # before (Q16 review): "starting" over "queued" or "queue
-            # full" was the first thing the tap said, and wrong.
-            toasts = {"started": "updates_starting_cb",
-                      "queued": "updates_queued_cb"}
-
-            def decided(how, cb_id=callback["id"]):
-                self.answer_callback(cb_id, self.t(
-                    toasts.get(how, "updates_not_started_cb")))
-            keyboard = (callback.get("message") or {}).get("reply_markup")
-            t = threading.Thread(target=self.run_updates,
-                                 args=(checker,),
-                                 kwargs={"updates": snapshot,
-                                         "decided": decided,
-                                         "keyboard": keyboard})
-            t.start()
-        elif data == "update_skip":
-            if msg_id and chat_id:
-                self.remove_buttons(chat_id, msg_id)
-            self.answer_callback(callback["id"], self.t("ok_manual_cb"))
-            self.send_message(self.t("manual_message"))
-            # "I'll do it manually" dismisses the notification the user is
-            # looking at — not every host's queue. Deleting the whole file
-            # here silently cleared pending updates for boxes the user
-            # never saw, and they only reappeared on that host's next scan
-            # (#7). Without a registry there is exactly one host and this
-            # is the old behaviour.
-            # (`_pending` here is the live stop offers, hence the alias.)
-            import pending as pending_store
-            if self.hosts and getattr(self.hosts, "is_multi", False):
-                from container_store import LOCAL_HOST as _LOCAL
-                keep = [u for u in pending_store.read(self.config.pending_file)
-                        if pending_host(u) != _LOCAL]
-                if keep:
-                    pending_store.write(self.config.pending_file, keep)
-                else:
-                    pending_store.clear(self.config.pending_file)
-            else:
-                pending_store.clear(self.config.pending_file)
-        elif data.startswith("update_one:"):
-            # The payload is a host key (#7): `nginx` locally, `nas/nginx`
-            # for a remote host. `_run_single_update` splits it; only the
-            # user-facing name is echoed back here.
-            from container_store import split_host_key
-            container_key = data.split(":", 1)[1]
-            container_name = split_host_key(container_key)[1]
-            self.answer_callback(callback["id"], f"Update {container_name}...")
-            # Remove only this button, keep the rest — rebuilt from the
-            # message's OWN keyboard so a host-scoped reply keeps its scope
-            # (a global pending re-read leaked every host's buttons, #7).
-            if msg_id and chat_id:
-                existing_kb = (callback.get("message", {})
-                               .get("reply_markup", {})
-                               .get("inline_keyboard", []))
-                self._remove_single_button(chat_id, msg_id, data, existing_kb)
-            t = threading.Thread(target=self._run_single_update, args=(checker, container_key))
-            t.start()
-        elif data.startswith("confirm_major:"):
-            from container_store import split_host_key
-            key = data.split(":", 1)[1]
-            name = split_host_key(key)[1]
-            self.answer_callback(callback["id"],
-                                 self.t("major_confirming", name=name))
-            if msg_id and chat_id:
-                self.remove_buttons(chat_id, msg_id)
-            t = threading.Thread(target=self._confirm_major_update,
-                                 args=(checker, key))
-            t.start()
-        elif data.startswith("reject_major:"):
-            from container_store import split_host_key
-            key = data.split(":", 1)[1]
-            host_name, name = split_host_key(key)
-            self.answer_callback(callback["id"],
-                                 self.t("major_skipping", name=name))
-            if msg_id and chat_id:
-                self.remove_buttons(chat_id, msg_id)
-            # Same refusal as confirm_major: for a host that left
-            # DOCKER_HOSTS (or `nas/…` on a single host) `_store_for`
-            # hands back the local store, and the local namesake's
-            # deferred major would go.
-            if not self.engine._manages_host(host_name):
-                self.send_message(self._unknown_host_text(host_name))
-                return
-            self._store_for(host_name).remove_pending_major(name)
-            tag = self._entry_host_tag({"host": host_name})
-            self.send_message(self.t("major_skipped", name=name, tag=tag))
-
-        elif data.startswith("lifecycle:"):
-            # Inline-button action under /status <name>. Format:
-            # "lifecycle:<action>:<container_name>". Auth already
-            # passed at the top of _handle_callback.
-            try:
-                _, action, target = data.split(":", 2)
-            except ValueError:
-                self.answer_callback(callback["id"], "Bad action")
-                return
-            if action not in ("start", "stop", "restart"):
-                self.answer_callback(callback["id"], "Unknown action")
-                return
-            # Drop the buttons so the user can't double-fire while the
-            # action runs.
-            if msg_id and chat_id:
-                self.remove_buttons(chat_id, msg_id)
-            self.answer_callback(callback["id"], self.t("lifecycle_running", action=action))
-            # Local host only, and deliberately: the callback carries a
-            # bare container name, so a button under a remote container
-            # would act on the wrong box. `_build_status_detail` offers
-            # no buttons there for the same reason.
-            import lifecycle
-            self._emit(lifecycle.act(
-                action, [None], backend_for=self._backend_for,
-                checker_for=lambda h: self._checker_for(h, checker),
-                store_for=self._store_for, partial=target,
-                update_running=self.update_running))
-
-        elif data.startswith("restart_deps:"):
-            # Manual restart-dependents cascade from /groups <name>.
-            gid = data.split(":", 1)[1]
-            # Local-host groups only — that is the only place the button is
-            # offered (see `_build_group_detail`), and the cascade behind it
-            # runs local `docker` commands.
-            g = self._store_for(None).get_group(gid)
-            members = (g or {}).get("containers") or []
-            if not g or len(members) < 2:
-                self.answer_callback(callback["id"], "No dependents")
-                return
-            self.answer_callback(callback["id"], self.t("group_restarting_deps"))
-            if msg_id and chat_id:
-                self.remove_buttons(chat_id, msg_id)
-            head, deps = members[0], members[1:]
-            wait = int(g.get("wait_seconds", 30) or 30)
-
-            def _run():
-                self.send_message(self._restart_group_dependents(head, deps, checker, max_wait=wait))
-            threading.Thread(target=_run).start()
 
     @staticmethod
     def _message_from_update(update, now=None):

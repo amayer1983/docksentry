@@ -463,7 +463,6 @@ checks["…and does not open or parse the file itself (Web _get_pending)"] = (
 # Q6: the rest of Telegram, cut out of the methods they sit in. The
 # single update and the auto-update batch rewrite through `write`, the
 # whole-file deletes go through `clear`.
-_tg_src = open(os.path.join(APP, "telegram_bot.py"), encoding="utf-8").read()
 _single = srcslice.method_source(update_engine.UpdateEngine, "run_keys",
                                  label="Engine run_keys")
 _auto = srcslice.method_source(telegram_bot.TelegramBot, "handle_autoupdates",
@@ -476,9 +475,8 @@ TG_SECTIONS = [
                             label="Telegram /updates"),
      ("_pending.read(", "_pending.entries_for(")),
     ("Telegram \"I'll do it manually\"",
-     srcslice.section(_tg_src, '        elif data == "update_skip":',
-                      '        elif data.startswith("update_one:"):',
-                      label="Telegram update_skip"),
+     srcslice.method_source(telegram_bot.TelegramBot, "_cb_update_skip",
+                            label="Telegram update_skip"),
      ("pending_store.read(", "pending_store.write(", "pending_store.clear(")),
     ("Engine run_keys' rewrite", _single, ("_pending.write(",)),
     # Since P1 "Update all" no longer clears the file: it takes out what

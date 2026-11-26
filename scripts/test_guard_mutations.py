@@ -1480,9 +1480,8 @@ GUARDED = [
 
     ("only the person who dropped a bundle may restore it",
      "app/telegram_bot.py",
-     '            if _rrec is not None and (not _rrec.get("user")\n'
-     '                                      or _rrec["user"] != user_id):',
-     "            if False:",
+     '        if _rrec is not None and (not _rrec.get("user")\n                                  or _rrec["user"] != user_id):',
+     '        if False:',
      "test_restore_parity.py"),
 
     # The deadline has no entry of its own, and that is deliberate.
@@ -1494,18 +1493,14 @@ GUARDED = [
 
     ("a refused press leaves the owner's buttons alone",
      "app/telegram_bot.py",
-     '            _rtok = data.split(":", 1)[1]\n'
-     '            _rrec = (getattr(self, "_pending_restores", {}) or {}).get(_rtok)',
-     '            if msg_id and chat_id:\n'
-     '                self.remove_buttons(chat_id, msg_id)\n'
-     '            _rtok = data.split(":", 1)[1]\n'
-     '            _rrec = (getattr(self, "_pending_restores", {}) or {}).get(_rtok)',
+     '        _rtok = data.split(":", 1)[1]\n        _rrec = (getattr(self, "_pending_restores", {}) or {}).get(_rtok)',
+     '        if msg_id and chat_id:\n            self.remove_buttons(chat_id, msg_id)\n        _rtok = data.split(":", 1)[1]\n        _rrec = (getattr(self, "_pending_restores", {}) or {}).get(_rtok)',
      "test_restore_parity.py"),
 
     ("…and cancelling one offer does not forget another",
      "app/telegram_bot.py",
-     "            if _ctok:\n                _pend.pop(_ctok, None)",
-     "            _pend.clear()",
+     '        if _ctok:\n            _pend.pop(_ctok, None)',
+     '        _pend.clear()',
      "test_restore_parity.py"),
 
     ("…and an expired offer is swept out of memory",
@@ -2223,14 +2218,14 @@ GUARDED = [
 
     ("a confirm_major key for a host the registry does not know is refused",
      "app/telegram_bot.py",
-     "        if not self.engine._manages_host(host_name):\n            self.send_message(self._unknown_host_text(host_name))\n            return\n",
-     "",
+     '        if not self.engine._manages_host(host_name):\n            self.send_message(self._unknown_host_text(host_name))\n            return\n        host = self._host_by_name(host_name)\n',
+     '        host = self._host_by_name(host_name)\n',
      "test_telegram_callback_matrix.py"),
 
     ("…with the unknown-host sentence",
      "app/telegram_bot.py",
-     "            self.send_message(self._unknown_host_text(host_name))\n            return\n",
-     "            self.send_message(self.t(\"major_none_pending\", name=name))\n            return\n",
+     '            self.send_message(self._unknown_host_text(host_name))\n            return\n        host = self._host_by_name(host_name)\n',
+     '            self.send_message(self.t("major_none_pending", name=name))\n            return\n        host = self._host_by_name(host_name)\n',
      "test_telegram_callback_matrix.py"),
 
     ("…before the deferred majors are looked up",
@@ -2243,22 +2238,20 @@ GUARDED = [
 
     ("a reject_major key for a host the registry does not know is refused",
      "app/telegram_bot.py",
-     "            if not self.engine._manages_host(host_name):\n                self.send_message(self._unknown_host_text(host_name))\n                return\n",
-     "",
+     '        if not self.engine._manages_host(host_name):\n            self.send_message(self._unknown_host_text(host_name))\n            return\n        self._store_for(host_name).remove_pending_major(name)\n',
+     '        self._store_for(host_name).remove_pending_major(name)\n',
      "test_telegram_callback_matrix.py"),
 
     ("…with the unknown-host sentence, not 'skipped'",
      "app/telegram_bot.py",
-     "                self.send_message(self._unknown_host_text(host_name))\n",
-     "                self.send_message(self.t(\"major_skipped\", name=name, tag=self._entry_host_tag({\"host\": host_name})))\n",
+     '            self.send_message(self._unknown_host_text(host_name))\n            return\n        self._store_for(host_name).remove_pending_major(name)\n',
+     '            self.send_message(self.t("major_skipped", name=name, tag=self._entry_host_tag({"host": host_name})))\n            return\n        self._store_for(host_name).remove_pending_major(name)\n',
      "test_telegram_callback_matrix.py"),
 
     ("…before the deferred major is dropped from a store",
      "app/telegram_bot.py",
-     "            if not self.engine._manages_host(host_name):\n                self.send_message(self._unknown_host_text(host_name))\n                return\n"
-     "            self._store_for(host_name).remove_pending_major(name)\n",
-     "            self._store_for(host_name).remove_pending_major(name)\n"
-     "            if not self.engine._manages_host(host_name):\n                self.send_message(self._unknown_host_text(host_name))\n                return\n",
+     '        if not self.engine._manages_host(host_name):\n            self.send_message(self._unknown_host_text(host_name))\n            return\n        self._store_for(host_name).remove_pending_major(name)\n',
+     '        self._store_for(host_name).remove_pending_major(name)\n        if not self.engine._manages_host(host_name):\n            self.send_message(self._unknown_host_text(host_name))\n            return\n',
      "test_telegram_callback_matrix.py"),
 
     ("a server that answers after the body is believed over a guess",
@@ -3053,12 +3046,12 @@ GUARDED = [
      "test_telegram_dispatch_matrix.py"),
 
     # The Telegram callback matrix (core split, T3). With `stop_cancel`
-    # switched off the press falls through every branch and nothing
+    # switched off the press falls through every route and nothing
     # answers — only that family's rows go red, measured.
     ("a button press is answered from the branch its data names",
      "app/telegram_bot.py",
-     '        if data == "stop_cancel":\n',
-     "        if False:\n",
+     '        (lambda self, data: data == "stop_cancel", "_cb_stop_cancel"),\n',
+     '        (lambda self, data: False, "_cb_stop_cancel"),\n',
      "test_telegram_callback_matrix.py"),
 
     ("…and an exception inside the thread a press starts turns it red",
@@ -3066,6 +3059,105 @@ GUARDED = [
      '    THREAD_ERRORS.append(f"{args.exc_type.__name__} in thread")',
      "    pass",
      "test_telegram_callback_matrix.py"),
+
+    # D8: every family is one line of `_CALLBACK_ROUTES`. A route that
+    # names a sibling's method instead of its own turns T3 red.
+
+    ("Telegram's stop_cancel button runs its own method, not restore_cancel's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data == "stop_cancel", "_cb_stop_cancel"),\n',
+     '        (lambda self, data: data == "stop_cancel", "_cb_restore_cancel"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Telegram's stop_go button runs its own method, not restore_go's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data.startswith("stop_go:"), "_cb_stop_go"),\n',
+     '        (lambda self, data: data.startswith("stop_go:"), "_cb_restore_go"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Telegram's restore_cancel button runs its own method, not stop_cancel's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data.startswith("restore_cancel"), "_cb_restore_cancel"),\n',
+     '        (lambda self, data: data.startswith("restore_cancel"), "_cb_stop_cancel"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Telegram's restore_go button runs its own method, not stop_go's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data.startswith("restore_go:"), "_cb_restore_go"),\n',
+     '        (lambda self, data: data.startswith("restore_go:"), "_cb_stop_go"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Telegram's restart_self button runs its own method, not restart_deps's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data == "restart_self", "_cb_restart_self"),\n',
+     '        (lambda self, data: data == "restart_self", "_cb_restart_deps"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Telegram's update_all button runs its own method, not update_one's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data == "update_all" or data.startswith("update_all:"), "_cb_update_all"),\n',
+     '        (lambda self, data: data == "update_all" or data.startswith("update_all:"), "_cb_update_one"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Telegram's update_skip button runs its own method, not update_all's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data == "update_skip", "_cb_update_skip"),\n',
+     '        (lambda self, data: data == "update_skip", "_cb_update_all"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Telegram's update_one button runs its own method, not update_all's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data.startswith("update_one:"), "_cb_update_one"),\n',
+     '        (lambda self, data: data.startswith("update_one:"), "_cb_update_all"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Telegram's confirm_major button runs its own method, not reject_major's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data.startswith("confirm_major:"), "_cb_confirm_major"),\n',
+     '        (lambda self, data: data.startswith("confirm_major:"), "_cb_reject_major"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Telegram's reject_major button runs its own method, not confirm_major's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data.startswith("reject_major:"), "_cb_reject_major"),\n',
+     '        (lambda self, data: data.startswith("reject_major:"), "_cb_confirm_major"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Telegram's lifecycle button runs its own method, not restart_self's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data.startswith("lifecycle:"), "_cb_lifecycle"),\n',
+     '        (lambda self, data: data.startswith("lifecycle:"), "_cb_restart_self"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Telegram's restart_deps button runs its own method, not restart_self's",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data.startswith("restart_deps:"), "_cb_restart_deps"),\n',
+     '        (lambda self, data: data.startswith("restart_deps:"), "_cb_restart_self"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("the button dispatcher hands each method the press's own data",
+     "app/telegram_bot.py",
+     '                getattr(self, method)(callback, data, user_id, msg_id,\n                                      chat_id, checker, snapshot)\n',
+     '                getattr(self, method)(callback, "", user_id, msg_id,\n                                      chat_id, checker, snapshot)\n',
+     'test_telegram_callback_matrix.py'),
+
+    ('…who pressed it',
+     "app/telegram_bot.py",
+     '                getattr(self, method)(callback, data, user_id, msg_id,\n                                      chat_id, checker, snapshot)\n',
+     '                getattr(self, method)(callback, data, None, msg_id,\n                                      chat_id, checker, snapshot)\n',
+     'test_stop_confirms.py'),
+
+    ('…the message it sits under',
+     "app/telegram_bot.py",
+     '                getattr(self, method)(callback, data, user_id, msg_id,\n                                      chat_id, checker, snapshot)\n',
+     '                getattr(self, method)(callback, data, user_id, None,\n                                      chat_id, checker, snapshot)\n',
+     'test_telegram_callback_matrix.py'),
+
+    ('…and the snapshot /updateall @host hands in',
+     "app/telegram_bot.py",
+     '                getattr(self, method)(callback, data, user_id, msg_id,\n                                      chat_id, checker, snapshot)\n',
+     '                getattr(self, method)(callback, data, user_id, msg_id,\n                                      chat_id, checker, None)\n',
+     'test_command_host_coverage.py'),
 
     # The Discord matrix (core split, T4). Without the action check a
     # stop token pressed as "updateall" runs an update with the stop's
@@ -5469,14 +5561,14 @@ GUARDED = [
 
     ('"I\'ll do it manually" keeps the other hosts\' pending entries',
      'app/telegram_bot.py',
-     '                    pending_store.write(self.config.pending_file, keep)\n',
-     '                    pending_store.clear(self.config.pending_file)\n',
+     '                pending_store.write(self.config.pending_file, keep)\n',
+     '                pending_store.clear(self.config.pending_file)\n',
      'test_telegram_callback_matrix.py'),
 
     ('…and deletes the pending file on a single host',
      'app/telegram_bot.py',
-     '            else:\n                pending_store.clear(self.config.pending_file)\n',
-     '            else:\n                pass\n',
+     '        else:\n            pending_store.clear(self.config.pending_file)\n',
+     '        else:\n            pass\n',
      'test_telegram_callback_matrix.py'),
 
     ('pending.clear is fine with a file that is already gone',
@@ -6449,8 +6541,8 @@ GUARDED = [
 
     ('the "Update all" toast says queued when it was queued',
      'app/telegram_bot.py',
-     '                      "queued": "updates_queued_cb"}\n',
-     '                      "queued": "updates_starting_cb"}\n',
+     '                  "queued": "updates_queued_cb"}\n',
+     '                  "queued": "updates_starting_cb"}\n',
      'test_queue_held_back.py'),
 
     ("…and not started when nothing waits",
@@ -6473,8 +6565,8 @@ GUARDED = [
 
     ("…the tap hands run_updates the message's own keyboard",
      'app/telegram_bot.py',
-     '                                         "keyboard": keyboard})\n',
-     '                                         "keyboard": None})\n',
+     '                                     "keyboard": keyboard})\n',
+     '                                     "keyboard": None})\n',
      'test_queue_held_back.py'),
 
     ("Discord says a pinned or excluded container was not queued",

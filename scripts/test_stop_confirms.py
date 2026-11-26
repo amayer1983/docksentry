@@ -307,13 +307,13 @@ checks["neither keeps its own protect check for it"] = (
 
 # The press re-derives rather than replaying: `act` is what runs, not a
 # stored list of names.
-# Sliced at the branch boundary, not at a byte count: the first version
-# of this took a fixed 1600-character window, and adding the TTL check
-# pushed `lifecycle.act` out of it — the test failed on its own arbitrary
-# number rather than on the behaviour it names.
-block = srcslice.section(tb, 'if data.startswith("stop_go:")',
-                         "\n        if data ==",
-                         label="telegram_bot.py: stop_go callback")
+# Read from the method the press runs, not at a byte count: the first
+# version of this took a fixed 1600-character window, and adding the TTL
+# check pushed `lifecycle.act` out of it — the test failed on its own
+# arbitrary number rather than on the behaviour it names. Since the core
+# split (D8) the branch is `_cb_stop_go`, and the method is the boundary.
+block = srcslice.method_source(TelegramBot, "_cb_stop_go",
+                               label="telegram_bot.py: stop_go callback")
 checks["the press re-runs the guards"] = (
     block is not None and "lifecycle.act(" in block)
 checks["…from the raw argument, not a captured name list"] = (
