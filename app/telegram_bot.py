@@ -185,7 +185,11 @@ def _text_route(table, text):
 #:                       local one; the local-only hint is said then
 #:   error               the ready-to-send "unknown host" answer, or None.
 #:                       The command sends it where it always did, which
-#:                       is not always first: /check says "busy" before it
+#:                       is not always first: /check and /dryrun say "busy"
+#:                       before it while an update holds the lock, /update
+#:                       names the host first. That's why the dispatcher
+#:                       only hands it over and never sends it itself —
+#:                       doing so would turn "busy" into "unknown host".
 Aim = collections.namedtuple(
     "Aim", ["arg", "targets", "defaulted_to_local", "error"])
 
@@ -751,7 +755,10 @@ class TelegramBot:
         """The `Aim` the dispatcher hands the command `word` typed as
         `text` (D12), by the command's declared targeting — None for a
         command that picks no host. The argument is everything after the
-        word, stripped at both ends, as every command read it."""
+        word, stripped at both ends. Most commands read it that way
+        before D12; /logs (`" ".join(parts[1:])`) and /audit (unstripped
+        `parts[1]`) did not, but both only look at `arg.split()[0]` and
+        `not arg`, and T2's tab and double-space rows came out byte-equal."""
         spec = commands.for_word(word)
         if spec is None or spec.targeting == "none":
             return None
