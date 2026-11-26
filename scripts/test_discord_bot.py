@@ -445,6 +445,17 @@ checks["single host output carries no host marker"] = "@" not in out
 out = bot4._dispatch({"data": {"name": "hosts", "options": []}})
 checks["/hosts says so plainly on a single host"] = "single host" in out
 
+# A name Discord would never send — missing, or not a string — is an
+# unknown command, as it was under the if-chain, and not a table lookup
+# that raises (D11).
+for _odd in (None, ["status"]):
+    try:
+        out = bot4._dispatch({"data": {"name": _odd, "options": []}})
+    except Exception as e:
+        out = f"raised {type(e).__name__}"
+    checks[f"a command named {_odd!r} is answered as unknown"] = (
+        out == bot4.t("chan_unknown_command", name=_odd))
+
 # ── a token alone isn't enough to be useful ──────────────────────────
 half = DiscordBot(types.SimpleNamespace(discord_bot_token="t",
                                         discord_app_id="", discord_guild_id=""),

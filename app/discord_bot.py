@@ -32,6 +32,7 @@ The commands that CHANGE something add two more constraints:
   the wrong container.
 """
 
+import collections
 import secrets
 import threading
 import time
@@ -190,6 +191,22 @@ def send_private(config, user_id, text, log=print):
     except Exception as e:
         log(f"Discord: could not deliver the private message: {e}")
         return False
+
+
+_Handler = collections.namedtuple(
+    "_Handler", ("method", "args", "fixed", "no_container"))
+
+
+def _handler(method, *args, no_container=None, **fixed):
+    """One entry of `DiscordBot._HANDLERS`.
+
+    `method` names the bot method that answers, called with the
+    dispatcher's values that `args` lists, in that order ("opts", "data",
+    "name"), plus `fixed` as keyword arguments. `no_container` names the
+    method that answers instead, called with nothing, when the command
+    came without a `container` option.
+    """
+    return _Handler(method, args, fixed, no_container)
 
 
 class Reply(str):
@@ -1159,6 +1176,52 @@ class DiscordBot:
         return [n.strip() for n in (result.stdout or "").strip().split("\n")
                 if n.strip() and not n.strip().endswith("_old")]
 
+    #: Which method answers which slash command, by name (D11). The one
+    #: lookup `_dispatch` makes; a name not in here is answered with
+    #: chan_unknown_command. Same order as the if-chain it replaced, and
+    #: test_channel_parity holds it to commands.COMMANDS both ways.
+    _HANDLERS = {
+        "hosts": _handler("_cmd_hosts", "opts"),
+        "status": _handler("_cmd_status", "opts"),
+        "check": _handler("_cmd_check", "opts"),
+        "updates": _handler("_cmd_updates"),
+        "pin": _handler("_cmd_pin", "opts", remove=False),
+        "unpin": _handler("_cmd_pin", "opts", remove=True),
+        "autoupdate": _handler("_cmd_autoupdate", "opts"),
+        "protect": _handler("_cmd_protect", "opts"),
+        "cooldown": _handler("_cmd_cooldown", "opts"),
+        "maintenance": _handler("_cmd_maintenance", "opts"),
+        "history": _handler("_cmd_history", "opts"),
+        "events": _handler("_cmd_events"),
+        "logs": _handler("_cmd_logs", "opts"),
+        "groups": _handler("_cmd_groups"),
+        "settings": _handler("_cmd_settings"),
+        "backup": _handler("_cmd_backup", "data"),
+        "help": _handler("_cmd_help"),
+        "note": _handler("_cmd_note", "opts"),
+        "trustrunning": _handler("_cmd_flag", "name", "opts"),
+        "askmajor": _handler("_cmd_flag", "name", "opts"),
+        "testchannel": _handler("_cmd_testchannel"),
+        "changelog": _handler("_cmd_changelog"),
+        "selfupdate": _handler("_cmd_selfupdate", "opts", "data"),
+        "debug": _handler("_cmd_debug"),
+        "lang": _handler("_cmd_lang", "opts"),
+        "setlink": _handler("_cmd_setlink", "opts"),
+        "audit": _handler("_cmd_audit", "opts"),
+        "restore": _handler("_cmd_restore", "opts", "data"),
+        "update": _handler("_cmd_update", "opts"),
+        "updateall": _handler("_cmd_updateall", "opts", "data"),
+        # No container named: restart Docksentry itself. Same rule as
+        # Telegram's bare `/restart`, and the same refusal when the
+        # container has no restart policy to bring it back.
+        "restart": _handler("_cmd_lifecycle", "name", "opts", "data",
+                            no_container="_cmd_restart_self"),
+        "stop": _handler("_cmd_lifecycle", "name", "opts", "data"),
+        "start": _handler("_cmd_lifecycle", "name", "opts", "data"),
+        "cleanup": _handler("_cmd_cleanup", "opts"),
+        "checkimages": _handler("_cmd_checkimages", "opts"),
+    }
+
     def _dispatch(self, data):
         name = (data.get("data") or {}).get("name")
         opts = self._options(data)
@@ -1174,76 +1237,14 @@ class DiscordBot:
                              f"/{name}", (opts or {}).get("name", ""), opts)
         except Exception:
             pass
-        if name == "hosts":
-            return self._cmd_hosts(opts)
-        if name == "status":
-            return self._cmd_status(opts)
-        if name == "check":
-            return self._cmd_check(opts)
-        if name == "updates":
-            return self._cmd_updates()
-        if name == "pin":
-            return self._cmd_pin(opts, remove=False)
-        if name == "unpin":
-            return self._cmd_pin(opts, remove=True)
-        if name == "autoupdate":
-            return self._cmd_autoupdate(opts)
-        if name == "protect":
-            return self._cmd_protect(opts)
-        if name == "cooldown":
-            return self._cmd_cooldown(opts)
-        if name == "maintenance":
-            return self._cmd_maintenance(opts)
-        if name == "history":
-            return self._cmd_history(opts)
-        if name == "events":
-            return self._cmd_events()
-        if name == "logs":
-            return self._cmd_logs(opts)
-        if name == "groups":
-            return self._cmd_groups()
-        if name == "settings":
-            return self._cmd_settings()
-        if name == "backup":
-            return self._cmd_backup(data)
-        if name == "help":
-            return self._cmd_help()
-        if name == "note":
-            return self._cmd_note(opts)
-        if name in ("trustrunning", "askmajor"):
-            return self._cmd_flag(name, opts)
-        if name == "testchannel":
-            return self._cmd_testchannel()
-        if name == "changelog":
-            return self._cmd_changelog()
-        if name == "selfupdate":
-            return self._cmd_selfupdate(opts, data)
-        if name == "debug":
-            return self._cmd_debug()
-        if name == "lang":
-            return self._cmd_lang(opts)
-        if name == "setlink":
-            return self._cmd_setlink(opts)
-        if name == "audit":
-            return self._cmd_audit(opts)
-        if name == "restore":
-            return self._cmd_restore(opts, data)
-        if name == "update":
-            return self._cmd_update(opts)
-        if name == "updateall":
-            return self._cmd_updateall(opts, data)
-        if name == "restart" and not opts.get("container"):
-            # No container named: restart Docksentry itself. Same rule as
-            # Telegram's bare `/restart`, and the same refusal when the
-            # container has no restart policy to bring it back.
-            return self._cmd_restart_self()
-        if name in ("restart", "stop", "start"):
-            return self._cmd_lifecycle(name, opts, data)
-        if name == "cleanup":
-            return self._cmd_cleanup(opts)
-        if name == "checkimages":
-            return self._cmd_checkimages(opts)
-        return self.t("chan_unknown_command", name=name)
+        entry = self._HANDLERS.get(name) if isinstance(name, str) else None
+        if entry is None:
+            return self.t("chan_unknown_command", name=name)
+        if entry.no_container is not None and not opts.get("container"):
+            return getattr(self, entry.no_container)()
+        values = {"opts": opts, "data": data, "name": name}
+        return getattr(self, entry.method)(
+            *(values[a] for a in entry.args), **entry.fixed)
 
     def _cmd_hosts(self, opts=None):
         # `check` answers the questions before an endpoint is in

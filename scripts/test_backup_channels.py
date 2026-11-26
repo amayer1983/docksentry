@@ -159,7 +159,13 @@ def dsrc_now():
 import discord_bot as _dbot  # noqa: E402
 checks["Discord has the command"] = (
     "backup" in {c["name"] for c in _dbot.COMMANDS})
-checks["…dispatched like the rest"] = 'return self._cmd_backup(data)' in dsrc
+# Since D11 `_dispatch` looks the name up in `DiscordBot._HANDLERS`; the
+# entry is asked, and it has to hand the method the interaction: the
+# file goes out as a followup on that interaction's token.
+_backup = (getattr(_dbot.DiscordBot, "_HANDLERS", None) or {}).get("backup")
+checks["…dispatched like the rest"] = (
+    getattr(_backup, "method", None) == "_cmd_backup"
+    and getattr(_backup, "args", None) == ("data",))
 checks["…and it says it already answered"] = (
     "return ANSWERED" in dsrc and "if text is ANSWERED:" in dsrc)
 # Returning "" instead would post "(no output)" under the file.

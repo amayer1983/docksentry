@@ -54,13 +54,17 @@ for node in ast.walk(tree):
             if isinstance(item, ast.FunctionDef):
                 bodies[item.name] = ast.get_source_segment(src, item) or ""
 
-HANDLER = {"pin": "_cmd_pin", "unpin": "_cmd_pin",
-           "autoupdate": "_cmd_autoupdate", "protect": "_cmd_protect",
-           "trustrunning": "_cmd_flag", "askmajor": "_cmd_flag",
-           "cooldown": "_cmd_cooldown", "note": "_cmd_note",
-           "setlink": "_cmd_setlink", "stop": "_cmd_lifecycle",
-           "start": "_cmd_lifecycle", "restart": "_cmd_lifecycle",
-           "update": "_cmd_update", "updateall": "_cmd_updateall"}
+# The map is the dispatcher's own table since D11 (`DiscordBot._HANDLERS`),
+# not a copy of it kept here: a command moved to another method is read
+# where it went. `/restart` with a container goes to `_cmd_lifecycle`;
+# without one it restarts Docksentry, which has no host to aim at.
+_TABLE = getattr(D.DiscordBot, "_HANDLERS", None)
+if not isinstance(_TABLE, dict):
+    print("  → DiscordBot._HANDLERS is missing or not a table")
+    _TABLE = {}
+HANDLER = {cmd: _TABLE[cmd].method for cmd in WRITES if cmd in _TABLE}
+checks["every write command is in the dispatch table"] = (
+    sorted(HANDLER) == sorted(WRITES))
 for cmd, meth in sorted(set(HANDLER.items())):
     body = bodies.get(meth, "")
     checks[f"{meth} exists"] = bool(body)
@@ -73,11 +77,11 @@ unread = []
 for cmd, o in sorted(opts_of.items()):
     if "host" not in o:
         continue
-    meth = HANDLER.get(cmd)
-    if meth is None:                      # a read command; find it by name
-        meth = f"_cmd_{cmd}"
+    meth = getattr(_TABLE.get(cmd), "method", None)
     body = bodies.get(meth, "")
-    if body and 'opts.get("host")' not in body and '"host"' not in body:
+    if not body:                          # offered, and nothing answers it
+        unread.append(f"/{cmd} → no handler")
+    elif 'opts.get("host")' not in body and '"host"' not in body:
         unread.append(f"/{cmd} → {meth}")
 checks["no command offers a host option it ignores"] = unread == []
 if unread:

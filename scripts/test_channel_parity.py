@@ -103,35 +103,46 @@ checks["every Telegram command has a handler"] = (
 if missing_tg:
     print(f"  → no Telegram handler: {missing_tg}")
 
-dispatch = srcslice.section(dsrc, "    def _dispatch(self, data):", "\n    def ",
-                            label="discord_bot.py: _dispatch")
-missing_dc = [n for n in sorted(dc)
-              if dispatch is None or f'"{n}"' not in dispatch]
+# Discord's `_dispatch` looks the command name up in
+# `DiscordBot._HANDLERS` since D11. Asked of that table, not of the
+# source text — the AST walk over the old if-chain checked only the
+# `_cmd_` calls it found, so a chain that called none passed it: every
+# registered command has an entry, no
+# entry answers a command Discord was never told about, and every method
+# an entry names is one the class has. A typo there is a command that
+# registers with Discord and then raises when pressed.
+import discord_bot as _dbot  # noqa: E402
+
+_handlers = getattr(_dbot.DiscordBot, "_HANDLERS", None)
+if not isinstance(_handlers, dict):
+    print("  → DiscordBot._HANDLERS is missing or not a table")
+    _handlers = None
+missing_dc = [n for n in sorted(dc) if _handlers is None or n not in _handlers]
 checks["every Discord command is dispatched"] = (
-    dispatch is not None and not missing_dc)
+    _handlers is not None and not missing_dc)
 if missing_dc:
     print(f"  → not dispatched: {missing_dc}")
+stray_dc = sorted(set(_handlers or ()) - dc)
+checks["…and nothing Discord does not register is"] = (
+    _handlers is not None and not stray_dc)
+if stray_dc:
+    print(f"  → dispatched but not registered: {stray_dc}")
+_named = sorted({(n, m) for n, e in (_handlers or {}).items()
+                 for m in (getattr(e, "method", None),
+                           getattr(e, "no_container", None))
+                 if m is not None})
+_nothing = [f"/{n} → {m}" for n, m in _named
+            if not callable(getattr(_dbot.DiscordBot, m, None))]
+checks["…to a handler that exists"] = (
+    _handlers is not None and not _nothing
+    and all(isinstance(getattr(e, "method", None), str)
+            for e in _handlers.values()))
+if _nothing:
+    print(f"  → dispatched into nothing: {_nothing}")
 
-# And every Discord handler it dispatches to exists — a typo here is a
-# command that registers with Discord and then raises when pressed.
 tree = ast.parse(dsrc)
 methods = {m.name for c in tree.body if isinstance(c, ast.ClassDef)
            for m in c.body if isinstance(m, ast.FunctionDef)}
-called = set()
-for cls in tree.body:
-    if not isinstance(cls, ast.ClassDef):
-        continue
-    for m in cls.body:
-        if isinstance(m, ast.FunctionDef) and m.name == "_dispatch":
-            for node in ast.walk(m):
-                if (isinstance(node, ast.Attribute)
-                        and isinstance(node.value, ast.Name)
-                        and node.value.id == "self"
-                        and node.attr.startswith("_cmd_")):
-                    called.add(node.attr)
-checks["…to a handler that exists"] = called <= methods
-if called - methods:
-    print(f"  → dispatched into nothing: {sorted(called - methods)}")
 
 # The new handlers must not call helpers that are not there either —
 # the first draft of them called four methods this class does not have.
