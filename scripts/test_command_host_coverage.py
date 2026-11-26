@@ -254,17 +254,42 @@ checks["/updates @local lists local's, not nas's"] = (
     and not any("@nas" in o for o in rec["out"]))
 
 # /groups answers for the host it names: the one reply is that host's own
-# entry in the bare /groups sweep (local's is the untagged one).
-rec, clean = _row("/groups")
-sweep = rec["out"] if clean else []
+# entry in the bare /groups sweep (local's is the untagged one). T2's world
+# has no groups, and every host's empty list reads the same apart from the
+# tag — so a reply built from the wrong host's store would still match.
+# Here nas and local each get a group of their own (only for these rows;
+# T2's table is built without it), and each reply has to name its host's
+# group and not the other's.
+_t2_build = t2.build
+
+
+def _build_with_groups(setup):
+    built = _t2_build(setup)
+    bot = built[0]
+    bot._store_for("nas").save_group("g-nas", "nasgroup", ["media"])
+    bot._store_for(None).save_group("g-local", "localgroup", ["web"])
+    return built
+
+
+t2.build = _build_with_groups
+try:
+    rec, clean = _row("/groups")
+    sweep = rec["out"] if clean else []
+    rec_nas, clean_nas = _row("/groups @nas")
+    rec_local, clean_local = _row("/groups @local")
+finally:
+    t2.build = _t2_build
 nas_list = [o for o in sweep if o.endswith(" @nas")]
 local_list = [o for o in sweep if "@" not in o]
-rec, clean = _row("/groups @nas")
+checks["the /groups sweep shows each host its own group"] = (
+    len(nas_list) == 1 and "`nasgroup`" in nas_list[0]
+    and "`localgroup`" not in nas_list[0]
+    and len(local_list) == 1 and "`localgroup`" in local_list[0]
+    and "`nasgroup`" not in local_list[0])
 checks["/groups @nas answers for nas"] = (
-    clean and len(nas_list) == 1 and rec["out"] == nas_list)
-rec, clean = _row("/groups @local")
+    clean_nas and len(nas_list) == 1 and rec_nas["out"] == nas_list)
 checks["/groups @local answers for local, not nas"] = (
-    clean and len(local_list) == 1 and rec["out"] == local_list)
+    clean_local and len(local_list) == 1 and rec_local["out"] == local_list)
 
 # /unpin takes the pin off the host it names: pinned on nas, an unpin
 # aimed at nas finds it and one aimed at local does not.

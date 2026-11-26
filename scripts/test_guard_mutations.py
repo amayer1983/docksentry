@@ -752,6 +752,24 @@ GUARDED = [
      "                self.send_message(self.t(\"groups_not_found\", name=arg)\n",
      "test_command_host_coverage.py"),
 
+    # With a group of its own on nas and on local, a list read from the
+    # wrong host's store no longer looks like the right one.
+    ("Telegram /groups @host reads that host's store, not local's",
+     "app/telegram_bot.py",
+     "                self.send_message(self._build_groups_list(self._store_for(host))\n",
+     "                self.send_message(self._build_groups_list(self._store_for(None))\n",
+     "test_command_host_coverage.py"),
+
+    ("Telegram /groups lists each host from its own store",
+     "app/telegram_bot.py",
+     "        _, targets, _ = self._resolve_targets(\"\", write=False)\n"
+     "        for host in (targets or [None]):\n"
+     "            self.send_message(self._build_groups_list(self._store_for(host))\n",
+     "        _, targets, _ = self._resolve_targets(\"\", write=False)\n"
+     "        for host in (targets or [None]):\n"
+     "            self.send_message(self._build_groups_list(self._store_for(None))\n",
+     "test_command_host_coverage.py"),
+
     ("Telegram /unpin aimed at local answers with local's pin state",
      "app/telegram_bot.py",
      "        if not argv:\n"
