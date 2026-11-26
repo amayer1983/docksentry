@@ -167,11 +167,9 @@ checks["a real skipped field is still reported"] = (
 
 # And the "please open an issue" line belongs under unknown fields only
 # — the skip section is policy, not a coverage gap.
-_t = open(os.path.join(os.path.dirname(__file__), "..", "app",
-                       "telegram_bot.py"), encoding="utf-8").read()
-_a = srcslice.section(_t, 'elif text.startswith("/audit")',
-                      'elif text.startswith("/setlink")',
-                      label="telegram_bot.py: /audit branch")
+from telegram_bot import TelegramBot  # noqa: E402
+_a = srcslice.method_source(TelegramBot, "_cmd_audit",
+                            label="telegram_bot.py: _cmd_audit")
 checks["the issue-plea is gated on unknown findings"] = srcslice.in_order(
     _a, "if host_keys or cfg_keys:", "audit_footer")
 

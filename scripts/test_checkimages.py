@@ -51,11 +51,8 @@ def main():
     # appropriate host"). It used to answer for the local box only,
     # while its sibling /cleanup walked all of them — the quiet kind of
     # inconsistency that made a remote problem look local. ──
-    import re
-    tb = open(os.path.join(os.path.dirname(__file__), "..", "app",
-                           "telegram_bot.py"), encoding="utf-8").read()
-    block = srcslice.section(tb, 'elif text == "/checkimages"', length=1400,
-                             label="telegram_bot.py: /checkimages branch")
+    block = srcslice.method_source(TelegramBot, "_cmd_checkimages",
+                                   label="telegram_bot.py: _cmd_checkimages")
     # Stated as the intent, not as one spelling of it: the per-host walk
     # moved into `container_flags.reclaimable`, and a check that insisted
     # on the old lines would have failed the extraction rather than the

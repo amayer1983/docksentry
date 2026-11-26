@@ -414,9 +414,8 @@ _reads = [n.lineno for n in ast.walk(_tree)
 checks["no handler reaches for an attribute the class does not have"] = not _reads
 
 # The handler passes on what it was given, rather than finding its own.
-_branch = srcslice.section(_tg_src, 'text.startswith("/audit")',
-                           "\n        elif ",
-                           label="telegram_bot.py: /audit branch")
+_branch = srcslice.method_source(TelegramBot, "_cmd_audit",
+                                 label="telegram_bot.py: _cmd_audit")
 checks["the bare branch hands the checker down"] = (
     _branch is not None and "_self_audit_text(checker)" in _branch)
 
@@ -437,8 +436,8 @@ for label, src in (("Telegram", tg), ("Discord", dc)):
 # Sliced at the function boundary rather than a character count — a
 # docstring long enough to push the call out of view would have made
 # this pass or fail for a reason that has nothing to do with the code.
-_tg_audit = srcslice.section(tg, 'startswith("/audit")', "\n        elif ",
-                             label="telegram_bot.py: /audit branch")
+_tg_audit = srcslice.method_source(TelegramBot, "_cmd_audit",
+                                   label="telegram_bot.py: _cmd_audit")
 checks["a bare /audit audits us, in Telegram"] = (
     _tg_audit is not None
     and "self._self_audit_text(checker)" in _tg_audit)

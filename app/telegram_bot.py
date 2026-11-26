@@ -4394,6 +4394,347 @@ class TelegramBot:
             return
         self.send_message(self.t("no_pending"))
 
+    # The remaining read and report commands: /debug, /maintenance,
+    # /cleanup, /checkimages, /events, /lang, /history, /testchannel,
+    # /audit, /groups (both forms), /settings, /logs and /help (both
+    # forms). Same signature as the families above.
+
+    def _cmd_debug(self, text, checker, scheduler, user_id):
+        self.config.debug = not self.config.debug
+        self.config.save_persistent()
+        status = self.t("debug_on") if self.config.debug else self.t("debug_off")
+        self.send_message(self.t("debug_mode", status=status))
+
+    def _cmd_maintenance(self, text, checker, scheduler, user_id):
+        from maintenance import (
+            enable as _maint_enable,
+            disable as _maint_disable,
+            parse_duration,
+            get_state as _maint_state,
+            format_remaining as _maint_remaining,
+        )
+        parts = text.split(maxsplit=1)
+        if len(parts) == 1:
+            # No arg → show current state
+            st = _maint_state(self.config)
+            if st.get("active"):
+                if st.get("until_iso") == "forever":
+                    self.send_message(self.t("maintenance_active_forever"))
+                else:
+                    self.send_message(self.t("maintenance_active_until",
+                                              remaining=_maint_remaining(st)))
+            else:
+                self.send_message(self.t("maintenance_inactive"))
+        else:
+            arg = parts[1].strip()
+            try:
+                parsed = parse_duration(arg)
+            except (ValueError, AttributeError):
+                self.send_message(self.t("maintenance_usage"))
+                return
+            if parsed is False:
+                _maint_disable(self.config)
+                self.send_message(self.t("maintenance_disabled"))
+            elif parsed is None:
+                _maint_enable(self.config, hours=None)
+                self.send_message(self.t("maintenance_enabled_forever"))
+            else:
+                until = _maint_enable(self.config, hours=parsed)
+                self.send_message(self.t("maintenance_enabled",
+                                          until=until.strftime("%H:%M")))
+
+    def _cmd_cleanup(self, text, checker, scheduler, user_id):
+        import container_flags
+        # Default is every managed host, not just the local one —
+        # @famewolf ran it while dockmox was drowning in wrongly-
+        # pulled images and it answered for one machine out of three
+        # (#2). `@srv30` narrows it to one host, `@all` is the same as
+        # the default. The walk, the skip-when-busy and the wording
+        # are the core's now; Discord gets the same walk for free.
+        _raw = text.split(maxsplit=1)
+        _raw = _raw[1].strip() if len(_raw) > 1 else ""
+        _arg, targets, host_err = self._resolve_targets(_raw, write=False)
+        if host_err:
+            self.send_message(host_err)
+            return
+        self.send_message(self.t("cleanup_starting"))
+        self._emit(container_flags.cleanup(
+            targets or [None],
+            checker_for=lambda h: self._checker_for(h, checker),
+            guarded_run=self.cleanup_guarded))
+
+    def _cmd_checkimages(self, text, checker, scheduler, user_id):
+        # Dry-run counterpart to /cleanup — how much would `/cleanup`
+        # free right now, plus the AUTO_CLEANUP status (#2, @famewolf).
+        # Every managed host by default, like /cleanup itself; `@srv30`
+        # narrows it. The per-host measurement lives in the core, so
+        # one dead host is reported rather than stopping the rest, in
+        # both front ends (#63).
+        import container_flags
+        auto_on = bool(getattr(self.config, "disk_warn_auto_cleanup", False))
+        _raw = text.split(maxsplit=1)
+        _raw = _raw[1].strip() if len(_raw) > 1 else ""
+        _arg, targets, host_err = self._resolve_targets(_raw, write=False)
+        if host_err:
+            self.send_message(host_err)
+            return
+        targets = targets or [None]
+        replies, _total = container_flags.reclaimable(
+            targets, checker_for=lambda h: self._checker_for(h, checker))
+        for r in replies:
+            tag = self._host_message_tag(r.host)
+            if not r.ok:
+                self.send_message(self.t(r.key, **r.params) + tag)
+                continue
+            self.send_message(
+                self._build_checkimages_msg(
+                    r.values["bytes"], auto_on,
+                    breakdown=r.values.get("breakdown"),
+                    grace=r.values.get("grace"))
+                + tag)
+
+    def _cmd_events(self, text, checker, scheduler, user_id):
+        # Telegram parity for the Web UI's Container Events section
+        # (#2): same persisted log, same monitor_* message keys.
+        self.send_message(self._build_events_msg())
+
+    def _cmd_lang(self, text, checker, scheduler, user_id):
+        from i18n import available_languages, get_translator
+        langs = available_languages()
+        parts = text.split()
+        if len(parts) == 2 and parts[1].lower() in langs:
+            new_lang = parts[1].lower()
+            self.config.language = new_lang
+            self.config.save_persistent()
+            self.t = get_translator(new_lang)
+            self.send_message(self.t("lang_changed"))
+        else:
+            self.send_message(self.t("lang_usage") + f"\n\n📂 {', '.join(langs)}")
+
+    def _cmd_history(self, text, checker, scheduler, user_id):
+        # Instance-wide, not per host: an update on the NAS and one at
+        # home go into the same log. Read by the core so both front
+        # ends show the same rows, normalised the same way (#63).
+        import container_flags
+        rows, err = container_flags.update_history(
+            getattr(self.config, "history_file", ""))
+        if err is not None:
+            self.send_message(self.t(err.key, **err.params))
+            return
+        lines = []
+        for h in rows:
+            icon = "✅" if h.get("success") else "❌"
+            line = f"{icon} `{h.get('container', '?')}` — {h.get('timestamp', '')}"
+            if h.get("detail"):
+                line += f"\n    {h['detail']}"
+            lines.append(line)
+        self.send_message(self.t("history_title") + "\n\n"
+                          + "\n".join(lines))
+
+    def _cmd_testchannel(self, text, checker, scheduler, user_id):
+        # The one command that is more useful from the chat than from
+        # the Web UI: you are already standing where the message has
+        # to arrive, so "did it work?" answers itself.
+        self.send_message(self.t("testchannel_sending"))
+        self.announce(self.t("testchannel_message"))
+
+    def _cmd_audit(self, text, checker, scheduler, user_id):
+        # Which non-default inspect fields a recreate would NOT carry
+        # over. The finding lives in the core, so Telegram and Discord
+        # cannot disagree about what was found (#63).
+        import container_flags
+        parts = text.split(maxsplit=1)
+        if len(parts) < 2:
+            # No name: audit OURSELVES. Every Compose mount question
+            # so far has ended with somebody pasting `docker exec …
+            # ls` back at me, and twice on 20.09. I asked for it with
+            # the wrong container name because I typed my own. None
+            # of it was ever unknown to the program.
+            self.send_message(self._self_audit_text(checker))
+            return
+        arg, audit_targets, host_err = self._resolve_targets(
+            parts[1], write=False)
+        if host_err:
+            self.send_message(host_err)
+            return
+        if not arg:
+            self.send_message(self.t("audit_usage"))
+            return
+        name, host, findings, err = container_flags.audit_container(
+            audit_targets or [None], backend_for=self._backend_for,
+            checker_for=lambda h: self._checker_for(h, checker),
+            partial=arg.split()[0])
+        if err is not None:
+            self.send_message(self.t(err.key, **err.params)
+                              + (self._host_tag(err.host)
+                                 if err.host is not None else ""))
+            return
+        tag = self._host_tag(host)
+        host_keys = findings.get("host_unknown") or []
+        cfg_keys = findings.get("config_unknown") or []
+        dropped = findings.get("host_dropped") or []
+        if not host_keys and not cfg_keys and not dropped:
+            self.send_message(self.t("audit_clean", name=name) + tag)
+            return
+        lines = [self.t("audit_findings_header", name=name) + tag]
+        if dropped:
+            # The fields we skip on purpose, said out loud. This list
+            # existed silently while my GPU container failed
+            # every update on a field sitting in it (#62's neighbour).
+            lines.append(self.t("audit_section_dropped"))
+            lines.extend(f"  • `HostConfig.{k}`" for k in dropped)
+        if host_keys:
+            lines.append(self.t("audit_section_host"))
+            lines.extend(f"  • `HostConfig.{k}`" for k in host_keys)
+        if cfg_keys:
+            lines.append(self.t("audit_section_config"))
+            lines.extend(f"  • `Config.{k}`" for k in cfg_keys)
+        # "Please open an issue" belongs under UNKNOWN fields only.
+        # The deliberately-skipped section is a statement of policy,
+        # not a coverage gap — asking people to file issues about it
+        # invites reports we would close as intended behaviour.
+        if host_keys or cfg_keys:
+            lines.append(self.t("audit_footer"))
+        self.send_message("\n".join(lines))
+
+    def _cmd_groups_arg(self, text, checker, scheduler, user_id):
+        raw_arg, targets, host_err = self._resolve_targets(
+            text.split(maxsplit=1)[1].strip(), write=False)
+        if host_err:
+            self.send_message(host_err)
+            return
+        arg = raw_arg.strip()
+        if not arg:
+            # `/groups @nas` — a host but no group name: that's the list.
+            for host in (targets or [None]):
+                self.send_message(self._build_groups_list(self._store_for(host))
+                                  + self._host_tag(host))
+            return
+        found = False
+        for host in (targets or [None]):
+            store = self._store_for(host)
+            if not self._resolve_group(arg, store)[1]:
+                continue
+            found = True
+            body, markup = self._build_group_detail(arg, store, host=host)
+            self.send_message(body + self._host_tag(host), markup)
+        if not found:
+            self.send_message(self.t("groups_not_found", name=arg))
+
+    def _cmd_groups(self, text, checker, scheduler, user_id):
+        _, targets, _ = self._resolve_targets("", write=False)
+        for host in (targets or [None]):
+            self.send_message(self._build_groups_list(self._store_for(host))
+                              + self._host_tag(host))
+
+    def _cmd_settings(self, text, checker, scheduler, user_id):
+        debug_status = self.t("debug_on") if self.config.debug else self.t("debug_off")
+        auto_su = "ON ✅" if self.config.auto_selfupdate else "OFF"
+        self.send_message(
+            self.t("settings_title") + "\n\n"
+            + f"🗓️ Schedule: `{self.config.cron_schedule}`\n"
+            + f"🌍 {self.t('settings_language')}: `{self.config.language}`\n"
+            + f"🔄 Auto-Selfupdate: {auto_su}\n"
+            + f"🔍 Debug: {debug_status}\n"
+            + f"🚫 Exclude: `{', '.join(self.config.exclude_containers) or '-'}`\n"
+            + f"📌 Pinned: `{', '.join(self._get_pinned()) or '-'}`\n"
+            + f"⚡ Auto-Update: `{', '.join(self._get_autoupdate()) or '-'}`"
+        )
+
+    def _cmd_logs(self, text, checker, scheduler, user_id):
+        import container_flags
+        parts = text.split()
+        if len(parts) < 2:
+            self.send_message(self.t("logs_usage"))
+            return
+        # `@host` narrows, `@all` widens; without a token this read
+        # sweeps every managed host (#7).
+        arg, log_targets, host_err = self._resolve_targets(
+            " ".join(parts[1:]), write=False)
+        if host_err:
+            self.send_message(host_err)
+            return
+        arg = arg.split()[0] if arg.split() else ""
+        if not arg:
+            self.send_message(self.t("logs_usage"))
+            return
+        name, host, body, reply = container_flags.read_logs(
+            log_targets or [None], backend_for=self._backend_for,
+            partial=arg, tail=30)
+        if reply is not None:
+            self.send_message(self.t(reply.key, **reply.params)
+                              + (self._host_tag(reply.host)
+                                 if reply.host is not None else ""))
+            return
+        # Telegram's own limit is 4096; keep the newest lines.
+        if len(body) > 3500:
+            body = body[-3500:]
+        self.send_message(self.t("logs_title", name=name)
+                          + self._host_tag(host)
+                          + f"\n```\n{body}\n```")
+
+    def _cmd_help_detail(self, text, checker, scheduler, user_id):
+        # /help <command> — per-command detailed help (#15, @famewolf).
+        # Looks up the command in _BOT_COMMANDS and sends the
+        # `detail_key`-translated block. Strips a leading `/` from
+        # the arg so both `/help pin` and `/help /pin` work.
+        parts = text.split(maxsplit=1)
+        requested = parts[1].strip().lstrip("/").lower() if len(parts) > 1 else ""
+        if not requested:
+            # Falls through to the generic /help below — shouldn't
+            # happen due to the startswith check but defensive.
+            requested = None
+        match = None
+        for cmd in _BOT_COMMANDS:
+            if cmd[0] == requested:
+                match = cmd
+                break
+        if match is None:
+            # Unknown command — list valid ones briefly so the user
+            # can recover without scrolling /help.
+            valid = ", ".join(f"`/{c[0]}`" for c in _BOT_COMMANDS)
+            self.send_message(self.t("help_detail_unknown",
+                                     cmd=requested, valid=valid))
+            return
+        self.send_message(self.t(match[3]))
+
+    def _cmd_help(self, text, checker, scheduler, user_id):
+        from version import VERSION
+        # /help iterates the same _BOT_COMMANDS table that the
+        # Telegram picker derives from — dedup'd by help_key so
+        # commands that share a help line (start/stop/restart all
+        # land under help_lifecycle) only show once.
+        seen = set()
+        command_lines = []
+        for (_name, _picker_desc, help_key, _detail_key) in _BOT_COMMANDS:
+            if help_key is None or help_key in seen:
+                continue
+            seen.add(help_key)
+            command_lines.append(self.t(help_key))
+        # Multi-host block (#7) — only with more than one host managed.
+        # A single-host install has no `@host` to type and gets the
+        # exact help text it got before.
+        hosts_block = ""
+        if self._multi():
+            # `help_hosts_block`, not `help_hosts`: the latter is the
+            # one-line summary of the `/hosts` command, and adding
+            # that command silently took this key over — the whole
+            # multi-host section vanished from /help and only a test
+            # noticed. Command summaries follow `help_<name>`, so
+            # anything else needs a name that cannot be claimed.
+            hosts_block = self.t(
+                "help_hosts_block",
+                hosts=", ".join(f"`{n}`" for n in self.hosts.names)) + "\n\n"
+        self.send_message(
+            self.t("help_title", version=VERSION) + "\n\n"
+            + self.t("help_autocomplete_hint") + "\n\n"
+            + self.t("help_commands") + "\n"
+            + "\n".join(command_lines) + "\n\n"
+            + hosts_block
+            + self.t("help_per_command_hint") + "\n\n"
+            + self.t("help_docs_footer")
+        )
+
     def _handle_message(self, message, checker, scheduler):
         text = message.get("text", "")
         user_id = str(message.get("from", {}).get("id", ""))
@@ -4770,103 +5111,19 @@ class TelegramBot:
             self._cmd_updates(text, checker, scheduler, user_id)
 
         elif text == "/debug":
-            self.config.debug = not self.config.debug
-            self.config.save_persistent()
-            status = self.t("debug_on") if self.config.debug else self.t("debug_off")
-            self.send_message(self.t("debug_mode", status=status))
+            self._cmd_debug(text, checker, scheduler, user_id)
 
         elif text.startswith("/maintenance"):
-            from maintenance import (
-                enable as _maint_enable,
-                disable as _maint_disable,
-                parse_duration,
-                get_state as _maint_state,
-                format_remaining as _maint_remaining,
-            )
-            parts = text.split(maxsplit=1)
-            if len(parts) == 1:
-                # No arg → show current state
-                st = _maint_state(self.config)
-                if st.get("active"):
-                    if st.get("until_iso") == "forever":
-                        self.send_message(self.t("maintenance_active_forever"))
-                    else:
-                        self.send_message(self.t("maintenance_active_until",
-                                                  remaining=_maint_remaining(st)))
-                else:
-                    self.send_message(self.t("maintenance_inactive"))
-            else:
-                arg = parts[1].strip()
-                try:
-                    parsed = parse_duration(arg)
-                except (ValueError, AttributeError):
-                    self.send_message(self.t("maintenance_usage"))
-                    return
-                if parsed is False:
-                    _maint_disable(self.config)
-                    self.send_message(self.t("maintenance_disabled"))
-                elif parsed is None:
-                    _maint_enable(self.config, hours=None)
-                    self.send_message(self.t("maintenance_enabled_forever"))
-                else:
-                    until = _maint_enable(self.config, hours=parsed)
-                    self.send_message(self.t("maintenance_enabled",
-                                              until=until.strftime("%H:%M")))
+            self._cmd_maintenance(text, checker, scheduler, user_id)
 
         elif text == "/cleanup" or text.startswith("/cleanup "):
-            import container_flags
-            # Default is every managed host, not just the local one —
-            # @famewolf ran it while dockmox was drowning in wrongly-
-            # pulled images and it answered for one machine out of three
-            # (#2). `@srv30` narrows it to one host, `@all` is the same as
-            # the default. The walk, the skip-when-busy and the wording
-            # are the core's now; Discord gets the same walk for free.
-            _raw = text.split(maxsplit=1)
-            _raw = _raw[1].strip() if len(_raw) > 1 else ""
-            _arg, targets, host_err = self._resolve_targets(_raw, write=False)
-            if host_err:
-                self.send_message(host_err)
-                return
-            self.send_message(self.t("cleanup_starting"))
-            self._emit(container_flags.cleanup(
-                targets or [None],
-                checker_for=lambda h: self._checker_for(h, checker),
-                guarded_run=self.cleanup_guarded))
+            self._cmd_cleanup(text, checker, scheduler, user_id)
 
         elif text == "/checkimages" or text.startswith("/checkimages "):
-            # Dry-run counterpart to /cleanup — how much would `/cleanup`
-            # free right now, plus the AUTO_CLEANUP status (#2, @famewolf).
-            # Every managed host by default, like /cleanup itself; `@srv30`
-            # narrows it. The per-host measurement lives in the core, so
-            # one dead host is reported rather than stopping the rest, in
-            # both front ends (#63).
-            import container_flags
-            auto_on = bool(getattr(self.config, "disk_warn_auto_cleanup", False))
-            _raw = text.split(maxsplit=1)
-            _raw = _raw[1].strip() if len(_raw) > 1 else ""
-            _arg, targets, host_err = self._resolve_targets(_raw, write=False)
-            if host_err:
-                self.send_message(host_err)
-                return
-            targets = targets or [None]
-            replies, _total = container_flags.reclaimable(
-                targets, checker_for=lambda h: self._checker_for(h, checker))
-            for r in replies:
-                tag = self._host_message_tag(r.host)
-                if not r.ok:
-                    self.send_message(self.t(r.key, **r.params) + tag)
-                    continue
-                self.send_message(
-                    self._build_checkimages_msg(
-                        r.values["bytes"], auto_on,
-                        breakdown=r.values.get("breakdown"),
-                        grace=r.values.get("grace"))
-                    + tag)
+            self._cmd_checkimages(text, checker, scheduler, user_id)
 
         elif text == "/events":
-            # Telegram parity for the Web UI's Container Events section
-            # (#2): same persisted log, same monitor_* message keys.
-            self.send_message(self._build_events_msg())
+            self._cmd_events(text, checker, scheduler, user_id)
 
         # Bare `/restart` restarts DOCKSENTRY, and it has to be tested
         # for BEFORE the lifecycle branch below: that one matches
@@ -4904,37 +5161,10 @@ class TelegramBot:
             self._cmd_selfupdate_to(text, checker, scheduler, user_id)
 
         elif text.startswith("/lang"):
-            from i18n import available_languages, get_translator
-            langs = available_languages()
-            parts = text.split()
-            if len(parts) == 2 and parts[1].lower() in langs:
-                new_lang = parts[1].lower()
-                self.config.language = new_lang
-                self.config.save_persistent()
-                self.t = get_translator(new_lang)
-                self.send_message(self.t("lang_changed"))
-            else:
-                self.send_message(self.t("lang_usage") + f"\n\n📂 {', '.join(langs)}")
+            self._cmd_lang(text, checker, scheduler, user_id)
 
         elif text == "/history":
-            # Instance-wide, not per host: an update on the NAS and one at
-            # home go into the same log. Read by the core so both front
-            # ends show the same rows, normalised the same way (#63).
-            import container_flags
-            rows, err = container_flags.update_history(
-                getattr(self.config, "history_file", ""))
-            if err is not None:
-                self.send_message(self.t(err.key, **err.params))
-                return
-            lines = []
-            for h in rows:
-                icon = "✅" if h.get("success") else "❌"
-                line = f"{icon} `{h.get('container', '?')}` — {h.get('timestamp', '')}"
-                if h.get("detail"):
-                    line += f"\n    {h['detail']}"
-                lines.append(line)
-            self.send_message(self.t("history_title") + "\n\n"
-                              + "\n".join(lines))
+            self._cmd_history(text, checker, scheduler, user_id)
 
         elif text.startswith("/pin"):
             self._cmd_pin(text, checker, scheduler, user_id)
@@ -4961,12 +5191,7 @@ class TelegramBot:
             self._cmd_askmajor(text, checker, scheduler, user_id)
 
         elif text.startswith("/testchannel"):
-            # The one command that is more useful from the chat than from
-            # the Web UI: you are already standing where the message has
-            # to arrive, so "did it work?" answers itself.
-            self.send_message(self.t("testchannel_sending"))
-            self.announce(self.t("testchannel_message"))
-            return
+            self._cmd_testchannel(text, checker, scheduler, user_id)
         elif text.startswith("/hosts"):
             self._cmd_hosts(text, checker, scheduler, user_id)
         elif text.startswith("/restore"):
@@ -5008,201 +5233,25 @@ class TelegramBot:
         elif text.startswith("/backup"):
             self._cmd_backup(text, checker, scheduler, user_id)
         elif text.startswith("/audit"):
-            # Which non-default inspect fields a recreate would NOT carry
-            # over. The finding lives in the core, so Telegram and Discord
-            # cannot disagree about what was found (#63).
-            import container_flags
-            parts = text.split(maxsplit=1)
-            if len(parts) < 2:
-                # No name: audit OURSELVES. Every Compose mount question
-                # so far has ended with somebody pasting `docker exec …
-                # ls` back at me, and twice on 20.09. I asked for it with
-                # the wrong container name because I typed my own. None
-                # of it was ever unknown to the program.
-                self.send_message(self._self_audit_text(checker))
-                return
-            arg, audit_targets, host_err = self._resolve_targets(
-                parts[1], write=False)
-            if host_err:
-                self.send_message(host_err)
-                return
-            if not arg:
-                self.send_message(self.t("audit_usage"))
-                return
-            name, host, findings, err = container_flags.audit_container(
-                audit_targets or [None], backend_for=self._backend_for,
-                checker_for=lambda h: self._checker_for(h, checker),
-                partial=arg.split()[0])
-            if err is not None:
-                self.send_message(self.t(err.key, **err.params)
-                                  + (self._host_tag(err.host)
-                                     if err.host is not None else ""))
-                return
-            tag = self._host_tag(host)
-            host_keys = findings.get("host_unknown") or []
-            cfg_keys = findings.get("config_unknown") or []
-            dropped = findings.get("host_dropped") or []
-            if not host_keys and not cfg_keys and not dropped:
-                self.send_message(self.t("audit_clean", name=name) + tag)
-                return
-            lines = [self.t("audit_findings_header", name=name) + tag]
-            if dropped:
-                # The fields we skip on purpose, said out loud. This list
-                # existed silently while my GPU container failed
-                # every update on a field sitting in it (#62's neighbour).
-                lines.append(self.t("audit_section_dropped"))
-                lines.extend(f"  • `HostConfig.{k}`" for k in dropped)
-            if host_keys:
-                lines.append(self.t("audit_section_host"))
-                lines.extend(f"  • `HostConfig.{k}`" for k in host_keys)
-            if cfg_keys:
-                lines.append(self.t("audit_section_config"))
-                lines.extend(f"  • `Config.{k}`" for k in cfg_keys)
-            # "Please open an issue" belongs under UNKNOWN fields only.
-            # The deliberately-skipped section is a statement of policy,
-            # not a coverage gap — asking people to file issues about it
-            # invites reports we would close as intended behaviour.
-            if host_keys or cfg_keys:
-                lines.append(self.t("audit_footer"))
-            self.send_message("\n".join(lines))
+            self._cmd_audit(text, checker, scheduler, user_id)
 
         elif text.startswith("/setlink"):
             self._cmd_setlink(text, checker, scheduler, user_id)
 
         elif text.startswith("/groups ") and len(text.split(maxsplit=1)) > 1:
-            raw_arg, targets, host_err = self._resolve_targets(
-                text.split(maxsplit=1)[1].strip(), write=False)
-            if host_err:
-                self.send_message(host_err)
-                return
-            arg = raw_arg.strip()
-            if not arg:
-                # `/groups @nas` — a host but no group name: that's the list.
-                for host in (targets or [None]):
-                    self.send_message(self._build_groups_list(self._store_for(host))
-                                      + self._host_tag(host))
-                return
-            found = False
-            for host in (targets or [None]):
-                store = self._store_for(host)
-                if not self._resolve_group(arg, store)[1]:
-                    continue
-                found = True
-                body, markup = self._build_group_detail(arg, store, host=host)
-                self.send_message(body + self._host_tag(host), markup)
-            if not found:
-                self.send_message(self.t("groups_not_found", name=arg))
+            self._cmd_groups_arg(text, checker, scheduler, user_id)
 
         elif text == "/groups":
-            _, targets, _ = self._resolve_targets("", write=False)
-            for host in (targets or [None]):
-                self.send_message(self._build_groups_list(self._store_for(host))
-                                  + self._host_tag(host))
+            self._cmd_groups(text, checker, scheduler, user_id)
 
         elif text == "/settings":
-            debug_status = self.t("debug_on") if self.config.debug else self.t("debug_off")
-            auto_su = "ON ✅" if self.config.auto_selfupdate else "OFF"
-            self.send_message(
-                self.t("settings_title") + "\n\n"
-                + f"🗓️ Schedule: `{self.config.cron_schedule}`\n"
-                + f"🌍 {self.t('settings_language')}: `{self.config.language}`\n"
-                + f"🔄 Auto-Selfupdate: {auto_su}\n"
-                + f"🔍 Debug: {debug_status}\n"
-                + f"🚫 Exclude: `{', '.join(self.config.exclude_containers) or '-'}`\n"
-                + f"📌 Pinned: `{', '.join(self._get_pinned()) or '-'}`\n"
-                + f"⚡ Auto-Update: `{', '.join(self._get_autoupdate()) or '-'}`"
-            )
+            self._cmd_settings(text, checker, scheduler, user_id)
 
         elif text.startswith("/logs"):
-            import container_flags
-            parts = text.split()
-            if len(parts) < 2:
-                self.send_message(self.t("logs_usage"))
-                return
-            # `@host` narrows, `@all` widens; without a token this read
-            # sweeps every managed host (#7).
-            arg, log_targets, host_err = self._resolve_targets(
-                " ".join(parts[1:]), write=False)
-            if host_err:
-                self.send_message(host_err)
-                return
-            arg = arg.split()[0] if arg.split() else ""
-            if not arg:
-                self.send_message(self.t("logs_usage"))
-                return
-            name, host, body, reply = container_flags.read_logs(
-                log_targets or [None], backend_for=self._backend_for,
-                partial=arg, tail=30)
-            if reply is not None:
-                self.send_message(self.t(reply.key, **reply.params)
-                                  + (self._host_tag(reply.host)
-                                     if reply.host is not None else ""))
-                return
-            # Telegram's own limit is 4096; keep the newest lines.
-            if len(body) > 3500:
-                body = body[-3500:]
-            self.send_message(self.t("logs_title", name=name)
-                              + self._host_tag(host)
-                              + f"\n```\n{body}\n```")
+            self._cmd_logs(text, checker, scheduler, user_id)
 
         elif text.startswith("/help ") or text.startswith("/start "):
-            # /help <command> — per-command detailed help (#15, @famewolf).
-            # Looks up the command in _BOT_COMMANDS and sends the
-            # `detail_key`-translated block. Strips a leading `/` from
-            # the arg so both `/help pin` and `/help /pin` work.
-            parts = text.split(maxsplit=1)
-            requested = parts[1].strip().lstrip("/").lower() if len(parts) > 1 else ""
-            if not requested:
-                # Falls through to the generic /help below — shouldn't
-                # happen due to the startswith check but defensive.
-                requested = None
-            match = None
-            for cmd in _BOT_COMMANDS:
-                if cmd[0] == requested:
-                    match = cmd
-                    break
-            if match is None:
-                # Unknown command — list valid ones briefly so the user
-                # can recover without scrolling /help.
-                valid = ", ".join(f"`/{c[0]}`" for c in _BOT_COMMANDS)
-                self.send_message(self.t("help_detail_unknown",
-                                         cmd=requested, valid=valid))
-                return
-            self.send_message(self.t(match[3]))
+            self._cmd_help_detail(text, checker, scheduler, user_id)
 
         elif text == "/help" or text == "/start":
-            from version import VERSION
-            # /help iterates the same _BOT_COMMANDS table that the
-            # Telegram picker derives from — dedup'd by help_key so
-            # commands that share a help line (start/stop/restart all
-            # land under help_lifecycle) only show once.
-            seen = set()
-            command_lines = []
-            for (_name, _picker_desc, help_key, _detail_key) in _BOT_COMMANDS:
-                if help_key is None or help_key in seen:
-                    continue
-                seen.add(help_key)
-                command_lines.append(self.t(help_key))
-            # Multi-host block (#7) — only with more than one host managed.
-            # A single-host install has no `@host` to type and gets the
-            # exact help text it got before.
-            hosts_block = ""
-            if self._multi():
-                # `help_hosts_block`, not `help_hosts`: the latter is the
-                # one-line summary of the `/hosts` command, and adding
-                # that command silently took this key over — the whole
-                # multi-host section vanished from /help and only a test
-                # noticed. Command summaries follow `help_<name>`, so
-                # anything else needs a name that cannot be claimed.
-                hosts_block = self.t(
-                    "help_hosts_block",
-                    hosts=", ".join(f"`{n}`" for n in self.hosts.names)) + "\n\n"
-            self.send_message(
-                self.t("help_title", version=VERSION) + "\n\n"
-                + self.t("help_autocomplete_hint") + "\n\n"
-                + self.t("help_commands") + "\n"
-                + "\n".join(command_lines) + "\n\n"
-                + hosts_block
-                + self.t("help_per_command_hint") + "\n\n"
-                + self.t("help_docs_footer")
-            )
+            self._cmd_help(text, checker, scheduler, user_id)

@@ -538,6 +538,118 @@ GUARDED = [
      "            self._cmd_changelog(text, checker, scheduler, user_id)\n",
      "test_telegram_dispatch_matrix.py"),
 
+    ("Telegram /debug runs its own command, not /settings",
+     "app/telegram_bot.py",
+     "            self._cmd_debug(text, checker, scheduler, user_id)\n",
+     "            self._cmd_settings(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /maintenance runs its own command, not /debug",
+     "app/telegram_bot.py",
+     "            self._cmd_maintenance(text, checker, scheduler, user_id)\n",
+     "            self._cmd_debug(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /cleanup runs its own command, not /checkimages",
+     "app/telegram_bot.py",
+     "            self._cmd_cleanup(text, checker, scheduler, user_id)\n",
+     "            self._cmd_checkimages(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /checkimages runs its own command, not /cleanup",
+     "app/telegram_bot.py",
+     "            self._cmd_checkimages(text, checker, scheduler, user_id)\n",
+     "            self._cmd_cleanup(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /events runs its own command, not /history",
+     "app/telegram_bot.py",
+     "            self._cmd_events(text, checker, scheduler, user_id)\n",
+     "            self._cmd_history(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /lang runs its own command, not /settings",
+     "app/telegram_bot.py",
+     "            self._cmd_lang(text, checker, scheduler, user_id)\n",
+     "            self._cmd_settings(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /history runs its own command, not /events",
+     "app/telegram_bot.py",
+     "            self._cmd_history(text, checker, scheduler, user_id)\n",
+     "            self._cmd_events(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /testchannel runs its own command, not /events",
+     "app/telegram_bot.py",
+     "            self._cmd_testchannel(text, checker, scheduler, user_id)\n",
+     "            self._cmd_events(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /audit runs its own command, not /logs",
+     "app/telegram_bot.py",
+     "            self._cmd_audit(text, checker, scheduler, user_id)\n",
+     "            self._cmd_logs(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /groups <name> runs its own command, not /groups",
+     "app/telegram_bot.py",
+     "            self._cmd_groups_arg(text, checker, scheduler, user_id)\n",
+     "            self._cmd_groups(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /groups runs its own command, not /settings",
+     "app/telegram_bot.py",
+     "            self._cmd_groups(text, checker, scheduler, user_id)\n",
+     "            self._cmd_settings(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /settings runs its own command, not /debug",
+     "app/telegram_bot.py",
+     "            self._cmd_settings(text, checker, scheduler, user_id)\n",
+     "            self._cmd_debug(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /logs runs its own command, not /audit",
+     "app/telegram_bot.py",
+     "            self._cmd_logs(text, checker, scheduler, user_id)\n",
+     "            self._cmd_audit(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /help <command> runs its own command, not /help",
+     "app/telegram_bot.py",
+     "            self._cmd_help_detail(text, checker, scheduler, user_id)\n",
+     "            self._cmd_help(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /help runs its own command, not /help <command>",
+     "app/telegram_bot.py",
+     "            self._cmd_help(text, checker, scheduler, user_id)\n",
+     "            self._cmd_help_detail(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    # D5: the branch is one line now, and test_cleanup_shared reads it
+    # together with _cmd_cleanup — a loop beside the call is still seen.
+    ("Telegram /cleanup keeps no per-host loop beside its call into the method",
+     "app/telegram_bot.py",
+     "            self._cmd_cleanup(text, checker, scheduler, user_id)\n",
+     "            for host in []:\n"
+     "                pass\n"
+     "            self._cmd_cleanup(text, checker, scheduler, user_id)\n",
+     "test_cleanup_shared.py"),
+
+    ("Telegram /audit asks for an issue only about unknown fields",
+     "app/telegram_bot.py",
+     "        if host_keys or cfg_keys:\n",
+     "        if True:\n",
+     "test_gpu_recreate.py"),
+
+    ("Telegram bare /audit audits us with the checker it was handed",
+     "app/telegram_bot.py",
+     "            self.send_message(self._self_audit_text(checker))\n",
+     "            self.send_message(self._self_audit_text(None))\n",
+     "test_selfcheck.py"),
+
     ("every language file carries the same keys as English",
      "app/lang/de.json",
      '"status_queued"',
@@ -3542,14 +3654,14 @@ GUARDED = [
     # hand-built sweep stayed green under both (measured on 1403ec1).
     ("Telegram /logs <name> looks on every host the token names",
      "app/telegram_bot.py",
-     "                log_targets or [None], backend_for=self._backend_for,",
-     "                [None], backend_for=self._backend_for,",
+     "            log_targets or [None], backend_for=self._backend_for,",
+     "            [None], backend_for=self._backend_for,",
      "test_command_host_coverage.py"),
 
     ("Telegram /audit <name> looks on every host the token names",
      "app/telegram_bot.py",
-     "                audit_targets or [None], backend_for=self._backend_for,",
-     "                [None], backend_for=self._backend_for,",
+     "            audit_targets or [None], backend_for=self._backend_for,",
+     "            [None], backend_for=self._backend_for,",
      "test_command_host_coverage.py"),
 
     # W3d: Discord /status <container> names a dead or refused host as

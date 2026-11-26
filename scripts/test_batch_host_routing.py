@@ -141,12 +141,11 @@ checks["…it says the container was NOT updated"] = (
 # the extraction rather than the behaviour (#63). What the walk actually
 # DOES — every host, tagged, one dead box not stopping the rest — is
 # driven for real in test_cleanup_shared.py.
-tsrc = open(os.path.join(os.path.dirname(__file__), "..", "app",
-                         "telegram_bot.py"), encoding="utf-8").read()
 dsrc = open(os.path.join(os.path.dirname(__file__), "..", "app",
                          "discord_bot.py"), encoding="utf-8").read()
-block = srcslice.section(tsrc, 'elif text == "/cleanup"', length=1200,
-                         label="telegram_bot.py: /cleanup branch")
+from telegram_bot import TelegramBot  # noqa: E402
+block = srcslice.method_source(TelegramBot, "_cmd_cleanup",
+                               label="telegram_bot.py: _cmd_cleanup")
 checks["/cleanup walks every managed host"] = block is not None and (
     "container_flags.cleanup(" in block or "host_checkers" in block)
 checks["…and hands it every host, not just the local one"] = (
