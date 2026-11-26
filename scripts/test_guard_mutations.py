@@ -413,9 +413,9 @@ GUARDED = [
     # stands beside the route, so the method is the only place for it.
     ('Telegram /cooldown keeps no store logic of its own beside the core',
      "app/telegram_bot.py",
-     '    def _cmd_cooldown(self, text, checker, scheduler, user_id):\n'
+     '    def _cmd_cooldown(self, text, checker, scheduler, user_id, *, aim):\n'
      '        import container_flags\n',
-     '    def _cmd_cooldown(self, text, checker, scheduler, user_id):\n'
+     '    def _cmd_cooldown(self, text, checker, scheduler, user_id, *, aim):\n'
      '        if False:\n'
      '            self._store_for(host)\n'
      '        import container_flags\n',
@@ -639,9 +639,9 @@ GUARDED = [
     # is seen.
     ('Telegram /cleanup keeps no per-host loop of its own',
      "app/telegram_bot.py",
-     '    def _cmd_cleanup(self, text, checker, scheduler, user_id):\n'
+     '    def _cmd_cleanup(self, text, checker, scheduler, user_id, *, aim):\n'
      '        import container_flags\n',
-     '    def _cmd_cleanup(self, text, checker, scheduler, user_id):\n'
+     '    def _cmd_cleanup(self, text, checker, scheduler, user_id, *, aim):\n'
      '        for host in []:\n'
      '            pass\n'
      '        import container_flags\n',
@@ -730,6 +730,18 @@ GUARDED = [
      "    Command(\"lang\",",
      "test_command_host_coverage.py"),
 
+    # D12: the dispatcher hands the aim only to the commands declared to
+    # pick hosts, so a wrong declaration is a method called without its
+    # hosts; the declaration is checked against the methods' signatures.
+    ("a command declared as picking no host is not routed to one that "
+     "needs its hosts",
+     "app/commands.py",
+     "                HOST_READ,),\n            targeting=\"read\"),\n"
+     "    Command(\"lang\",",
+     "                HOST_READ,),\n            targeting=\"none\"),\n"
+     "    Command(\"lang\",",
+     "test_target_resolution_shared.py"),
+
     ("Telegram /updateall @host updates what that host has pending",
      "app/telegram_bot.py",
      "            _names = {h.name for h in _targets}\n",
@@ -761,10 +773,10 @@ GUARDED = [
 
     ("Telegram /groups lists each host from its own store",
      "app/telegram_bot.py",
-     "        _, targets, _ = self._resolve_targets(\"\", write=False)\n"
+     "        targets = aim.targets\n"
      "        for host in (targets or [None]):\n"
      "            self.send_message(self._build_groups_list(self._store_for(host))\n",
-     "        _, targets, _ = self._resolve_targets(\"\", write=False)\n"
+     "        targets = aim.targets\n"
      "        for host in (targets or [None]):\n"
      "            self.send_message(self._build_groups_list(self._store_for(None))\n",
      "test_command_host_coverage.py"),
@@ -3118,11 +3130,11 @@ GUARDED = [
      "        if self.update_running:\n"
      "            self.send_message(self.t(\"update_already_running\"))\n"
      "            return\n"
-     "        arg, targets, host_err = self._resolve_targets(\n",
+     "        arg, targets, host_err = aim.arg, aim.targets, aim.error\n",
      "        if False:\n"
      "            self.send_message(self.t(\"update_already_running\"))\n"
      "            return\n"
-     "        arg, targets, host_err = self._resolve_targets(\n",
+     "        arg, targets, host_err = aim.arg, aim.targets, aim.error\n",
      "test_update_lock_sites.py"),
 
     ("a newline, a tab or a non-breaking space ends the command word too",
@@ -3835,20 +3847,17 @@ GUARDED = [
     # A1: which hosts a command reaches is decided once, in the core, and
     # Telegram only parses and renders. Both halves of the no-host rule
     # sit on one line of targets_for, so each gets its own mutation.
+    # Since D12 that line reads `stays_local`, which knows all six modes.
     ("a read with no host named reaches every host",
      "app/container_flags.py",
-     "    if host_token is None:\n"
-     "        return (list(registry) if mode == \"read\" else [registry.local]), None\n",
-     "    if host_token is None:\n"
-     "        return ([registry.local] if mode == \"read\" else [registry.local]), None\n",
+     "        return ([registry.local] if local else list(registry)), None\n",
+     "        return ([registry.local] if local else [registry.local]), None\n",
      "test_target_resolution_shared.py"),
 
     ("…and a write with no host named stays on the local one",
      "app/container_flags.py",
-     "    if host_token is None:\n"
-     "        return (list(registry) if mode == \"read\" else [registry.local]), None\n",
-     "    if host_token is None:\n"
-     "        return (list(registry) if mode == \"read\" else list(registry)), None\n",
+     "        return ([registry.local] if local else list(registry)), None\n",
+     "        return (list(registry) if local else list(registry)), None\n",
      "test_target_resolution_shared.py"),
 
     ("a target mode the core does not know is refused, not read as a write",
@@ -3860,10 +3869,97 @@ GUARDED = [
     ("a one-host install's @-token stays in the text, unparsed",
      "app/telegram_bot.py",
      "        if not self._multi():\n"
-     "            return arg_text, None, None\n"
+     "            return Aim(arg_text, None, False, None)\n"
      "        import container_flags\n",
      "        import container_flags\n",
      "test_target_resolution_shared.py"),
+
+    # D12: Telegram's dispatcher picks the hosts by the command's declared
+    # targeting and hands them on; the three modes the core learnt with it
+    # each get a mutation of their own, through T2's real dispatch.
+    ("a flag command with nothing named lists every host",
+     "app/container_flags.py",
+     "    if mode == \"list_read_else_write\":\n        return not listing\n",
+     "    if mode == \"list_read_else_write\":\n        return True\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("…which the flag-list procedure sees in the core",
+     "app/container_flags.py",
+     "    if mode == \"list_read_else_write\":\n        return not listing\n",
+     "    if mode == \"list_read_else_write\":\n        return True\n",
+     "test_flag_list_multihost.py"),
+
+    ("…and once a container is named it sets on the local host only",
+     "app/container_flags.py",
+     "    if mode == \"list_read_else_write\":\n        return not listing\n",
+     "    if mode == \"list_read_else_write\":\n        return False\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("/unpin, /note and /setlink stay on the local host when none is named",
+     "app/container_flags.py",
+     "    return mode in (\"write\", \"write_strict\")\n",
+     "    return mode in (\"write\",)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("/cleanup with no host named frees space on every host",
+     "app/container_flags.py",
+     "    return mode in (\"write\", \"write_strict\")\n",
+     "    return mode in (\"write\", \"write_strict\", \"all_default\")\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram aims a command by its declared targeting, not as a read",
+     "app/telegram_bot.py",
+     "        return self._aim(spec.targeting,\n",
+     "        return self._aim(\"read\",\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("…and says it stayed local exactly when no host was named on a write",
+     "app/telegram_bot.py",
+     "                   target is None and container_flags.stays_local(\n",
+     "                   target is not None and container_flags.stays_local(\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("…and the local-only hint follows that",
+     "app/telegram_bot.py",
+     "                if aim.defaulted_to_local else \"\")\n",
+     "                if False else \"\")\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("a command that picks no host is handed no aim",
+     "app/telegram_bot.py",
+     "        if spec is None or spec.targeting == \"none\":\n            return None\n",
+     "        if spec is None:\n            return None\n",
+     "test_target_resolution_shared.py"),
+
+    ("an alias aims as its command is declared (/dryrun as /check)",
+     "app/commands.py",
+     "        if c.name == word or word in c.aliases:\n",
+     "        if c.name == word:\n",
+     "test_target_resolution_shared.py"),
+
+    ("the bare /status overview reads the dispatcher's hosts",
+     "app/telegram_bot.py",
+     "        if status_targets is None:\n"
+     "            # Bare `/status` — every managed host (#7); None on a\n"
+     "            # single-host install, i.e. just the local machine.\n"
+     "            status_targets = aim.targets\n",
+     "        if status_targets is None:\n"
+     "            # Bare `/status` — every managed host (#7); None on a\n"
+     "            # single-host install, i.e. just the local machine.\n"
+     "            status_targets = [self.hosts.local] if self._multi() else None\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    # The host error is the command's to send, not the dispatcher's:
+    # /check looks at the lock first. Sent up front, `/check @typo` while
+    # an update runs would name the host instead of saying busy.
+    ("while an update runs, /check @typo says busy before the unknown host",
+     "app/telegram_bot.py",
+     "    def _cmd_check_arg(self, text, checker, scheduler, user_id, *, aim):\n",
+     "    def _cmd_check_arg(self, text, checker, scheduler, user_id, *, aim):\n"
+     "        if aim.error:\n"
+     "            self.send_message(aim.error)\n"
+     "            return\n",
+     "test_telegram_dispatch_matrix.py"),
 
     # A2: Discord reads go through the same core on multi, and `all` is
     # the every-host sentinel there. Handing the core the raw name makes

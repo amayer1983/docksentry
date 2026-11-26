@@ -146,11 +146,41 @@ def _is_local(host):
 
 
 #: What a command does to the hosts it reaches — the one thing that picks
-#: the default when nobody named a host.
-TARGET_MODES = ("read", "write")
+#: the default when nobody named a host. The modes `commands.py` declares
+#: per command, apart from "none" (no host involved, nothing to ask):
+#:
+#:   read                  every host
+#:   write                 the local host
+#:   list_read_else_write  every host while nothing is named (it lists),
+#:                         the local host once a container is (it sets).
+#:                         The flag family: someone who pins on `@srv30`
+#:                         and types `/pin` to look must not be told the
+#:                         local host has none
+#:   write_strict          the local host; a write with no listing form
+#:   all_default           every host — /cleanup frees space everywhere
+#:                         unless one host is named
+#:   read_no_option        every host; what Discord lacks is the option
+#:                         to narrow it, not a different default
+TARGET_MODES = ("read", "write", "list_read_else_write", "write_strict",
+                "all_default", "read_no_option")
 
 
-def targets_for(mode, registry, host_token):
+def stays_local(mode, listing=False):
+    """True when `mode`, with no host named, means the local host only.
+
+    `listing` says no container was named, which is what turns
+    "list_read_else_write" into the read it is while it lists. The one
+    place a mode becomes a default: `targets_for` reads it, and so does a
+    front end that tells the user it stayed local (Telegram's hint).
+    """
+    if mode not in TARGET_MODES:
+        raise ValueError(f"unknown target mode {mode!r}")
+    if mode == "list_read_else_write":
+        return not listing
+    return mode in ("write", "write_strict")
+
+
+def targets_for(mode, registry, host_token, *, listing=False):
     """Which hosts a command acts on — the one place that decides it.
 
     `host_token` is already parsed — `@nas` on Telegram, a `host:` option
@@ -162,7 +192,9 @@ def targets_for(mode, registry, host_token):
     command that only LOOKS ("read") defaults to every host, one that
     CHANGES something ("write") stays on the local one. Turning
     auto-update on for `nginx` because no host was named must not turn it
-    on for every host's `nginx` — the #7 state collision.
+    on for every host's `nginx` — the #7 state collision. The other
+    modes in TARGET_MODES are one of those two (`stays_local`);
+    `listing` matters to "list_read_else_write" only.
 
     Returns `(targets, fatal)`. `targets` is `[None]` on a single-host
     install — the pseudo-host every call site already walks, and what
@@ -171,14 +203,13 @@ def targets_for(mode, registry, host_token):
     callers send it and do nothing else, because falling back to "all" or
     to local would act on the wrong box.
     """
-    if mode not in TARGET_MODES:
-        raise ValueError(f"unknown target mode {mode!r}")
+    local = stays_local(mode, listing)          # an unknown mode raises
     multi = registry is not None and getattr(registry, "is_multi", False)
     if not multi:
         return [None], None
     from hosts import ALL_HOSTS
     if host_token is None:
-        return (list(registry) if mode == "read" else [registry.local]), None
+        return ([registry.local] if local else list(registry)), None
     if host_token == ALL_HOSTS:
         return list(registry), None
     host = registry.get(host_token)

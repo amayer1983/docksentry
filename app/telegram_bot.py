@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Telegram Bot - handles messages, callbacks, and notifications."""
 
+import collections
 import errno
 import json
 import re
@@ -170,6 +171,23 @@ def _text_route(table, text):
     if len(text.split(maxsplit=1)) > 1:
         return word, entry["arg"]
     return word, entry["bare"]
+
+
+#: What a command is aimed at, worked out once by the dispatcher from the
+#: command's declared targeting (D12, `TelegramBot._word_aim`):
+#:
+#:   arg                 the argument text with the `@host` token taken
+#:                       out — as typed on a single-host install
+#:   targets             the ManagedHosts to act on; None on a single
+#:                       host (the pseudo-host every command walks) and
+#:                       when `error` is set
+#:   defaulted_to_local  no host was named and the command stayed on the
+#:                       local one; the local-only hint is said then
+#:   error               the ready-to-send "unknown host" answer, or None.
+#:                       The command sends it where it always did, which
+#:                       is not always first: /check says "busy" before it
+Aim = collections.namedtuple(
+    "Aim", ["arg", "targets", "defaulted_to_local", "error"])
 
 
 class TelegramBot:
@@ -688,36 +706,64 @@ class TelegramBot:
         """True once more than the local host is managed."""
         return self.hosts is not None and self.hosts.is_multi
 
-    def _resolve_targets(self, arg_text, *, write):
-        """Which hosts a command should act on. Returns
-        `(cleaned_text, targets, error)`:
+    def _aim(self, mode, arg_text):
+        """Which hosts a command with targeting `mode` (TARGET_MODES in
+        container_flags) acts on, for its argument text. Returns an `Aim`:
 
-          * `cleaned_text` — the arguments with the `@host` token removed,
+          * `arg` — the arguments with the `@host` token removed,
           * `targets` — the `ManagedHost`s to act on, or **None** on a
             single-host install (nothing to route; callers keep their
             pre-#7 path and their output verbatim),
+          * `defaulted_to_local` — no host named, and the mode keeps the
+            command on the local host,
           * `error` — a ready-to-send message when the name is unknown.
             The caller sends it and does nothing else: silently falling
             back to "all" or to local would act on the wrong box.
 
-        `write=True` marks the intervening commands, whose no-token
-        default is the local host; reads default to every host. That
-        rule is the core's (`container_flags.targets_for`); this method
-        only parses the `@host` token and renders the answer.
+        The rule is the core's (`container_flags.targets_for`); this
+        method only parses the `@host` token and renders the answer.
         """
         # Single-host first, before any parsing: the `@host` token stays
         # in the text untouched, so these installs keep their pre-#7 path
         # and their output verbatim.
         if not self._multi():
-            return arg_text, None, None
+            return Aim(arg_text, None, False, None)
         import container_flags
         from hosts import split_host_target
         cleaned, target = split_host_target(arg_text)
+        listing = not cleaned.strip()
         targets, fatal = container_flags.targets_for(
-            "write" if write else "read", self.hosts, target)
+            mode, self.hosts, target, listing=listing)
         if fatal is not None:
-            return cleaned, None, self.t(fatal.key, **fatal.params)
-        return cleaned, targets, None
+            return Aim(cleaned, None, False, self.t(fatal.key, **fatal.params))
+        return Aim(cleaned, targets,
+                   target is None and container_flags.stays_local(
+                       mode, listing), None)
+
+    def _resolve_targets(self, arg_text, *, write):
+        """`(cleaned_text, targets, error)` of `_aim` for a plain read or
+        write — for the callers outside the dispatcher (the stop button,
+        which re-resolves what was typed when the question was asked)."""
+        aim = self._aim("write" if write else "read", arg_text)
+        return aim.arg, aim.targets, aim.error
+
+    def _word_aim(self, word, text):
+        """The `Aim` the dispatcher hands the command `word` typed as
+        `text` (D12), by the command's declared targeting — None for a
+        command that picks no host. The argument is everything after the
+        word, stripped at both ends, as every command read it."""
+        spec = commands.for_word(word)
+        if spec is None or spec.targeting == "none":
+            return None
+        parts = text.split(maxsplit=1)
+        return self._aim(spec.targeting,
+                         parts[1].strip() if len(parts) > 1 else "")
+
+    def _local_hint(self, aim):
+        """The local-only hint (`_host_hint`) for an `Aim`: said when the
+        command stayed on the local host because no host was named."""
+        return ("\n\n" + self.t("host_local_only_hint")
+                if aim.defaulted_to_local else "")
 
     def _host_hint(self, arg_text):
         """The line appended to a *write* command's reply when it defaulted
@@ -764,49 +810,6 @@ class TelegramBot:
                 self.send_message(body + hint)
                 continue
             self.send_message(body + tag + hint)
-
-    def _state_targets(self, text):
-        """`(args, targets, error)` for a state-changing command (#7).
-
-        Shared by /pin, /unpin, /autoupdate, /cooldown, /protect and
-        /setlink. They all write per-container state, so — like every
-        other write — they act on the LOCAL host unless an `@host` /
-        `@all` token aims them elsewhere. Without that, turning on
-        auto-update for `nginx` turned it on for every host's `nginx`,
-        which is the whole bug this family of helpers closes.
-
-        `targets` is None on a single-host install; call sites walk that
-        as the single pseudo-host `None`, which resolves to the bot's own
-        backend, the raw store, no host tag and no hint — i.e. byte-for-
-        byte the replies these commands always sent.
-        """
-        parts = text.split(maxsplit=1)
-        raw_arg = parts[1].strip() if len(parts) > 1 else ""
-        return self._resolve_targets(raw_arg, write=True)
-
-    def _flag_targets(self, text):
-        """`(container_arg, targets, error, hint)` for a flag command.
-
-        Listing (no container named) is a READ — it shows every host's
-        entries, the way `/status` and `/check` default to every host, so
-        someone who pins on `@srv30` and then types `/pin` to check is not
-        told the local host has none. Setting one stays a WRITE — the
-        local host unless an `@host` / `@all` token aims it. The
-        local-default hint is for the write case only; a listing that
-        already spans every host has nothing to add.
-        """
-        parts = text.split(maxsplit=1)
-        raw = parts[1].strip() if len(parts) > 1 else ""
-        from hosts import split_host_target
-        cleaned, _tok = split_host_target(raw)
-        listing = not cleaned.strip()
-        arg, targets, err = self._resolve_targets(raw, write=not listing)
-        return arg, targets, err, ("" if listing else self._host_hint(raw))
-
-    def _host_hint_for(self, text):
-        """`_host_hint` for a whole command line rather than its args."""
-        parts = text.split(maxsplit=1)
-        return self._host_hint(parts[1].strip() if len(parts) > 1 else "")
 
     def _backend_for(self, host):
         """Backend to act through for `host`. The local host keeps the bot's
@@ -3877,9 +3880,10 @@ class TelegramBot:
     # the same four arguments the dispatcher has, whether it reads them
     # or not, so the walk hands off to any of them the same way.
 
-    def _cmd_pin(self, text, checker, scheduler, user_id):
+    def _cmd_pin(self, text, checker, scheduler, user_id, *, aim):
         import container_flags
-        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        raw_arg, targets, host_err = aim.arg, aim.targets, aim.error
+        hint = self._local_hint(aim)
         if host_err:
             self.send_message(host_err)
             return
@@ -3890,14 +3894,14 @@ class TelegramBot:
             partial=argv[0] if argv else None),
             hint=hint)
 
-    def _cmd_unpin(self, text, checker, scheduler, user_id):
+    def _cmd_unpin(self, text, checker, scheduler, user_id, *, aim):
         import container_flags
-        raw_arg, targets, host_err = self._state_targets(text)
+        raw_arg, targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
         argv = raw_arg.split()
-        hint = self._host_hint_for(text)
+        hint = self._local_hint(aim)
         if not argv:
             self.send_message(self.t("unpin_usage") + hint)
             return
@@ -3905,9 +3909,10 @@ class TelegramBot:
             container_flags.FLAGS["unpin"], targets or [None],
             store_for=self._store_for, partial=argv[0]), hint=hint)
 
-    def _cmd_autoupdate(self, text, checker, scheduler, user_id):
+    def _cmd_autoupdate(self, text, checker, scheduler, user_id, *, aim):
         import container_flags
-        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        raw_arg, targets, host_err = aim.arg, aim.targets, aim.error
+        hint = self._local_hint(aim)
         if host_err:
             self.send_message(host_err)
             return
@@ -3918,9 +3923,10 @@ class TelegramBot:
             partial=argv[0] if argv else None),
             hint=hint)
 
-    def _cmd_cooldown(self, text, checker, scheduler, user_id):
+    def _cmd_cooldown(self, text, checker, scheduler, user_id, *, aim):
         import container_flags
-        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        raw_arg, targets, host_err = aim.arg, aim.targets, aim.error
+        hint = self._local_hint(aim)
         if host_err:
             self.send_message(host_err)
             return
@@ -3932,9 +3938,10 @@ class TelegramBot:
             seconds=argv[1] if len(argv) > 1 else None),
             hint=hint)
 
-    def _cmd_protect(self, text, checker, scheduler, user_id):
+    def _cmd_protect(self, text, checker, scheduler, user_id, *, aim):
         import container_flags
-        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        raw_arg, targets, host_err = aim.arg, aim.targets, aim.error
+        hint = self._local_hint(aim)
         if host_err:
             self.send_message(host_err)
             return
@@ -3945,14 +3952,14 @@ class TelegramBot:
             partial=argv[0] if argv else None),
             hint=hint)
 
-    def _cmd_note(self, text, checker, scheduler, user_id):
+    def _cmd_note(self, text, checker, scheduler, user_id, *, aim):
         import container_flags
-        raw_arg, targets, host_err = self._state_targets(text)
+        raw_arg, targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
         argv = raw_arg.split(maxsplit=1)
-        hint = self._host_hint_for(text)
+        hint = self._local_hint(aim)
         if not argv:
             self.send_message(self.t("note_usage") + hint)
             return
@@ -3961,9 +3968,10 @@ class TelegramBot:
             backend_for=self._backend_for, partial=argv[0],
             text=argv[1].strip() if len(argv) > 1 else ""), hint=hint)
 
-    def _cmd_trustrunning(self, text, checker, scheduler, user_id):
+    def _cmd_trustrunning(self, text, checker, scheduler, user_id, *, aim):
         import container_flags
-        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        raw_arg, targets, host_err = aim.arg, aim.targets, aim.error
+        hint = self._local_hint(aim)
         if host_err:
             self.send_message(host_err)
             return
@@ -3974,9 +3982,10 @@ class TelegramBot:
             partial=argv[0] if argv else None),
             hint=hint)
 
-    def _cmd_askmajor(self, text, checker, scheduler, user_id):
+    def _cmd_askmajor(self, text, checker, scheduler, user_id, *, aim):
         import container_flags
-        raw_arg, targets, host_err, hint = self._flag_targets(text)
+        raw_arg, targets, host_err = aim.arg, aim.targets, aim.error
+        hint = self._local_hint(aim)
         if host_err:
             self.send_message(host_err)
             return
@@ -3987,9 +3996,9 @@ class TelegramBot:
             partial=argv[0] if argv else None),
             hint=hint)
 
-    def _cmd_setlink(self, text, checker, scheduler, user_id):
+    def _cmd_setlink(self, text, checker, scheduler, user_id, *, aim):
         import container_flags
-        raw_arg, targets, host_err = self._state_targets(text)
+        raw_arg, targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
@@ -4001,18 +4010,21 @@ class TelegramBot:
             targets or [None], store_for=self._store_for,
             backend_for=self._backend_for, partial=argv[0].strip(),
             url=argv[1].strip() if len(argv) > 1 else ""),
-            hint=self._host_hint_for(text))
+            hint=self._local_hint(aim))
 
     # Lifecycle, self-restart, self-update, hosts, restore and backup,
     # one method per branch, same signature as the flag family above.
 
-    def _cmd_restart_self(self, text, checker, scheduler, user_id):
+    def _cmd_restart_self(self, text, checker, scheduler, user_id,
+                          aim=None):
+        # `aim`: bare /restart is the restart command's word, which picks
+        # hosts; restarting Docksentry has none to pick.
         # Something I asked for after the restore button shipped: a
         # restart you can only reach by restoring something first is
         # a restart you cannot reach.
         self.restart_self(checker)
 
-    def _cmd_lifecycle(self, text, checker, scheduler, user_id):
+    def _cmd_lifecycle(self, text, checker, scheduler, user_id, *, aim):
         import lifecycle
         parts = text.split(maxsplit=1)
         action = parts[0][1:]                       # strip the slash
@@ -4021,11 +4033,11 @@ class TelegramBot:
         # stay on the local machine (#7) — stopping the wrong box's
         # container because you forgot where you were is exactly the
         # accident this default prevents.
-        arg, targets, host_err = self._resolve_targets(raw_arg, write=True)
+        arg, targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
-        hint = self._host_hint(raw_arg)
+        hint = self._local_hint(aim)
         targets = targets or [None]
         core = dict(backend_for=self._backend_for,
                     checker_for=lambda h: self._checker_for(h, checker),
@@ -4156,12 +4168,10 @@ class TelegramBot:
     # it has answered, or ("/status", targets) for `/status @host`,
     # which _handle_message hands on to the overview.
 
-    def _cmd_status_arg(self, text, checker, scheduler, user_id):
-        partial = text.split(maxsplit=1)[1].strip()
+    def _cmd_status_arg(self, text, checker, scheduler, user_id, *, aim):
         # `@host` narrows, `@all` widens; without a token a read like
         # this looks at every managed host (#7).
-        partial, status_targets, host_err = self._resolve_targets(
-            partial, write=False)
+        partial, status_targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
@@ -4218,11 +4228,11 @@ class TelegramBot:
             return
 
     def _cmd_status_overview(self, text, checker, scheduler, user_id,
-                             status_targets=None):
+                             status_targets=None, *, aim):
         if status_targets is None:
             # Bare `/status` — every managed host (#7); None on a
             # single-host install, i.e. just the local machine.
-            _, status_targets, _ = self._resolve_targets("", write=False)
+            status_targets = aim.targets
         # The walk is the core's (W5): one host after the other, `ps -q`
         # and `inspect` at ten seconds each, a dead or refused host
         # listed with its SSH hint instead of taking the overview down
@@ -4457,10 +4467,8 @@ class TelegramBot:
                 name=resolved,
             ))
 
-    def _cmd_updates(self, text, checker, scheduler, user_id):
-        parts = text.split(maxsplit=1)
-        _, targets, host_err = self._resolve_targets(
-            parts[1].strip() if len(parts) > 1 else "", write=False)
+    def _cmd_updates(self, text, checker, scheduler, user_id, *, aim):
+        targets, host_err = aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
@@ -4539,7 +4547,7 @@ class TelegramBot:
                 self.send_message(self.t("maintenance_enabled",
                                           until=until.strftime("%H:%M")))
 
-    def _cmd_cleanup(self, text, checker, scheduler, user_id):
+    def _cmd_cleanup(self, text, checker, scheduler, user_id, *, aim):
         import container_flags
         # Default is every managed host, not just the local one —
         # @famewolf ran it while dockmox was drowning in wrongly-
@@ -4547,9 +4555,7 @@ class TelegramBot:
         # (#2). `@srv30` narrows it to one host, `@all` is the same as
         # the default. The walk, the skip-when-busy and the wording
         # are the core's now; Discord gets the same walk for free.
-        _raw = text.split(maxsplit=1)
-        _raw = _raw[1].strip() if len(_raw) > 1 else ""
-        _arg, targets, host_err = self._resolve_targets(_raw, write=False)
+        targets, host_err = aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
@@ -4559,7 +4565,7 @@ class TelegramBot:
             checker_for=lambda h: self._checker_for(h, checker),
             guarded_run=self.cleanup_guarded))
 
-    def _cmd_checkimages(self, text, checker, scheduler, user_id):
+    def _cmd_checkimages(self, text, checker, scheduler, user_id, *, aim):
         # Dry-run counterpart to /cleanup — how much would `/cleanup`
         # free right now, plus the AUTO_CLEANUP status (#2, @famewolf).
         # Every managed host by default, like /cleanup itself; `@srv30`
@@ -4568,9 +4574,7 @@ class TelegramBot:
         # both front ends (#63).
         import container_flags
         auto_on = bool(getattr(self.config, "disk_warn_auto_cleanup", False))
-        _raw = text.split(maxsplit=1)
-        _raw = _raw[1].strip() if len(_raw) > 1 else ""
-        _arg, targets, host_err = self._resolve_targets(_raw, write=False)
+        targets, host_err = aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
@@ -4634,7 +4638,7 @@ class TelegramBot:
         self.send_message(self.t("testchannel_sending"))
         self.announce(self.t("testchannel_message"))
 
-    def _cmd_audit(self, text, checker, scheduler, user_id):
+    def _cmd_audit(self, text, checker, scheduler, user_id, *, aim):
         # Which non-default inspect fields a recreate would NOT carry
         # over. The finding lives in the core, so Telegram and Discord
         # cannot disagree about what was found (#63).
@@ -4648,8 +4652,7 @@ class TelegramBot:
             # of it was ever unknown to the program.
             self.send_message(self._self_audit_text(checker))
             return
-        arg, audit_targets, host_err = self._resolve_targets(
-            parts[1], write=False)
+        arg, audit_targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
@@ -4693,9 +4696,8 @@ class TelegramBot:
             lines.append(self.t("audit_footer"))
         self.send_message("\n".join(lines))
 
-    def _cmd_groups_arg(self, text, checker, scheduler, user_id):
-        raw_arg, targets, host_err = self._resolve_targets(
-            text.split(maxsplit=1)[1].strip(), write=False)
+    def _cmd_groups_arg(self, text, checker, scheduler, user_id, *, aim):
+        raw_arg, targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
@@ -4717,8 +4719,8 @@ class TelegramBot:
         if not found:
             self.send_message(self.t("groups_not_found", name=arg))
 
-    def _cmd_groups(self, text, checker, scheduler, user_id):
-        _, targets, _ = self._resolve_targets("", write=False)
+    def _cmd_groups(self, text, checker, scheduler, user_id, *, aim):
+        targets = aim.targets
         for host in (targets or [None]):
             self.send_message(self._build_groups_list(self._store_for(host))
                               + self._host_tag(host))
@@ -4737,7 +4739,7 @@ class TelegramBot:
             + f"⚡ Auto-Update: `{', '.join(self._get_autoupdate()) or '-'}`"
         )
 
-    def _cmd_logs(self, text, checker, scheduler, user_id):
+    def _cmd_logs(self, text, checker, scheduler, user_id, *, aim):
         import container_flags
         parts = text.split()
         if len(parts) < 2:
@@ -4745,8 +4747,7 @@ class TelegramBot:
             return
         # `@host` narrows, `@all` widens; without a token this read
         # sweeps every managed host (#7).
-        arg, log_targets, host_err = self._resolve_targets(
-            " ".join(parts[1:]), write=False)
+        arg, log_targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
@@ -4794,7 +4795,8 @@ class TelegramBot:
             return
         self.send_message(self.t(match[3]))
 
-    def _cmd_help(self, text, checker, scheduler, user_id):
+    def _cmd_help(self, text, checker, scheduler, user_id, aim=None):
+        # `aim`: bare /start lands here with the start command's, unused.
         from version import VERSION
         # /help iterates the same _BOT_COMMANDS table that the
         # Telegram picker derives from — dedup'd by help_key so
@@ -4836,7 +4838,7 @@ class TelegramBot:
     # as the families above; /updateall also takes the chat id, because
     # the "Update all" press it puts together carries it.
 
-    def _cmd_check_dry_run(self, text, checker, scheduler, user_id):
+    def _cmd_check_dry_run(self, text, checker, scheduler, user_id, *, aim):
         # Dry run: detect updates and show what applying them WOULD do
         # (path, dependents, major jumps) without changing anything.
         if self.update_running:
@@ -4849,10 +4851,10 @@ class TelegramBot:
         # nothing at all about the others. A dry run exists to be
         # trusted before an update; one that silently covers half an
         # estate is worse than none.
-        _, targets, _ = self._resolve_targets("", write=False)
-        self._dry_run(checker, targets)
+        self._dry_run(checker, aim.targets)
 
-    def _cmd_check_dry_run_arg(self, text, checker, scheduler, user_id):
+    def _cmd_check_dry_run_arg(self, text, checker, scheduler, user_id, *,
+                               aim):
         # `/dryrun @nas`: the dry run on the named host(s), an unknown
         # one refused like everywhere else. It takes a host and nothing
         # more — a dry run for one container does not exist, so a name
@@ -4861,8 +4863,7 @@ class TelegramBot:
         if self.update_running:
             self.send_message(self.t("update_already_running"))
             return
-        arg, targets, host_err = self._resolve_targets(
-            text.split(maxsplit=1)[1].strip(), write=False)
+        arg, targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
@@ -4905,16 +4906,15 @@ class TelegramBot:
         if not found and not pins_said:
             self.notify_no_updates()
 
-    def _cmd_check_arg(self, text, checker, scheduler, user_id):
+    def _cmd_check_arg(self, text, checker, scheduler, user_id, *, aim):
         # /check <name|glob> — scope the check to selected containers (#40).
         if self.update_running:
             self.send_message(self.t("update_already_running"))
             return
-        arg = text.split(maxsplit=1)[1].strip()
         # `@host` / `@all` targeting (#7). A read with no token looks at
         # every managed host; targets is None on a single-host install,
         # which walks the single pseudo-host below.
-        arg, targets, host_err = self._resolve_targets(arg, write=False)
+        arg, targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
@@ -4994,7 +4994,7 @@ class TelegramBot:
             self.send_message(self.t("check_scoped_uptodate",
                                      count=matched, pattern=arg))
 
-    def _cmd_update(self, text, checker, scheduler, user_id):
+    def _cmd_update(self, text, checker, scheduler, user_id, *, aim):
         # /update <name|glob> — check then update only the matching
         # containers that actually have a pending update (#40). Bulk by
         # design; the user typing the pattern is the explicit go-ahead,
@@ -5005,9 +5005,9 @@ class TelegramBot:
             return
         raw_arg = parts[1].strip()
         # `/update` changes things, so with no `@host` token it stays on
-        # the local machine (#7) — and says so, see `_host_hint`.
+        # the local machine (#7) — and says so, see `_local_hint`.
         # `@<name>` / `@all` aim it elsewhere deliberately.
-        arg, targets, host_err = self._resolve_targets(raw_arg, write=True)
+        arg, targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
             return
@@ -5101,12 +5101,12 @@ class TelegramBot:
             return
         if not batches:
             self.send_message(self.t("update_scoped_none", pattern=arg)
-                              + self._host_hint(raw_arg))
+                              + self._local_hint(aim))
             return
         total = sum(len(u) for _, u in batches)
         self.send_message(self.t("update_scoped_starting",
                                  count=total, pattern=arg)
-                          + self._host_hint(raw_arg))
+                          + self._local_hint(aim))
         if len(batches) == 1:
             host_checker, updates = batches[0]
             threading.Thread(target=self.run_updates,
@@ -5122,7 +5122,7 @@ class TelegramBot:
                     self.run_updates(host_checker, updates=updates)
             threading.Thread(target=_run_batches).start()
 
-    def _cmd_check(self, text, checker, scheduler, user_id):
+    def _cmd_check(self, text, checker, scheduler, user_id, *, aim):
         # Don't run a check while a manual update is in progress —
         # `check_all` would still see in-flight containers as
         # "available" (they're on the pre-pull digest until the
@@ -5136,17 +5136,15 @@ class TelegramBot:
             return
         # Every managed host (#7) — a look-around costs nothing but
         # time, so the wide default is the useful one here.
-        _, targets, _ = self._resolve_targets("", write=False)
-        self._run_full_check(checker, targets)
+        self._run_full_check(checker, aim.targets)
 
-    def _cmd_updateall(self, text, checker, scheduler, user_id, chat_id):
+    def _cmd_updateall(self, text, checker, scheduler, user_id, chat_id, *,
+                       aim):
         # `/updateall @nas` used to drop the `@nas` on the floor and
         # update every host — the argument was never parsed at all,
         # and the answer to "just the NAS please" was "everything,
         # everywhere, no questions asked" (#2, three-host setup).
-        _raw = text.split(maxsplit=1)
-        _raw = _raw[1].strip() if len(_raw) > 1 else ""
-        _arg, _targets, _err = self._resolve_targets(_raw, write=True)
+        _arg, _targets, _err = aim.arg, aim.targets, aim.error
         if _err:
             self.send_message(_err)
             return
@@ -5164,7 +5162,7 @@ class TelegramBot:
                          in _names]
             if not _snapshot:
                 self.send_message(self.t("no_pending_updates")
-                                  + self._host_hint(_raw))
+                                  + self._local_hint(aim))
                 return
         self._handle_callback({"data": "update_all",
                                "from": {"id": user_id},
@@ -5345,8 +5343,14 @@ class TelegramBot:
                 return
             method, extra, falls_through = route
             values = {"status_targets": status_targets, "chat_id": chat_id}
+            # The hosts, picked here once by the command's declared
+            # targeting (commands.py, D12) and handed on as `aim`; a
+            # command that picks none is called without one.
+            aim = self._word_aim(word, text)
             out = getattr(self, method)(text, checker, scheduler, user_id,
-                                        *(values[name] for name in extra))
+                                        *(values[name] for name in extra),
+                                        **({} if aim is None
+                                           else {"aim": aim}))
             if not falls_through or out is None:
                 return
             # The two-step route (`/status @host`): the text and targets it

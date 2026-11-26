@@ -32,8 +32,25 @@ What this pins, over tokens {None, nas, NAS, @all, typo} × {read, write}
     stays unknown there; autocomplete with `host: all` asks the local
     host only.
 
+Since D12 Telegram's dispatcher picks the hosts, not each command: it
+reads the command's declared `targeting` (commands.py) and hands the
+command an aim (`TelegramBot._word_aim` → `_aim`). Pinned on top:
+
+  * the six declared modes in the core, each cell, `stays_local` with
+    them;
+  * per command that picks hosts, eleven argument forms on multi: what
+    the old code asked for (its own `write=`, `_flag_targets`, the hint
+    from `_host_hint`), written out by hand and checked against the old
+    resolvers, gives the same as the declared mode through `_aim` and
+    through the dispatcher's `_word_aim`; a word that picks none gets no
+    aim, an alias aims as its command;
+  * on one host the dispatcher never parses and passes the argument as
+    typed.
+
 `--app DIR` runs it against another tree's app/ (that is how the
-Telegram half was measured on main before the core function existed).
+Telegram half was measured on main before the core function existed,
+and the D12 half on core-split just before D12: the hand table green,
+everything that needs `_aim` red).
 """
 import os
 import sys
@@ -167,6 +184,49 @@ checks["core: a read hands back a list of its own, not the registry's"] = (
     and isinstance(_fresh[0], list)
     and _fresh[0] is not REGISTRIES["multi"].hosts)
 
+# ── D12: every declared mode, in the core ─────────────────────────────
+# commands.py declares seven modes; "none" picks no host and never gets
+# here, the other six are the core's. Each is a read or a write by its
+# no-host default; "list_read_else_write" is a read while it lists
+# (`listing=True`, nothing named) and a write once a container is.
+import commands as _commands                      # noqa: E402
+
+checks["D12 core: the modes are the declared ones but none"] = (
+    tuple(getattr(cf, "TARGET_MODES", ())) == tuple(
+        m for m in _commands.TARGETING_MODES if m != "none"))
+_ALL3, _LOC = ["local", "nas", "pve1"], ["local"]
+#: mode → (no host, nothing named), (no host, a container named)
+D12_CORE = {
+    "read": (_ALL3, _ALL3), "write": (_LOC, _LOC),
+    "list_read_else_write": (_ALL3, _LOC), "write_strict": (_LOC, _LOC),
+    "all_default": (_ALL3, _ALL3), "read_no_option": (_ALL3, _ALL3),
+}
+_stays = getattr(cf, "stays_local", None)
+for mode, (listed, named) in D12_CORE.items():
+    for listing, want in ((True, listed), (False, named)):
+        what = "nothing named" if listing else "a container named"
+        got = call(shared_fn, mode, REGISTRIES["multi"], None,
+                   listing=listing)
+        checks[f"D12 core {mode}, no host, {what} → {want}"] = (
+            isinstance(got, tuple) and len(got) == 2 and got[1] is None
+            and [h.name for h in got[0]] == want)
+        checks[f"D12 core {mode}, {what}: stays_local says "
+               f"{want == _LOC}"] = (
+            call(_stays, mode, listing) is (want == _LOC))
+        for tok in ("nas", ALL_HOSTS, "typo"):
+            checks[f"D12 core {mode}, {tok_label(tok)}, {what}: as a "
+                   f"read"] = (
+                core_view(call(shared_fn, mode, REGISTRIES["multi"], tok,
+                               listing=listing))
+                == EXPECTED_MULTI[("read", tok)])
+        for setup in ("none", "one"):
+            checks[f"D12 core {mode} on {setup}, {what}: the pseudo-host"] = (
+                call(shared_fn, mode, REGISTRIES[setup], "nas",
+                     listing=listing) == ([None], None))
+checks["D12 core: stays_local refuses an unknown mode"] = all(
+    isinstance(r, tuple) and r[:1] == ("raised",)
+    for r in (call(_stays, "none"), call(_stays, "wirte")))
+
 # ── Telegram on multi: same targets, same error ───────────────────────
 TEXT = {None: "web", "nas": "web @nas", "NAS": "web @NAS",
         ALL_HOSTS: "web @all", "typo": "web @typo"}
@@ -215,16 +275,179 @@ finally:
 checks["TG single host: the @-token is never parsed"] = parsed == []
 
 # ── and Telegram keeps no private copy of the rule ────────────────────
-body = srcslice.method_source(telegram_bot.TelegramBot, "_resolve_targets")
-checks["TG _resolve_targets routes through container_flags.targets_for"] = (
+# Since D12 the parsing lives in `_aim`, which the dispatcher and
+# `_resolve_targets` (the stop button's re-check) both go through.
+body = srcslice.method_source(telegram_bot.TelegramBot, "_aim")
+checks["TG _aim routes through container_flags.targets_for"] = (
     body is not None and "container_flags.targets_for(" in body)
-checks["TG _resolve_targets does not resolve hosts itself"] = (
+checks["TG _aim does not resolve hosts itself"] = (
     body is not None and ".hosts.get(" not in body
     and "list(self.hosts)" not in body and "self.hosts.local" not in body
     and "ALL_HOSTS" not in body)
-checks["TG _resolve_targets returns early on one host, before parsing"] = (
+checks["TG _aim returns early on one host, before parsing"] = (
     srcslice.in_order(body, "if not self._multi():",
-                      "return arg_text, None, None", "split_host_target("))
+                      "return Aim(arg_text, None, False, None)",
+                      "split_host_target("))
+_rt = srcslice.method_source(telegram_bot.TelegramBot, "_resolve_targets")
+checks["TG _resolve_targets is `_aim` for a plain read or write"] = (
+    _rt is not None and "self._aim(" in _rt
+    and "split_host_target" not in _rt and "targets_for" not in _rt)
+
+# ── D12: Telegram's dispatcher aims by the declaration ────────────────
+# Before D12 every command resolved its own hosts — `_resolve_targets`
+# with its own `write=`, `_state_targets`, `_flag_targets` — and the
+# declaration in commands.py was read by nobody. Now the dispatcher reads
+# the command's `targeting` and hands the command an aim (arg, targets,
+# defaulted_to_local, error). What each command asked for before, read
+# off the handlers at b0ff731 by hand:
+#
+#   read   `_resolve_targets(..., write=False)`
+#   write  `_resolve_targets(..., write=True)` or `_state_targets`, and
+#          the local-only hint (`_host_hint`) whenever no host was named
+#   flag   `_flag_targets`: a read while no container is named, a write
+#          with the hint once one is
+import commands                                    # noqa: E402
+
+OLD_TG = {
+    "status": "read", "check": "read", "updates": "read",
+    "cleanup": "read", "checkimages": "read", "groups": "read",
+    "audit": "read", "logs": "read",
+    "update": "write", "start": "write", "stop": "write",
+    "restart": "write", "updateall": "write",
+    "unpin": "write", "note": "write", "setlink": "write",
+    "pin": "flag", "autoupdate": "flag", "cooldown": "flag",
+    "protect": "flag", "trustrunning": "flag", "askmajor": "flag",
+}
+_declared = {c.name: c.targeting for c in commands.COMMANDS}
+checks["D12 the commands that pick hosts are the ones that did"] = (
+    {n for n, m in _declared.items() if m != "none"} == set(OLD_TG))
+
+#: Argument text → (token, a container named).
+D12_ARGS = {"": (None, False), "web": (None, True), "@nas": ("nas", False),
+            "web @nas": ("nas", True), "@NAS web": ("NAS", True),
+            "@all": (ALL_HOSTS, False), "web @all": (ALL_HOSTS, True),
+            "@local": ("local", False), "web  @local": ("local", True),
+            "@typo": ("typo", False), "web @typo": ("typo", True)}
+
+
+def _d12_names(targets):
+    if not isinstance(targets, list):
+        return targets
+    return [getattr(h, "name", h) for h in targets]
+
+
+def d12_want(old, raw):
+    """(arg, target names, defaulted_to_local, error) by hand."""
+    tok, named = D12_ARGS[raw]
+    write = old == "write" or (old == "flag" and named)
+    arg = "web" if named else ""
+    if tok == "typo":
+        return (arg, None, False, render(*UNKNOWN[:1], **UNKNOWN[1]))
+    if tok is None:
+        names = ["local"] if write else ["local", "nas", "pve1"]
+    elif tok == ALL_HOSTS:
+        names = ["local", "nas", "pve1"]
+    else:
+        names = [tok.lower()]
+    return (arg, names, write and tok is None, None)
+
+
+bot = bot_on(REGISTRIES["multi"])
+_hint = "\n\n" + render("host_local_only_hint")
+for name, old in OLD_TG.items():
+    for raw in D12_ARGS:
+        want = d12_want(old, raw)
+        # The hand table is the old code's answer: its own resolver and
+        # its own hint, as each command called them.
+        # `_flag_targets` as it was: a listing is a read without the
+        # hint, anything named a write with it. Spelled out here because
+        # D12 removes it; where it still exists it has to agree.
+        listing = not hosts.split_host_target(raw)[0].strip()
+        write = old == "write" or (old == "flag" and not listing)
+        o = call(bot._resolve_targets, raw, write=write)
+        o = o if isinstance(o, tuple) and len(o) == 3 else ("raised",) * 3
+        old_got = (o[0], _d12_names(o[1]),
+                   write and bot._host_hint(raw) == _hint, o[2])
+        checks[f"D12 TG /{name} {raw!r}: the old resolver gives "
+               f"{want[1] or 'the unknown host'}"] = old_got == want
+        if old == "flag" and hasattr(bot, "_flag_targets"):
+            f = call(bot._flag_targets, f"/{name} {raw}")
+            checks[f"D12 TG /{name} {raw!r}: _flag_targets agrees"] = (
+                isinstance(f, tuple) and len(f) == 4
+                and (f[0], _d12_names(f[1]), f[3] == _hint, f[2]) == want)
+        aim = call(getattr(bot, "_aim", None), _declared.get(name), raw)
+        got = ((aim[0], _d12_names(aim[1]), aim[2], aim[3])
+               if isinstance(aim, tuple) and len(aim) == 4 else aim)
+        checks[f"D12 TG /{name} {raw!r}: the declared "
+               f"{_declared.get(name)!r} aims the same"] = got == want
+        word = call(getattr(bot, "_word_aim", None), name,
+                    f"/{name} {raw}".rstrip())
+        checks[f"D12 TG /{name} {raw!r}: the dispatcher's aim is the "
+               f"declared one"] = (word == aim and isinstance(aim, tuple)
+                                   and len(aim) == 4)
+
+# An alias aims by its command's declaration; a word that picks no host
+# gets no aim at all, and its argument is nobody's business here.
+checks["D12 TG /dryrun aims as check is declared"] = (
+    call(getattr(bot, "_word_aim", None), "dryrun", "/dryrun @nas")
+    == call(getattr(bot, "_aim", None), "read", "@nas")
+    and len(call(getattr(bot, "_aim", None), "read", "@nas")) == 4)
+for name in sorted(n for n, m in _declared.items() if m == "none"):
+    checks[f"D12 TG /{name} picks no host: no aim"] = (
+        call(getattr(bot, "_word_aim", None), name, f"/{name} @nas") is None
+        and getattr(bot, "_word_aim", None) is not None)
+
+# One host: the dispatcher parses nothing and hands the argument on as
+# typed (stripped at the ends, as every command did), no targets, no
+# hint, no error.
+parsed.clear()
+hosts.split_host_target = _counting_split
+try:
+    for setup in ("none", "one"):
+        bot = bot_on(REGISTRIES[setup])
+        for name in OLD_TG:
+            for raw in RAW:
+                got = call(getattr(bot, "_word_aim", None), name,
+                           f"/{name} {raw}")
+                checks[f"D12 TG {setup} /{name} {raw!r}: the argument "
+                       f"untouched, no targets"] = (
+                    isinstance(got, tuple) and len(got) == 4
+                    and got[0] == raw.strip() and got[1] is None
+                    and got[2] is False and got[3] is None)
+finally:
+    hosts.split_host_target = _real_split
+checks["D12 TG single host: the dispatcher never parses the @-token"] = (
+    parsed == [] and hasattr(telegram_bot.TelegramBot, "_word_aim"))
+
+# Declaration and methods agree: every method a host-picking word routes
+# to takes the aim, and none a no-host word routes to needs one. A wrong
+# declaration would otherwise only show as a TypeError at dispatch.
+import inspect                                     # noqa: E402
+
+_routes = getattr(telegram_bot.TelegramBot, "_TEXT_ROUTES", None) or {}
+for _word, _entry in sorted(_routes.items()):
+    _spec = commands.for_word(_word) if hasattr(commands, "for_word") else None
+    _picks = _spec is not None and _spec.targeting != "none"
+    _all = ([_entry["bare"], _entry["arg"]] + list(_entry["exact"].values())
+            if isinstance(_entry, dict) else [])
+    for _method in sorted({r[0] for r in _all}):
+        _fn = getattr(telegram_bot.TelegramBot, _method, None)
+        _p = (inspect.signature(_fn).parameters.get("aim")
+              if _fn is not None else None)
+        if _picks:
+            _ok = _p is not None
+        else:
+            _ok = _fn is not None and (_p is None
+                                       or _p.default is not _p.empty)
+        checks[f"D12 TG /{_word} → {_method}: "
+               f"{'takes the aim' if _picks else 'needs no aim'}"] = _ok
+checks["D12 TG the route table was read"] = len(_routes) > 30
+
+# The walk asks for the aim once per step and hands it on.
+_walk = srcslice.method_source(telegram_bot.TelegramBot, "_handle_message")
+checks["D12 TG the walk aims by the word before calling the command"] = (
+    srcslice.in_order(_walk, "self._word_aim(word, text)",
+                      "getattr(self, method)("))
 
 # ── Discord: the same core, the `host` option as typed ────────────────
 # Discord has no `@` to parse: the option holds a bare name, and `all`

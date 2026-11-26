@@ -8,7 +8,8 @@ span every host like `/status`. Found live on the multi-host bench: the
 pin was on srv30, the store proved it, and `/pin` said there were none.
 
 Two halves. The targeting — list mode resolves to every host — is a
-front-end concern (`_flag_targets` in Telegram, `_hosts_for` in Discord).
+front-end concern (the declaration Telegram's dispatcher reads since
+D12, `_hosts_for` in Discord).
 This pins down the CORE half: `apply_flag`/`set_cooldown` in list mode
 across several hosts must show only the hosts that have entries, and say
 "none" exactly once, only when nothing is set anywhere. A pin on one host
@@ -109,11 +110,53 @@ checks["cooldown list: one 'none' when none anywhere"] = (
     and out.replies[0].host is None)
 
 # ── the front ends resolve a listing to every host ───────────────────
-tb = open(os.path.join(APP, "telegram_bot.py"), encoding="utf-8").read()
-checks["Telegram has a read/write-aware flag resolver"] = (
-    "def _flag_targets" in tb and "write=not listing" in tb)
-checks["…and the flag handlers use it"] = (
-    tb.count("self._flag_targets(text)") >= 6)
+# Telegram since D12: the six flag commands are declared
+# "list_read_else_write" in commands.py, the dispatcher aims them by that
+# (`TelegramBot._word_aim`), and the core turns it into every host while
+# nothing is named and the local one once a container is. T2 drives it
+# through `_handle_message`; the rows that show it are checked here to be
+# in its table, for every one of the six.
+import commands  # noqa: E402
+
+FLAG_CMDS = ("pin", "autoupdate", "cooldown", "protect", "trustrunning",
+             "askmajor")
+checks["Telegram: the six flag commands are declared read-to-list, "
+       "write-to-set"] = (
+    sorted(c.name for c in commands.COMMANDS
+           if c.targeting == "list_read_else_write") == sorted(FLAG_CMDS))
+
+
+class _Reg:
+    is_multi = True
+
+    def __init__(self, hosts):
+        self._h = hosts
+        self.local = hosts[0]
+
+    def __iter__(self):
+        return iter(self._h)
+
+
+_reg = _Reg([a, b, c])
+try:
+    _list = cf.targets_for("list_read_else_write", _reg, None, listing=True)
+    _set = cf.targets_for("list_read_else_write", _reg, None, listing=False)
+except Exception as e:  # noqa: BLE001
+    _list = _set = ("raised", repr(e))
+checks["…which lists across every host and sets on the local one"] = (
+    _list == ([a, b, c], None) and _set == ([a], None))
+import importlib.util  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location(
+    "t2", os.path.join(os.path.dirname(__file__),
+                       "test_telegram_dispatch_matrix.py"))
+_t2 = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_t2)
+for _cmd in FLAG_CMDS:
+    _rows = [("multi", f"/{_cmd}"), ("multi", f"/{_cmd} @nas"),
+             ("multi", f"/{_cmd} web"), ("single", f"/{_cmd} @nas")]
+    checks[f"…and T2 drives /{_cmd} listing and setting, multi and single"] = (
+        all(r in _t2.EXPECTED for r in _rows))
 db = open(os.path.join(APP, "discord_bot.py"), encoding="utf-8").read()
 checks["Discord lists across all hosts when no container is named"] = (
     db.count("self._hosts_for(opts.get(\"host\")) if not arg") >= 5)

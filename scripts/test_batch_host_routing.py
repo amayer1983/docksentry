@@ -148,10 +148,14 @@ block = srcslice.method_source(TelegramBot, "_cmd_cleanup",
                                label="telegram_bot.py: _cmd_cleanup")
 checks["/cleanup walks every managed host"] = block is not None and (
     "container_flags.cleanup(" in block or "host_checkers" in block)
+# Since D12 the hosts come from the dispatcher, by the declaration:
+# /cleanup is "all_default", which the core reads as every host.
+import commands  # noqa: E402
+import container_flags  # noqa: E402
 checks["…and hands it every host, not just the local one"] = (
-    block is not None and (
-        "write=False" in block or "list(self.hosts)" in block
-        or "host_checkers" in block))
+    block is not None and "aim.targets" in block
+    and commands.by_name("cleanup").targeting == "all_default"
+    and container_flags.stays_local("all_default") is False)
 # Discord did this locally-only until the walk was shared (#2, @famewolf:
 # the full box was dockmox, not the local one).
 dblock = srcslice.section(dsrc, "def _cmd_cleanup", "\n    def ",

@@ -11,9 +11,9 @@ checking each command. This test IS that check, kept so the claim can
 never rot again.
 
 The rule it enforces: a command that resolves a container or reads its
-runtime MUST route through the host family — `_resolve_targets` /
-`_state_targets` for the `@host` token, and a per-host backend/checker/
-store for the action — never the bot's own local `self.backend` /
+runtime MUST route through the host family — the targets the
+dispatcher hands it (`aim`, since D12) for the `@host` token, and a
+per-host backend/checker/store for the action — never the bot's own local `self.backend` /
 `self.checker` for a container operation. New commands that forget this
 fail here, at the exact point the audit would otherwise have to be
 redone by hand.
@@ -69,7 +69,7 @@ HOST_COMMANDS = [
 # The markers that prove a block routes by host rather than assuming
 # local. Any ONE of them present is enough — different commands use
 # different members of the family.
-ROUTERS = ("_resolve_targets", "_state_targets", "host_checkers",
+ROUTERS = ("_resolve_targets", "aim.targets", "host_checkers",
            "_handle_callback", "_backend_for", "_checker_for",
            "_store_for", "self.hosts", "status_render.collect_overview")
 
@@ -177,9 +177,14 @@ bot.bot_username = "docksentry_test_bot"
 bot._check_auth = lambda chat_id, user_id, kind="message": True
 
 def dispatch(text):
+    """What `text` answered; a raise is an answer too, so a broken route
+    turns the checks below red instead of ending the run here."""
     bot._sent.clear()
-    bot._handle_message({"text": text, "from": {"id": 1},
-                         "chat": {"id": 1}}, None, None)
+    try:
+        bot._handle_message({"text": text, "from": {"id": 1},
+                             "chat": {"id": 1}}, None, None)
+    except Exception as e:                          # noqa: BLE001
+        bot._sent.append(f"RAISED {type(e).__name__}: {e}")
     return "\n".join(bot._sent)
 
 # A container that lives only on the remote host: its logs come from that

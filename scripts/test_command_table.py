@@ -471,9 +471,10 @@ DISCORD_PAYLOAD_SHA = (
 TELEGRAM_PAYLOAD_SHA = (
     "a53d0b5ebdca56bb863165a998f0a035728b583a0dacea0006d314a747706848")
 
-#: Targeting per command, read off today's dispatchers by hand (Telegram's
-#: `_resolve_targets`/`_state_targets`/`_flag_targets` call per branch,
-#: Discord's `_hosts_for`/`_write_hosts_for` per `_cmd_*`). Written out
+#: Targeting per command, read off the dispatchers by hand before D12
+#: (Telegram's `_resolve_targets`/`_state_targets`/`_flag_targets` call
+#: per branch, Discord's `_hosts_for`/`_write_hosts_for` per `_cmd_*`).
+#: Telegram's dispatcher reads it since D12. Written out
 #: here rather than derived, so a changed declaration has to change this
 #: table too.
 EXPECTED_TARGETING = {

@@ -92,7 +92,12 @@ an argument to a command that takes none (`/debug x`, `/events @nas`),
 and `/updates <arg>` on one host — come from core-split after D9 and
 are checked against the hand-written D9 lists in `d9_checks`, which
 also drive the group-chat rule and lines that are no command at all.
-Nothing else in the table moved.
+Nothing else in the table moved. D12 resolves the hosts in the
+dispatcher instead of in each command: the 268 rows of `D12_FORMS`
+(host-only, `@local`, a leading or upper-case token, stray whitespace,
+for every command that picks hosts) come from core-split just before
+it and are what it must not change; `d12_checks` drives the one order
+a table row cannot show — busy is said before an unknown host.
 """
 
 import contextlib
@@ -746,13 +751,36 @@ EXTRA = [
 ]
 
 
+#: D12: the forms that tell the targeting modes apart, for every command
+#: that picks hosts (commands.COMMANDS, targeting other than "none"). A
+#: host and no container is a listing for the flag family (a read) and a
+#: usage line for /unpin, /note and /update; `@local` reaches what a write
+#: defaults to but without the local-only hint; the token may lead and
+#: be upper case; stray whitespace around it is not an argument. On one
+#: host every one of them keeps its `@` as typed. Generated before D12
+#: from the code as it stood, so these rows are the old behaviour.
+D12_FORMS = (" @nas", " @all", " @typo", " @local", " @NAS web",
+             " web\t @local  ")
+D12_EXTRA = ("/dryrun @nas", "/dryrun @local", "/dryrun web @nas")
+
+
 def all_rows():
     from telegram_bot import _BOT_COMMANDS
+    import commands
     texts = []
     for cmd in _BOT_COMMANDS:
         for form in FORMS:
             texts.append(f"/{cmd[0]}{form}")
     for t in EXTRA:
+        if t not in texts:
+            texts.append(t)
+    for c in commands.COMMANDS:
+        if c.targeting == "none":
+            continue
+        for form in D12_FORMS:
+            if f"/{c.name}{form}" not in texts:
+                texts.append(f"/{c.name}{form}")
+    for t in D12_EXTRA:
         if t not in texts:
             texts.append(t)
     return [(s, t) for s in SETUPS for t in texts]
@@ -1605,6 +1633,61 @@ def d9_checks():
     return results
 
 
+def _locked_row(setup, text):
+    """`run_row` with the update lock held for the length of the command:
+    an update is running somewhere while `text` is typed."""
+    import hosts as hostslib
+    hostslib.forget_unreachable()
+    EVENTS.clear()
+    del ESCAPES[:]
+    del STARTED[:]
+    del THREAD_ERRORS[:]
+    bot, checker, backends, log, data = build(setup)
+    lock = bot.engine._update_lock
+    lock.acquire()
+    try:
+        record = _drive(bot, checker, backends, log, data, text)
+    finally:
+        lock.release()
+    escapes = list(ESCAPES)
+    shutil.rmtree(data, ignore_errors=True)
+    return record, escapes
+
+
+#: D12, by hand before the change: which comes first while an update
+#: runs, "busy" or "unknown host". The checks and the dry run look at the
+#: lock before they look at the host; /update resolves the host first and
+#: only then looks at the lock. Moving the host lookup into the
+#: dispatcher must not reorder either.
+D12_BUSY_FIRST = ("/check @typo", "/check web @typo", "/dryrun @typo")
+D12_HOST_FIRST = ("/update web @typo",)
+
+
+def d12_checks():
+    results = []
+
+    def add(label, ok, detail=""):
+        results.append((label, ok, detail))
+
+    busy = _locked_row("multi", "/check")[0]["out"]
+    for text in D12_BUSY_FIRST:
+        rec, esc = _locked_row("multi", text)
+        free = run_row("multi", text)[0]["out"]
+        add(f"D12 [multi] {text!r} while an update runs says busy, "
+            f"not the unknown host",
+            rec["out"] == busy and free != busy and not esc,
+            f"got {rec['out']!r}, bare /check locked {busy!r}, "
+            f"unlocked {free!r}, escapes {esc!r}")
+    for text in D12_HOST_FIRST:
+        rec, esc = _locked_row("multi", text)
+        free = run_row("multi", text)[0]["out"]
+        add(f"D12 [multi] {text!r} while an update runs names the "
+            f"unknown host first",
+            rec["out"] == free and free != busy and not esc,
+            f"got {rec['out']!r}, unlocked {free!r}, escapes {esc!r}")
+    return results
+
+
 #: Where each command word lands, read against main at 8a74ba7
 #: (app/telegram_bot.py, `_handle_message`). The words D9 changed say
 #: what they do since it (marked "D9"): the word is looked up, not
@@ -1805,7 +1888,7 @@ def check():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
     for label, ok, detail in (w3_checks() + w4_checks() + w7_checks()
-                              + q6_checks() + d9_checks()):
+                              + q6_checks() + d9_checks() + d12_checks()):
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         if not ok:
             print(f"      → {detail}")
@@ -1844,6 +1927,7 @@ def check():
 # ── the W3 rows from core-split after W3, checked against W3_SPEC ──────
 # ── the W4 glob rows from core-split after W4, against W4_SPEC ─────────
 # ── the 18 read-lookup rows W7 gave the ten-second probe, after W7 ─────
+# ── the 268 D12 targeting rows from core-split before D12 (b0ff731) ──
 EXPECTED = {
     # ── /status ─────────────────────────────────────────────────────
     # :3661 `startswith('/status ')` for a name or glob, :3776 `==
@@ -2019,6 +2103,60 @@ EXPECTED = {
         raised=None),
     ('single', '/status web* @dead'): dict(
         out=['⚠️ No containers match `web* @dead`.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/status @all'): dict(
+        out=["*Container Status:*\n\n📊 *7* Containers\n⚠️ `dead` unreachable — not counted above: Command '['docker', '-H', 'ssh://dead', 'ps', '-q']' timed out after 10 seconds\n⚠️ `refused` unreachable — not counted above: ssh: connect to host 192.0.2.30 port 22: Connection refused · 🟢 2 · ⚪ 5\n🤖 Bot uptime: 0m\n\n───…#f20974b104"],
+        hosts={'local': 'ps -q t=10, inspect t=10',
+               'nas': 'ps -q t=10, inspect t=10',
+               'dead': 'ps -q t=10',
+               'refused': 'ps -q t=10',
+               'flaky': 'ps -q t=10, inspect t=10'},
+        events=[],
+        raised=None),
+    ('single', '/status @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/status @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/status @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/status @local'): dict(
+        out=['*Container Status:*\n\n📊 *3* Containers · 🟢 1 · ⚪ 2\n🤖 Bot uptime: 0m\n\n────────────────────────────\n\n⚪ `docksentry`\n     ⏱ ? · 📦 `ghcr.io/example/docksentry:latest`\n🟢 `web`\n     ⏱ ? · 📦 `nginx:1.25`\n⚪ `db`\n     ⏱ ? · 📦 `postgres:16`'],
+        hosts={'local': 'ps -q t=10, inspect t=10'},
+        events=[],
+        raised=None),
+    ('single', '/status @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/status @NAS web'): dict(
+        out=['🔎 *web* @nas — ✅ running (healthy) · ⏱ ?\n\n📦 `nginx:1.25`\n     `251ad31786ba`\n\n🔁 unless-stopped\n\n🔄 *Update available*'],
+        hosts={'nas': 'ps -a --format t=10, inspect t=10, image inspect --format t=10, stats --no-stream --format t=20, inspect --size --format t=15, image inspect --format t=15'},
+        events=[],
+        raised=None),
+    ('single', '/status @NAS web'): dict(
+        out=['Container `@NAS web` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/status web\t @local  '): dict(
+        out=['🔎 *web* — ✅ running (healthy) · ⏱ ?\n\n📦 `nginx:1.25`\n     `251ad31786ba`\n\n🔁 unless-stopped\n\n🔄 *Update available*  [2 buttons]'],
+        hosts={'local': 'ps -a --format, inspect t=10, image inspect --format t=10, stats --no-stream --format t=20, inspect --size --format t=15, image inspect --format t=15, inspect --format t=10'},
+        events=[],
+        raised=None),
+    ('single', '/status web\t @local  '): dict(
+        out=['Container `web\t @local` not found.'],
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
@@ -2211,6 +2349,80 @@ EXPECTED = {
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
+    ('multi', '/check @nas'): dict(
+        out=['🔍 Checking for updates...',
+             '🔄 *Docker Updates Available*\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+        hosts={'local': 'inspect --format t=5',
+               'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        events=['check_all@nas'],
+        raised=None),
+    ('single', '/check @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/check @all'): dict(
+        out=['🔍 Checking for updates...',
+             '🔄 *Docker Updates Available*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
+             '🔄 *Docker Updates Available*\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
+             '⚠️ Host `dead` could not be checked: no answer within 30 seconds',
+             '⚠️ Host `refused` could not be checked: could not list containers (rc=255): ssh: connect to host 192.0.2.30 port 22: Connection refused',
+             '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
+        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
+               'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
+               'dead': 'ps --format',
+               'refused': 'ps --format'},
+        events=['check_all@local', 'check_all@nas', 'check_all@dead', 'check_all@refused', 'check_all@flaky'],
+        raised=None),
+    ('single', '/check @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/check @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/check @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/check @local'): dict(
+        out=['🔍 Checking for updates...',
+             '🔄 *Docker Updates Available*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        events=['check_all@local'],
+        raised=None),
+    ('single', '/check @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/check @NAS web'): dict(
+        out=['🔍 Checking for updates...',
+             '🔄 *Docker Updates Available*\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+        hosts={'local': 'inspect --format t=5',
+               'nas': 'ps -a --format t=10, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        events=["check_all@nas only=['web']"],
+        raised=None),
+    ('single', '/check @NAS web'): dict(
+        out=['Container `@NAS web` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/check web\t @local  '): dict(
+        out=['🔍 Checking for updates...',
+             '🔄 *Docker Updates Available*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        events=["check_all@local only=['web']"],
+        raised=None),
+    ('single', '/check web\t @local  '): dict(
+        out=['Container `web\t @local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
     # ── /update ─────────────────────────────────────────────────────
     # :4092 `== '/update'` or `startswith('/update ')`. A write: no @token
     # means local plus the hint.
@@ -2362,6 +2574,73 @@ EXPECTED = {
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
+    ('multi', '/update @nas'): dict(
+        out=['Usage: `/update <name>` or `/update <glob>` (e.g. `/update gluetun-*`). Updates only matching containers that have a pending update.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/update @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/update @all'): dict(
+        out=['Usage: `/update <name>` or `/update <glob>` (e.g. `/update gluetun-*`). Updates only matching containers that have a pending update.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/update @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/update @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/update @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/update @local'): dict(
+        out=['Usage: `/update <name>` or `/update <glob>` (e.g. `/update gluetun-*`). Updates only matching containers that have a pending update.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/update @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/update @NAS web'): dict(
+        out=['🔍 Checking for updates...',
+             '⏳ Updating 1 container(s) matching `web`…',
+             '⏳ Starting update for 1 containers...',
+             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)'],
+        hosts={'local': 'inspect --format t=5',
+               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        events=["check_all@nas only=['web']", 'update_container@nas:web'],
+        raised=None),
+    ('single', '/update @NAS web'): dict(
+        out=['Container `@NAS web` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/update web\t @local  '): dict(
+        out=['🔍 Checking for updates...',
+             '⏳ Updating 1 container(s) matching `web`…',
+             '⏳ Starting update for 1 containers...',
+             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)'],
+        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        events=["check_all@local only=['web']", 'update_container@local:web'],
+        raised=None),
+    ('single', '/update web\t @local  '): dict(
+        out=['Container `web\t @local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
     # ── /updates ────────────────────────────────────────────────────
     # :4309 `== '/updates'`, or `startswith('/updates ')` only with several
     # hosts. D9: any argument on one host too; before, '/updates web' fell
@@ -2432,6 +2711,66 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/updates foo'): dict(
+        out=['*Pending Updates:*\n• `web`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updates @nas'): dict(
+        out=['*Pending Updates:*\n• `web` @nas'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/updates @nas'): dict(
+        out=['*Pending Updates:*\n• `web`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updates @all'): dict(
+        out=['*Pending Updates:*\n• `web`\n• `web` @nas'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/updates @all'): dict(
+        out=['*Pending Updates:*\n• `web`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updates @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/updates @typo'): dict(
+        out=['*Pending Updates:*\n• `web`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updates @local'): dict(
+        out=['*Pending Updates:*\n• `web`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/updates @local'): dict(
+        out=['*Pending Updates:*\n• `web`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updates @NAS web'): dict(
+        out=['*Pending Updates:*\n• `web` @nas'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/updates @NAS web'): dict(
+        out=['*Pending Updates:*\n• `web`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updates web\t @local  '): dict(
+        out=['*Pending Updates:*\n• `web`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/updates web\t @local  '): dict(
         out=['*Pending Updates:*\n• `web`'],
         hosts={},
         events=[],
@@ -2542,6 +2881,85 @@ EXPECTED = {
         hosts={'local': 'image prune -a --force --filter t=180'},
         events=[],
         raised=None),
+    ('multi', '/cleanup @nas'): dict(
+        out=['🧹 Cleaning up old images...',
+             '✅ Total reclaimed space: 0 B @nas'],
+        hosts={'nas': 'image prune -a --force --filter t=180'},
+        events=[],
+        raised=None),
+    ('single', '/cleanup @nas'): dict(
+        out=['🧹 Cleaning up old images...',
+             '✅ Total reclaimed space: 0 B'],
+        hosts={'local': 'image prune -a --force --filter t=180'},
+        events=[],
+        raised=None),
+    ('multi', '/cleanup @all'): dict(
+        out=['🧹 Cleaning up old images...',
+             '✅ Total reclaimed space: 0 B',
+             '✅ Total reclaimed space: 0 B @nas',
+             "❌ Cleanup error: Command '['docker', '-H', 'ssh://dead', 'image', 'prune', '-a', '--force', '--filter', 'until=24h']' timed out after 180 seconds @dead",
+             '❌ Cleanup failed: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '✅ Total reclaimed space: 0 B @flaky'],
+        hosts={'local': 'image prune -a --force --filter t=180',
+               'nas': 'image prune -a --force --filter t=180',
+               'dead': 'image prune -a --force --filter t=180',
+               'refused': 'image prune -a --force --filter t=180',
+               'flaky': 'image prune -a --force --filter t=180'},
+        events=[],
+        raised=None),
+    ('single', '/cleanup @all'): dict(
+        out=['🧹 Cleaning up old images...',
+             '✅ Total reclaimed space: 0 B'],
+        hosts={'local': 'image prune -a --force --filter t=180'},
+        events=[],
+        raised=None),
+    ('multi', '/cleanup @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/cleanup @typo'): dict(
+        out=['🧹 Cleaning up old images...',
+             '✅ Total reclaimed space: 0 B'],
+        hosts={'local': 'image prune -a --force --filter t=180'},
+        events=[],
+        raised=None),
+    ('multi', '/cleanup @local'): dict(
+        out=['🧹 Cleaning up old images...',
+             '✅ Total reclaimed space: 0 B'],
+        hosts={'local': 'image prune -a --force --filter t=180'},
+        events=[],
+        raised=None),
+    ('single', '/cleanup @local'): dict(
+        out=['🧹 Cleaning up old images...',
+             '✅ Total reclaimed space: 0 B'],
+        hosts={'local': 'image prune -a --force --filter t=180'},
+        events=[],
+        raised=None),
+    ('multi', '/cleanup @NAS web'): dict(
+        out=['🧹 Cleaning up old images...',
+             '✅ Total reclaimed space: 0 B @nas'],
+        hosts={'nas': 'image prune -a --force --filter t=180'},
+        events=[],
+        raised=None),
+    ('single', '/cleanup @NAS web'): dict(
+        out=['🧹 Cleaning up old images...',
+             '✅ Total reclaimed space: 0 B'],
+        hosts={'local': 'image prune -a --force --filter t=180'},
+        events=[],
+        raised=None),
+    ('multi', '/cleanup web\t @local  '): dict(
+        out=['🧹 Cleaning up old images...',
+             '✅ Total reclaimed space: 0 B'],
+        hosts={'local': 'image prune -a --force --filter t=180'},
+        events=[],
+        raised=None),
+    ('single', '/cleanup web\t @local  '): dict(
+        out=['🧹 Cleaning up old images...',
+             '✅ Total reclaimed space: 0 B'],
+        hosts={'local': 'image prune -a --force --filter t=180'},
+        events=[],
+        raised=None),
     # ── /checkimages ────────────────────────────────────────────────
     # :4400, same shape as /cleanup.
     ('multi', '/checkimages'): dict(
@@ -2636,6 +3054,74 @@ EXPECTED = {
         hosts={'local': 'system df --format t=15, images --filter --format t=20'},
         events=[],
         raised=None),
+    ('multi', '/checkimages @nas'): dict(
+        out=['🧹 Nothing to clean up right now — no unused images or build cache. @nas'],
+        hosts={'nas': 'system df --format t=15, images --filter --format t=20'},
+        events=[],
+        raised=None),
+    ('single', '/checkimages @nas'): dict(
+        out=['🧹 Nothing to clean up right now — no unused images or build cache.'],
+        hosts={'local': 'system df --format t=15, images --filter --format t=20'},
+        events=[],
+        raised=None),
+    ('multi', '/checkimages @all'): dict(
+        out=['🧹 Nothing to clean up right now — no unused images or build cache. @local',
+             '🧹 Nothing to clean up right now — no unused images or build cache. @nas',
+             "⚠️ Host `dead` could not be checked: Command '['docker', '-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' @dead",
+             '⚠️ Host `refused` could not be checked: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '🧹 Nothing to clean up right now — no unused images or build cache. @flaky'],
+        hosts={'local': 'system df --format t=15, images --filter --format t=20',
+               'nas': 'system df --format t=15, images --filter --format t=20',
+               'dead': 'system df --format t=15',
+               'refused': 'system df --format t=15',
+               'flaky': 'system df --format t=15, images --filter --format t=20'},
+        events=[],
+        raised=None),
+    ('single', '/checkimages @all'): dict(
+        out=['🧹 Nothing to clean up right now — no unused images or build cache.'],
+        hosts={'local': 'system df --format t=15, images --filter --format t=20'},
+        events=[],
+        raised=None),
+    ('multi', '/checkimages @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/checkimages @typo'): dict(
+        out=['🧹 Nothing to clean up right now — no unused images or build cache.'],
+        hosts={'local': 'system df --format t=15, images --filter --format t=20'},
+        events=[],
+        raised=None),
+    ('multi', '/checkimages @local'): dict(
+        out=['🧹 Nothing to clean up right now — no unused images or build cache. @local'],
+        hosts={'local': 'system df --format t=15, images --filter --format t=20'},
+        events=[],
+        raised=None),
+    ('single', '/checkimages @local'): dict(
+        out=['🧹 Nothing to clean up right now — no unused images or build cache.'],
+        hosts={'local': 'system df --format t=15, images --filter --format t=20'},
+        events=[],
+        raised=None),
+    ('multi', '/checkimages @NAS web'): dict(
+        out=['🧹 Nothing to clean up right now — no unused images or build cache. @nas'],
+        hosts={'nas': 'system df --format t=15, images --filter --format t=20'},
+        events=[],
+        raised=None),
+    ('single', '/checkimages @NAS web'): dict(
+        out=['🧹 Nothing to clean up right now — no unused images or build cache.'],
+        hosts={'local': 'system df --format t=15, images --filter --format t=20'},
+        events=[],
+        raised=None),
+    ('multi', '/checkimages web\t @local  '): dict(
+        out=['🧹 Nothing to clean up right now — no unused images or build cache. @local'],
+        hosts={'local': 'system df --format t=15, images --filter --format t=20'},
+        events=[],
+        raised=None),
+    ('single', '/checkimages web\t @local  '): dict(
+        out=['🧹 Nothing to clean up right now — no unused images or build cache.'],
+        hosts={'local': 'system df --format t=15, images --filter --format t=20'},
+        events=[],
+        raised=None),
     # ── /start ──────────────────────────────────────────────────────
     # :4454 `startswith('/start ')` (lifecycle) for any argument, :4962 bare
     # '/start' is the greeting = /help.
@@ -2715,6 +3201,66 @@ EXPECTED = {
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
+    ('multi', '/start @nas'): dict(
+        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/start @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/start @all'): dict(
+        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/start @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/start @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/start @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/start @local'): dict(
+        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/start @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/start @NAS web'): dict(
+        out=['▶️ `web` started. @nas'],
+        hosts={'nas': 'ps -a --format, start t=30'},
+        events=[],
+        raised=None),
+    ('single', '/start @NAS web'): dict(
+        out=['Container `@NAS web` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/start web\t @local  '): dict(
+        out=['▶️ `web` started.'],
+        hosts={'local': 'ps -a --format, start t=30'},
+        events=[],
+        raised=None),
+    ('single', '/start web\t @local  '): dict(
+        out=['Container `web\t @local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
     # ── /stop ───────────────────────────────────────────────────────
     # :4454 lifecycle `startswith('/stop')`. D9: '/stopx' is no word of ours
     # (it was the usage line).
@@ -2780,6 +3326,67 @@ EXPECTED = {
         raised=None),
     ('single', '/stop web @typo'): dict(
         out=['Container `web @typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/stop @nas'): dict(
+        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/stop @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/stop @all'): dict(
+        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/stop @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/stop @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/stop @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/stop @local'): dict(
+        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/stop @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/stop @NAS web'): dict(
+        out=['⚠ Stop `web`? It stays down until something starts it again.  [2 buttons]'],
+        hosts={'local': 'inspect --format t=5',
+               'nas': 'ps -a --format, inspect --format t=5, inspect --format t=10'},
+        events=[],
+        raised=None),
+    ('single', '/stop @NAS web'): dict(
+        out=['Container `@NAS web` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/stop web\t @local  '): dict(
+        out=['⚠ Stop `web`? It stays down until something starts it again.  [2 buttons]'],
+        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, inspect --format t=10'},
+        events=[],
+        raised=None),
+    ('single', '/stop web\t @local  '): dict(
+        out=['Container `web\t @local` not found.'],
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
@@ -2850,6 +3457,67 @@ EXPECTED = {
         raised=None),
     ('single', '/restart web @typo'): dict(
         out=['Container `web @typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/restart @nas'): dict(
+        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/restart @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/restart @all'): dict(
+        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/restart @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/restart @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/restart @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/restart @local'): dict(
+        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/restart @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/restart @NAS web'): dict(
+        out=['🔁 `web` restarted. @nas'],
+        hosts={'local': 'inspect --format t=5',
+               'nas': 'ps -a --format, inspect --format t=5, restart --time t=120'},
+        events=[],
+        raised=None),
+    ('single', '/restart @NAS web'): dict(
+        out=['Container `@NAS web` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/restart web\t @local  '): dict(
+        out=['🔁 `web` restarted.'],
+        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart --time t=120'},
+        events=[],
+        raised=None),
+    ('single', '/restart web\t @local  '): dict(
+        out=['Container `web\t @local` not found.'],
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
@@ -3130,6 +3798,70 @@ EXPECTED = {
         hosts={},
         events=[],
         raised=None),
+    ('multi', '/groups @nas'): dict(
+        out=['No container groups configured yet. Create one in the Web UI → Groups. @nas'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/groups @nas'): dict(
+        out=['⚠️ No group matching `@nas`. Try /groups to list them.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/groups @all'): dict(
+        out=['No container groups configured yet. Create one in the Web UI → Groups.',
+             'No container groups configured yet. Create one in the Web UI → Groups. @nas',
+             'No container groups configured yet. Create one in the Web UI → Groups. @dead',
+             'No container groups configured yet. Create one in the Web UI → Groups. @refused',
+             'No container groups configured yet. Create one in the Web UI → Groups. @flaky'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/groups @all'): dict(
+        out=['⚠️ No group matching `@all`. Try /groups to list them.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/groups @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/groups @typo'): dict(
+        out=['⚠️ No group matching `@typo`. Try /groups to list them.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/groups @local'): dict(
+        out=['No container groups configured yet. Create one in the Web UI → Groups.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/groups @local'): dict(
+        out=['⚠️ No group matching `@local`. Try /groups to list them.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/groups @NAS web'): dict(
+        out=['⚠️ No group matching `web`. Try /groups to list them.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/groups @NAS web'): dict(
+        out=['⚠️ No group matching `@NAS web`. Try /groups to list them.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/groups web\t @local  '): dict(
+        out=['⚠️ No group matching `web`. Try /groups to list them.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/groups web\t @local  '): dict(
+        out=['⚠️ No group matching `web\t @local`. Try /groups to list them.'],
+        hosts={},
+        events=[],
+        raised=None),
     # ── /pin ────────────────────────────────────────────────────────
     # :4545 `startswith('/pin')`. Listing is a read, setting a write
     # (_flag_targets). D9: '/ping' and '/pinned' are no words of ours (they
@@ -3202,6 +3934,66 @@ EXPECTED = {
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
+    ('multi', '/pin @nas'): dict(
+        out=['📌 No pinned containers. @nas'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/pin @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/pin @all'): dict(
+        out=['📌 No pinned containers.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/pin @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/pin @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/pin @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/pin @local'): dict(
+        out=['📌 No pinned containers.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/pin @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/pin @NAS web'): dict(
+        out=['📌 `web` pinned — will be skipped during updates. @nas'],
+        hosts={'nas': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/pin @NAS web'): dict(
+        out=['Container `@NAS` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/pin web\t @local  '): dict(
+        out=['📌 `web` pinned — will be skipped during updates.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/pin web\t @local  '): dict(
+        out=['📌 `web` pinned — will be skipped during updates.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
     # ── /unpin ──────────────────────────────────────────────────────
     # :4558 `startswith('/unpin')`, _state_targets (always a write).
     ('multi', '/unpin'): dict(
@@ -3264,6 +4056,66 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/unpin web @typo'): dict(
+        out=['📌 `web` is not pinned.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/unpin @nas'): dict(
+        out=['Usage: `/unpin container_name`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/unpin @nas'): dict(
+        out=['📌 `@nas` is not pinned.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/unpin @all'): dict(
+        out=['Usage: `/unpin container_name`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/unpin @all'): dict(
+        out=['📌 `@all` is not pinned.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/unpin @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/unpin @typo'): dict(
+        out=['📌 `@typo` is not pinned.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/unpin @local'): dict(
+        out=['Usage: `/unpin container_name`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/unpin @local'): dict(
+        out=['📌 `@local` is not pinned.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/unpin @NAS web'): dict(
+        out=['📌 `web` is not pinned. @nas'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/unpin @NAS web'): dict(
+        out=['📌 `@NAS` is not pinned.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/unpin web\t @local  '): dict(
+        out=['📌 `web` is not pinned.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/unpin web\t @local  '): dict(
         out=['📌 `web` is not pinned.'],
         hosts={},
         events=[],
@@ -3338,6 +4190,66 @@ EXPECTED = {
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
+    ('multi', '/autoupdate @nas'): dict(
+        out=['⚡ No containers set to auto-update. @nas'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/autoupdate @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/autoupdate @all'): dict(
+        out=['⚡ No containers set to auto-update.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/autoupdate @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/autoupdate @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/autoupdate @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/autoupdate @local'): dict(
+        out=['⚡ No containers set to auto-update.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/autoupdate @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/autoupdate @NAS web'): dict(
+        out=['⚡ `web` — auto-update enabled. @nas'],
+        hosts={'nas': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/autoupdate @NAS web'): dict(
+        out=['Container `@NAS` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/autoupdate web\t @local  '): dict(
+        out=['⚡ `web` — auto-update enabled.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/autoupdate web\t @local  '): dict(
+        out=['⚡ `web` — auto-update enabled.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
     # ── /cooldown ───────────────────────────────────────────────────
     # :4586, _flag_targets like /pin.
     ('multi', '/cooldown'): dict(
@@ -3404,6 +4316,66 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/cooldown web @typo'): dict(
+        out=['⚠️ Seconds must be a number (0–600). E.g. `/cooldown llama-server 20`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/cooldown @nas'): dict(
+        out=['No per-container update cooldowns set. `/cooldown <name> <seconds>` to add one. @nas'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/cooldown @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/cooldown @all'): dict(
+        out=['No per-container update cooldowns set. `/cooldown <name> <seconds>` to add one.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/cooldown @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/cooldown @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/cooldown @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/cooldown @local'): dict(
+        out=['No per-container update cooldowns set. `/cooldown <name> <seconds>` to add one.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/cooldown @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/cooldown @NAS web'): dict(
+        out=['`web` update cooldown: *0s*. `/cooldown web <seconds>` to change (0 clears). @nas'],
+        hosts={'nas': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/cooldown @NAS web'): dict(
+        out=['⚠️ Seconds must be a number (0–600). E.g. `/cooldown llama-server 20`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/cooldown web\t @local  '): dict(
+        out=['`web` update cooldown: *0s*. `/cooldown web <seconds>` to change (0 clears).'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/cooldown web\t @local  '): dict(
         out=['⚠️ Seconds must be a number (0–600). E.g. `/cooldown llama-server 20`.'],
         hosts={},
         events=[],
@@ -3478,6 +4450,66 @@ EXPECTED = {
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
+    ('multi', '/protect @nas'): dict(
+        out=['No stop-protected containers. `/protect <name>` to add one. @nas'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/protect @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/protect @all'): dict(
+        out=['No stop-protected containers. `/protect <name>` to add one.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/protect @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/protect @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/protect @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/protect @local'): dict(
+        out=['No stop-protected containers. `/protect <name>` to add one.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/protect @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/protect @NAS web'): dict(
+        out=['🛡 `web` is now protected from Stop. Restart still works. @nas'],
+        hosts={'nas': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/protect @NAS web'): dict(
+        out=['Container `@NAS` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/protect web\t @local  '): dict(
+        out=['🛡 `web` is now protected from Stop. Restart still works.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/protect web\t @local  '): dict(
+        out=['🛡 `web` is now protected from Stop. Restart still works.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
     # ── /setlink ────────────────────────────────────────────────────
     # :4845, _state_targets; usage only when no argument at all.
     ('multi', '/setlink'): dict(
@@ -3548,6 +4580,66 @@ EXPECTED = {
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
+    ('multi', '/setlink @nas'): dict(
+        out=['Usage: `/setlink container_name https://github.com/...` — or `/setlink container_name` to clear.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/setlink @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/setlink @all'): dict(
+        out=['Usage: `/setlink container_name https://github.com/...` — or `/setlink container_name` to clear.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/setlink @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/setlink @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/setlink @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/setlink @local'): dict(
+        out=['Usage: `/setlink container_name https://github.com/...` — or `/setlink container_name` to clear.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/setlink @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/setlink @NAS web'): dict(
+        out=['🔗 `web` link cleared — OCI labels will be used again. @nas'],
+        hosts={'nas': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/setlink @NAS web'): dict(
+        out=['Container `@NAS` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/setlink web\t @local  '): dict(
+        out=['🔗 `web` link cleared — OCI labels will be used again.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/setlink web\t @local  '): dict(
+        out=['🔗 URL must start with `http://` or `https://`.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
     # ── /audit ──────────────────────────────────────────────────────
     # :4786; no argument audits Docksentry itself, a name is a read across
     # hosts (first match wins).
@@ -3611,6 +4703,66 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/audit web @typo'): dict(
+        out=['✅ `web`: clean — every non-default HostConfig and Config field is restored on recreate.'],
+        hosts={'local': 'ps -a --format, inspect t=10'},
+        events=[],
+        raised=None),
+    ('multi', '/audit @nas'): dict(
+        out=["Usage: `/audit container_name` — checks the container's inspect for fields we don't restore on recreate."],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/audit @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/audit @all'): dict(
+        out=["Usage: `/audit container_name` — checks the container's inspect for fields we don't restore on recreate."],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/audit @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/audit @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/audit @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/audit @local'): dict(
+        out=["Usage: `/audit container_name` — checks the container's inspect for fields we don't restore on recreate."],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/audit @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/audit @NAS web'): dict(
+        out=['✅ `web`: clean — every non-default HostConfig and Config field is restored on recreate. @nas'],
+        hosts={'nas': 'ps -a --format, inspect t=10'},
+        events=[],
+        raised=None),
+    ('single', '/audit @NAS web'): dict(
+        out=['Container `@NAS` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/audit web\t @local  '): dict(
+        out=['✅ `web`: clean — every non-default HostConfig and Config field is restored on recreate.'],
+        hosts={'local': 'ps -a --format, inspect t=10'},
+        events=[],
+        raised=None),
+    ('single', '/audit web\t @local  '): dict(
         out=['✅ `web`: clean — every non-default HostConfig and Config field is restored on recreate.'],
         hosts={'local': 'ps -a --format, inspect t=10'},
         events=[],
@@ -3820,6 +4972,66 @@ EXPECTED = {
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
+    ('multi', '/note @nas'): dict(
+        out=['Usage: `/note <container> <text>` — leave the text off to clear it.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/note @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/note @all'): dict(
+        out=['Usage: `/note <container> <text>` — leave the text off to clear it.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/note @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/note @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/note @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/note @local'): dict(
+        out=['Usage: `/note <container> <text>` — leave the text off to clear it.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/note @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/note @NAS web'): dict(
+        out=['📝 Note cleared on `web`. @nas'],
+        hosts={'nas': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/note @NAS web'): dict(
+        out=['Container `@NAS` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/note web\t @local  '): dict(
+        out=['📝 Note cleared on `web`.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/note web\t @local  '): dict(
+        out=['📝 Note on `web`: @local'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
     # ── /trustrunning ───────────────────────────────────────────────
     # :4629, _flag_targets like /pin.
     ('multi', '/trustrunning'): dict(
@@ -3890,6 +5102,66 @@ EXPECTED = {
         hosts={'local': 'ps -a --format'},
         events=[],
         raised=None),
+    ('multi', '/trustrunning @nas'): dict(
+        out=['🩺 Nothing is set to accept running-but-unhealthy. @nas'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/trustrunning @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/trustrunning @all'): dict(
+        out=['🩺 Nothing is set to accept running-but-unhealthy.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/trustrunning @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/trustrunning @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/trustrunning @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/trustrunning @local'): dict(
+        out=['🩺 Nothing is set to accept running-but-unhealthy.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/trustrunning @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/trustrunning @NAS web'): dict(
+        out=['✅ `web`: a running-but-unhealthy result will be accepted after an update. @nas'],
+        hosts={'nas': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/trustrunning @NAS web'): dict(
+        out=['Container `@NAS` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/trustrunning web\t @local  '): dict(
+        out=['✅ `web`: a running-but-unhealthy result will be accepted after an update.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/trustrunning web\t @local  '): dict(
+        out=['✅ `web`: a running-but-unhealthy result will be accepted after an update.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
     # ── /askmajor ───────────────────────────────────────────────────
     # :4642, _flag_targets like /pin.
     ('multi', '/askmajor'): dict(
@@ -3956,6 +5228,66 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/askmajor web @typo'): dict(
+        out=['✅ `web`: a major version jump will ask first.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/askmajor @nas'): dict(
+        out=['⚠️ No container asks before a major update. @nas'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/askmajor @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/askmajor @all'): dict(
+        out=['⚠️ No container asks before a major update.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/askmajor @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/askmajor @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/askmajor @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/askmajor @local'): dict(
+        out=['⚠️ No container asks before a major update.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/askmajor @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/askmajor @NAS web'): dict(
+        out=['✅ `web`: a major version jump will ask first. @nas'],
+        hosts={'nas': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/askmajor @NAS web'): dict(
+        out=['Container `@NAS` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/askmajor web\t @local  '): dict(
+        out=['✅ `web`: a major version jump will ask first.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('single', '/askmajor web\t @local  '): dict(
         out=['✅ `web`: a major version jump will ask first.'],
         hosts={'local': 'ps -a --format'},
         events=[],
@@ -4170,6 +5502,73 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/updateall web @typo'): dict(
+        out=['`/updateall` updates everything that has an update waiting. It takes a host (`@nas`, `@all`) and nothing else — for one container use `/update <name>`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updateall @nas'): dict(
+        out=['<toast> Updates are starting...',
+             '⏳ Starting update for 1 containers...',
+             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)'],
+        hosts={'nas': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        events=['update_container@nas:web'],
+        raised=None),
+    ('single', '/updateall @nas'): dict(
+        out=['`/updateall` updates everything that has an update waiting. It takes a host (`@nas`, `@all`) and nothing else — for one container use `/update <name>`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updateall @all'): dict(
+        out=['<toast> Updates are starting...',
+             '⏳ Starting update for 2 containers...',
+             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)'],
+        hosts={'local': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10',
+               'nas': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        events=['update_container@local:web', 'update_container@nas:web'],
+        raised=None),
+    ('single', '/updateall @all'): dict(
+        out=['`/updateall` updates everything that has an update waiting. It takes a host (`@nas`, `@all`) and nothing else — for one container use `/update <name>`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updateall @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/updateall @typo'): dict(
+        out=['`/updateall` updates everything that has an update waiting. It takes a host (`@nas`, `@all`) and nothing else — for one container use `/update <name>`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updateall @local'): dict(
+        out=['<toast> Updates are starting...',
+             '⏳ Starting update for 1 containers...',
+             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)'],
+        hosts={'local': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        events=['update_container@local:web'],
+        raised=None),
+    ('single', '/updateall @local'): dict(
+        out=['`/updateall` updates everything that has an update waiting. It takes a host (`@nas`, `@all`) and nothing else — for one container use `/update <name>`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updateall @NAS web'): dict(
+        out=['`/updateall` updates everything that has an update waiting. It takes a host (`@nas`, `@all`) and nothing else — for one container use `/update <name>`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/updateall @NAS web'): dict(
+        out=['`/updateall` updates everything that has an update waiting. It takes a host (`@nas`, `@all`) and nothing else — for one container use `/update <name>`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/updateall web\t @local  '): dict(
+        out=['`/updateall` updates everything that has an update waiting. It takes a host (`@nas`, `@all`) and nothing else — for one container use `/update <name>`.'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/updateall web\t @local  '): dict(
         out=['`/updateall` updates everything that has an update waiting. It takes a host (`@nas`, `@all`) and nothing else — for one container use `/update <name>`.'],
         hosts={},
         events=[],
@@ -4437,6 +5836,66 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/logs web @typo'): dict(
+        out=['📋 *Logs for* `web` (last 30 lines):\n```\nline one\nline two\n```'],
+        hosts={'local': 'ps -a --format, logs --tail t=10'},
+        events=[],
+        raised=None),
+    ('multi', '/logs @nas'): dict(
+        out=['Usage: `/logs container_name`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/logs @nas'): dict(
+        out=['Container `@nas` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/logs @all'): dict(
+        out=['Usage: `/logs container_name`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/logs @all'): dict(
+        out=['Container `@all` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/logs @typo'): dict(
+        out=['❌ Unknown host `typo`. Managed hosts: `local`, `nas`, `dead`, `refused`, `flaky`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/logs @typo'): dict(
+        out=['Container `@typo` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/logs @local'): dict(
+        out=['Usage: `/logs container_name`'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/logs @local'): dict(
+        out=['Container `@local` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/logs @NAS web'): dict(
+        out=['📋 *Logs for* `web` (last 30 lines): @nas\n```\nline one\nline two\n```'],
+        hosts={'nas': 'ps -a --format, logs --tail t=10'},
+        events=[],
+        raised=None),
+    ('single', '/logs @NAS web'): dict(
+        out=['Container `@NAS` not found.'],
+        hosts={'local': 'ps -a --format'},
+        events=[],
+        raised=None),
+    ('multi', '/logs web\t @local  '): dict(
+        out=['📋 *Logs for* `web` (last 30 lines):\n```\nline one\nline two\n```'],
+        hosts={'local': 'ps -a --format, logs --tail t=10'},
+        events=[],
+        raised=None),
+    ('single', '/logs web\t @local  '): dict(
         out=['📋 *Logs for* `web` (last 30 lines):\n```\nline one\nline two\n```'],
         hosts={'local': 'ps -a --format, logs --tail t=10'},
         events=[],
@@ -4780,6 +6239,39 @@ EXPECTED = {
         raised=None),
     ('single', '-?'): dict(
         out=[],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/dryrun @nas'): dict(
+        out=['🔍 Checking for updates...',
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
+        hosts={'local': 'inspect --format t=5',
+               'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        events=['check_all@nas', 'tags@nas:library/nginx'],
+        raised=None),
+    ('single', '/dryrun @nas'): dict(
+        out=['*/check* — Trigger an update check now\n\nForces an immediate scan instead of waiting for the next `CRON_SCHEDULE` tick. Compares the local image digest of every running container against the registry. Pending updates land in a new "🔄 Updates Available" notification with one-tap buttons.\n\n🧪 `/check --…#e2ea6eb6d0'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/dryrun @local'): dict(
+        out=['🔍 Checking for updates...',
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
+        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        events=['check_all@local', 'tags@local:library/nginx'],
+        raised=None),
+    ('single', '/dryrun @local'): dict(
+        out=['*/check* — Trigger an update check now\n\nForces an immediate scan instead of waiting for the next `CRON_SCHEDULE` tick. Compares the local image digest of every running container against the registry. Pending updates land in a new "🔄 Updates Available" notification with one-tap buttons.\n\n🧪 `/check --…#e2ea6eb6d0'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('multi', '/dryrun web @nas'): dict(
+        out=['*/check* — Trigger an update check now\n\nForces an immediate scan instead of waiting for the next `CRON_SCHEDULE` tick. Compares the local image digest of every running container against the registry. Pending updates land in a new "🔄 Updates Available" notification with one-tap buttons.\n\n🧪 `/check --…#e2ea6eb6d0'],
+        hosts={},
+        events=[],
+        raised=None),
+    ('single', '/dryrun web @nas'): dict(
+        out=['*/check* — Trigger an update check now\n\nForces an immediate scan instead of waiting for the next `CRON_SCHEDULE` tick. Compares the local image digest of every running container against the registry. Pending updates land in a new "🔄 Updates Available" notification with one-tap buttons.\n\n🧪 `/check --…#e2ea6eb6d0'],
         hosts={},
         events=[],
         raised=None),

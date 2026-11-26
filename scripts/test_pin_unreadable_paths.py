@@ -282,6 +282,12 @@ def _typed(text, pin_bytes):
                # The dry run's body, shared with `/dryrun @host` (D9).
                "_dry_run"):
         setattr(stub, _m, types.MethodType(getattr(TelegramBot, _m), stub))
+    # The hosts are picked by the dispatcher since D12 and handed on as
+    # an aim; a tree from before it has none of the three.
+    for _m in ("_word_aim", "_aim", "_local_hint"):
+        if hasattr(TelegramBot, _m):
+            setattr(stub, _m, types.MethodType(getattr(TelegramBot, _m),
+                                               stub))
     stub._host_tag = TelegramBot._host_tag
     stub._is_glob = TelegramBot._is_glob
     stub._help_alias = TelegramBot._help_alias

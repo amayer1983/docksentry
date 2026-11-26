@@ -33,10 +33,10 @@ Fields:
                 option before a required one makes the bulk PUT fail and
                 the bot ends up with NO commands at all, so required ones
                 come first (`scripts/test_discord_bot.py` asserts it)
-  targeting     which hosts the command acts on, as today's dispatchers
-                decide it (see TARGETING_MODES). Declared, not yet read:
-                the dispatchers still resolve hosts themselves until D12
-                (Telegram) and D13 (Discord) read it from here
+  targeting     which hosts the command acts on (see TARGETING_MODES).
+                Telegram's dispatcher reads it and hands each command its
+                hosts (`TelegramBot._word_aim`); Discord still resolves
+                them in each command
   confirm       True when every channel asks before acting
   aliases       other command words for the same command. Only `dryrun`
                 (check's `/check --dry-run` as a word of its own; it is
@@ -404,6 +404,15 @@ def by_name(name):
     """The declaration for `name`, or None."""
     for c in COMMANDS:
         if c.name == name:
+            return c
+    return None
+
+
+def for_word(word):
+    """The declaration a typed command word belongs to — its name or one
+    of its aliases (`dryrun` is check's) — or None."""
+    for c in COMMANDS:
+        if c.name == word or word in c.aliases:
             return c
     return None
 
