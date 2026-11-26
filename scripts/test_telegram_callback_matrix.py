@@ -348,8 +348,8 @@ BRANCH_NOTES = {
         "`@host` it is the local host on multi as well.",
     "restart_deps": "`_cb_restart_deps`: local group, needs two members; the "
         "cascade runs on a thread.",
-    "noop": "`_cb_noop`: an empty toast, so Telegram's spinner stops (D10). "
-        "Nothing else happens.",
+    "noop": "`_cb_noop`: an empty answer, so Telegram's spinner stops "
+        "without a toast (D10). Nothing else happens.",
     "unknown data": "no branch: nothing answers.",
 }
 
@@ -4308,8 +4308,8 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── noop ────────────────────────────────────────────────────────
-    # `_cb_noop`: an empty toast, so Telegram's spinner stops (D10). Nothing
-    # else happens.
+    # `_cb_noop`: an empty answer, so Telegram's spinner stops without a
+    # toast (D10). Nothing else happens.
     ('multi', 'noop'): {'steps': [{'do': 'notify None',
                 'out': ['🔄 *Docker Updates Available*\n'
                         '\n'
