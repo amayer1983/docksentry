@@ -253,13 +253,18 @@ checks["/updates @local lists local's, not nas's"] = (
     clean and any("`web`" in o for o in rec["out"])
     and not any("@nas" in o for o in rec["out"]))
 
-# /groups answers for the host it names.
+# /groups answers for the host it names: the one reply is that host's own
+# entry in the bare /groups sweep (local's is the untagged one).
+rec, clean = _row("/groups")
+sweep = rec["out"] if clean else []
+nas_list = [o for o in sweep if o.endswith(" @nas")]
+local_list = [o for o in sweep if "@" not in o]
 rec, clean = _row("/groups @nas")
 checks["/groups @nas answers for nas"] = (
-    clean and len(rec["out"]) == 1 and rec["out"][0].endswith("@nas"))
+    clean and len(nas_list) == 1 and rec["out"] == nas_list)
 rec, clean = _row("/groups @local")
 checks["/groups @local answers for local, not nas"] = (
-    clean and len(rec["out"]) == 1 and "@nas" not in rec["out"][0])
+    clean and len(local_list) == 1 and rec["out"] == local_list)
 
 # /unpin takes the pin off the host it names: pinned on nas, an unpin
 # aimed at nas finds it and one aimed at local does not.
@@ -267,10 +272,12 @@ recs, esc = t2.run_seq("multi", ["/pin web @nas", "/unpin web @nas"])
 checks["/unpin web @nas takes off the pin nas holds"] = (
     not esc and all(r["raised"] is None for r in recs)
     and any("unpinned" in o and o.endswith("@nas") for o in recs[1]["out"]))
-recs, esc = t2.run_seq("multi", ["/pin web @nas", "/unpin web @local"])
+recs, esc = t2.run_seq("multi",
+                      ["/pin web @nas", "/unpin web @local", "/pinned"])
 checks["/unpin web @local leaves nas's pin alone"] = (
     not esc and all(r["raised"] is None for r in recs)
-    and len(recs[1]["out"]) == 1 and "unpinned" not in recs[1]["out"][0])
+    and recs[1]["out"] == ["📌 `web` is not pinned."]
+    and any("`web` @nas" in o for o in recs[2]["out"]))
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

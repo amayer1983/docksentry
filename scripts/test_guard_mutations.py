@@ -743,6 +743,33 @@ GUARDED = [
      'container_flags.FLAGS["unpin"], [None],',
      "test_command_host_coverage.py"),
 
+    # The local halves of /groups and /unpin read local's own answer, not
+    # just the absence of nas: a one-line wrong reply on local, or nas's
+    # pin cleared behind an unpin aimed at local, turns them red.
+    ("Telegram /groups @host answers with that host's group list",
+     "app/telegram_bot.py",
+     "                self.send_message(self._build_groups_list(self._store_for(host))\n",
+     "                self.send_message(self.t(\"groups_not_found\", name=arg)\n",
+     "test_command_host_coverage.py"),
+
+    ("Telegram /unpin aimed at local answers with local's pin state",
+     "app/telegram_bot.py",
+     "        if not argv:\n"
+     "            self.send_message(self.t(\"unpin_usage\") + hint)\n",
+     "        if not argv or \"@nas\" not in text:\n"
+     "            self.send_message(self.t(\"unpin_usage\") + hint)\n",
+     "test_command_host_coverage.py"),
+
+    ("Telegram /unpin aimed at local leaves another host's pin in place",
+     "app/telegram_bot.py",
+     "        self._emit(container_flags.apply_flag(\n"
+     "            container_flags.FLAGS[\"unpin\"], targets or [None],",
+     "        if \"@local\" in text:\n"
+     "            self._store_for(\"nas\").unpin(argv[0])\n"
+     "        self._emit(container_flags.apply_flag(\n"
+     "            container_flags.FLAGS[\"unpin\"], targets or [None],",
+     "test_command_host_coverage.py"),
+
     ("every language file carries the same keys as English",
      "app/lang/de.json",
      '"status_queued"',
