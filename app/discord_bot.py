@@ -1178,8 +1178,11 @@ class DiscordBot:
 
     #: Which method answers which slash command, by name (D11). The one
     #: lookup `_dispatch` makes; a name not in here is answered with
-    #: chan_unknown_command. Same order as the if-chain it replaced, and
-    #: test_channel_parity holds it to commands.COMMANDS both ways.
+    #: chan_unknown_command. Same order as the if-chain it replaced.
+    #: Written out by hand, not built from commands.COMMANDS: COMMANDS
+    #: knows names, not which Discord method takes which arguments.
+    #: test_channel_parity holds the two together both ways, so a command
+    #: added to COMMANDS needs its line here too.
     _HANDLERS = {
         "hosts": _handler("_cmd_hosts", "opts"),
         "status": _handler("_cmd_status", "opts"),
