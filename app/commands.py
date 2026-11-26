@@ -385,6 +385,12 @@ def command_word(text):
     `/` or `3/4 done` is chatter, and answering "unknown command" to it
     would be worse than the silence it replaces. Case is kept for now;
     whether `/Status` should be `/status` is still open.
+
+    This is stricter than Telegram. Telegram's bot_command ends at the
+    first character outside [A-Za-z0-9_], so in `/pin-web` it marks
+    `/pin`; here the whole first word has to be such characters, and
+    `/pin-web` is chatter that nothing answers (before D9 the prefix
+    match listed the pins). T2 pins that with `/foo-bar`.
     """
     if not text or not text.startswith("/"):
         return None

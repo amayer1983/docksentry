@@ -3,6 +3,7 @@
 
 import errno
 import json
+import re
 import shlex
 import socket
 import subprocess
@@ -155,12 +156,15 @@ def _text_route(table, text):
     `word` is the command word (`commands.command_word`), None when the
     text is no command at all; `route` is None when the word is not in
     `table`. An argument is anything but whitespace after the word, so
-    `/status ` is the bare `/status`; `exact` texts are matched as typed.
+    `/status ` is the bare `/status`. An `exact` text is matched with each
+    run of whitespace read as one space, so `/check\n--dry-run` is
+    `/check --dry-run`, and `/restart\n` stays `/restart `, not `/restart`.
     """
     word = commands.command_word(text)
     entry = None if word is None else table.get(word)
     if entry is None:
         return word, None
+    text = re.sub(r"\s+", " ", text)
     if text in entry["exact"]:
         return word, entry["exact"][text]
     if len(text.split(maxsplit=1)) > 1:
@@ -4477,7 +4481,14 @@ class TelegramBot:
     # forms). Same signature as the families above.
 
     def _cmd_debug(self, text, checker, scheduler, user_id):
-        self.config.debug = not self.config.debug
+        # `/debug on` and `/debug off` do what they say; `/debug` alone,
+        # or with anything else, toggles as it always did. Before the
+        # D9 review `/debug off` switched debug ON when it was off.
+        said = [w.lower() for w in text.split()[1:]]
+        if said in (["on"], ["off"]):
+            self.config.debug = said == ["on"]
+        else:
+            self.config.debug = not self.config.debug
         self.config.save_persistent()
         status = self.t("debug_on") if self.config.debug else self.t("debug_off")
         self.send_message(self.t("debug_mode", status=status))
@@ -5285,14 +5296,17 @@ class TelegramBot:
         # `/notify @someone hello`) are still preserved because we
         # only touch the first token.
         addressed_to_us = False
-        if text.startswith("/") and "@" in text.split(" ", 1)[0]:
-            cmd, sep, rest = text.partition(" ")
+        if text.startswith("/") and "@" in text.split(maxsplit=1)[0]:
+            # Up to the first whitespace of any kind, as commands.command_word
+            # reads the word: `/status\n@nas` is /status for host nas, not
+            # a command for a bot called "nas".
+            cmd = text.split(maxsplit=1)[0]
             target = cmd.split("@", 1)[1]
             own = (self.bot_username or "").lower()
             if own and target.lower() != own:
                 # Addressed to a different bot — stay silent.
                 return
-            text = cmd.split("@", 1)[0] + sep + rest
+            text = cmd.split("@", 1)[0] + text[len(cmd):]
             addressed_to_us = bool(own)
 
         # `-?` as a per-command help alias (#15, @LeeNX): `/protect -?`

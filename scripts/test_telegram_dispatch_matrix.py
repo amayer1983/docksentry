@@ -1471,6 +1471,60 @@ def d9_checks():
             rec == spaced and bool(rec["out"] or rec["events"]) and not esc,
             f"got {rec!r}, with a space {spaced!r}, escapes {esc!r}")
 
+    # The separator rows above never put a fixed text or an @ before the
+    # first whitespace. Measured on 015e905 (D9 review): `/check\n--dry-run`
+    # said "Container `--dry-run` not found." (the exact texts were
+    # compared as typed), and `/status\n@nas` answered nothing even in a
+    # private chat (the @bot strip split on a space only and took `nas`
+    # for another bot's name — the same on 1441a19). Each answers as its
+    # spaced form now; `/restart\n` stays the lifecycle usage, it does not
+    # become the bare `/restart`.
+    for setup, text, chat in (
+            ("none", "/check\n--dry-run", None),
+            ("none", "/check\tdry-run", None),
+            ("none", "/check\xa0--dry-run", None),
+            ("none", "/restart\n", None),
+            ("none", "/start\t", None),
+            ("multi", "/status\n@nas", "private"),
+            ("multi", "/check\t@nas", "private"),
+            ("multi", "/updates\n@nas", "private"),
+            ("multi", "/status\n@nas", None),
+            ("none", "/update@dsbot\nweb", "group"),
+            ("none", "/status@dsbot\t", "group")):
+        spaced_text = (text.replace("\n", " ").replace("\t", " ")
+                       .replace("\xa0", " "))
+        spaced = run_row(setup, spaced_text, chat_type=chat)[0]
+        rec, esc = run_row(setup, text, chat_type=chat)
+        add(f"D9 [{setup}] {text!r} ({chat or 'no chat type'}) answers as "
+            f"{spaced_text!r} does",
+            rec == spaced and bool(rec["out"] or rec["events"]) and not esc,
+            f"got {rec!r}, with a space {spaced!r}, escapes {esc!r}")
+    # Still another bot's, with any separator: nothing answers.
+    for text in ("/status@otherbot\nweb", "/check@otherbot\t@nas"):
+        rec, esc = run_row("multi", text, chat_type="group")
+        add(f"D9 [multi] {text!r} is another bot's, and nothing answers",
+            rec == {"out": [], "hosts": {}, "events": [], "raised": None}
+            and not esc, f"got {rec!r}, escapes {esc!r}")
+
+    # `/debug on` and `/debug off` do what they say (D9 review). D9 made
+    # /debug ignore its argument, so `/debug off` switched debug ON when
+    # it was off, and saved that; before D9 both answered nothing. Any
+    # other argument still toggles, as `/debug x` is pinned above.
+    on = [en("debug_mode", status=en("debug_on"))]
+    off = [en("debug_mode", status=en("debug_off"))]
+    for texts, want in (
+            (("/debug on", "/debug on"), [on, on]),
+            (("/debug off", "/debug off"), [off, off]),
+            (("/debug", "/debug on", "/debug off", "/debug"),
+             [on, on, off, on]),
+            (("/debug Off", "/debug ON"), [off, on]),
+            (("/debug\toff", "/debug\non"), [off, on])):
+        recs, esc = run_seq("none", list(texts))
+        got = [r["out"] for r in recs]
+        add(f"D9 {list(texts)!r} says {['ON' if w == on else 'OFF' for w in want]!r}",
+            got == want and all(r["raised"] is None for r in recs)
+            and not esc, f"got {got!r}, escapes {esc!r}")
+
     # `/dryrun` with an argument. It used to answer nothing; D9 first had
     # it ignore the argument, so `/dryrun @nas` reported every host. It
     # takes a host now — the dry run on exactly the hosts named, an

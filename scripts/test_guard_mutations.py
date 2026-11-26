@@ -3131,6 +3131,44 @@ GUARDED = [
      "    word = text.split(\" \", 1)[0][1:]\n",
      "test_telegram_dispatch_matrix.py"),
 
+    ("a whole-text entry is matched with any whitespace as a space "
+     "(/check\\n--dry-run is the dry run)",
+     "app/telegram_bot.py",
+     '    text = re.sub(r"\\s+", " ", text)\n',
+     "    pass\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("the @bot check reads the first word up to any whitespace, so "
+     "/status\\n@nas is not another bot's",
+     "app/telegram_bot.py",
+     '        if text.startswith("/") and "@" in text.split(maxsplit=1)[0]:\n',
+     '        if text.startswith("/") and "@" in text.split(" ", 1)[0]:\n',
+     "test_telegram_dispatch_matrix.py"),
+
+    ("/cmd@ourbot followed by a newline or tab is ours, and answered",
+     "app/telegram_bot.py",
+     "            cmd = text.split(maxsplit=1)[0]\n",
+     "            cmd = text.split(\" \", 1)[0]\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /debug on and /debug off set debug, they do not toggle it",
+     "app/telegram_bot.py",
+     '        if said in (["on"], ["off"]):\n',
+     "        if False:\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /debug off switches debug off, /debug on switches it on",
+     "app/telegram_bot.py",
+     '            self.config.debug = said == ["on"]\n',
+     "            self.config.debug = True\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /debug ON and /debug Off are read like on and off",
+     "app/telegram_bot.py",
+     "        said = [w.lower() for w in text.split()[1:]]\n",
+     "        said = [w for w in text.split()[1:]]\n",
+     "test_telegram_dispatch_matrix.py"),
+
     ("Telegram /restart <name> runs the lifecycle command, not the self-restart",
      "app/telegram_bot.py",
      '        "restart": _word("_cmd_lifecycle", exact={"/restart": "_cmd_restart_self"}),\n',
