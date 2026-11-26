@@ -151,7 +151,9 @@ def _ended(code, lines):
 #: is one procedure that runs hundreds of others, and it outgrew 15 — 876 s
 #: on its own on 21.11.2026 with 768 entries, and past 900 s inside a full
 #: run. A test sets it lower to drive the timeout.
-PROC_TIMEOUT = 1800
+#: 60 minutes since 26.11.2026: with 1091 entries the ratchet ran 1800 s
+#: on its own and was killed at 1800 s inside a full run (core split, D6).
+PROC_TIMEOUT = 3600
 
 
 def _as_text(b):

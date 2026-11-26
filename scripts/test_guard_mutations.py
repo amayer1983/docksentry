@@ -650,6 +650,43 @@ GUARDED = [
      "            self.send_message(self._self_audit_text(None))\n",
      "test_selfcheck.py"),
 
+    # D6: the check and update family as methods.
+    ("Telegram /check --dry-run runs its own command, not /check",
+     "app/telegram_bot.py",
+     "            self._cmd_check_dry_run(text, checker, scheduler, user_id)\n",
+     "            self._cmd_check(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /check <name> runs its own command, not /update <name>",
+     "app/telegram_bot.py",
+     "            self._cmd_check_arg(text, checker, scheduler, user_id)\n",
+     "            self._cmd_update(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /update runs its own command, not /check <name>",
+     "app/telegram_bot.py",
+     "            self._cmd_update(text, checker, scheduler, user_id)\n",
+     "            self._cmd_check_arg(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram bare /check runs its own command, not the dry run",
+     "app/telegram_bot.py",
+     "            self._cmd_check(text, checker, scheduler, user_id)\n",
+     "            self._cmd_check_dry_run(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /updateall runs its own command, not /update",
+     "app/telegram_bot.py",
+     "            self._cmd_updateall(text, checker, scheduler, user_id, chat_id)\n",
+     "            self._cmd_update(text, checker, scheduler, user_id)\n",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("Telegram /updateall's Update all press carries the chat it was typed in",
+     "app/telegram_bot.py",
+     "            self._cmd_updateall(text, checker, scheduler, user_id, chat_id)\n",
+     "            self._cmd_updateall(text, checker, scheduler, user_id, None)\n",
+     "test_telegram_dispatch_matrix.py"),
+
     ("every language file carries the same keys as English",
      "app/lang/de.json",
      '"status_queued"',
@@ -2504,8 +2541,10 @@ GUARDED = [
 
     ('…nor Telegram /update <name>, which says why instead of "no match"',
      'app/telegram_bot.py',
-     '                if getattr(updates, "pin_list_unreadable", False):\n                    pins_unreadable = True',
-     '                if False:\n                    pins_unreadable = True',
+     '            if getattr(updates, "pin_list_unreadable", False):\n'
+     '                pins_unreadable = True',
+     '            if False:\n'
+     '                pins_unreadable = True',
      'test_pin_unreadable_paths.py'),
 
     ('/check says nothing was checked when the pin list is unreadable',
@@ -2516,14 +2555,48 @@ GUARDED = [
 
     ('…and so does /check --dry-run',
      'app/telegram_bot.py',
-     '                if getattr(updates, "pin_list_unreadable", False):\n                    if not pins_said:\n                        self.send_message(\n                            self.t("check_pin_list_unreadable"))\n                        pins_said = True\n                    return\n                if updates:\n                    found = True\n                    self.send_message(self._build_dry_run(updates,',
-     '                if False:\n                    if not pins_said:\n                        self.send_message(\n                            self.t("check_pin_list_unreadable"))\n                        pins_said = True\n                    return\n                if updates:\n                    found = True\n                    self.send_message(self._build_dry_run(updates,',
+     '            if getattr(updates, "pin_list_unreadable", False):\n'
+     '                if not pins_said:\n'
+     '                    self.send_message(\n'
+     '                        self.t("check_pin_list_unreadable"))\n'
+     '                    pins_said = True\n'
+     '                return\n'
+     '            if updates:\n'
+     '                found = True\n'
+     '                self.send_message(self._build_dry_run(updates,',
+     '            if False:\n'
+     '                if not pins_said:\n'
+     '                    self.send_message(\n'
+     '                        self.t("check_pin_list_unreadable"))\n'
+     '                    pins_said = True\n'
+     '                return\n'
+     '            if updates:\n'
+     '                found = True\n'
+     '                self.send_message(self._build_dry_run(updates,',
      'test_pin_unreadable_paths.py'),
 
     ('…and /check <name>',
      'app/telegram_bot.py',
-     '                if getattr(updates, "pin_list_unreadable", False):\n                    if not pins_said:\n                        self.send_message(\n                            self.t("check_pin_list_unreadable"))\n                        pins_said = True\n                    return\n                if updates:\n                    found = True\n                    self.notify_updates(updates)\n            container_flags.check_on_hosts(',
-     '                if False:\n                    if not pins_said:\n                        self.send_message(\n                            self.t("check_pin_list_unreadable"))\n                        pins_said = True\n                    return\n                if updates:\n                    found = True\n                    self.notify_updates(updates)\n            container_flags.check_on_hosts(',
+     '            if getattr(updates, "pin_list_unreadable", False):\n'
+     '                if not pins_said:\n'
+     '                    self.send_message(\n'
+     '                        self.t("check_pin_list_unreadable"))\n'
+     '                    pins_said = True\n'
+     '                return\n'
+     '            if updates:\n'
+     '                found = True\n'
+     '                self.notify_updates(updates)\n'
+     '        container_flags.check_on_hosts(',
+     '            if False:\n'
+     '                if not pins_said:\n'
+     '                    self.send_message(\n'
+     '                        self.t("check_pin_list_unreadable"))\n'
+     '                    pins_said = True\n'
+     '                return\n'
+     '            if updates:\n'
+     '                found = True\n'
+     '                self.notify_updates(updates)\n'
+     '        container_flags.check_on_hosts(',
      'test_pin_unreadable_paths.py'),
 
     ('Discord /check says nothing was checked when the pin list is unreadable',
@@ -3621,18 +3694,18 @@ GUARDED = [
 
     ("Telegram /check <name> names the hosts that did not answer",
      'app/telegram_bot.py',
-     '            # before the check starts on the ones that did.\n'
-     '            tail = self._lookup_tail(bool(selections), first_err, unreachable)\n',
-     '            # before the check starts on the ones that did.\n'
-     '            tail = self._lookup_tail(bool(selections), first_err, [])\n',
+     '        # before the check starts on the ones that did.\n'
+     '        tail = self._lookup_tail(bool(selections), first_err, unreachable)\n',
+     '        # before the check starts on the ones that did.\n'
+     '        tail = self._lookup_tail(bool(selections), first_err, [])\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("Telegram /update <name> names the hosts that did not answer",
      'app/telegram_bot.py',
-     '            # the lookup ends, before anything is checked or updated.\n'
-     '            tail = self._lookup_tail(bool(selections), first_err, unreachable)\n',
-     '            # the lookup ends, before anything is checked or updated.\n'
-     '            tail = self._lookup_tail(bool(selections), first_err, [])\n',
+     '        # the lookup ends, before anything is checked or updated.\n'
+     '        tail = self._lookup_tail(bool(selections), first_err, unreachable)\n',
+     '        # the lookup ends, before anything is checked or updated.\n'
+     '        tail = self._lookup_tail(bool(selections), first_err, [])\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("found nowhere that answered: Telegram's 'not found' leads the unreachable lines",
@@ -4044,32 +4117,32 @@ GUARDED = [
 
     ("the dry run says a failed host without a hint, as it always did",
      'app/telegram_bot.py',
-     '                debug_sink=self, on_host=_dry, t=self.t)\n',
-     '                debug_sink=self, hint=True, on_host=_dry, t=self.t)\n',
+     '            debug_sink=self, on_host=_dry, t=self.t)\n',
+     '            debug_sink=self, hint=True, on_host=_dry, t=self.t)\n',
      'test_check_on_hosts.py'),
 
     ("…and so does /check <name>",
      'app/telegram_bot.py',
-     '                only_for=scoped.__getitem__, debug_sink=self,\n'
-     '                on_host=_scoped_check, t=self.t)\n',
-     '                only_for=scoped.__getitem__, debug_sink=self, hint=True,\n'
-     '                on_host=_scoped_check, t=self.t)\n',
+     '            only_for=scoped.__getitem__, debug_sink=self,\n'
+     '            on_host=_scoped_check, t=self.t)\n',
+     '            only_for=scoped.__getitem__, debug_sink=self, hint=True,\n'
+     '            on_host=_scoped_check, t=self.t)\n',
      'test_check_on_hosts.py'),
 
     ("Telegram /check <name> scopes each host's check to its matches",
      'app/telegram_bot.py',
-     '                only_for=scoped.__getitem__, debug_sink=self,\n'
-     '                on_host=_scoped_check, t=self.t)\n',
-     '                only_for=None, debug_sink=self,\n'
-     '                on_host=_scoped_check, t=self.t)\n',
+     '            only_for=scoped.__getitem__, debug_sink=self,\n'
+     '            on_host=_scoped_check, t=self.t)\n',
+     '            only_for=None, debug_sink=self,\n'
+     '            on_host=_scoped_check, t=self.t)\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("…and so does /update <name>",
      'app/telegram_bot.py',
-     '                only_for=scoped.__getitem__, debug_sink=self,\n'
-     '                on_host=_batch, t=self.t)\n',
-     '                only_for=None, debug_sink=self,\n'
-     '                on_host=_batch, t=self.t)\n',
+     '            only_for=scoped.__getitem__, debug_sink=self,\n'
+     '            on_host=_batch, t=self.t)\n',
+     '            only_for=None, debug_sink=self,\n'
+     '            on_host=_batch, t=self.t)\n',
      'test_telegram_dispatch_matrix.py'),
 
     # W6d: Discord's /check walk is check_on_hosts too.
@@ -4765,35 +4838,35 @@ GUARDED = [
 
     ("Telegram /check --dry-run takes the cache",
      'app/telegram_bot.py',
-     '                use_cache=True,\n'
-     '                debug_sink=self, on_host=_dry, t=self.t)\n',
-     '                use_cache=False,\n'
-     '                debug_sink=self, on_host=_dry, t=self.t)\n',
+     '            use_cache=True,\n'
+     '            debug_sink=self, on_host=_dry, t=self.t)\n',
+     '            use_cache=False,\n'
+     '            debug_sink=self, on_host=_dry, t=self.t)\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("Telegram /check <name>'s check takes the cache",
      'app/telegram_bot.py',
-     '                use_cache=True,\n'
-     '                only_for=scoped.__getitem__, debug_sink=self,\n'
-     '                on_host=_scoped_check, t=self.t)\n',
-     '                use_cache=False,\n'
-     '                only_for=scoped.__getitem__, debug_sink=self,\n'
-     '                on_host=_scoped_check, t=self.t)\n',
+     '            use_cache=True,\n'
+     '            only_for=scoped.__getitem__, debug_sink=self,\n'
+     '            on_host=_scoped_check, t=self.t)\n',
+     '            use_cache=False,\n'
+     '            only_for=scoped.__getitem__, debug_sink=self,\n'
+     '            on_host=_scoped_check, t=self.t)\n',
      'test_check_on_hosts.py'),
 
     ("Telegram /update <name>'s check never takes the cache",
      'app/telegram_bot.py',
-     '                only_for=scoped.__getitem__, debug_sink=self,\n'
-     '                on_host=_batch, t=self.t)\n',
-     '                only_for=scoped.__getitem__, debug_sink=self,\n'
-     '                use_cache=True, on_host=_batch, t=self.t)\n',
+     '            only_for=scoped.__getitem__, debug_sink=self,\n'
+     '            on_host=_batch, t=self.t)\n',
+     '            only_for=scoped.__getitem__, debug_sink=self,\n'
+     '            use_cache=True, on_host=_batch, t=self.t)\n',
      'test_check_on_hosts.py'),
 
     ("Telegram /check <name>'s lookup is a read",
      'app/telegram_bot.py',
-     '                    arg, backend=self._backend_for(host), host=host,\n'
-     '                    read=True)\n',
-     '                    arg, backend=self._backend_for(host), host=host)\n',
+     '                arg, backend=self._backend_for(host), host=host,\n'
+     '                read=True)\n',
+     '                arg, backend=self._backend_for(host), host=host)\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("Telegram /status <name> takes the cache",
@@ -6019,16 +6092,16 @@ GUARDED = [
 
     ("a busy /update checks nothing and asks no host (#26)",
      'app/telegram_bot.py',
-     '            if self.update_running:\n'
-     '                # Busy (Q16): no lookup and no check now',
-     '            if False:\n'
-     '                # Busy (Q16): no lookup and no check now',
+     '        if self.update_running:\n'
+     '            # Busy (Q16): no lookup and no check now',
+     '        if False:\n'
+     '            # Busy (Q16): no lookup and no check now',
      'test_check_glob_only.py'),
 
     ("…and hands on what the pending list holds for the pattern",
      'app/telegram_bot.py',
-     '                entries = self._pending_matching(arg, targets)\n',
-     '                entries = []\n',
+     '            entries = self._pending_matching(arg, targets)\n',
+     '            entries = []\n',
      'test_check_glob_only.py'),
 
     ("…a plain name only exactly, never a prefix of a pending name",
@@ -6101,14 +6174,14 @@ GUARDED = [
 
     ("…the busy /update hands that line on to run_updates",
      'app/telegram_bot.py',
-     '                                         "queued_note": note}).start()\n',
-     '                                         "queued_note": None}).start()\n',
+     '                                     "queued_note": note}).start()\n',
+     '                                     "queued_note": None}).start()\n',
      'test_check_glob_only.py'),
 
     ("…only for a glob, not for a plain pending name",
      'app/telegram_bot.py',
-     '                        if lifecycle.is_glob(arg) else None)\n',
-     '                        if True else None)\n',
+     '                    if lifecycle.is_glob(arg) else None)\n',
+     '                    if True else None)\n',
      'test_check_glob_only.py'),
 
     ("…and names the typed pattern in every language",

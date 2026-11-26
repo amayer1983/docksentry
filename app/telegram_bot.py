@@ -4735,6 +4735,325 @@ class TelegramBot:
             + self.t("help_docs_footer")
         )
 
+    # The check and update family: /check --dry-run (and /dryrun),
+    # /check <arg>, /update, bare /check and /updateall. Same signature
+    # as the families above; /updateall also takes the chat id, because
+    # the "Update all" press it puts together carries it.
+
+    def _cmd_check_dry_run(self, text, checker, scheduler, user_id):
+        # Dry run: detect updates and show what applying them WOULD do
+        # (path, dependents, major jumps) without changing anything.
+        if self.update_running:
+            self.send_message(self.t("update_already_running"))
+            return
+        self.send_message(self.t("checking_updates"))
+        # Every managed host, exactly like the arg-less `/check` (_cmd_check).
+        # This used to be a bare `checker.check_all(bot=self)` — one
+        # checker, no loop — so on a multi-host install the dry run
+        # described what would happen on the local machine and said
+        # nothing at all about the others. A dry run exists to be
+        # trusted before an update; one that silently covers half an
+        # estate is worse than none.
+        _, targets, _ = self._resolve_targets("", write=False)
+        import container_flags
+        found = False
+        pins_said = False
+
+        def _dry(hc):
+            nonlocal found, pins_said
+            updates = hc.updates
+            if hc.error is not None:
+                # One unreachable host must not stop the others being
+                # reported — same rule the scheduler follows (#7).
+                self.send_message(self.t("host_check_failed",
+                                         host=hc.host.name,
+                                         error=human(hc.error, self.t)))
+                return
+            if getattr(updates, "pin_list_unreadable", False):
+                if not pins_said:
+                    self.send_message(
+                        self.t("check_pin_list_unreadable"))
+                    pins_said = True
+                return
+            if updates:
+                found = True
+                self.send_message(self._build_dry_run(updates,
+                                                      hc.checker))
+        container_flags.check_on_hosts(
+            targets, checker_for=lambda h: self._checker_for(h, checker),
+            use_cache=True,
+            debug_sink=self, on_host=_dry, t=self.t)
+        if not found and not pins_said:
+            self.notify_no_updates()
+
+    def _cmd_check_arg(self, text, checker, scheduler, user_id):
+        # /check <name|glob> — scope the check to selected containers (#40).
+        if self.update_running:
+            self.send_message(self.t("update_already_running"))
+            return
+        arg = text.split(maxsplit=1)[1].strip()
+        # `@host` / `@all` targeting (#7). A read with no token looks at
+        # every managed host; targets is None on a single-host install,
+        # which walks the single pseudo-host below.
+        arg, targets, host_err = self._resolve_targets(arg, write=False)
+        if host_err:
+            self.send_message(host_err)
+            return
+        if not arg:
+            # `/check @nas` — a host but no container: that's the
+            # arg-less full check, aimed at the named host(s).
+            self._run_full_check(checker, targets)
+            return
+        # Resolve the names on every targeted host BEFORE announcing the
+        # check, so a name that matches nowhere still answers with the
+        # plain "not found" and nothing else — exactly as before. A host
+        # that did not answer is named along with it (W3).
+        selections = []
+        first_err = None
+        unreachable = []
+        for host in (targets or [None]):
+            names, err, gone = self._select_containers(
+                arg, backend=self._backend_for(host), host=host,
+                read=True)
+            if gone is not None:
+                unreachable.append(gone)
+                continue
+            if err:
+                first_err = first_err or err
+                continue
+            selections.append((host, names))
+        # The lookup is over: a host that did not answer is said now,
+        # before the check starts on the ones that did.
+        tail = self._lookup_tail(bool(selections), first_err, unreachable)
+        if tail:
+            self.send_message(tail)
+        if not selections:
+            return
+        self.send_message(self.t("checking_updates"))
+        import container_flags
+        matched = sum(len(n) for _, n in selections)
+        found = False
+        pins_said = False
+        # Scope the check to the matched containers via `only=` (#53,
+        # @LeeNX) instead of checking everything and filtering after.
+        # A glob that hits nothing never reaches here — _select_containers
+        # already returned glob_no_match — so each host's set is non-empty.
+        # Deliberate behaviour change: a scoped check no longer refreshes
+        # the pending state of the *other* containers as a side effect.
+        # That's intended — targeted means we only touch what was named —
+        # and the scheduled full check updates the rest anyway. check_all
+        # merges the scoped result into pending_updates.json rather than
+        # overwriting it, so the untouched entries stay put.
+        scoped = {host: set(names) for host, names in selections}
+
+        def _scoped_check(hc):
+            nonlocal found, pins_said
+            updates = hc.updates
+            if hc.error is not None:
+                # One unreachable host must not swallow the others'
+                # results — same rule the scheduler follows.
+                self.send_message(self.t("host_check_failed",
+                                         host=hc.host.name,
+                                         error=human(hc.error, self.t)))
+                return
+            if getattr(updates, "pin_list_unreadable", False):
+                if not pins_said:
+                    self.send_message(
+                        self.t("check_pin_list_unreadable"))
+                    pins_said = True
+                return
+            if updates:
+                found = True
+                self.notify_updates(updates)
+        container_flags.check_on_hosts(
+            [host for host, _ in selections],
+            checker_for=lambda h: self._checker_for(h, checker),
+            use_cache=True,
+            only_for=scoped.__getitem__, debug_sink=self,
+            on_host=_scoped_check, t=self.t)
+        if not found and not pins_said:
+            self.send_message(self.t("check_scoped_uptodate",
+                                     count=matched, pattern=arg))
+
+    def _cmd_update(self, text, checker, scheduler, user_id):
+        # /update <name|glob> — check then update only the matching
+        # containers that actually have a pending update (#40). Bulk by
+        # design; the user typing the pattern is the explicit go-ahead,
+        # and run_updates carries all the group/guard gates + the mutex.
+        parts = text.split(maxsplit=1)
+        if len(parts) < 2:
+            self.send_message(self.t("update_usage"))
+            return
+        raw_arg = parts[1].strip()
+        # `/update` changes things, so with no `@host` token it stays on
+        # the local machine (#7) — and says so, see `_host_hint`.
+        # `@<name>` / `@all` aim it elsewhere deliberately.
+        arg, targets, host_err = self._resolve_targets(raw_arg, write=True)
+        if host_err:
+            self.send_message(host_err)
+            return
+        if not arg:
+            # `/update @nas` — a host but nothing to update. `/update`
+            # has always required a name or glob; `/update * @nas` is
+            # the "everything on nas" form.
+            self.send_message(self.t("update_usage"))
+            return
+        if self.update_running:
+            # Busy (Q16): no lookup and no check now — a check while
+            # an update runs sees the containers in flight as still
+            # outdated (#26). What the pending list already holds
+            # for the pattern goes to `run_updates`, which queues it
+            # behind the running update. A name the list does not
+            # hold gets "busy, try again" as before: nothing is
+            # remembered to be checked later (my decision of
+            # 18.11.2026). A glob may match more than the list holds;
+            # those were not checked, and the answer says so.
+            entries = self._pending_matching(arg, targets)
+            if not entries:
+                self.send_message(self.t("update_already_running"))
+                return
+            import lifecycle
+            note = (self.t("update_busy_glob_unchecked",
+                           pattern=raw_arg)
+                    if lifecycle.is_glob(arg) else None)
+            threading.Thread(target=self.run_updates, args=(checker,),
+                             kwargs={"updates": entries,
+                                     "queued_note": note}).start()
+            return
+        selections = []
+        first_err = None
+        unreachable = []
+        for host in (targets or [None]):
+            names, err, gone = self._select_containers(
+                arg, backend=self._backend_for(host), host=host)
+            if gone is not None:
+                unreachable.append(gone)
+                continue
+            if err:
+                first_err = first_err or err
+                continue
+            selections.append((host, names))
+        # Same as /check: the hosts that did not answer are said when
+        # the lookup ends, before anything is checked or updated.
+        tail = self._lookup_tail(bool(selections), first_err, unreachable)
+        if tail:
+            self.send_message(tail)
+        if not selections:
+            return
+        self.send_message(self.t("checking_updates"))
+        import container_flags
+        batches = []
+        pins_unreadable = False
+        # Scope the check to the matched containers via `only=` (#53,
+        # @LeeNX) instead of checking everything and filtering after.
+        # A glob that hits nothing never reaches here — _select_containers
+        # already returned glob_no_match — so each host's set is non-empty.
+        # Deliberate behaviour change: a scoped check no longer refreshes
+        # the pending state of the *other* containers as a side effect.
+        # That's intended — targeted means we only touch what was named —
+        # and the scheduled full check updates the rest anyway. The
+        # returned `updates` already contains only the matched containers
+        # that have a pending update, so run_updates below acts on exactly
+        # them, unchanged.
+        scoped = {host: set(names) for host, names in selections}
+
+        def _batch(hc):
+            nonlocal pins_unreadable
+            updates = hc.updates
+            if hc.error is not None:
+                self.send_message(self.t("host_check_failed",
+                                         host=hc.host.name,
+                                         error=human(hc.error, self.t)))
+                return
+            if getattr(updates, "pin_list_unreadable", False):
+                pins_unreadable = True
+                return
+            if updates:
+                batches.append((hc.checker, updates))
+        container_flags.check_on_hosts(
+            [host for host, _ in selections],
+            checker_for=lambda h: self._checker_for(h, checker),
+            only_for=scoped.__getitem__, debug_sink=self,
+            on_host=_batch, t=self.t)
+        if pins_unreadable:
+            # Not "no update matches": nothing could be checked, and
+            # nothing may run (see `pin_list_unreadable`).
+            self.send_message(self.t("update_refused_pin_list"))
+            return
+        if not batches:
+            self.send_message(self.t("update_scoped_none", pattern=arg)
+                              + self._host_hint(raw_arg))
+            return
+        total = sum(len(u) for _, u in batches)
+        self.send_message(self.t("update_scoped_starting",
+                                 count=total, pattern=arg)
+                          + self._host_hint(raw_arg))
+        if len(batches) == 1:
+            host_checker, updates = batches[0]
+            threading.Thread(target=self.run_updates,
+                             args=(host_checker,),
+                             kwargs={"updates": updates}).start()
+        else:
+            # Several hosts: one after the other, in registry order.
+            # run_updates takes the single update mutex for the length
+            # of each batch, so they cannot overlap anyway — doing it
+            # in one thread just makes that explicit.
+            def _run_batches(batches=batches):
+                for host_checker, updates in batches:
+                    self.run_updates(host_checker, updates=updates)
+            threading.Thread(target=_run_batches).start()
+
+    def _cmd_check(self, text, checker, scheduler, user_id):
+        # Don't run a check while a manual update is in progress —
+        # `check_all` would still see in-flight containers as
+        # "available" (they're on the pre-pull digest until the
+        # recreate lands), producing a misleading second "Updates
+        # Available" notification a few seconds after the user
+        # already tapped "Update all". `run_updates` itself is
+        # single-instance protected so no data harm, but the UX
+        # confusion was real. Reported by @famewolf in #26.
+        if self.update_running:
+            self.send_message(self.t("update_already_running"))
+            return
+        # Every managed host (#7) — a look-around costs nothing but
+        # time, so the wide default is the useful one here.
+        _, targets, _ = self._resolve_targets("", write=False)
+        self._run_full_check(checker, targets)
+
+    def _cmd_updateall(self, text, checker, scheduler, user_id, chat_id):
+        # `/updateall @nas` used to drop the `@nas` on the floor and
+        # update every host — the argument was never parsed at all,
+        # and the answer to "just the NAS please" was "everything,
+        # everywhere, no questions asked" (#2, three-host setup).
+        _raw = text.split(maxsplit=1)
+        _raw = _raw[1].strip() if len(_raw) > 1 else ""
+        _arg, _targets, _err = self._resolve_targets(_raw, write=True)
+        if _err:
+            self.send_message(_err)
+            return
+        if _arg:
+            # `/updateall` takes a host and nothing else. A container
+            # name here means the user wanted `/update`, and quietly
+            # updating everything instead is the worst reading.
+            self.send_message(self.t("updateall_usage"))
+            return
+        _snapshot = None
+        if _targets is not None:
+            _names = {h.name for h in _targets}
+            _snapshot = [u for u in read_pending(self.config.pending_file)
+                         if (u.get("host") or self.hosts.local.name)
+                         in _names]
+            if not _snapshot:
+                self.send_message(self.t("no_pending_updates")
+                                  + self._host_hint(_raw))
+                return
+        self._handle_callback({"data": "update_all",
+                               "from": {"id": user_id},
+                               "id": "cmd",
+                               "message": {"message_id": None,
+                                           "chat": {"id": chat_id}}},
+                              checker, snapshot=_snapshot)
+
     def _handle_message(self, message, checker, scheduler):
         text = message.get("text", "")
         user_id = str(message.get("from", {}).get("id", ""))
@@ -4818,284 +5137,16 @@ class TelegramBot:
                                       status_targets)
 
         elif text in ("/check --dry-run", "/check dry-run", "/dryrun"):
-            # Dry run: detect updates and show what applying them WOULD do
-            # (path, dependents, major jumps) without changing anything.
-            if self.update_running:
-                self.send_message(self.t("update_already_running"))
-                return
-            self.send_message(self.t("checking_updates"))
-            # Every managed host, exactly like the arg-less `/check` above.
-            # This used to be a bare `checker.check_all(bot=self)` — one
-            # checker, no loop — so on a multi-host install the dry run
-            # described what would happen on the local machine and said
-            # nothing at all about the others. A dry run exists to be
-            # trusted before an update; one that silently covers half an
-            # estate is worse than none.
-            _, targets, _ = self._resolve_targets("", write=False)
-            import container_flags
-            found = False
-            pins_said = False
-
-            def _dry(hc):
-                nonlocal found, pins_said
-                updates = hc.updates
-                if hc.error is not None:
-                    # One unreachable host must not stop the others being
-                    # reported — same rule the scheduler follows (#7).
-                    self.send_message(self.t("host_check_failed",
-                                             host=hc.host.name,
-                                             error=human(hc.error, self.t)))
-                    return
-                if getattr(updates, "pin_list_unreadable", False):
-                    if not pins_said:
-                        self.send_message(
-                            self.t("check_pin_list_unreadable"))
-                        pins_said = True
-                    return
-                if updates:
-                    found = True
-                    self.send_message(self._build_dry_run(updates,
-                                                          hc.checker))
-            container_flags.check_on_hosts(
-                targets, checker_for=lambda h: self._checker_for(h, checker),
-                use_cache=True,
-                debug_sink=self, on_host=_dry, t=self.t)
-            if not found and not pins_said:
-                self.notify_no_updates()
+            self._cmd_check_dry_run(text, checker, scheduler, user_id)
 
         elif text.startswith("/check ") and len(text.split(maxsplit=1)) > 1:
-            # /check <name|glob> — scope the check to selected containers (#40).
-            if self.update_running:
-                self.send_message(self.t("update_already_running"))
-                return
-            arg = text.split(maxsplit=1)[1].strip()
-            # `@host` / `@all` targeting (#7). A read with no token looks at
-            # every managed host; targets is None on a single-host install,
-            # which walks the single pseudo-host below.
-            arg, targets, host_err = self._resolve_targets(arg, write=False)
-            if host_err:
-                self.send_message(host_err)
-                return
-            if not arg:
-                # `/check @nas` — a host but no container: that's the
-                # arg-less full check, aimed at the named host(s).
-                self._run_full_check(checker, targets)
-                return
-            # Resolve the names on every targeted host BEFORE announcing the
-            # check, so a name that matches nowhere still answers with the
-            # plain "not found" and nothing else — exactly as before. A host
-            # that did not answer is named along with it (W3).
-            selections = []
-            first_err = None
-            unreachable = []
-            for host in (targets or [None]):
-                names, err, gone = self._select_containers(
-                    arg, backend=self._backend_for(host), host=host,
-                    read=True)
-                if gone is not None:
-                    unreachable.append(gone)
-                    continue
-                if err:
-                    first_err = first_err or err
-                    continue
-                selections.append((host, names))
-            # The lookup is over: a host that did not answer is said now,
-            # before the check starts on the ones that did.
-            tail = self._lookup_tail(bool(selections), first_err, unreachable)
-            if tail:
-                self.send_message(tail)
-            if not selections:
-                return
-            self.send_message(self.t("checking_updates"))
-            import container_flags
-            matched = sum(len(n) for _, n in selections)
-            found = False
-            pins_said = False
-            # Scope the check to the matched containers via `only=` (#53,
-            # @LeeNX) instead of checking everything and filtering after.
-            # A glob that hits nothing never reaches here — _select_containers
-            # already returned glob_no_match — so each host's set is non-empty.
-            # Deliberate behaviour change: a scoped check no longer refreshes
-            # the pending state of the *other* containers as a side effect.
-            # That's intended — targeted means we only touch what was named —
-            # and the scheduled full check updates the rest anyway. check_all
-            # merges the scoped result into pending_updates.json rather than
-            # overwriting it, so the untouched entries stay put.
-            scoped = {host: set(names) for host, names in selections}
-
-            def _scoped_check(hc):
-                nonlocal found, pins_said
-                updates = hc.updates
-                if hc.error is not None:
-                    # One unreachable host must not swallow the others'
-                    # results — same rule the scheduler follows.
-                    self.send_message(self.t("host_check_failed",
-                                             host=hc.host.name,
-                                             error=human(hc.error, self.t)))
-                    return
-                if getattr(updates, "pin_list_unreadable", False):
-                    if not pins_said:
-                        self.send_message(
-                            self.t("check_pin_list_unreadable"))
-                        pins_said = True
-                    return
-                if updates:
-                    found = True
-                    self.notify_updates(updates)
-            container_flags.check_on_hosts(
-                [host for host, _ in selections],
-                checker_for=lambda h: self._checker_for(h, checker),
-                use_cache=True,
-                only_for=scoped.__getitem__, debug_sink=self,
-                on_host=_scoped_check, t=self.t)
-            if not found and not pins_said:
-                self.send_message(self.t("check_scoped_uptodate",
-                                         count=matched, pattern=arg))
+            self._cmd_check_arg(text, checker, scheduler, user_id)
 
         elif text == "/update" or (text.startswith("/update ") and len(text.split(maxsplit=1)) > 1):
-            # /update <name|glob> — check then update only the matching
-            # containers that actually have a pending update (#40). Bulk by
-            # design; the user typing the pattern is the explicit go-ahead,
-            # and run_updates carries all the group/guard gates + the mutex.
-            parts = text.split(maxsplit=1)
-            if len(parts) < 2:
-                self.send_message(self.t("update_usage"))
-                return
-            raw_arg = parts[1].strip()
-            # `/update` changes things, so with no `@host` token it stays on
-            # the local machine (#7) — and says so, see `_host_hint`.
-            # `@<name>` / `@all` aim it elsewhere deliberately.
-            arg, targets, host_err = self._resolve_targets(raw_arg, write=True)
-            if host_err:
-                self.send_message(host_err)
-                return
-            if not arg:
-                # `/update @nas` — a host but nothing to update. `/update`
-                # has always required a name or glob; `/update * @nas` is
-                # the "everything on nas" form.
-                self.send_message(self.t("update_usage"))
-                return
-            if self.update_running:
-                # Busy (Q16): no lookup and no check now — a check while
-                # an update runs sees the containers in flight as still
-                # outdated (#26). What the pending list already holds
-                # for the pattern goes to `run_updates`, which queues it
-                # behind the running update. A name the list does not
-                # hold gets "busy, try again" as before: nothing is
-                # remembered to be checked later (my decision of
-                # 18.11.2026). A glob may match more than the list holds;
-                # those were not checked, and the answer says so.
-                entries = self._pending_matching(arg, targets)
-                if not entries:
-                    self.send_message(self.t("update_already_running"))
-                    return
-                import lifecycle
-                note = (self.t("update_busy_glob_unchecked",
-                               pattern=raw_arg)
-                        if lifecycle.is_glob(arg) else None)
-                threading.Thread(target=self.run_updates, args=(checker,),
-                                 kwargs={"updates": entries,
-                                         "queued_note": note}).start()
-                return
-            selections = []
-            first_err = None
-            unreachable = []
-            for host in (targets or [None]):
-                names, err, gone = self._select_containers(
-                    arg, backend=self._backend_for(host), host=host)
-                if gone is not None:
-                    unreachable.append(gone)
-                    continue
-                if err:
-                    first_err = first_err or err
-                    continue
-                selections.append((host, names))
-            # Same as /check: the hosts that did not answer are said when
-            # the lookup ends, before anything is checked or updated.
-            tail = self._lookup_tail(bool(selections), first_err, unreachable)
-            if tail:
-                self.send_message(tail)
-            if not selections:
-                return
-            self.send_message(self.t("checking_updates"))
-            import container_flags
-            batches = []
-            pins_unreadable = False
-            # Scope the check to the matched containers via `only=` (#53,
-            # @LeeNX) instead of checking everything and filtering after.
-            # A glob that hits nothing never reaches here — _select_containers
-            # already returned glob_no_match — so each host's set is non-empty.
-            # Deliberate behaviour change: a scoped check no longer refreshes
-            # the pending state of the *other* containers as a side effect.
-            # That's intended — targeted means we only touch what was named —
-            # and the scheduled full check updates the rest anyway. The
-            # returned `updates` already contains only the matched containers
-            # that have a pending update, so run_updates below acts on exactly
-            # them, unchanged.
-            scoped = {host: set(names) for host, names in selections}
-
-            def _batch(hc):
-                nonlocal pins_unreadable
-                updates = hc.updates
-                if hc.error is not None:
-                    self.send_message(self.t("host_check_failed",
-                                             host=hc.host.name,
-                                             error=human(hc.error, self.t)))
-                    return
-                if getattr(updates, "pin_list_unreadable", False):
-                    pins_unreadable = True
-                    return
-                if updates:
-                    batches.append((hc.checker, updates))
-            container_flags.check_on_hosts(
-                [host for host, _ in selections],
-                checker_for=lambda h: self._checker_for(h, checker),
-                only_for=scoped.__getitem__, debug_sink=self,
-                on_host=_batch, t=self.t)
-            if pins_unreadable:
-                # Not "no update matches": nothing could be checked, and
-                # nothing may run (see `pin_list_unreadable`).
-                self.send_message(self.t("update_refused_pin_list"))
-                return
-            if not batches:
-                self.send_message(self.t("update_scoped_none", pattern=arg)
-                                  + self._host_hint(raw_arg))
-                return
-            total = sum(len(u) for _, u in batches)
-            self.send_message(self.t("update_scoped_starting",
-                                     count=total, pattern=arg)
-                              + self._host_hint(raw_arg))
-            if len(batches) == 1:
-                host_checker, updates = batches[0]
-                threading.Thread(target=self.run_updates,
-                                 args=(host_checker,),
-                                 kwargs={"updates": updates}).start()
-            else:
-                # Several hosts: one after the other, in registry order.
-                # run_updates takes the single update mutex for the length
-                # of each batch, so they cannot overlap anyway — doing it
-                # in one thread just makes that explicit.
-                def _run_batches(batches=batches):
-                    for host_checker, updates in batches:
-                        self.run_updates(host_checker, updates=updates)
-                threading.Thread(target=_run_batches).start()
+            self._cmd_update(text, checker, scheduler, user_id)
 
         elif text == "/check":
-            # Don't run a check while a manual update is in progress —
-            # `check_all` would still see in-flight containers as
-            # "available" (they're on the pre-pull digest until the
-            # recreate lands), producing a misleading second "Updates
-            # Available" notification a few seconds after the user
-            # already tapped "Update all". `run_updates` itself is
-            # single-instance protected so no data harm, but the UX
-            # confusion was real. Reported by @famewolf in #26.
-            if self.update_running:
-                self.send_message(self.t("update_already_running"))
-                return
-            # Every managed host (#7) — a look-around costs nothing but
-            # time, so the wide default is the useful one here.
-            _, targets, _ = self._resolve_targets("", write=False)
-            self._run_full_check(checker, targets)
+            self._cmd_check(text, checker, scheduler, user_id)
 
         elif text == "/changelog":
             self._cmd_changelog(text, checker, scheduler, user_id)
@@ -5197,39 +5248,7 @@ class TelegramBot:
         elif text.startswith("/restore"):
             self._cmd_restore(text, checker, scheduler, user_id)
         elif text.startswith("/updateall"):
-            # `/updateall @nas` used to drop the `@nas` on the floor and
-            # update every host — the argument was never parsed at all,
-            # and the answer to "just the NAS please" was "everything,
-            # everywhere, no questions asked" (#2, three-host setup).
-            _raw = text.split(maxsplit=1)
-            _raw = _raw[1].strip() if len(_raw) > 1 else ""
-            _arg, _targets, _err = self._resolve_targets(_raw, write=True)
-            if _err:
-                self.send_message(_err)
-                return
-            if _arg:
-                # `/updateall` takes a host and nothing else. A container
-                # name here means the user wanted `/update`, and quietly
-                # updating everything instead is the worst reading.
-                self.send_message(self.t("updateall_usage"))
-                return
-            _snapshot = None
-            if _targets is not None:
-                _names = {h.name for h in _targets}
-                _snapshot = [u for u in read_pending(self.config.pending_file)
-                             if (u.get("host") or self.hosts.local.name)
-                             in _names]
-                if not _snapshot:
-                    self.send_message(self.t("no_pending_updates")
-                                      + self._host_hint(_raw))
-                    return
-            self._handle_callback({"data": "update_all",
-                                   "from": {"id": user_id},
-                                   "id": "cmd",
-                                   "message": {"message_id": None,
-                                               "chat": {"id": chat_id}}},
-                                  checker, snapshot=_snapshot)
-            return
+            self._cmd_updateall(text, checker, scheduler, user_id, chat_id)
         elif text.startswith("/backup"):
             self._cmd_backup(text, checker, scheduler, user_id)
         elif text.startswith("/audit"):

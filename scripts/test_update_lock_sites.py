@@ -276,8 +276,14 @@ UPDATE_RUNNING_READS = {
         (1, "property onto engine.update_running"),
     ("telegram_bot.py", "TelegramBot._handle_callback"):
         (2, "lifecycle buttons pass it to lifecycle._guard"),
-    ("telegram_bot.py", "TelegramBot._handle_message"):
-        (4, "pre-gates: /check --dry-run, /check <name>, /update, /check"),
+    ("telegram_bot.py", "TelegramBot._cmd_check_dry_run"):
+        (1, "pre-gate for /check --dry-run"),
+    ("telegram_bot.py", "TelegramBot._cmd_check_arg"):
+        (1, "pre-gate for /check <name>"),
+    ("telegram_bot.py", "TelegramBot._cmd_update"):
+        (1, "pre-gate for /update"),
+    ("telegram_bot.py", "TelegramBot._cmd_check"):
+        (1, "pre-gate for /check"),
     ("telegram_bot.py", "TelegramBot._cmd_lifecycle"):
         (1, "/start|stop|restart pass it to lifecycle"),
     ("discord_bot.py", "DiscordBot._cmd_check"): (1, "pre-gate for /check"),
@@ -463,12 +469,17 @@ BUSY_MESSAGES = {
     ("telegram_bot.py", "TelegramBot._queued_answer",
      "update_batch_line_same_running"): (1, "queue: the one running "
                                             "right now"),
-    ("telegram_bot.py", "TelegramBot._handle_message",
-     "update_already_running"): (4, "pre-gate: /check --dry-run, "
-                                    "/check <name>, /update, /check"),
+    ("telegram_bot.py", "TelegramBot._cmd_check_dry_run",
+     "update_already_running"): (1, "pre-gate: /check --dry-run"),
+    ("telegram_bot.py", "TelegramBot._cmd_check_arg",
+     "update_already_running"): (1, "pre-gate: /check <name>"),
+    ("telegram_bot.py", "TelegramBot._cmd_update",
+     "update_already_running"): (1, "pre-gate: /update"),
+    ("telegram_bot.py", "TelegramBot._cmd_check",
+     "update_already_running"): (1, "pre-gate: /check"),
     ("telegram_bot.py", "TelegramBot._cmd_status_overview",
      "status_queued"): (1, "queue: /status shows it"),
-    ("telegram_bot.py", "TelegramBot._handle_message",
+    ("telegram_bot.py", "TelegramBot._cmd_update",
      "update_busy_glob_unchecked"): (1, "queue: a busy glob, the rest "
                                         "was not checked"),
     # Not said, compared: the glob note goes only under an answer where
