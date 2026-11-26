@@ -280,6 +280,8 @@ UPDATE_RUNNING_READS = {
         (1, "lifecycle buttons pass it to lifecycle._guard"),
     ("telegram_bot.py", "TelegramBot._cmd_check_dry_run"):
         (1, "pre-gate for /check --dry-run"),
+    ("telegram_bot.py", "TelegramBot._cmd_check_dry_run_arg"):
+        (1, "pre-gate for /dryrun @host"),
     ("telegram_bot.py", "TelegramBot._cmd_check_arg"):
         (1, "pre-gate for /check <name>"),
     ("telegram_bot.py", "TelegramBot._cmd_update"):
@@ -473,6 +475,8 @@ BUSY_MESSAGES = {
                                             "right now"),
     ("telegram_bot.py", "TelegramBot._cmd_check_dry_run",
      "update_already_running"): (1, "pre-gate: /check --dry-run"),
+    ("telegram_bot.py", "TelegramBot._cmd_check_dry_run_arg",
+     "update_already_running"): (1, "pre-gate: /dryrun @host"),
     ("telegram_bot.py", "TelegramBot._cmd_check_arg",
      "update_already_running"): (1, "pre-gate: /check <name>"),
     ("telegram_bot.py", "TelegramBot._cmd_update",

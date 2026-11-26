@@ -377,11 +377,14 @@ def command_word(text):
     when the text is not a command at all.
 
     A command is a slash and then letters, digits or underscores, up to
-    the first whitespace — what Telegram itself accepts as a command.
-    Deliberately narrow: a URL, a path, a lone `/` or `3/4 done` is
-    chatter, and answering "unknown command" to it would be worse than
-    the silence it replaces. Case is kept: Telegram's commands are lower
-    case, and `/Status` is not one of ours.
+    the first whitespace — a newline, a tab or a non-breaking space ends
+    it as a space does. Before D9 that held for the words matched by a
+    bare prefix (`/pin\\nweb` pinned web) and not for the ones whose test
+    wanted a literal space (`/update\\nweb` answered nothing); now it
+    holds for all of them. Deliberately narrow: a URL, a path, a lone
+    `/` or `3/4 done` is chatter, and answering "unknown command" to it
+    would be worse than the silence it replaces. Case is kept for now;
+    whether `/Status` should be `/status` is still open.
     """
     if not text or not text.startswith("/"):
         return None

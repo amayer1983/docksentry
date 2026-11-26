@@ -278,7 +278,9 @@ def _typed(text, pin_bytes):
                "_checker_for", "_run_full_check", "_lookup_tail",
                # The typed commands' own methods (core split, D6).
                "_cmd_check_dry_run", "_cmd_check_arg", "_cmd_update",
-               "_cmd_check"):
+               "_cmd_check",
+               # The dry run's body, shared with `/dryrun @host` (D9).
+               "_dry_run"):
         setattr(stub, _m, types.MethodType(getattr(TelegramBot, _m), stub))
     stub._host_tag = TelegramBot._host_tag
     stub._is_glob = TelegramBot._is_glob

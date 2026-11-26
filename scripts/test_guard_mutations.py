@@ -3084,8 +3084,51 @@ GUARDED = [
 
     ("Telegram /dryrun runs the dry run, not the check",
      "app/telegram_bot.py",
+     '        "dryrun": _word("_cmd_check_dry_run", arg="_cmd_check_dry_run_arg"),\n',
+     '        "dryrun": _word("_cmd_check", arg="_cmd_check_dry_run_arg"),\n',
+     "test_telegram_dispatch_matrix.py"),
+
+    # D9 review: `/dryrun @nas` ignored the host and reported every one.
+    ("Telegram /dryrun <arg> does not ignore the argument",
+     "app/telegram_bot.py",
+     '        "dryrun": _word("_cmd_check_dry_run", arg="_cmd_check_dry_run_arg"),\n',
      '        "dryrun": _word("_cmd_check_dry_run"),\n',
-     '        "dryrun": _word("_cmd_check"),\n',
+     "test_telegram_dispatch_matrix.py"),
+
+    ("…/dryrun @nas is the dry run on the hosts named, and only there",
+     "app/telegram_bot.py",
+     "            return\n        self._dry_run(checker, targets)\n\n    def _dry_run(",
+     "            return\n        self._dry_run(checker, self._resolve_targets(\"\", write=False)[1])\n\n    def _dry_run(",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("…/dryrun @typo refuses the unknown host",
+     "app/telegram_bot.py",
+     "        if host_err:\n            self.send_message(host_err)\n            return\n        if arg:\n            self._cmd_help_detail(",
+     "        if host_err:\n            self.send_message(host_err)\n        if arg:\n            self._cmd_help_detail(",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("…and /dryrun <name> runs no dry run, it answers with /help check",
+     "app/telegram_bot.py",
+     "        if arg:\n            self._cmd_help_detail(",
+     "        if False:\n            self._cmd_help_detail(",
+     "test_telegram_dispatch_matrix.py"),
+
+    ("…and /dryrun @host waits while an update runs, like the bare one",
+     "app/telegram_bot.py",
+     "        if self.update_running:\n"
+     "            self.send_message(self.t(\"update_already_running\"))\n"
+     "            return\n"
+     "        arg, targets, host_err = self._resolve_targets(\n",
+     "        if False:\n"
+     "            self.send_message(self.t(\"update_already_running\"))\n"
+     "            return\n"
+     "        arg, targets, host_err = self._resolve_targets(\n",
+     "test_update_lock_sites.py"),
+
+    ("a newline, a tab or a non-breaking space ends the command word too",
+     "app/commands.py",
+     "    word = text.split(maxsplit=1)[0][1:]\n",
+     "    word = text.split(\" \", 1)[0][1:]\n",
      "test_telegram_dispatch_matrix.py"),
 
     ("Telegram /restart <name> runs the lifecycle command, not the self-restart",

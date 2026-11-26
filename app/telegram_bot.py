@@ -4823,7 +4823,6 @@ class TelegramBot:
         if self.update_running:
             self.send_message(self.t("update_already_running"))
             return
-        self.send_message(self.t("checking_updates"))
         # Every managed host, exactly like the arg-less `/check` (_cmd_check).
         # This used to be a bare `checker.check_all(bot=self)` — one
         # checker, no loop — so on a multi-host install the dry run
@@ -4832,6 +4831,30 @@ class TelegramBot:
         # trusted before an update; one that silently covers half an
         # estate is worse than none.
         _, targets, _ = self._resolve_targets("", write=False)
+        self._dry_run(checker, targets)
+
+    def _cmd_check_dry_run_arg(self, text, checker, scheduler, user_id):
+        # `/dryrun @nas`: the dry run on the named host(s), an unknown
+        # one refused like everywhere else. It takes a host and nothing
+        # more — a dry run for one container does not exist, so a name
+        # gets /help check, which says what the dry run is, instead of a
+        # report for everything that ignores the name.
+        if self.update_running:
+            self.send_message(self.t("update_already_running"))
+            return
+        arg, targets, host_err = self._resolve_targets(
+            text.split(maxsplit=1)[1].strip(), write=False)
+        if host_err:
+            self.send_message(host_err)
+            return
+        if arg:
+            self._cmd_help_detail("/help check", checker, scheduler, user_id)
+            return
+        self._dry_run(checker, targets)
+
+    def _dry_run(self, checker, targets):
+        """The dry run on `targets` (None: the single host)."""
+        self.send_message(self.t("checking_updates"))
         import container_flags
         found = False
         pins_said = False
@@ -5150,9 +5173,10 @@ class TelegramBot:
                         arg=_route("_cmd_status_arg", falls_through=True)),
         # The dry run's two spellings are whole texts: `/check --dry-run
         # @nas` is not one of them and resolves `--dry-run` as a name,
-        # which T2 pins. `/dryrun` is check's alias in commands.py.
+        # which T2 pins. `/dryrun` is check's alias in commands.py; it
+        # takes a host (`/dryrun @nas`) and nothing else.
         "check": _word("_cmd_check", arg="_cmd_check_arg", exact={"/check --dry-run": "_cmd_check_dry_run", "/check dry-run": "_cmd_check_dry_run"}),
-        "dryrun": _word("_cmd_check_dry_run"),
+        "dryrun": _word("_cmd_check_dry_run", arg="_cmd_check_dry_run_arg"),
         "update": _word("_cmd_update"),
         "changelog": _word("_cmd_changelog", arg="_cmd_changelog_container"),
         # `/updates [@host]`. With one host an argument narrows nothing;

@@ -1358,12 +1358,14 @@ def q6_checks():
 #: Discord already says — instead of being taken for the command it
 #: starts with (`/ping` listed the pins) or falling out of the bottom
 #: of the chain in silence. No "did you mean": the reply names the word
-#: that was typed and nothing else. `/Status` is in here on purpose:
-#: Telegram's commands are lower case, and D9 folds nothing.
+#: that was typed and nothing else. Case is left out on purpose: D9
+#: folds nothing today, the core/catchup template folds (`/Status` from
+#: a phone keyboard is `/status` there), and which one Telegram should
+#: do is an open question — no row here decides it.
 D9_UNKNOWN = ("/ping", "/pinned", "/notes", "/language", "/stopx",
               "/maintenancex", "/hostsx", "/statusx", "/checkx",
               "/updatex", "/notacommand", "/groupsx", "/restartx",
-              "/startx", "/helpx", "/updatesx", "/Status")
+              "/startx", "/helpx", "/updatesx")
 #: A command that takes no argument ignores one, the way /backup and
 #: /testchannel always did: the answer is the bare command's. Before D9
 #: these answered nothing at all.
@@ -1441,6 +1443,70 @@ def d9_checks():
         add(f"D9 {text!r} answers with the lifecycle usage, restarts nothing",
             rec["out"] == usage and rec["events"] == [] and not esc,
             f"got {rec!r}, escapes {esc!r}")
+
+    # Any whitespace ends the word, not only a space. Measured on
+    # 1441a19 with these rows: the words matched by a bare prefix
+    # (`/pin`, `/stop`, `/restart`, `/updateall` …) already took a
+    # newline, a tab or a non-breaking space as the separator, the ones
+    # whose test wanted a literal space (`/update `, `/start `,
+    # `/selfupdate `, `/cleanup ` …) answered nothing. Since D9 every
+    # word answers as it does with a space — write commands included.
+    import commands as _commands
+    _words = sorted({c.name for c in _commands.COMMANDS}
+                    | {a for c in _commands.COMMANDS for a in c.aliases})
+    for word in _words:
+        spaced = run_row("none", f"/{word} web")[0]
+        for sep in ("\n", "\t", "\xa0"):
+            text = f"/{word}{sep}web"
+            rec, esc = run_row("none", text)
+            add(f"D9 {text!r} answers as {f'/{word} web'!r} does",
+                rec == spaced and not esc,
+                f"got {rec!r}, with a space {spaced!r}, escapes {esc!r}")
+    for setup, text in (("multi", "/update\nweb @nas"),
+                        ("none", "/selfupdate\n2.0"),
+                        ("multi", "/start\tweb @nas")):
+        spaced = run_row(setup, text.replace("\n", " ").replace("\t", " "))[0]
+        rec, esc = run_row(setup, text)
+        add(f"D9 [{setup}] {text!r} answers as with a space",
+            rec == spaced and bool(rec["out"] or rec["events"]) and not esc,
+            f"got {rec!r}, with a space {spaced!r}, escapes {esc!r}")
+
+    # `/dryrun` with an argument. It used to answer nothing; D9 first had
+    # it ignore the argument, so `/dryrun @nas` reported every host. It
+    # takes a host now — the dry run on exactly the hosts named, an
+    # unknown one refused the way every command refuses it — and nothing
+    # else: a container name gets /help check, which says what the dry
+    # run is, and no check runs.
+    checking = en("checking_updates")
+    rec, esc = run_row("multi", "/dryrun @nas")
+    hosts_checked = {e.split()[0].split("@", 1)[1] for e in rec["events"]
+                     if e.startswith("check_all@")}
+    add("D9 [multi] '/dryrun @nas' is the dry run on nas, and only there",
+        rec["raised"] is None and not esc and rec["out"][:1] == [checking]
+        and any(o.startswith(en("dryrun_title")) for o in rec["out"])
+        and hosts_checked == {"nas"},
+        f"got {rec!r}, checked {hosts_checked!r}, escapes {esc!r}")
+    bare = run_row("multi", "/dryrun")[0]
+    rec, esc = run_row("multi", "/dryrun @all")
+    add("D9 [multi] '/dryrun @all' answers as '/dryrun' does",
+        rec == bare and bool(rec["out"]) and not esc,
+        f"got {rec!r}, bare {bare!r}, escapes {esc!r}")
+    rec, esc = run_row("multi", "/dryrun @typo")
+    typo = run_row("multi", "/check @typo")[0]["out"]
+    add("D9 [multi] '/dryrun @typo' refuses the unknown host, checks nothing",
+        rec["out"] == typo and len(typo) == 1 and rec["events"] == []
+        and rec["raised"] is None and not esc,
+        f"got {rec!r}, /check @typo {typo!r}, escapes {esc!r}")
+    for setup, text in (("multi", "/dryrun nosuch"), ("multi", "/dryrun web"),
+                        ("multi", "/dryrun web @nas"), ("none", "/dryrun web"),
+                        ("none", "/dryrun @nas"), ("one", "/dryrun web")):
+        help_check = run_row(setup, "/help check")[0]
+        rec, esc = run_row(setup, text)
+        add(f"D9 [{setup}] {text!r} runs no dry run, it answers with "
+            f"/help check", rec == help_check and len(rec["out"]) == 1
+            and rec["out"][0].startswith("*/check*") and rec["events"] == []
+            and not esc, f"got {rec!r}, /help check {help_check!r}, "
+                         f"escapes {esc!r}")
 
     # A group may hold other bots, and a bare `/foo` there can be theirs:
     # the unknown answer is given where it is certainly ours to give — a
