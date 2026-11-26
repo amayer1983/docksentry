@@ -405,8 +405,9 @@ checks["…and a stale request cannot mask a real one an hour later"] = (
 checks["…the marker is consumed, not left to fire twice"] = (
     "os.unlink(config.restart_request_file)" in msrc)
 
-# Asked of the route table `_handle_message` walks (D7): bare /restart
-# is answered by the self-restart route, not by the lifecycle one.
+# Asked of the lookup `_handle_message` makes (D7, by word since D9):
+# bare /restart is answered by the self-restart route, not by the
+# lifecycle one.
 import tgroutes  # noqa: E402
 checks["/restart is reachable without restoring something first"] = (
     "restart" in {c[0] for c in telegram_bot._BOT_COMMANDS}

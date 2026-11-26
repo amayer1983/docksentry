@@ -283,7 +283,7 @@ def _typed(text, pin_bytes):
     stub._host_tag = TelegramBot._host_tag
     stub._is_glob = TelegramBot._is_glob
     stub._help_alias = TelegramBot._help_alias
-    # The route table `_handle_message` walks (core split, D7); a tree
+    # The route table `_handle_message` looks up (core split, D7); a tree
     # from before it has none and needs none.
     stub._TEXT_ROUTES = getattr(TelegramBot, "_TEXT_ROUTES", None)
     stub._check_auth = lambda chat_id, user_id, kind="message": True

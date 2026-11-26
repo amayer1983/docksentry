@@ -85,7 +85,14 @@ the business of `w7_checks` — two commands on one bot, written by hand.
 `q6_checks` drives /updates and /updateall over a pending file that
 cannot be read (`PENDING_RAW` replaces the seeded rows for that row);
 written by hand before Q6. On the old code 16 of its 48 rows were red,
-the rest are pins (see the note above `Q6_FILES`).
+the rest are pins (see the note above `Q6_FILES`). D9 made Telegram look
+the command word up instead of testing prefixes: the 76 rows where that
+shows — a word we do not have (`/ping`, `/stopx`, `/notacommand` …),
+an argument to a command that takes none (`/debug x`, `/events @nas`),
+and `/updates <arg>` on one host — come from core-split after D9 and
+are checked against the hand-written D9 lists in `d9_checks`, which
+also drive the group-chat rule and lines that are no command at all.
+Nothing else in the table moved.
 """
 
 import contextlib
@@ -627,8 +634,10 @@ def _calls_summary(calls, keep=()):
     return ", ".join(out)
 
 
-def run_row(setup, text):
-    """Drive one typed command; return its observed record."""
+def run_row(setup, text, chat_type=None):
+    """Drive one typed command; return its observed record. `chat_type`
+    puts Telegram's chat type on the message (D9); without it the
+    message carries none, as every row of the table does."""
     import hosts as hostslib
     hostslib.forget_unreachable()
     EVENTS.clear()
@@ -636,7 +645,8 @@ def run_row(setup, text):
     del STARTED[:]
     del THREAD_ERRORS[:]
     bot, checker, backends, log, data = build(setup)
-    record = _drive(bot, checker, backends, log, data, text)
+    record = _drive(bot, checker, backends, log, data, text,
+                    chat_type=chat_type)
     escapes = list(ESCAPES)
     shutil.rmtree(data, ignore_errors=True)
     return record, escapes
@@ -667,7 +677,8 @@ def run_seq(setup, texts, short=None, prime=None):
     return records, escapes
 
 
-def _drive(bot, checker, backends, log, data, text, short=None):
+def _drive(bot, checker, backends, log, data, text, short=None,
+           chat_type=None):
     """One command on a built bot: what it sent, which backends it asked
     and the events, counted from where the previous command left off."""
     from version import VERSION
@@ -676,11 +687,14 @@ def _drive(bot, checker, backends, log, data, text, short=None):
              len(EVENTS), len(THREAD_ERRORS), len(STARTED))
     raised = None
     sink = io.StringIO()
+    chat = {"id": int(CHAT)}
+    if chat_type is not None:
+        chat["type"] = chat_type
     with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
         try:
             bot._handle_message({"message_id": 1, "text": text,
                                  "from": {"id": int(USER)},
-                                 "chat": {"id": int(CHAT)}}, checker, None)
+                                 "chat": chat}, checker, None)
         except Exception as e:                          # noqa: BLE001
             raised = type(e).__name__
         hung = []
@@ -1337,9 +1351,145 @@ def q6_checks():
     return results
 
 
+# ── D9: the command word, not its prefix ──────────────────────────────
+#: Written by hand before D9 and not from --snapshot. Telegram looks the
+#: command word up instead of testing prefixes, so a word that is not
+#: one of ours is told so in one line — `chan_unknown_command`, the line
+#: Discord already says — instead of being taken for the command it
+#: starts with (`/ping` listed the pins) or falling out of the bottom
+#: of the chain in silence. No "did you mean": the reply names the word
+#: that was typed and nothing else. `/Status` is in here on purpose:
+#: Telegram's commands are lower case, and D9 folds nothing.
+D9_UNKNOWN = ("/ping", "/pinned", "/notes", "/language", "/stopx",
+              "/maintenancex", "/hostsx", "/statusx", "/checkx",
+              "/updatex", "/notacommand", "/groupsx", "/restartx",
+              "/startx", "/helpx", "/updatesx", "/Status")
+#: A command that takes no argument ignores one, the way /backup and
+#: /testchannel always did: the answer is the bare command's. Before D9
+#: these answered nothing at all.
+D9_IGNORED = tuple(f"{word}{form}"
+                   for word in ("/debug", "/events", "/history", "/settings")
+                   for form in (" x", " @nas", " web", " web*", " web @nas",
+                                " web @all", " web @typo"))
+#: `/updates <anything>` on one host: it took an argument with several
+#: hosts only, and on one it fell through in silence. A name without an
+#: @token narrows nothing on one host, so the answer is bare /updates'.
+D9_UPDATES_SINGLE = ("/updates foo", "/updates web", "/updates web*")
+#: Lines that are not a command at all, in any chat: no answer.
+D9_NOT_COMMANDS = ("hello", "/", "/ pin", "see https://example.com/pinned",
+                   "3/4 done", "/foo-bar", "//status")
+
+
+def _d9_unknown(text):
+    from i18n import get_translator
+    word = text.split()[0].split("@")[0]
+    return [get_translator("en")("chan_unknown_command", name=word)]
+
+
+def d9_checks():
+    """D9_SPEC, driven through the real `_handle_message`."""
+    from i18n import get_translator
+    en = get_translator("en")
+    results = []
+
+    def add(label, ok, detail=""):
+        results.append((label, ok, detail))
+
+    for setup in SETUPS:
+        for text in D9_UNKNOWN:
+            rec, esc = run_row(setup, text)
+            add(f"D9 [{setup}] {text!r} is not one of ours, and is told so",
+                rec == {"out": _d9_unknown(text), "hosts": {}, "events": [],
+                        "raised": None} and not esc,
+                f"got {rec!r}, escapes {esc!r}")
+        for text in D9_IGNORED:
+            bare = run_row(setup, text.split()[0])[0]
+            rec, esc = run_row(setup, text)
+            add(f"D9 [{setup}] {text!r} answers as {text.split()[0]!r} does",
+                rec == bare and bool(rec["out"]) and not esc,
+                f"got {rec!r}, bare {bare!r}, escapes {esc!r}")
+        for text in D9_NOT_COMMANDS:
+            rec, esc = run_row(setup, text)
+            add(f"D9 [{setup}] {text!r} is no command, and nothing answers",
+                rec == {"out": [], "hosts": {}, "events": [],
+                        "raised": None} and not esc,
+                f"got {rec!r}, escapes {esc!r}")
+    for setup in ("none", "one"):
+        bare = run_row(setup, "/updates")[0]
+        for text in D9_UPDATES_SINGLE:
+            rec, esc = run_row(setup, text)
+            add(f"D9 [{setup}] {text!r} answers as '/updates' does",
+                rec == bare and bool(rec["out"]) and not esc,
+                f"got {rec!r}, bare {bare!r}, escapes {esc!r}")
+
+    # Whitespace after the word is no argument: `/status ` is `/status`.
+    # Before D9 most of these answered nothing (the arg routes wanted a
+    # non-blank rest, the bare ones the exact text), and `/help ` named
+    # a command "None".
+    for text in ("/status ", "/check ", "/groups ", "/help ", "/debug "):
+        bare = run_row("none", text.rstrip())[0]
+        rec, esc = run_row("none", text)
+        add(f"D9 {text!r} answers as {text.rstrip()!r} does",
+            rec == bare and bool(rec["out"]) and not esc,
+            f"got {rec!r}, bare {bare!r}, escapes {esc!r}")
+
+    # Only the exact word restarts Docksentry, and only the exact word
+    # greets: a trailing space is the lifecycle command's, as before.
+    usage = [en("lifecycle_usage")]
+    for text in ("/restart ", "/start "):
+        rec, esc = run_row("none", text)
+        add(f"D9 {text!r} answers with the lifecycle usage, restarts nothing",
+            rec["out"] == usage and rec["events"] == [] and not esc,
+            f"got {rec!r}, escapes {esc!r}")
+
+    # A group may hold other bots, and a bare `/foo` there can be theirs:
+    # the unknown answer is given where it is certainly ours to give — a
+    # chat that is not a group, or a group where we were named.
+    for text, chat, want in (
+            ("/notacommand", "private", _d9_unknown("/notacommand")),
+            ("/notacommand", "group", []),
+            ("/notacommand", "supergroup", []),
+            ("/ping", "group", []),
+            ("/notacommand@dsbot", "group", _d9_unknown("/notacommand")),
+            ("/notacommand@dsbot", "supergroup", _d9_unknown("/notacommand")),
+            ("/notacommand@otherbot", "group", []),
+            ("/notacommand@otherbot", "private", [])):
+        rec, esc = run_row("none", text, chat_type=chat)
+        add(f"D9 {text!r} in a {chat} chat: "
+            + ("answered" if want else "nothing answers"),
+            rec["out"] == want and rec["raised"] is None and not esc,
+            f"got {rec!r}, escapes {esc!r}")
+    # …while a command we have answers in a group exactly as anywhere.
+    for text in ("/status", "/pin", "/status web"):
+        plain = run_row("none", text)[0]
+        rec, esc = run_row("none", text, chat_type="group")
+        add(f"D9 {text!r} in a group answers as in a private chat",
+            rec == plain and bool(rec["out"]) and not esc,
+            f"got {rec!r}, plain {plain!r}")
+
+    # The words the dispatcher knows are the declared ones: every
+    # command in commands.COMMANDS and its aliases, and nothing else.
+    try:
+        import commands
+        from telegram_bot import TelegramBot
+        table = TelegramBot._TEXT_ROUTES
+        declared = {c.name for c in commands.COMMANDS} | {
+            a for c in commands.COMMANDS for a in c.aliases}
+        ok = isinstance(table, dict) and set(table) == declared
+        detail = (f"table {sorted(table) if isinstance(table, dict) else type(table).__name__}, "
+                  f"declared {sorted(declared)}")
+    except Exception as e:                              # noqa: BLE001
+        ok, detail = False, f"{type(e).__name__}: {e}"
+    add("D9 the route table holds the declared words and their aliases, "
+        "nothing else", ok, detail)
+    return results
+
+
 #: Where each command word lands, read against main at 8a74ba7
-#: (app/telegram_bot.py, `_handle_message`). Printed above its rows by
-#: --snapshot, so a regenerated table keeps the review notes.
+#: (app/telegram_bot.py, `_handle_message`). The words D9 changed say
+#: what they do since it (marked "D9"): the word is looked up, not
+#: tested as a prefix. Printed above its rows by --snapshot, so a
+#: regenerated table keeps the review notes.
 BRANCH_NOTES = {
     "status": ":3661 `startswith('/status ')` for a name or glob, :3776 "
               "`== '/status'` for bare and for `/status @nas` (rewritten to "
@@ -1351,25 +1501,29 @@ BRANCH_NOTES = {
     "update": ":4092 `== '/update'` or `startswith('/update ')`. A write: "
               "no @token means local plus the hint.",
     "updates": ":4309 `== '/updates'`, or `startswith('/updates ')` only "
-               "with several hosts — on one host '/updates web' falls "
-               "through every branch and nothing answers.",
+               "with several hosts. D9: any argument on one host too; "
+               "before, '/updates web' fell through and nothing answered.",
     "cleanup": ":4380 `== '/cleanup'` or `startswith('/cleanup ')`; the "
                "argument is only searched for an @token.",
     "checkimages": ":4400, same shape as /cleanup.",
     "start": ":4454 `startswith('/start ')` (lifecycle) for any argument, "
              ":4962 bare '/start' is the greeting = /help.",
-    "stop": ":4454 lifecycle `startswith('/stop')`, which also takes "
-            "'/stopx' (usage line, the argument is empty).",
+    "stop": ":4454 lifecycle `startswith('/stop')`. D9: '/stopx' is "
+            "no word of ours (it was the usage line).",
     "restart": ":4444 bare `== '/restart'` restarts Docksentry and has to "
                "stay above :4454, which takes every other '/restart…'.",
-    "maintenance": ":4342 `startswith('/maintenance')`, so '/maintenancex' "
-                   "shows the state; any argument goes to parse_duration.",
-    "history": ":4525 `== '/history'` only; with an argument nothing answers.",
-    "events": ":4430 `== '/events'` only; with an argument nothing answers.",
-    "groups": ":4861 `startswith('/groups ')`, :4885 `== '/groups'`; "
-              "'/groupsx' matches neither.",
-    "pin": ":4545 `startswith('/pin')` — also '/ping' and '/pinned', which "
-           "list the pins. Listing is a read, setting a write (_flag_targets).",
+    "maintenance": ":4342 `startswith('/maintenance')`; any argument goes "
+                   "to parse_duration. D9: '/maintenancex' is no word of "
+                   "ours (it showed the state).",
+    "history": ":4525 `== '/history'` only. D9: an argument is ignored "
+               "(before, nothing answered).",
+    "events": ":4430 `== '/events'` only. D9: an argument is ignored "
+              "(before, nothing answered).",
+    "groups": ":4861 `startswith('/groups ')`, :4885 `== '/groups'`. D9: "
+              "'/groupsx' is no word of ours (it answered nothing).",
+    "pin": ":4545 `startswith('/pin')`. Listing is a read, setting a write "
+           "(_flag_targets). D9: '/ping' and '/pinned' are no words of "
+           "ours (they listed the pins).",
     "unpin": ":4558 `startswith('/unpin')`, _state_targets (always a write).",
     "autoupdate": ":4573, _flag_targets like /pin.",
     "cooldown": ":4586, _flag_targets like /pin.",
@@ -1379,27 +1533,33 @@ BRANCH_NOTES = {
              "read across hosts (first match wins).",
     "backup": ":4755 `startswith('/backup')`; arguments are ignored.",
     "restore": ":4713 `startswith('/restore')`; always the how-to.",
-    "note": ":4613 `startswith('/note')` — also '/notes' (usage).",
+    "note": ":4613 `startswith('/note')`. D9: '/notes' is no word of ours "
+            "(it was the usage line).",
     "trustrunning": ":4629, _flag_targets like /pin.",
     "askmajor": ":4642, _flag_targets like /pin.",
     "testchannel": ":4655 `startswith('/testchannel')`; arguments ignored.",
-    "hosts": ":4662 `startswith('/hosts')` — also '/hostsx'; 'check <ep>' "
-             "probes on a thread.",
+    "hosts": ":4662 `startswith('/hosts')`; 'check <ep>' probes on a "
+             "thread. D9: '/hostsx' is no word of ours (it listed hosts).",
     "updateall": ":4721 `startswith('/updateall')`; takes an @token only, "
                  "then goes through the update_all callback.",
     "selfupdate": ":4500 bare, :4503 with the whole rest as the target "
                   "(the @token included).",
     "changelog": ":4205 bare (GitHub fetch), :4253 a container on the local "
                  "host; an @token stays part of the name.",
-    "debug": ":4336 `== '/debug'` only; with an argument nothing answers.",
+    "debug": ":4336 `== '/debug'` only. D9: an argument is ignored, so "
+             "'/debug x' toggles too (before, nothing answered).",
     "logs": ":4905 `startswith('/logs')`; a read across hosts, first match.",
-    "lang": ":4512 `startswith('/lang')` — also '/language' (usage).",
-    "settings": ":4891 `== '/settings'` only.",
+    "lang": ":4512 `startswith('/lang')`. D9: '/language' is no word of "
+            "ours (it was the usage line).",
+    "settings": ":4891 `== '/settings'` only. D9: an argument is ignored "
+                "(before, nothing answered).",
     "help": ":4937 `startswith('/help ')` per-command help, :4962 bare.",
-    "other": "no branch: '/statusx', '/checkx', '/updatex', '/notacommand', "
-             "'/debug x', '/groupsx' answer nothing. '-?' does not start "
-             "with '/' (:3653 only rewrites '/cmd -?'). '/status@otherbot' "
-             "is for another bot (:3641) and stays silent.",
+    "other": "D9: a word that is not ours ('/statusx', '/checkx', "
+             "'/updatex', '/notacommand') is answered with "
+             "chan_unknown_command; before, nothing answered. '-?' does "
+             "not start with '/' (:3653 only rewrites '/cmd -?'). "
+             "'/status@otherbot' is for another bot (:3641) and stays "
+             "silent.",
 }
 
 
@@ -1525,7 +1685,7 @@ def check():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
     for label, ok, detail in (w3_checks() + w4_checks() + w7_checks()
-                              + q6_checks()):
+                              + q6_checks() + d9_checks()):
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         if not ok:
             print(f"      → {detail}")
@@ -2084,8 +2244,8 @@ EXPECTED = {
         raised=None),
     # ── /updates ────────────────────────────────────────────────────
     # :4309 `== '/updates'`, or `startswith('/updates ')` only with several
-    # hosts — on one host '/updates web' falls through every branch and
-    # nothing answers.
+    # hosts. D9: any argument on one host too; before, '/updates web' fell
+    # through and nothing answered.
     ('multi', '/updates'): dict(
         out=['*Pending Updates:*\n• `web`\n• `web` @nas'],
         hosts={},
@@ -2102,7 +2262,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/updates web'): dict(
-        out=[],
+        out=['*Pending Updates:*\n• `web`'],
         hosts={},
         events=[],
         raised=None),
@@ -2112,7 +2272,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/updates web*'): dict(
-        out=[],
+        out=['*Pending Updates:*\n• `web`'],
         hosts={},
         events=[],
         raised=None),
@@ -2122,7 +2282,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/updates web @nas'): dict(
-        out=[],
+        out=['*Pending Updates:*\n• `web`'],
         hosts={},
         events=[],
         raised=None),
@@ -2132,7 +2292,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/updates web @all'): dict(
-        out=[],
+        out=['*Pending Updates:*\n• `web`'],
         hosts={},
         events=[],
         raised=None),
@@ -2142,7 +2302,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/updates web @typo'): dict(
-        out=[],
+        out=['*Pending Updates:*\n• `web`'],
         hosts={},
         events=[],
         raised=None),
@@ -2152,7 +2312,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('single', '/updates foo'): dict(
-        out=[],
+        out=['*Pending Updates:*\n• `web`'],
         hosts={},
         events=[],
         raised=None),
@@ -2436,8 +2596,8 @@ EXPECTED = {
         events=[],
         raised=None),
     # ── /stop ───────────────────────────────────────────────────────
-    # :4454 lifecycle `startswith('/stop')`, which also takes '/stopx'
-    # (usage line, the argument is empty).
+    # :4454 lifecycle `startswith('/stop')`. D9: '/stopx' is no word of ours
+    # (it was the usage line).
     ('multi', '/stop'): dict(
         out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.'],
         hosts={},
@@ -2574,8 +2734,9 @@ EXPECTED = {
         events=[],
         raised=None),
     # ── /maintenance ────────────────────────────────────────────────
-    # :4342 `startswith('/maintenance')`, so '/maintenancex' shows the
-    # state; any argument goes to parse_duration.
+    # :4342 `startswith('/maintenance')`; any argument goes to
+    # parse_duration. D9: '/maintenancex' is no word of ours (it showed the
+    # state).
     ('multi', '/maintenance'): dict(
         out=['✅ Maintenance mode is *off*.'],
         hosts={},
@@ -2637,7 +2798,8 @@ EXPECTED = {
         events=[],
         raised=None),
     # ── /history ────────────────────────────────────────────────────
-    # :4525 `== '/history'` only; with an argument nothing answers.
+    # :4525 `== '/history'` only. D9: an argument is ignored (before,
+    # nothing answered).
     ('multi', '/history'): dict(
         out=['📋 No updates recorded yet.'],
         hosts={},
@@ -2649,67 +2811,68 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/history web'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/history web'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/history web*'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/history web*'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/history web @nas'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/history web @nas'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/history web @all'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/history web @all'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/history web @typo'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/history web @typo'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/history @nas'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/history @nas'): dict(
-        out=[],
+        out=['📋 No updates recorded yet.'],
         hosts={},
         events=[],
         raised=None),
     # ── /events ─────────────────────────────────────────────────────
-    # :4430 `== '/events'` only; with an argument nothing answers.
+    # :4430 `== '/events'` only. D9: an argument is ignored (before, nothing
+    # answered).
     ('multi', '/events'): dict(
         out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
@@ -2721,68 +2884,68 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/events web'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/events web'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/events web*'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/events web*'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/events web @nas'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/events web @nas'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/events web @all'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/events web @all'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/events web @typo'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/events web @typo'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/events @nas'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/events @nas'): dict(
-        out=[],
+        out=['🩺 No container events recorded yet. Health flips, non-zero exits, OOM kills and crash-restarts will show up here.'],
         hosts={},
         events=[],
         raised=None),
     # ── /groups ─────────────────────────────────────────────────────
-    # :4861 `startswith('/groups ')`, :4885 `== '/groups'`; '/groupsx'
-    # matches neither.
+    # :4861 `startswith('/groups ')`, :4885 `== '/groups'`. D9: '/groupsx'
+    # is no word of ours (it answered nothing).
     ('multi', '/groups'): dict(
         out=['No container groups configured yet. Create one in the Web UI → Groups.',
              'No container groups configured yet. Create one in the Web UI → Groups. @nas',
@@ -2848,8 +3011,9 @@ EXPECTED = {
         events=[],
         raised=None),
     # ── /pin ────────────────────────────────────────────────────────
-    # :4545 `startswith('/pin')` — also '/ping' and '/pinned', which list
-    # the pins. Listing is a read, setting a write (_flag_targets).
+    # :4545 `startswith('/pin')`. Listing is a read, setting a write
+    # (_flag_targets). D9: '/ping' and '/pinned' are no words of ours (they
+    # listed the pins).
     ('multi', '/pin'): dict(
         out=['📌 No pinned containers.'],
         hosts={},
@@ -3456,7 +3620,8 @@ EXPECTED = {
         events=[],
         raised=None),
     # ── /note ───────────────────────────────────────────────────────
-    # :4613 `startswith('/note')` — also '/notes' (usage).
+    # :4613 `startswith('/note')`. D9: '/notes' is no word of ours (it was
+    # the usage line).
     ('multi', '/note'): dict(
         out=['Usage: `/note <container> <text>` — leave the text off to clear it.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.'],
         hosts={},
@@ -3750,8 +3915,8 @@ EXPECTED = {
         events=[],
         raised=None),
     # ── /hosts ──────────────────────────────────────────────────────
-    # :4662 `startswith('/hosts')` — also '/hostsx'; 'check <ep>' probes on
-    # a thread.
+    # :4662 `startswith('/hosts')`; 'check <ep>' probes on a thread. D9:
+    # '/hostsx' is no word of ours (it listed hosts).
     ('multi', '/hosts'): dict(
         out=['🖥 *Managed hosts*\n• `local` — `local`\n• `nas` — `ssh://nas`\n• `dead` — `ssh://dead`\n• `refused` — `ssh://refused`\n• `flaky` — `ssh://flaky`'],
         hosts={},
@@ -4018,7 +4183,8 @@ EXPECTED = {
         events=[],
         raised=None),
     # ── /debug ──────────────────────────────────────────────────────
-    # :4336 `== '/debug'` only; with an argument nothing answers.
+    # :4336 `== '/debug'` only. D9: an argument is ignored, so '/debug x'
+    # toggles too (before, nothing answered).
     ('multi', '/debug'): dict(
         out=['*Debug Mode:* ON 🔍'],
         hosts={},
@@ -4030,62 +4196,62 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/debug web'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/debug web'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/debug web*'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/debug web*'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/debug web @nas'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/debug web @nas'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/debug web @all'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/debug web @all'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/debug web @typo'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/debug web @typo'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/debug x'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/debug x'): dict(
-        out=[],
+        out=['*Debug Mode:* ON 🔍'],
         hosts={},
         events=[],
         raised=None),
@@ -4156,7 +4322,8 @@ EXPECTED = {
         events=[],
         raised=None),
     # ── /lang ───────────────────────────────────────────────────────
-    # :4512 `startswith('/lang')` — also '/language' (usage).
+    # :4512 `startswith('/lang')`. D9: '/language' is no word of ours (it
+    # was the usage line).
     ('multi', '/lang'): dict(
         out=['Usage: `/lang en` or `/lang de`\n\n📂 ar, de, en, es, fr, hi, it, ja, ko, nl, pl, pt, ru, tr, uk, zh'],
         hosts={},
@@ -4218,7 +4385,8 @@ EXPECTED = {
         events=[],
         raised=None),
     # ── /settings ───────────────────────────────────────────────────
-    # :4891 `== '/settings'` only.
+    # :4891 `== '/settings'` only. D9: an argument is ignored (before,
+    # nothing answered).
     ('multi', '/settings'): dict(
         out=['⚙️ *Current Settings*\n\n🗓️ Schedule: `0 18 * * *`\n🌍 Language: `en`\n🔄 Auto-Selfupdate: OFF\n🔍 Debug: OFF\n🚫 Exclude: `-`\n📌 Pinned: `-`\n⚡ Auto-Update: `-`'],
         hosts={},
@@ -4230,52 +4398,52 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/settings web'): dict(
-        out=[],
+        out=['⚙️ *Current Settings*\n\n🗓️ Schedule: `0 18 * * *`\n🌍 Language: `en`\n🔄 Auto-Selfupdate: OFF\n🔍 Debug: OFF\n🚫 Exclude: `-`\n📌 Pinned: `-`\n⚡ Auto-Update: `-`'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/settings web'): dict(
-        out=[],
+        out=['⚙️ *Current Settings*\n\n🗓️ Schedule: `0 18 * * *`\n🌍 Language: `en`\n🔄 Auto-Selfupdate: OFF\n🔍 Debug: OFF\n🚫 Exclude: `-`\n📌 Pinned: `-`\n⚡ Auto-Update: `-`'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/settings web*'): dict(
-        out=[],
+        out=['⚙️ *Current Settings*\n\n🗓️ Schedule: `0 18 * * *`\n🌍 Language: `en`\n🔄 Auto-Selfupdate: OFF\n🔍 Debug: OFF\n🚫 Exclude: `-`\n📌 Pinned: `-`\n⚡ Auto-Update: `-`'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/settings web*'): dict(
-        out=[],
+        out=['⚙️ *Current Settings*\n\n🗓️ Schedule: `0 18 * * *`\n🌍 Language: `en`\n🔄 Auto-Selfupdate: OFF\n🔍 Debug: OFF\n🚫 Exclude: `-`\n📌 Pinned: `-`\n⚡ Auto-Update: `-`'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/settings web @nas'): dict(
-        out=[],
+        out=['⚙️ *Current Settings*\n\n🗓️ Schedule: `0 18 * * *`\n🌍 Language: `en`\n🔄 Auto-Selfupdate: OFF\n🔍 Debug: OFF\n🚫 Exclude: `-`\n📌 Pinned: `-`\n⚡ Auto-Update: `-`'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/settings web @nas'): dict(
-        out=[],
+        out=['⚙️ *Current Settings*\n\n🗓️ Schedule: `0 18 * * *`\n🌍 Language: `en`\n🔄 Auto-Selfupdate: OFF\n🔍 Debug: OFF\n🚫 Exclude: `-`\n📌 Pinned: `-`\n⚡ Auto-Update: `-`'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/settings web @all'): dict(
-        out=[],
+        out=['⚙️ *Current Settings*\n\n🗓️ Schedule: `0 18 * * *`\n🌍 Language: `en`\n🔄 Auto-Selfupdate: OFF\n🔍 Debug: OFF\n🚫 Exclude: `-`\n📌 Pinned: `-`\n⚡ Auto-Update: `-`'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/settings web @all'): dict(
-        out=[],
+        out=['⚙️ *Current Settings*\n\n🗓️ Schedule: `0 18 * * *`\n🌍 Language: `en`\n🔄 Auto-Selfupdate: OFF\n🔍 Debug: OFF\n🚫 Exclude: `-`\n📌 Pinned: `-`\n⚡ Auto-Update: `-`'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/settings web @typo'): dict(
-        out=[],
+        out=['⚙️ *Current Settings*\n\n🗓️ Schedule: `0 18 * * *`\n🌍 Language: `en`\n🔄 Auto-Selfupdate: OFF\n🔍 Debug: OFF\n🚫 Exclude: `-`\n📌 Pinned: `-`\n⚡ Auto-Update: `-`'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/settings web @typo'): dict(
-        out=[],
+        out=['⚙️ *Current Settings*\n\n🗓️ Schedule: `0 18 * * *`\n🌍 Language: `en`\n🔄 Auto-Selfupdate: OFF\n🔍 Debug: OFF\n🚫 Exclude: `-`\n📌 Pinned: `-`\n⚡ Auto-Update: `-`'],
         hosts={},
         events=[],
         raised=None),
@@ -4342,10 +4510,10 @@ EXPECTED = {
         events=[],
         raised=None),
     # ── no branch ───────────────────────────────────────────────────
-    # no branch: '/statusx', '/checkx', '/updatex', '/notacommand', '/debug
-    # x', '/groupsx' answer nothing. '-?' does not start with '/' (:3653
-    # only rewrites '/cmd -?'). '/status@otherbot' is for another bot
-    # (:3641) and stays silent.
+    # D9: a word that is not ours ('/statusx', '/checkx', '/updatex',
+    # '/notacommand') is answered with chan_unknown_command; before, nothing
+    # answered. '-?' does not start with '/' (:3653 only rewrites '/cmd
+    # -?'). '/status@otherbot' is for another bot (:3641) and stays silent.
     ('multi', '/dryrun'): dict(
         out=['🔍 Checking for updates...',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
@@ -4366,122 +4534,122 @@ EXPECTED = {
         events=['check_all@local', 'tags@local:library/nginx'],
         raised=None),
     ('multi', '/stopx'): dict(
-        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+        out=['Unknown command `/stopx`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/stopx'): dict(
-        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        out=['Unknown command `/stopx`.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/ping'): dict(
-        out=['📌 No pinned containers.'],
+        out=['Unknown command `/ping`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/ping'): dict(
-        out=['📌 No pinned containers.'],
+        out=['Unknown command `/ping`.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/pinned'): dict(
-        out=['📌 No pinned containers.'],
+        out=['Unknown command `/pinned`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/pinned'): dict(
-        out=['📌 No pinned containers.'],
+        out=['Unknown command `/pinned`.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/notes'): dict(
-        out=['Usage: `/note <container> <text>` — leave the text off to clear it.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+        out=['Unknown command `/notes`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/notes'): dict(
-        out=['Usage: `/note <container> <text>` — leave the text off to clear it.'],
+        out=['Unknown command `/notes`.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/language'): dict(
-        out=['Usage: `/lang en` or `/lang de`\n\n📂 ar, de, en, es, fr, hi, it, ja, ko, nl, pl, pt, ru, tr, uk, zh'],
+        out=['Unknown command `/language`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/language'): dict(
-        out=['Usage: `/lang en` or `/lang de`\n\n📂 ar, de, en, es, fr, hi, it, ja, ko, nl, pl, pt, ru, tr, uk, zh'],
+        out=['Unknown command `/language`.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/maintenancex'): dict(
-        out=['✅ Maintenance mode is *off*.'],
+        out=['Unknown command `/maintenancex`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/maintenancex'): dict(
-        out=['✅ Maintenance mode is *off*.'],
+        out=['Unknown command `/maintenancex`.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/hostsx'): dict(
-        out=['🖥 *Managed hosts*\n• `local` — `local`\n• `nas` — `ssh://nas`\n• `dead` — `ssh://dead`\n• `refused` — `ssh://refused`\n• `flaky` — `ssh://flaky`'],
+        out=['Unknown command `/hostsx`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/hostsx'): dict(
-        out=['This instance manages a single host.'],
+        out=['Unknown command `/hostsx`.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/statusx'): dict(
-        out=[],
+        out=['Unknown command `/statusx`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/statusx'): dict(
-        out=[],
+        out=['Unknown command `/statusx`.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/checkx'): dict(
-        out=[],
+        out=['Unknown command `/checkx`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/checkx'): dict(
-        out=[],
+        out=['Unknown command `/checkx`.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/updatex'): dict(
-        out=[],
+        out=['Unknown command `/updatex`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/updatex'): dict(
-        out=[],
+        out=['Unknown command `/updatex`.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/notacommand'): dict(
-        out=[],
+        out=['Unknown command `/notacommand`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/notacommand'): dict(
-        out=[],
+        out=['Unknown command `/notacommand`.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/groupsx'): dict(
-        out=[],
+        out=['Unknown command `/groupsx`.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/groupsx'): dict(
-        out=[],
+        out=['Unknown command `/groupsx`.'],
         hosts={},
         events=[],
         raised=None),

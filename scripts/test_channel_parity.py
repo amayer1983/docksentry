@@ -84,11 +84,11 @@ checks["both views come from commands.COMMANDS"] = (
 # Every Telegram command reaches a handler, and every Discord one too.
 tsrc = open(os.path.join(APP, "telegram_bot.py"), encoding="utf-8").read()
 dsrc = open(os.path.join(APP, "discord_bot.py"), encoding="utf-8").read()
-# Asked of the route table `_handle_message` walks (D7), not of the
-# source text: every declared command, typed bare, is answered by a
-# route, with one host and with several, and the method that route
-# names is there to be called. A spelling present only in a comment, or
-# a route behind one that swallows it, does not count.
+# Asked of the lookup `_handle_message` makes in its route table (D7,
+# by word since D9), not of the source text: every declared command,
+# typed bare, is answered by a route, and the method that route names
+# is there to be called. A spelling present only in a comment does not
+# count.
 import tgroutes  # noqa: E402
 from telegram_bot import TelegramBot  # noqa: E402
 

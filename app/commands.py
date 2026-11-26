@@ -38,9 +38,13 @@ Fields:
                 the dispatchers still resolve hosts themselves until D12
                 (Telegram) and D13 (Discord) read it from here
   confirm       True when every channel asks before acting
-  aliases       other command words for the same command. Empty for now:
-                the dispatchers spell their aliases out inline (/dryrun,
-                bare /start → /help), and D9 decides which belong here
+  aliases       other command words for the same command. Only `dryrun`
+                (check's `/check --dry-run` as a word of its own; it is
+                in no picker list). Telegram routes by the
+                word since D9 and knows exactly these words: every name
+                and every alias. Bare `/start` → `/help` is not an alias
+                — `/start <name>` is the lifecycle command — so it is
+                spelled out in Telegram's route table instead
 
 Pure standard library, like the rest of the project.
 """
@@ -107,7 +111,8 @@ COMMANDS = [
             discord_desc="Check for container updates now",
             discord_options=(
                 HOST_READ,),
-            targeting="read"),
+            targeting="read",
+            aliases=("dryrun",)),
     Command("update",
             "Update a container or glob — /update <name|*>",
             "help_update", "help_detail_update",
@@ -365,6 +370,25 @@ DISCORD_ORDER = (
     "logs", "groups", "settings", "update", "updateall", "restart", "stop",
     "start", "cleanup", "checkimages",
 )
+
+
+def command_word(text):
+    """The command word of a typed `text`, without its slash, or None
+    when the text is not a command at all.
+
+    A command is a slash and then letters, digits or underscores, up to
+    the first whitespace — what Telegram itself accepts as a command.
+    Deliberately narrow: a URL, a path, a lone `/` or `3/4 done` is
+    chatter, and answering "unknown command" to it would be worse than
+    the silence it replaces. Case is kept: Telegram's commands are lower
+    case, and `/Status` is not one of ours.
+    """
+    if not text or not text.startswith("/"):
+        return None
+    word = text.split(maxsplit=1)[0][1:]
+    if not word or not word.replace("_", "").isalnum() or not word.isascii():
+        return None
+    return word
 
 
 def by_name(name):

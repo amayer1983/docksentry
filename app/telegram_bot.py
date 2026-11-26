@@ -122,18 +122,50 @@ def read_pending(path):
     return _pending.read(path)
 
 
-def _route(match, method, *extra, falls_through=False):
-    """One entry of `TelegramBot._TEXT_ROUTES`.
+def _route(method, *extra, falls_through=False):
+    """One route of a word in `TelegramBot._TEXT_ROUTES`.
 
-    `match(bot, text)` decides whether the entry answers `text`. `method`
-    names the bot method that does, called as
+    `method` names the bot method that answers, called as
     `method(text, checker, scheduler, user_id, *values)`, where `extra`
     lists which of the dispatcher's own values follow: "status_targets"
     or "chat_id". A route that `falls_through` returns None once it has
-    answered, or (text, status_targets) for the walk to go on with from
-    the next entry; every other route ends the walk.
+    answered, or (text, status_targets) for the dispatcher to look up and
+    answer next; every other route is the whole answer.
     """
-    return (match, method, extra, falls_through)
+    return (method, extra, falls_through)
+
+
+def _word(bare, arg=None, exact=None):
+    """One word of `TelegramBot._TEXT_ROUTES`: the route for the word on
+    its own, the route for the word with an argument after it (the bare
+    one's when None), and `exact` whole texts that override both. A
+    method name stands for `_route(name)`."""
+    def as_route(r):
+        return _route(r) if isinstance(r, str) else r
+    bare = as_route(bare)
+    return {"bare": bare,
+            "arg": bare if arg is None else as_route(arg),
+            "exact": {t: as_route(r) for t, r in (exact or {}).items()}}
+
+
+def _text_route(table, text):
+    """`(word, route)` for a typed `text`: the one lookup `_handle_message`
+    makes, and the one the tests ask (scripts/tgroutes.py).
+
+    `word` is the command word (`commands.command_word`), None when the
+    text is no command at all; `route` is None when the word is not in
+    `table`. An argument is anything but whitespace after the word, so
+    `/status ` is the bare `/status`; `exact` texts are matched as typed.
+    """
+    word = commands.command_word(text)
+    entry = None if word is None else table.get(word)
+    if entry is None:
+        return word, None
+    if text in entry["exact"]:
+        return word, entry["exact"][text]
+    if len(text.split(maxsplit=1)) > 1:
+        return word, entry["arg"]
+    return word, entry["bare"]
 
 
 class TelegramBot:
@@ -5099,92 +5131,82 @@ class TelegramBot:
                                            "chat": {"id": chat_id}}},
                               checker, snapshot=_snapshot)
 
-    # The typed commands, in the order the elif chain tested them before
-    # the core split (D7). `_handle_message` walks this list and the first
-    # entry whose predicate is true answers; nothing after it is tried.
-    # The order is load-bearing, and T2 (test_telegram_dispatch_matrix)
-    # pins every spelling it decides: bare `/restart` before the lifecycle
-    # entry, `/check --dry-run` before `/check <arg>`, `/update ` only with
-    # a space so `/updates` and `/updateall` go on to their own entries,
-    # and the prefix entries (`/pin`, `/lang`, `/hosts` …) take whatever
-    # starts with their word, `/ping` and `/pinned` included.
-    _TEXT_ROUTES = [
+    # The typed commands, by word (D9). `_handle_message` looks the
+    # command word up here (`_text_route`) and the route it finds answers;
+    # the words are exactly the names in commands.COMMANDS plus their
+    # aliases (T2 holds that). Before D9 this was an ordered list of
+    # prefix tests, so `/ping` was a `/pin`, `/notes` a `/note`, and a
+    # word nobody handled fell out of the bottom in silence; a word that
+    # is not in here is now told so. Where a word means two things, its
+    # entry says which is which: the word on its own, the word with an
+    # argument, and whole texts that override both. A command that takes
+    # no argument ignores one, as /backup and /testchannel always did.
+    _TEXT_ROUTES = {
         # `/status <name>` — per-container detail with inline action
         # buttons. `/status @host` comes back as ("/status", targets) and
-        # the walk goes on to the overview below. The arg-less `/status`
-        # keeps the overview behaviour.
-        _route(lambda self, text: text.startswith("/status ") and len(text.split(maxsplit=1)) > 1,
-               "_cmd_status_arg", falls_through=True),
-        _route(lambda self, text: text == "/status", "_cmd_status_overview", "status_targets"),
-        _route(lambda self, text: text in ("/check --dry-run", "/check dry-run", "/dryrun"), "_cmd_check_dry_run"),
-        _route(lambda self, text: text.startswith("/check ") and len(text.split(maxsplit=1)) > 1, "_cmd_check_arg"),
-        _route(lambda self, text: text == "/update" or (text.startswith("/update ") and len(text.split(maxsplit=1)) > 1), "_cmd_update"),
-        _route(lambda self, text: text == "/check", "_cmd_check"),
-        _route(lambda self, text: text == "/changelog", "_cmd_changelog"),
-        _route(lambda self, text: text.startswith("/changelog "), "_cmd_changelog_container"),
-        # `/updates [@host]` — the `@host` form only exists with several
-        # hosts managed, so on a single-host install the condition is
-        # literally the old `text == "/updates"` and `/updates foo` keeps
-        # falling through to wherever it fell through before.
-        _route(lambda self, text: text == "/updates" or (self._multi() and text.startswith("/updates ")), "_cmd_updates"),
-        _route(lambda self, text: text == "/debug", "_cmd_debug"),
-        _route(lambda self, text: text.startswith("/maintenance"), "_cmd_maintenance"),
-        _route(lambda self, text: text == "/cleanup" or text.startswith("/cleanup "), "_cmd_cleanup"),
-        _route(lambda self, text: text == "/checkimages" or text.startswith("/checkimages "), "_cmd_checkimages"),
-        _route(lambda self, text: text == "/events", "_cmd_events"),
-        # Bare `/restart` restarts DOCKSENTRY, and it has to be tested
-        # for BEFORE the lifecycle entry below: that one matches
-        # `startswith("/restart")` without a space, so it swallowed the
-        # bare form too and this branch became unreachable the moment
-        # the bare forms were routed there (2f73b59 — in beta.20 and
-        # beta.21; 2.17.1 is unaffected). `/restart` then answered with
-        # the lifecycle usage line instead of restarting anything.
-        # Exact match here, so `/restart web` and `/restartx` still go
-        # exactly where they went before.
-        _route(lambda self, text: text == "/restart", "_cmd_restart_self"),
+        # the overview answers with those. The arg-less `/status` keeps
+        # the overview behaviour.
+        "status": _word(_route("_cmd_status_overview", "status_targets"),
+                        arg=_route("_cmd_status_arg", falls_through=True)),
+        # The dry run's two spellings are whole texts: `/check --dry-run
+        # @nas` is not one of them and resolves `--dry-run` as a name,
+        # which T2 pins. `/dryrun` is check's alias in commands.py.
+        "check": _word("_cmd_check", arg="_cmd_check_arg", exact={"/check --dry-run": "_cmd_check_dry_run", "/check dry-run": "_cmd_check_dry_run"}),
+        "dryrun": _word("_cmd_check_dry_run"),
+        "update": _word("_cmd_update"),
+        "changelog": _word("_cmd_changelog", arg="_cmd_changelog_container"),
+        # `/updates [@host]`. With one host an argument narrows nothing;
+        # before D9 it fell through every branch and nothing answered.
+        "updates": _word("_cmd_updates"),
+        "debug": _word("_cmd_debug"),
+        "maintenance": _word("_cmd_maintenance"),
+        "cleanup": _word("_cmd_cleanup"),
+        "checkimages": _word("_cmd_checkimages"),
+        "events": _word("_cmd_events"),
         # Container lifecycle commands — start / stop / restart.
         # Same partial-name matching as /pin / /logs. Stop and restart
         # refuse on the Docksentry container itself (#16 / #17). Code
         # path is shared with the inline buttons in /status <name>.
         # Bare `/stop` lands here too, so it answers with the usage
         # line instead of the silence a trailing-space match left it
-        # in — `/logs` and `/audit` already did. Bare `/restart` never
-        # gets this far: the exact match above takes it and restarts
-        # Docksentry. Bare `/start` is deliberately excluded (only
-        # `/start <name>` routes here): it is the Telegram greeting,
-        # handled below, not "start a container with no name". A
-        # stray suffix like bare `/stopx` lands here as well and,
-        # with no name after it, gets the same usage line (T2 pins
-        # that).
-        _route(lambda self, text: text.startswith("/stop") or text.startswith("/restart") or text.startswith("/start "), "_cmd_lifecycle"),
-        _route(lambda self, text: text == "/selfupdate", "_cmd_selfupdate"),
-        _route(lambda self, text: text.startswith("/selfupdate "), "_cmd_selfupdate_to"),
-        _route(lambda self, text: text.startswith("/lang"), "_cmd_lang"),
-        _route(lambda self, text: text == "/history", "_cmd_history"),
-        _route(lambda self, text: text.startswith("/pin"), "_cmd_pin"),
-        _route(lambda self, text: text.startswith("/unpin"), "_cmd_unpin"),
-        _route(lambda self, text: text.startswith("/autoupdate"), "_cmd_autoupdate"),
-        _route(lambda self, text: text.startswith("/cooldown"), "_cmd_cooldown"),
-        _route(lambda self, text: text.startswith("/protect"), "_cmd_protect"),
-        _route(lambda self, text: text.startswith("/note"), "_cmd_note"),
-        _route(lambda self, text: text.startswith("/trustrunning"), "_cmd_trustrunning"),
-        _route(lambda self, text: text.startswith("/askmajor"), "_cmd_askmajor"),
-        _route(lambda self, text: text.startswith("/testchannel"), "_cmd_testchannel"),
-        _route(lambda self, text: text.startswith("/hosts"), "_cmd_hosts"),
-        _route(lambda self, text: text.startswith("/restore"), "_cmd_restore"),
+        # in — `/logs` and `/audit` already did.
+        "stop": _word("_cmd_lifecycle"),
+        # Exactly `/restart` restarts DOCKSENTRY; `/restart <name>` — and
+        # `/restart ` with a stray space, which was the lifecycle usage
+        # line before D9 too — is the lifecycle command. It used to be a
+        # matter of order: a prefix test for `/restart` ahead of it
+        # swallowed the bare form, and `/restart` answered with the usage
+        # line instead of restarting anything (2f73b59 — in beta.20 and
+        # beta.21; 2.17.1 is unaffected).
+        "restart": _word("_cmd_lifecycle", exact={"/restart": "_cmd_restart_self"}),
+        # Exactly `/start` is the Telegram greeting, i.e. /help, not
+        # "start a container with no name"; `/start <name>` starts one.
+        "start": _word("_cmd_lifecycle", exact={"/start": "_cmd_help"}),
+        "selfupdate": _word("_cmd_selfupdate", arg="_cmd_selfupdate_to"),
+        "lang": _word("_cmd_lang"),
+        "history": _word("_cmd_history"),
+        "pin": _word("_cmd_pin"),
+        "unpin": _word("_cmd_unpin"),
+        "autoupdate": _word("_cmd_autoupdate"),
+        "cooldown": _word("_cmd_cooldown"),
+        "protect": _word("_cmd_protect"),
+        "note": _word("_cmd_note"),
+        "trustrunning": _word("_cmd_trustrunning"),
+        "askmajor": _word("_cmd_askmajor"),
+        "testchannel": _word("_cmd_testchannel"),
+        "hosts": _word("_cmd_hosts"),
+        "restore": _word("_cmd_restore"),
         # The `Update all` press it synthesises carries the chat it was
         # typed in, so /updateall gets the chat id on top.
-        _route(lambda self, text: text.startswith("/updateall"), "_cmd_updateall", "chat_id"),
-        _route(lambda self, text: text.startswith("/backup"), "_cmd_backup"),
-        _route(lambda self, text: text.startswith("/audit"), "_cmd_audit"),
-        _route(lambda self, text: text.startswith("/setlink"), "_cmd_setlink"),
-        _route(lambda self, text: text.startswith("/groups ") and len(text.split(maxsplit=1)) > 1, "_cmd_groups_arg"),
-        _route(lambda self, text: text == "/groups", "_cmd_groups"),
-        _route(lambda self, text: text == "/settings", "_cmd_settings"),
-        _route(lambda self, text: text.startswith("/logs"), "_cmd_logs"),
-        _route(lambda self, text: text.startswith("/help ") or text.startswith("/start "), "_cmd_help_detail"),
-        _route(lambda self, text: text == "/help" or text == "/start", "_cmd_help"),
-    ]
+        "updateall": _word(_route("_cmd_updateall", "chat_id")),
+        "backup": _word("_cmd_backup"),
+        "audit": _word("_cmd_audit"),
+        "setlink": _word("_cmd_setlink"),
+        "groups": _word("_cmd_groups", arg="_cmd_groups_arg"),
+        "settings": _word("_cmd_settings"),
+        "logs": _word("_cmd_logs"),
+        "help": _word("_cmd_help", arg="_cmd_help_detail"),
+    }
 
     def _handle_message(self, message, checker, scheduler):
         text = message.get("text", "")
@@ -5238,6 +5260,7 @@ class TelegramBot:
         # addressing. User mentions later in the payload (e.g.
         # `/notify @someone hello`) are still preserved because we
         # only touch the first token.
+        addressed_to_us = False
         if text.startswith("/") and "@" in text.split(" ", 1)[0]:
             cmd, sep, rest = text.partition(" ")
             target = cmd.split("@", 1)[1]
@@ -5246,6 +5269,7 @@ class TelegramBot:
                 # Addressed to a different bot — stay silent.
                 return
             text = cmd.split("@", 1)[0] + sep + rest
+            addressed_to_us = bool(own)
 
         # `-?` as a per-command help alias (#15, @LeeNX): `/protect -?`
         # behaves exactly like `/help protect`, routed through the canonical
@@ -5256,15 +5280,29 @@ class TelegramBot:
         # install and until the argument has been parsed, which is what the
         # overview (_cmd_status_overview) reads it as ("not resolved yet").
         status_targets = None
-        # First route whose predicate is true answers; see _TEXT_ROUTES.
-        for match, method, extra, falls_through in self._TEXT_ROUTES:
-            if not match(self, text):
-                continue
+        # The command word's route answers; see _TEXT_ROUTES. At most two
+        # steps: the second is the text a falling-through route handed back.
+        for _step in range(2):
+            word, route = _text_route(self._TEXT_ROUTES, text)
+            if route is None:
+                # Not a word we have. Said where it is certainly ours to
+                # answer: a group may hold other bots, and a bare `/foo`
+                # there can be theirs — talking over them would be worse
+                # than the silence this replaces. Named (`/foo@us`), or in
+                # any other chat, it is ours. Chatter (`word` None) gets
+                # nothing, as always.
+                in_group = message.get("chat", {}).get("type") in (
+                    "group", "supergroup")
+                if word is not None and (addressed_to_us or not in_group):
+                    self.send_message(self.t("chan_unknown_command",
+                                             name="/" + word))
+                return
+            method, extra, falls_through = route
             values = {"status_targets": status_targets, "chat_id": chat_id}
             out = getattr(self, method)(text, checker, scheduler, user_id,
                                         *(values[name] for name in extra))
             if not falls_through or out is None:
                 return
-            # The two-step route (`/status @host`): the walk goes on from
-            # the next entry with the text and targets it handed back.
+            # The two-step route (`/status @host`): the text and targets it
+            # handed back are looked up and answered next.
             text, status_targets = out

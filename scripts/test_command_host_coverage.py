@@ -31,22 +31,22 @@ from telegram_bot import TelegramBot  # noqa: E402
 
 checks = {}
 
-# Per command, the methods that answer it. Since D7 `_handle_message`
-# walks a route table, so the table is asked (scripts/tgroutes.py): which
-# route answers the bare command, `<cmd> web` and `<cmd> web @nas`, with
-# one host and with several. The block of a command is the source of
-# every method those routes name. A route naming a method that is not
-# there is a FAIL line, not a silently empty body.
+# Per command, the methods that answer it. Since D9 `_handle_message`
+# looks the command word up in a route table, so the dispatcher's lookup
+# is asked (scripts/tgroutes.py): which route answers the bare command,
+# `<cmd> web` and `<cmd> web @nas`. The host count no longer decides a
+# route. The block of a command is the source of every method those
+# routes name. A route naming a method that is not there is a FAIL line,
+# not a silently empty body.
 _ROUTES = tgroutes.routes(TelegramBot)
 
 
 def _methods(cmd):
     names = []
     for text in (cmd, f"{cmd} web", f"{cmd} web @nas"):
-        for multi in (False, True):
-            i = tgroutes.winner(text, _ROUTES, multi)
-            if i is not None and _ROUTES[i][1] not in names:
-                names.append(_ROUTES[i][1])
+        name = tgroutes.method_for(text, _ROUTES)
+        if name is not None and name not in names:
+            names.append(name)
     return names
 
 
@@ -292,13 +292,14 @@ checks["/groups @local answers for local, not nas"] = (
     clean_local and len(local_list) == 1 and rec_local["out"] == local_list)
 
 # /unpin takes the pin off the host it names: pinned on nas, an unpin
-# aimed at nas finds it and one aimed at local does not.
+# aimed at nas finds it and one aimed at local does not. Bare `/pin`
+# lists the pins (`/pinned` did too until D9; it is no command of ours).
 recs, esc = t2.run_seq("multi", ["/pin web @nas", "/unpin web @nas"])
 checks["/unpin web @nas takes off the pin nas holds"] = (
     not esc and all(r["raised"] is None for r in recs)
     and any("unpinned" in o and o.endswith("@nas") for o in recs[1]["out"]))
 recs, esc = t2.run_seq("multi",
-                      ["/pin web @nas", "/unpin web @local", "/pinned"])
+                      ["/pin web @nas", "/unpin web @local", "/pin"])
 checks["/unpin web @local leaves nas's pin alone"] = (
     not esc and all(r["raised"] is None for r in recs)
     and recs[1]["out"] == ["📌 `web` is not pinned."]

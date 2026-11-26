@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
-"""Which Telegram route answers a typed text, asked of the route table.
+"""Which Telegram route answers a typed text, asked of the dispatcher.
 
-Since the core split (D7) `TelegramBot._handle_message` walks
-`_TEXT_ROUTES`, an ordered list of (predicate, method, extra,
-falls_through), and the first predicate that is true answers. The
-procedures that used to read the elif chain as text ask here instead:
-the predicates are called the way the walk calls them, so a check is
-about what the dispatcher does with a text, not about a line being
-present in the file.
+Since D9 `TelegramBot._handle_message` looks the command word up in
+`_TEXT_ROUTES`, a dict from word to entry, through
+`telegram_bot._text_route` — the one function that decides which method
+answers a text. The procedures that used to read the elif chain as text
+ask that same function here, so a check is about what the dispatcher
+does with a text, not about a line being present in the file.
 
-A predicate may read `self._multi()` and nothing else of the bot. It is
-called on a stand-in whose `_multi()` answers what the caller asks for;
-with `multi=None` both answers are tried, and a text whose route depends
-on it gets a FAIL line instead of a guess. A predicate that reads more
-of the bot, or raises, is a FAIL line too.
+Before D9 the table was an ordered list of predicates (D7) and this
+module called them on a stand-in; the lookup reads nothing of the bot
+any more, so there is nothing to stand in for.
 
-Everything here answers None instead of raising, like srcslice. Not a
+Everything here answers None instead of raising, like srcslice: a
+missing table or lookup, or one that raises, is a FAIL line. Not a
 `test_*.py` file on purpose, so `verify.py` does not run it as a
 procedure of its own.
 """
@@ -23,70 +21,43 @@ procedure of its own.
 import srcslice
 
 
-class _Bot:
-    """What a predicate is allowed to see of the bot."""
-
-    def __init__(self, multi):
-        self._is_multi = multi
-
-    def _multi(self):
-        return self._is_multi
-
-
 def routes(owner=None):
     """The route table of `owner` (TelegramBot by default), or None with
-    a FAIL line when it is not there."""
+    a FAIL line when it is not there or is not a word → entry dict."""
     if owner is None:
         from telegram_bot import TelegramBot
         owner = TelegramBot
-    return srcslice.attr(owner, "_TEXT_ROUTES",
-                         label="telegram_bot.py: TelegramBot._TEXT_ROUTES")
-
-
-def matches(route, text, multi):
-    """Whether `route` answers `text` with `_multi()` == multi, or None
-    with a FAIL line when its predicate cannot be asked."""
-    try:
-        return bool(route[0](_Bot(multi), text))
-    except Exception as e:                              # noqa: BLE001
-        print(f"  FAIL  route {route[1]!r} could not be asked about "
-              f"{text!r}: {type(e).__name__}: {e}")
+    table = srcslice.attr(owner, "_TEXT_ROUTES",
+                          label="telegram_bot.py: TelegramBot._TEXT_ROUTES")
+    if table is not None and not isinstance(table, dict):
+        print(f"  FAIL  telegram_bot.py: TelegramBot._TEXT_ROUTES is a "
+              f"{type(table).__name__}, not a word → entry dict")
         return None
+    return table
 
 
-def winner(text, table, multi):
-    """Index of the first route in `table` that answers `text`, or None."""
+def route_for(text, table=None):
+    """The route `(method, extra, falls_through)` that answers `text`,
+    as `_handle_message` picks it, or None — for a text that is not a
+    command of ours, and with a FAIL line when the lookup cannot be
+    asked."""
+    table = routes() if table is None else table
     if table is None:
         return None
-    for i, route in enumerate(table):
-        if matches(route, text, multi):
-            return i
-    return None
-
-
-def index_for(text, table=None, *, multi=None):
-    """Index of the route that answers `text`, or None.
-
-    With `multi=None` both single- and multi-host are asked and must
-    agree; when they do not, this is a FAIL line and None."""
-    table = routes() if table is None else table
-    if multi is not None:
-        return winner(text, table, multi)
-    one, many = winner(text, table, False), winner(text, table, True)
-    if one != many:
-        print(f"  FAIL  {text!r} is answered by a different route with "
-              f"one host ({_name(table, one)}) than with several "
-              f"({_name(table, many)})")
+    import telegram_bot
+    lookup = getattr(telegram_bot, "_text_route", None)
+    if lookup is None:
+        print("  FAIL  telegram_bot.py: _text_route not found")
         return None
-    return one
+    try:
+        return lookup(table, text)[1]
+    except Exception as e:                              # noqa: BLE001
+        print(f"  FAIL  the route of {text!r} could not be looked up: "
+              f"{type(e).__name__}: {e}")
+        return None
 
 
-def method_for(text, table=None, *, multi=None):
-    """Name of the method that answers `text`, or None (see index_for)."""
-    table = routes() if table is None else table
-    i = index_for(text, table, multi=multi)
-    return None if i is None else table[i][1]
-
-
-def _name(table, i):
-    return "nothing" if i is None else table[i][1]
+def method_for(text, table=None):
+    """Name of the method that answers `text`, or None (see route_for)."""
+    route = route_for(text, table)
+    return None if route is None else route[0]

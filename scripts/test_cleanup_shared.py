@@ -166,7 +166,7 @@ checks["a host with no backend says so"] = (
 
 # ── both front ends go through it ────────────────────────────────────
 db = open(os.path.join(APP, "discord_bot.py"), encoding="utf-8").read()
-# Since D7 `_handle_message` walks a route table and keeps nothing of a
+# Since D7 `_handle_message` looks up a route table and keeps nothing of a
 # command beside it; the route that answers `/cleanup` names the method,
 # and the method is what is read.
 from telegram_bot import TelegramBot              # noqa: E402

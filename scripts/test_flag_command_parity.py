@@ -182,7 +182,7 @@ db = open(os.path.join(APP, "discord_bot.py"), encoding="utf-8").read()
 for cmd, key in (("/trustrunning", 'FLAGS["trustrunning"]'),
                  ("/askmajor", 'FLAGS["askmajor"]'),
                  ("/cooldown", "set_cooldown(")):
-    # Since D7 `_handle_message` walks a route table; the route that
+    # Since D7 `_handle_message` looks up a route table; the route that
     # answers `<cmd> web` names the method, and what the command does is
     # in that method, so that is what is read.
     import tgroutes  # noqa: E402

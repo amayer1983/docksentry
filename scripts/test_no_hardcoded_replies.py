@@ -89,6 +89,14 @@ def _skip_ids(tree):
         if isinstance(node, ast.Compare):
             for child in ast.walk(node):
                 skip.add(id(child))
+        # The same strings since D9, as the whole texts Telegram's route
+        # table matches as typed: `_word(…, exact={"/check --dry-run":
+        # …})`. Only the keys — the values name methods.
+        if isinstance(node, ast.Call):
+            for kw in node.keywords:
+                if kw.arg == "exact" and isinstance(kw.value, ast.Dict):
+                    for k in kw.value.keys:
+                        skip.add(id(k))
         # The command tables: `{"name": …, "description": …}` on Discord
         # and the `("status", "Container overview…", …)` tuples Telegram
         # hands to setMyCommands. Both are registered with the platform,
