@@ -253,12 +253,9 @@ SCENARIOS = [
 ]
 
 #: Rows that are wrong today and pinned as they are, with the slice
-#: meant to change them. Read off the generated table by hand.
-KNOWN_DEFECTS = {
-    ("multi", "noop"): "D10: the used button is never answered",
-    ("none", "noop"): "D10: the used button is never answered",
-    ("one", "noop"): "D10: the used button is never answered",
-}
+#: meant to change them. Read off the generated table by hand. Empty
+#: since D10 answered the used button.
+KNOWN_DEFECTS = {}
 
 #: Rows another slice leans on as they are today (not wrong, but named).
 PINNED_FOR = {
@@ -351,7 +348,8 @@ BRANCH_NOTES = {
         "`@host` it is the local host on multi as well.",
     "restart_deps": "`_cb_restart_deps`: local group, needs two members; the "
         "cascade runs on a thread.",
-    "noop": "no branch: nothing answers.",
+    "noop": "`_cb_noop`: an empty toast, so Telegram's spinner stops (D10). "
+        "Nothing else happens.",
     "unknown data": "no branch: nothing answers.",
 }
 
@@ -4310,7 +4308,8 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── noop ────────────────────────────────────────────────────────
-    # no branch: nothing answers.
+    # `_cb_noop`: an empty toast, so Telegram's spinner stops (D10). Nothing
+    # else happens.
     ('multi', 'noop'): {'steps': [{'do': 'notify None',
                 'out': ['🔄 *Docker Updates Available*\n'
                         '\n'
@@ -4338,7 +4337,11 @@ EXPECTED = {
                                    '--format, inspect --format t=10'},
                 'events': ['update_container@local:web'],
                 'raised': None},
-               {'do': 'tap noop', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+               {'do': 'tap noop',
+                'out': ['<toast>'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
      'state': {'pending': ['web@nas'],
                'queue': [],
                'stops': 0,
@@ -4366,7 +4369,11 @@ EXPECTED = {
                                    '--format, inspect --format t=10'},
                 'events': ['update_container@local:web'],
                 'raised': None},
-               {'do': 'tap noop', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+               {'do': 'tap noop',
+                'out': ['<toast>'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
      'state': {'pending': [],
                'queue': [],
                'stops': 0,

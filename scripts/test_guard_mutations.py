@@ -3339,6 +3339,27 @@ GUARDED = [
      '                getattr(self, method)(callback, data, user_id, msg_id,\n                                      chat_id, checker, None)\n',
      'test_command_host_coverage.py'),
 
+    # D10: the ✅ button an update tap leaves behind (`noop`) is answered,
+    # so Telegram's spinner stops, and the answer carries no text.
+
+    ("Telegram answers a tap on an already-used update button",
+     "app/telegram_bot.py",
+     '        self.answer_callback(callback["id"], "")\n',
+     '        pass\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("…through its own route, matched on the exact data",
+     "app/telegram_bot.py",
+     '        (lambda self, data: data == "noop", "_cb_noop"),\n',
+     '        (lambda self, data: data == "noop:", "_cb_noop"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("…with an empty answer, no toast",
+     "app/telegram_bot.py",
+     '        self.answer_callback(callback["id"], "")\n',
+     '        self.answer_callback(callback["id"], self.t("chan_cancelled"))\n',
+     "test_telegram_callback_matrix.py"),
+
     # The Discord matrix (core split, T4). Without the action check a
     # stop token pressed as "updateall" runs an update with the stop's
     # parameters — exactly the two "pressed as updateall" rows go red,

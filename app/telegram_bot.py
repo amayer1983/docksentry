@@ -3697,10 +3697,17 @@ class TelegramBot:
             self.send_message(self._restart_group_dependents(head, deps, checker, max_wait=wait))
         threading.Thread(target=_run).start()
 
+    def _cb_noop(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        # The ✅ button `_rebuild_keyboard_without` leaves behind for a
+        # container that has been tapped already. Telegram keeps its
+        # spinner on a press until the bot answers it, and nothing did:
+        # an empty answer stops it without a toast. Nothing else happens.
+        self.answer_callback(callback["id"], "")
+
     # In the order the if/elif chain asked, first match answers. No two
     # predicates match the same data today, so the order is kept for
-    # the reader, not because a press depends on it. Data no route
-    # answers is dropped without a reply, as before.
+    # the reader, not because a press depends on it. `noop` came last
+    # (D10). Data no route answers is dropped without a reply, as before.
     _CALLBACK_ROUTES = [
         (lambda self, data: data == "stop_cancel", "_cb_stop_cancel"),
         (lambda self, data: data.startswith("stop_go:"), "_cb_stop_go"),
@@ -3714,6 +3721,7 @@ class TelegramBot:
         (lambda self, data: data.startswith("reject_major:"), "_cb_reject_major"),
         (lambda self, data: data.startswith("lifecycle:"), "_cb_lifecycle"),
         (lambda self, data: data.startswith("restart_deps:"), "_cb_restart_deps"),
+        (lambda self, data: data == "noop", "_cb_noop"),
     ]
 
     def _handle_callback(self, callback, checker, snapshot=None):
