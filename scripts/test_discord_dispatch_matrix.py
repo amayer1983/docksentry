@@ -1588,7 +1588,9 @@ BRANCH_NOTES = {
               "so a name was looked for on every host; now `host` narrows "
               "it like /status. No container and no host is the "
               "self-audit; a host alone answers unknown host or the "
-              "usage, as Telegram's `/audit @host` does.",
+              "usage. On multi that is what Telegram's `/audit @host` "
+              "says; on one host Telegram reads `@nas` as a container "
+              "name and answers not found, Discord validates the host.",
     "/restore": ":1411 → :1897, attachment checked by name and size, "
                 "fetched, then a confirmation.",
     "/selfupdate": ":1401 → :2030, selfupdate.start on a thread; private "
@@ -1726,7 +1728,10 @@ D14_ROWS = [
     ("one", [("container", "web"), ("host", "zzz")], set(),
      "Unknown host `zzz`"),
     # A host and no container: not the self-audit with the host dropped
-    # on the floor, but what Telegram's `/audit @nas` / `@zzz` answers.
+    # on the floor. The two multi rows are what Telegram's `/audit @nas`
+    # / `@zzz` answers; on one host Telegram takes `@nas` for a container
+    # and says not found, while Discord says unknown host, as its
+    # container rows already do.
     ("multi", [("host", "nas")], set(), "Usage: `/audit container_name`"),
     ("multi", [("host", "zzz")], set(), "Unknown host `zzz`"),
     ("one", [("host", "nas")], set(), "Unknown host `nas`"),
@@ -3361,7 +3366,8 @@ EXPECTED = {
     # :1409 → :2239; read targeting. No host option until D14, so a name was
     # looked for on every host; now `host` narrows it like /status. No
     # container and no host is the self-audit. A host without a container
-    # answers like Telegram's `/audit @host`: unknown host, or the usage.
+    # answers unknown host, or the usage; on multi that matches Telegram's
+    # `/audit @host`, on one host Telegram says the container is not found.
     ('multi', '/audit'): {'steps': [{'do': 'cmd /audit',
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔍 **Docksentry, looking at itself**\n'
