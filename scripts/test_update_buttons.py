@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""The "Updates Available" buttons sit two to a row, without the size (UX3).
+
+Every container got a button of its own row, `🔄 web (182 MB)`, so six
+updates made a keyboard seven rows tall, and the size stood twice: in
+the line above (`📦 182 MB`) and on the button. My decision of
+22.11.2026: two buttons to a row, no size on them (it is in the text),
+the callback data unchanged.
+
+What this holds, on a real `TelegramBot` and its real `notify_updates`
+(the command matrix's fixture: a real store, the real i18n tables; only
+Telegram's transport records instead of sending):
+
+  * the container buttons come two to a row, an odd one alone in the
+    last of them, and "Update all" / "Manual" stay a row of their own
+    under them;
+  * a button reads `🔄 name` (plus ` @host` in a message mixing hosts,
+    as UX2 left it), no size — and the size is still in the message,
+    each container's own;
+  * the buttons keep the order of the lines, and each carries the same
+    `update_one:` payload as before; "Update all" still carries the
+    snapshot token, and that token still holds every container shown;
+  * a tap marks its button ✅ where it sits, the other one of the pair
+    stays beside it.
+"""
+
+import os
+import sys
+import tempfile
+import shutil
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import test_telegram_dispatch_matrix as m  # noqa: E402
+
+checks = {}
+
+
+def _bot(setup):
+    bot = m.build(setup)[0]
+    sent = []
+
+    def send_message(text, reply_markup=None, auto=False, _held=False,
+                     silent=False, once=False, single=False):
+        sent.append((text, reply_markup))
+        return {"ok": True, "result": {"message_id": len(sent)}}
+    bot.send_message = send_message
+    return bot, sent
+
+
+def _u(name, host, size, image="nginx:1.25"):
+    return {"name": name, "image": image, "host": host, "size": size,
+            "created": "2026-01-01"}
+
+
+def _notify(bot, sent, updates):
+    del sent[:]
+    bot.notify_updates([dict(u) for u in updates])
+    return sent[0] if len(sent) == 1 else (None, None)
+
+
+def _rows(kb):
+    return (kb or {}).get("inline_keyboard") or []
+
+
+def _shape(kb):
+    """Row lengths of the container buttons, then the closing row's
+    callback kinds — `[2, 1], ['update_all', 'update_skip']`."""
+    rows = _rows(kb)
+    if not rows:
+        return None
+    body = [len(r) for r in rows[:-1]]
+    tail = [(b.get("callback_data") or "").split(":", 1)[0]
+            for b in rows[-1]]
+    return body, tail
+
+
+def _buttons(kb):
+    return [b for r in _rows(kb) for b in r
+            if (b.get("callback_data") or "").startswith("update_one:")]
+
+
+def _line_names(text):
+    """The container names in the order the message lists them."""
+    out = []
+    for line in (text or "").splitlines():
+        if line.startswith("• "):
+            rest = line[2:]
+            if rest.startswith("["):
+                out.append(rest[1:rest.index("]")])
+            else:
+                out.append(rest.split("`")[1])
+    return out
+
+
+SIZES = {"web": "182 MB", "db": "95.3 MB", "cache": "31 MB",
+         "proxy": "1.2 GB", "mail": "64 MB"}
+
+m._TMP_ROOT = tempfile.mkdtemp(prefix="ux3-buttons-")
+try:
+    bot, sent = _bot("multi")
+    t = bot.t
+
+    # ── the layout, by count ──────────────────────────────────────────
+    names = list(SIZES)
+    for n, want in ((1, [1]), (2, [2]), (3, [2, 1]), (4, [2, 2]),
+                    (5, [2, 2, 1])):
+        text, kb = _notify(bot, sent, [_u(x, "local", SIZES[x])
+                                       for x in names[:n]])
+        checks[f"{n} update(s): container buttons in rows of {want}, "
+               f"then Update all | Manual"] = (
+            _shape(kb) == (want, ["update_all", "update_skip"]))
+
+    # ── what a button says ────────────────────────────────────────────
+    ups = [_u(x, "local", SIZES[x]) for x in names[:3]]
+    text, kb = _notify(bot, sent, ups)
+    btns = _buttons(kb)
+    checks["a button reads `🔄 name`, nothing else"] = (
+        [b["text"] for b in btns] == [f"🔄 {x}" for x in names[:3]])
+    checks["…no size on any button"] = (
+        len(btns) == 3 and not any(
+            s in b["text"] or "MB" in b["text"] or "(" in b["text"]
+            for b in btns for s in SIZES.values()))
+    checks["…and the size is still in the message, each container's own"] = (
+        text is not None
+        and all(f"📦 {SIZES[x]}" in text for x in names[:3]))
+
+    # ── order and payloads unchanged ──────────────────────────────────
+    checks["the buttons keep the order of the lines"] = (
+        _line_names(text) == names[:3]
+        and [b["callback_data"] for b in btns]
+        == [f"update_one:{x}" for x in _line_names(text)])
+    last = _rows(kb)[-1] if _rows(kb) else []
+    tok = ((last[0].get("callback_data") or "").split(":", 1)[1]
+           if last and ":" in (last[0].get("callback_data") or "") else None)
+    checks["Update all still carries the snapshot of every container shown"] = (
+        tok is not None
+        and [u["name"] for u in bot._update_snapshots.get(tok) or []]
+        == names[:3]
+        and last[0]["text"] == t("update_all_btn"))
+    checks["…and Manual still says update_skip"] = (
+        len(last) == 2 and last[1].get("callback_data") == "update_skip"
+        and last[1]["text"] == t("manual_btn"))
+
+    # ── a tap marks the button in its row, the partner stays beside it ─
+    # The keyboard a tap leaves behind is rebuilt from the message's own
+    # rows (`_rebuild_keyboard_without`), so a pair must stay a pair.
+    after = bot._rebuild_keyboard_without("update_one:db", _rows(kb))
+    rows = _rows(after)
+    checks["a tap on the right one of a pair: ✅ in place, the left one beside it"] = (
+        len(rows) == 3
+        and [(b["text"], b["callback_data"]) for b in rows[0]]
+        == [("🔄 web", "update_one:web"), ("✅ db", "noop")]
+        and [b["callback_data"] for b in rows[1]] == ["update_one:cache"]
+        and (rows[2][0].get("callback_data") or "").startswith("update_all:"))
+
+    # ── a remote host, and a mixed message ────────────────────────────
+    text, kb = _notify(bot, sent, [_u("web", "nas", "182 MB"),
+                                   _u("db", "nas", "95.3 MB")])
+    btns = _buttons(kb)
+    checks["a remote host's buttons: `🔄 name`, two in one row, its payload"] = (
+        _shape(kb) == ([2], ["update_all", "update_skip"])
+        and [b["text"] for b in btns] == ["🔄 web", "🔄 db"]
+        and [b["callback_data"] for b in btns]
+        == ["update_one:nas/web", "update_one:nas/db"])
+
+    text, kb = _notify(bot, sent, [_u("web", "local", "182 MB"),
+                                   _u("web", "nas", "190 MB"),
+                                   _u("db", "nas", "95.3 MB")])
+    btns = _buttons(kb)
+    checks["a mixed message: ` @host` stays, the size goes, rows of two"] = (
+        _shape(kb) == ([2, 1], ["update_all", "update_skip"])
+        and [b["text"] for b in btns]
+        == ["🔄 web", "🔄 web @nas", "🔄 db @nas"]
+        and [b["callback_data"] for b in btns]
+        == ["update_one:web", "update_one:nas/web", "update_one:nas/db"]
+        and "📦 190 MB" in (text or ""))
+
+    # ── a single-host install ─────────────────────────────────────────
+    bot, sent = _bot("none")
+    text, kb = _notify(bot, sent, [_u(x, "local", SIZES[x])
+                                   for x in names[:3]])
+    checks["single host: the same rows of two, `🔄 name`"] = (
+        _shape(kb) == ([2, 1], ["update_all", "update_skip"])
+        and [b["text"] for b in _buttons(kb)]
+        == [f"🔄 {x}" for x in names[:3]])
+finally:
+    shutil.rmtree(m._TMP_ROOT, ignore_errors=True)
+
+# ── verdict ────────────────────────────────────────────────────────────
+print("UX3 — the \"Updates Available\" buttons, two to a row, no size")
+failed = 0
+for name, ok in checks.items():
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}")
+    failed += not ok
+print(f"{len(checks) - failed}/{len(checks)} passed")
+sys.exit(1 if failed else 0)

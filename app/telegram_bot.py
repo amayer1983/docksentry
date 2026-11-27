@@ -1940,9 +1940,10 @@ class TelegramBot:
                 data = btn.get("callback_data") or ""
                 if data == callback_data:
                     # The one just tapped → mark done and de-activate it.
-                    # Its label already carries name/size (and the host,
-                    # in a message about several); keep all of that, only
-                    # swap the leading 🔄 marker for ✅.
+                    # Its label already carries the name (and the host,
+                    # in a message mixing hosts); keep all of that, only
+                    # swap the leading 🔄 marker for ✅. Its row partner,
+                    # if any, stays beside it.
                     label = btn.get("text", "")
                     label = label.split(" ", 1)[-1] if " " in label else label
                     new_row.append({"text": f"✅ {label}",
@@ -2712,16 +2713,15 @@ class TelegramBot:
             oldest = sorted(self._update_snapshots, key=lambda k: int(k))[0]
             self._update_snapshots.pop(oldest, None)
 
-        # One button per container + all/skip at the bottom
-        keyboard = []
+        # One button per container, two to a row (UX3), all/skip at the
+        # bottom. No size on the button: the line above already says it.
+        buttons = []
         for u in updates:
-            size = u.get('size', '?')
-            keyboard.append([
+            buttons.append(
                 {"text": f"🔄 {u['name']}"
-                         f"{'' if one_host else self._entry_host_tag(u)}"
-                         f" ({size})",
-                 "callback_data": f"update_one:{self._update_one_key(u)}"}
-            ])
+                         f"{'' if one_host else self._entry_host_tag(u)}",
+                 "callback_data": f"update_one:{self._update_one_key(u)}"})
+        keyboard = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
         keyboard.append([
             {"text": self.t("update_all_btn"), "callback_data": f"update_all:{token}"},
             {"text": self.t("manual_btn"), "callback_data": "update_skip"}
