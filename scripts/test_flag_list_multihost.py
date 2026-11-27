@@ -9,7 +9,7 @@ pin was on srv30, the store proved it, and `/pin` said there were none.
 
 Two halves. The targeting — list mode resolves to every host — is a
 front-end concern (the declaration Telegram's dispatcher reads since
-D12, `_hosts_for` in Discord).
+D12, Discord's since D13).
 This pins down the CORE half: `apply_flag`/`set_cooldown` in list mode
 across several hosts must show only the hosts that have entries, and say
 "none" exactly once, only when nothing is set anywhere. A pin on one host
@@ -157,9 +157,43 @@ for _cmd in FLAG_CMDS:
              ("multi", f"/{_cmd} web"), ("single", f"/{_cmd} @nas")]
     checks[f"…and T2 drives /{_cmd} listing and setting, multi and single"] = (
         all(r in _t2.EXPECTED for r in _rows))
-db = open(os.path.join(APP, "discord_bot.py"), encoding="utf-8").read()
-checks["Discord lists across all hosts when no container is named"] = (
-    db.count("self._hosts_for(opts.get(\"host\")) if not arg") >= 5)
+# Discord since D13: its dispatcher aims by the same declaration
+# (`DiscordBot._aim_for`), every host while nothing is named and the
+# local one once a container is. T4 drives the six through `_dispatch`;
+# the rows are checked to be in its table, and the aim on a real
+# registry here.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_spec4 = importlib.util.spec_from_file_location(
+    "t4", os.path.join(os.path.dirname(__file__),
+                       "test_discord_dispatch_matrix.py"))
+_t4 = importlib.util.module_from_spec(_spec4)
+_spec4.loader.exec_module(_t4)
+import discord_bot  # noqa: E402
+from hosts import HostRegistry, ManagedHost  # noqa: E402
+
+_dreg = HostRegistry([ManagedHost("local", None, None, None, is_local=True),
+                      ManagedHost("nas", None, None, None)])
+_dbot = discord_bot.DiscordBot.__new__(discord_bot.DiscordBot)
+_dbot.hosts = _dreg
+
+
+def _aimed(cmd, opts):
+    fn = getattr(_dbot, "_aim_for", None)
+    try:
+        aim = fn(cmd, opts) if fn else None
+    except Exception as e:  # noqa: BLE001
+        return ("raised", repr(e))
+    return None if aim is None else [h.name for h in aim.targets or ()]
+
+
+for _cmd in FLAG_CMDS:
+    _rows = [("multi", f"/{_cmd}"), ("multi", f"/{_cmd} host:nas"),
+             ("multi", f"/{_cmd} container:web"), ("one", f"/{_cmd}")]
+    checks[f"Discord: T4 drives /{_cmd} listing and setting, multi and one"] = (
+        all(r in _t4.EXPECTED for r in _rows))
+    checks[f"Discord: /{_cmd} lists across every host, sets on the local one"] = (
+        _aimed(_cmd, {}) == ["local", "nas"]
+        and _aimed(_cmd, {"container": "web"}) == ["local"])
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

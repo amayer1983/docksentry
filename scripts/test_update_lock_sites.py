@@ -1166,7 +1166,10 @@ DRIVES = [
                                                   w.pending("nas")])),
     (("discord_bot.py", "DiscordBot._cmd_update"),
      "/update container:web host:nas", None,
-     lambda w: w.discord._cmd_update({"container": "web", "host": "nas"})),
+     lambda w: w.discord._cmd_update(
+         {"container": "web", "host": "nas"},
+         aim=w.discord._aim_for("update", {"container": "web",
+                                           "host": "nas"}))),
     (("discord_bot.py", "DiscordBot._do_updateall"),
      "updateall confirmed, host:nas", None,
      lambda w: w.discord._do_updateall({"host": "nas"})),

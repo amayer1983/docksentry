@@ -708,7 +708,8 @@ try:
         if callable(real_walk):
             cf.check_on_hosts = recording
         try:
-            return _try(bot._cmd_check, {})
+            # The hosts come from the dispatcher since D13.
+            return _try(bot._cmd_check, {}, aim=bot._aim_for("check", {}))
         finally:
             if callable(real_walk):
                 cf.check_on_hosts = real_walk

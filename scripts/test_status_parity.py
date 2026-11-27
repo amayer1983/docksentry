@@ -214,7 +214,7 @@ _ovbot.checker = types.SimpleNamespace(
     + [{"name": "ollama", "image": "ollama/ollama:latest"}])
 _ovbot.config = types.SimpleNamespace(language="en")
 try:
-    _ov_out = _ovbot._cmd_status({})
+    _ov_out = _ovbot._cmd_status({}, aim=_ovbot._aim_for("status", {}))
 except Exception as _e:                                 # noqa: BLE001
     _ov_out = f"raised {type(_e).__name__}: {_e}"
 checks["Discord's overview includes ourselves"] = (

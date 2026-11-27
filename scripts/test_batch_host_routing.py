@@ -160,9 +160,13 @@ checks["…and hands it every host, not just the local one"] = (
 # the full box was dockmox, not the local one).
 dblock = srcslice.section(dsrc, "def _cmd_cleanup", "\n    def ",
                           label="discord_bot.py: _cmd_cleanup")
+# Since D13 Discord's dispatcher hands it the hosts by the same
+# declaration. (This used to look for `_hosts_for(None)`, which only
+# ever stood in a comment there.)
 checks["…and Discord's /cleanup walks them too"] = (
     dblock is not None
-    and "container_flags.cleanup(" in dblock and "_hosts_for(None)" in dblock)
+    and "container_flags.cleanup(" in dblock and "aim.targets" in dblock
+    and commands.by_name("cleanup").targeting == "all_default")
 
 # ── "Update all" over a mixed list: one batch per host (Q12) ───────────
 # The batch takes ONE checker for its netns snapshot and for a group

@@ -209,6 +209,14 @@ def _handler(method, *args, no_container=None, **fixed):
     return _Handler(method, args, fixed, no_container)
 
 
+#: What `_dispatch` hands a command whose declaration reaches hosts (D13):
+#: `targets`, the hosts its targeting mode in commands.py picks for the
+#: `host` option, or None with `error` holding the unknown-host answer.
+#: The handler sends `error` at the place it used to resolve, so a usage
+#: line it answers first (/logs, /unpin, /update …) still comes first.
+Aim = collections.namedtuple("Aim", ("targets", "error"))
+
+
 class Reply(str):
     """A command answer that may carry Discord message components.
 
@@ -959,45 +967,62 @@ class DiscordBot:
             return None
         return ALL_HOSTS if name.strip().lower() == "all" else name
 
-    def _hosts_for(self, name):
-        """Resolve a host option to a list of hosts, or None when the
-        name isn't one we manage. Mirrors the Telegram rule: no host
-        given means every host for read commands."""
+    def _targets(self, mode, name, *, listing=False):
+        """Resolve a `host` option for a command declared `mode` (the
+        targeting modes in commands.py) to a list of hosts, or None when
+        the name isn't one we manage. `listing` says no container was
+        named, which is what turns /pin and its siblings into the read
+        they are while they list. The one place Discord picks hosts
+        (D13); before, `_hosts_for` and `_write_hosts_for` did it from
+        inside every handler.
+        """
+        import container_flags
+        local = container_flags.stays_local(mode, listing)
         if not self.hosts:
             return [None]
         if not getattr(self.hosts, "is_multi", False):
-            # One host: its own path, kept as it was — the registry's one
-            # host rather than the core's `[None]`, and `all` is not a
-            # name there.
+            if local:
+                # One host, and the command changes something: the core's
+                # `[None]`, whatever was named. What `_write_hosts_for`
+                # returned; T4 pins that a write ignores even `host:zzz`.
+                return [None]
+            # One host, a read: its own path, kept as it was — the
+            # registry's one host rather than the core's `[None]`, and
+            # `all` is not a name there.
             if not name:
                 return list(self.hosts)
             host = self.hosts.get(name)
             return [host] if host else None
-        # Through the core, like `_write_hosts_for`: before, `host: all`
-        # on /status, /check, /logs and friends was looked up as a name
-        # and answered "unknown host `all`".
-        import container_flags
-        targets, fatal = container_flags.targets_for_read(
-            self.hosts, self._host_token(name))
+        # Through the core: before A2, `host: all` on /status, /check,
+        # /logs and friends was looked up as a name and answered "unknown
+        # host `all`"; before that, writes had no branch for the sentinel
+        # at all (#63).
+        targets, fatal = container_flags.targets_for(
+            mode, self.hosts, self._host_token(name), listing=listing)
         return None if fatal else targets
 
-    def _write_hosts_for(self, name):
-        """`_hosts_for` for a command that CHANGES something.
+    def _aim_for(self, name, opts):
+        """The `Aim` for command `name` with options `opts`, or None when
+        its declaration reaches no host.
 
-        Same resolution, different no-host default: reads look everywhere,
-        writes stay on the local host. Turning auto-update on for `nginx`
-        because you didn't name a host must not turn it on for every
-        host's `nginx` — that is the #7 state collision, and the Telegram
-        side already draws the line here (the command's targeting mode in
-        commands.py, through `container_flags.stays_local`).
+        The one read of the `host` option, and only where the declaration
+        offers one: /updates, /groups and (until D14) /audit have none on
+        Discord, so they get every host, which is what they read before.
+        Also what a confirmation button re-resolves through, with the
+        params it saved, so the press picks hosts by the same rule as the
+        command that asked.
         """
-        # Through the core, which is what finally gives Discord `@all`:
-        # this used to look the name up directly and had no branch for the
-        # sentinel, so `host: all` came back as an unknown host (#63).
-        import container_flags
-        targets, fatal = container_flags.targets_for_write(
-            self.hosts, self._host_token(name))
-        return None if fatal else targets
+        spec = commands.by_name(name)
+        if spec is None or spec.targeting == "none":
+            return None
+        opts = opts or {}
+        offers = any(o["name"] == "host" for o in spec.discord_options)
+        host = opts.get("host") if offers else None
+        targets = self._targets(
+            spec.targeting, host,
+            listing=not (opts.get("container") or "").strip())
+        return Aim(targets,
+                   None if targets is not None else self._unknown_host(host))
 
     def _checker_for(self, host):
         if host is None or getattr(host, "is_local", False):
@@ -1167,7 +1192,7 @@ class DiscordBot:
         """
         import hosts as hostslib
         named = self._host_token(host_name) not in (None, hostslib.ALL_HOSTS)
-        hosts = self._hosts_for(host_name) if named else None
+        hosts = self._targets("read", host_name) if named else None
         host = hosts[0] if hosts else (self.hosts.local if self.hosts else None)
         backend = self._backend_for(host)
         if backend is None or hostslib.remembered_dead(host) is not None:
@@ -1247,8 +1272,11 @@ class DiscordBot:
         if entry.no_container is not None and not opts.get("container"):
             return getattr(self, entry.no_container)()
         values = {"opts": opts, "data": data, "name": name}
+        # Hosts are picked here, from the declaration, not in the handler.
+        aim = self._aim_for(name, opts)
+        fixed = entry.fixed if aim is None else dict(entry.fixed, aim=aim)
         return getattr(self, entry.method)(
-            *(values[a] for a in entry.args), **entry.fixed)
+            *(values[a] for a in entry.args), **fixed)
 
     def _cmd_hosts(self, opts=None):
         # `check` answers the questions before an endpoint is in
@@ -1267,7 +1295,7 @@ class DiscordBot:
             lines.append(f"• `{h.name}` — {where}")
         return "**Managed hosts**\n" + "\n".join(lines)
 
-    def _cmd_status(self, opts):
+    def _cmd_status(self, opts, *, aim):
         """Overview, or a single container's detail.
 
         Both halves are my "one assembly" rule made real (#2):
@@ -1281,9 +1309,9 @@ class DiscordBot:
         """
         import status_render
         wanted = (opts.get("container") or "").strip()
-        targets = self._hosts_for(opts.get("host"))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         # ── one container: the full detail ──────────────────────────
         # Falls through to the substring-filtered overview when the name
         # does not resolve to exactly one container — `container:ngx`
@@ -1367,10 +1395,10 @@ class DiscordBot:
             return self.t("chan_no_containers")
         return self._clip("\n".join(lines))
 
-    def _cmd_check(self, opts):
-        targets = self._hosts_for(opts.get("host"))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+    def _cmd_check(self, opts, *, aim):
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         if self.engine.update_running:
             return self.t("web_check_one_busy")
         import container_flags
@@ -1435,7 +1463,10 @@ class DiscordBot:
             return hostslib.skipped_words(words, error.retry_in, t=self.t)
         return str(error)[:80]
 
-    def _cmd_updates(self):
+    def _cmd_updates(self, *, aim=None):
+        # `aim` goes unread: /updates offers no host option here, so it
+        # would be every host, and the listing reads the pending file
+        # whole. Telegram narrows it with @host; Discord does not yet.
         import pending as _pending
         # Every entry, not `_pending()`: a nameless one is still listed as `?`.
         pending = _pending.read(getattr(self.config, "pending_file", ""))
@@ -1480,7 +1511,7 @@ class DiscordBot:
             lines.append(body + tag)
         return "\n".join(lines) or self.t("chan_nothing_to_do")
 
-    def _cmd_pin(self, opts, *, remove):
+    def _cmd_pin(self, opts, *, remove, aim):
         """Pin or unpin. The work is `container_flags`; this renders it.
 
         `/unpin` matches against the pin LIST rather than against what is
@@ -1499,10 +1530,9 @@ class DiscordBot:
             return self.t("chan_usage_unpin")
         # Listing (no container) is a read — every host, like /status.
         # Setting one stays a write — local unless aimed.
-        targets = (self._hosts_for(opts.get("host")) if not arg
-                   else self._write_hosts_for(opts.get("host")))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         out = container_flags.apply_flag(
             container_flags.FLAGS["unpin" if remove else "pin"], targets,
             store_for=self._store_for, backend_for=self._backend_for,
@@ -1524,7 +1554,7 @@ class DiscordBot:
                             names=", ".join(f"`{m}`" for m in matches))
         return "!" + self.t("unpin_not_found", name=partial)
 
-    def _cmd_autoupdate(self, opts):
+    def _cmd_autoupdate(self, opts, *, aim):
         import container_flags
         # No container named: list what is set. The core has done this
         # since the flags moved in; only the option was mandatory here,
@@ -1533,16 +1563,15 @@ class DiscordBot:
         arg = (opts.get("container") or "").strip()
         # Listing (no container) is a read — every host, like /status.
         # Setting one stays a write — local unless aimed.
-        targets = (self._hosts_for(opts.get("host")) if not arg
-                   else self._write_hosts_for(opts.get("host")))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         return self._clip(self._render(container_flags.apply_flag(
             container_flags.FLAGS["autoupdate"], targets,
             store_for=self._store_for, backend_for=self._backend_for,
             partial=arg or None)))
 
-    def _cmd_protect(self, opts):
+    def _cmd_protect(self, opts, *, aim):
         import container_flags
         # No container named: list what is set. The core has done this
         # since the flags moved in; only the option was mandatory here,
@@ -1551,16 +1580,15 @@ class DiscordBot:
         arg = (opts.get("container") or "").strip()
         # Listing (no container) is a read — every host, like /status.
         # Setting one stays a write — local unless aimed.
-        targets = (self._hosts_for(opts.get("host")) if not arg
-                   else self._write_hosts_for(opts.get("host")))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         return self._clip(self._render(container_flags.apply_flag(
             container_flags.FLAGS["protect"], targets,
             store_for=self._store_for, backend_for=self._backend_for,
             partial=arg or None)))
 
-    def _cmd_cooldown(self, opts):
+    def _cmd_cooldown(self, opts, *, aim):
         """Set it, show it, or — with no container — list them all.
 
         The number is parsed in the core, before any host is touched, so
@@ -1570,10 +1598,9 @@ class DiscordBot:
         arg = (opts.get("container") or "").strip()
         # Listing (no container) is a read — every host, like /status.
         # Setting one stays a write — local unless aimed.
-        targets = (self._hosts_for(opts.get("host")) if not arg
-                   else self._write_hosts_for(opts.get("host")))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         return self._clip(self._render(container_flags.set_cooldown(
             targets, store_for=self._store_for,
             backend_for=self._backend_for, partial=arg or None,
@@ -1654,7 +1681,7 @@ class DiscordBot:
             return self.t("events_empty")
         return self._clip("**Container events**\n" + "\n".join(lines))
 
-    def _cmd_logs(self, opts):
+    def _cmd_logs(self, opts, *, aim):
         """Which host has it, and what it said — decided in the core; the
         fences and the length budget are Discord's (#63)."""
         import container_flags
@@ -1666,9 +1693,9 @@ class DiscordBot:
         except (TypeError, ValueError):
             tail = LOG_LINES_DEFAULT
         tail = max(1, min(LOG_LINES_MAX, tail))
-        targets = self._hosts_for(opts.get("host"))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         name, host, body, reply = container_flags.read_logs(
             targets, backend_for=self._backend_for, partial=arg, tail=tail)
         if reply is not None:
@@ -1684,9 +1711,9 @@ class DiscordBot:
         return self._clip(self.t("logs_title", name=name)
                           + self._label(host) + f"\n```\n{body}\n```")
 
-    def _cmd_groups(self):
+    def _cmd_groups(self, *, aim):
         lines = []
-        for host in self._hosts_for(None):
+        for host in aim.targets:
             store = self._store_for(host)
             # Two markers, because there are two jobs here. "No groups
             # on this host" is a heading and needs the host named even
@@ -2025,16 +2052,16 @@ class DiscordBot:
             bot.t = get_translator(code)
         return self.t("lang_changed")
 
-    def _cmd_setlink(self, opts):
+    def _cmd_setlink(self, opts, *, aim):
         """The link write, decided in the core like the other per-container
         writes; this only renders it (#63)."""
         import container_flags
         arg = (opts.get("container") or "").strip()
         if not arg:
             return self.t("setlink_usage")
-        targets = self._write_hosts_for(opts.get("host"))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         return self._clip(self._render(container_flags.set_link(
             targets, store_for=self._store_for,
             backend_for=self._backend_for, partial=arg,
@@ -2104,7 +2131,7 @@ class DiscordBot:
             lines.append(self.t(f"selfaudit_{kind}", **p))
         return self._clip("\n".join(lines))
 
-    def _cmd_audit(self, opts):
+    def _cmd_audit(self, opts, *, aim):
         """Which non-default inspect fields a recreate would not restore.
 
         The finding is the core's — two implementations of a finding is
@@ -2120,9 +2147,9 @@ class DiscordBot:
             # question so far ended with somebody pasting shell output
             # back at me for facts the program already had.
             return self._self_audit_text()
-        targets = self._hosts_for(opts.get("host"))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         name, host, findings, err = container_flags.audit_container(
             targets, backend_for=self._backend_for,
             checker_for=self._checker_for, partial=arg)
@@ -2146,20 +2173,20 @@ class DiscordBot:
             out += [f"  • `{k}`" for k in cfg_keys]
         return "\n".join(out)[:1800]
 
-    def _cmd_note(self, opts):
+    def _cmd_note(self, opts, *, aim):
         import container_flags
         arg = (opts.get("container") or "").strip()
         if not arg:
             return self.t("note_usage")
-        targets = self._write_hosts_for(opts.get("host"))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         return self._clip(self._render(container_flags.set_note(
             targets, store_for=self._store_for,
             backend_for=self._backend_for, partial=arg,
             text=(opts.get("text") or "").strip())))
 
-    def _cmd_flag(self, which, opts):
+    def _cmd_flag(self, which, opts, *, aim):
         """`/trustrunning` and `/askmajor` — same skeleton, one toggle.
 
         With no container named, both list what is set, like every other
@@ -2169,10 +2196,9 @@ class DiscordBot:
         arg = (opts.get("container") or "").strip()
         # Listing (no container) is a read — every host, like /status.
         # Setting one stays a write — local unless aimed.
-        targets = (self._hosts_for(opts.get("host")) if not arg
-                   else self._write_hosts_for(opts.get("host")))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         return self._clip(self._render(container_flags.apply_flag(
             container_flags.FLAGS[which], targets,
             store_for=self._store_for, backend_for=self._backend_for,
@@ -2414,7 +2440,7 @@ class DiscordBot:
         return _pending.entries_for(self._pending(), [host_name_of(host)])
 
     # ── /update ───────────────────────────────────────────────────
-    def _cmd_update(self, opts):
+    def _cmd_update(self, opts, *, aim):
         """Update one container that has a pending update.
 
         The name is matched against the PENDING LIST rather than against
@@ -2426,9 +2452,9 @@ class DiscordBot:
         arg = (opts.get("container") or "").strip()
         if not arg:
             return self.t("update_usage")
-        targets = self._write_hosts_for(opts.get("host"))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         # Resolve everything BEFORE claiming the lock. An unknown host or
         # an unmatched name must not hold the mutex for the time it takes
         # to find that out — and must leave the containers untouched.
@@ -2483,14 +2509,14 @@ class DiscordBot:
         return self._clip("**Update**\n" + "\n".join(lines))
 
     # ── /updateall ────────────────────────────────────────────────
-    def _cmd_updateall(self, opts, data):
+    def _cmd_updateall(self, opts, data, *, aim):
         """Ask before updating everything pending. The confirmation is
         the whole point: this recreates every container on the host, and
         a slash command is one keystroke."""
         from update_engine import host_name_of
-        targets = self._write_hosts_for(opts.get("host"))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         # Refused before the question, not after it: being asked "update
         # these?" and then told no is the worse answer.
         from update_checker import pin_list_unreadable
@@ -2530,9 +2556,10 @@ class DiscordBot:
         touched. Approving 3 and getting 9 is not a confirmation.
         """
         from update_engine import host_name_of
-        targets = self._write_hosts_for(params.get("host"))
-        if targets is None:
-            return self._unknown_host(params.get("host"))
+        aim = self._aim_for("updateall", params)
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         approved = params.get("approved")
         approved_set = {tuple(k) for k in approved} if approved else None
         batches, skipped = [], 0
@@ -2599,14 +2626,14 @@ class DiscordBot:
         return self._clip("**Update all**" + note + "\n" + "\n".join(lines))
 
     # ── /start, /stop, /restart ───────────────────────────────────
-    def _cmd_lifecycle(self, action, opts, data):
+    def _cmd_lifecycle(self, action, opts, data, *, aim):
         import lifecycle
         arg = (opts.get("container") or "").strip()
         if not arg:
             return self.t("chan_usage_container", command=action)
-        targets = self._write_hosts_for(opts.get("host"))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         if action != "stop":
             return self._run_lifecycle(action, arg, targets)
 
@@ -2637,9 +2664,10 @@ class DiscordBot:
             self._confirm_components("stop", token, label[:80]))
 
     def _do_stop(self, params):
-        targets = self._write_hosts_for(params.get("host"))
-        if targets is None:
-            return self._unknown_host(params.get("host"))
+        aim = self._aim_for("stop", params)
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         # The raw argument, not a resolved name: a glob has to survive
         # the round trip, and re-resolving on the press is what makes the
         # guards run against the world as it is now rather than as it was
@@ -2668,7 +2696,7 @@ class DiscordBot:
     # `_is_protected` was here so `/stop` could refuse before offering a
     # button. `lifecycle.plan` runs that check now, together with the
     # other two, so the question and the refusal come from one place.
-    def _cmd_cleanup(self, opts):
+    def _cmd_cleanup(self, opts, *, aim):
         """Guarded image cleanup, on every managed host.
 
         `image prune -a` filters on image CREATION time, so an image
@@ -2685,14 +2713,14 @@ class DiscordBot:
         them all; this did not. It does now, through the same core.
         """
         import container_flags
-        # `_hosts_for(host)` — every host by default, or the one named.
-        # `_hosts_for(None)` is the read-command default (all); a
+        # Declared "all_default" in commands.py — every host by default,
+        # or the one named. That is the read-command default (all); a
         # cleanup IS a write, and writes stay local everywhere else; this
         # is the deliberate exception, because the box you need to clean
         # is the one that filled up, and that is rarely the local one.
-        targets = self._hosts_for(opts.get("host"))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         return self._clip(self._render(container_flags.cleanup(
             targets, checker_for=self._checker_for,
             guarded_run=self._cleanup_guarded)))
@@ -2722,14 +2750,14 @@ class DiscordBot:
         from update_checker import UpdateChecker
         return UpdateChecker._human_bytes(num)
 
-    def _cmd_checkimages(self, opts):
+    def _cmd_checkimages(self, opts, *, aim):
         """Dry-run counterpart to `/cleanup`: how much it would free right
         now. The per-host measurement is the core's; the header, the sizes
         and the trailing hint are Discord's shape (#63)."""
         import container_flags
-        targets = self._hosts_for(opts.get("host"))
-        if targets is None:
-            return self._unknown_host(opts.get("host"))
+        if aim.error:
+            return aim.error
+        targets = aim.targets
         replies, total = container_flags.reclaimable(
             targets, checker_for=self._checker_for)
         if not replies:

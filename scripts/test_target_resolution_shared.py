@@ -25,12 +25,12 @@ What this pins, over tokens {None, nas, NAS, @all, typo} × {read, write}
     never parses it: that early return is what keeps one-host installs
     on their pre-#7 path;
   * `_resolve_targets` keeps no private copy of the rule;
-  * Discord's `_hosts_for` / `_write_hosts_for` give the core's targets
-    on multi for every spelling of the `host` option, `all` included
-    (A2: reads used to answer 'unknown host' to it), with None for an
-    unknown host; on one host `_hosts_for` keeps its own path and `all`
-    stays unknown there; autocomplete with `host: all` asks the local
-    host only.
+  * Discord's `_targets` (`_hosts_for` / `_write_hosts_for` before D13)
+    gives the core's targets on multi for every spelling of the `host`
+    option, `all` included (A2: reads used to answer 'unknown host' to
+    it), with None for an unknown host; on one host a read keeps its own
+    path and `all` stays unknown there; autocomplete with `host: all`
+    asks the local host only.
 
 Since D12 Telegram's dispatcher picks the hosts, not each command: it
 reads the command's declared `targeting` (commands.py) and hands the
@@ -46,6 +46,13 @@ command an aim (`TelegramBot._word_aim` → `_aim`). Pinned on top:
     aim, an alias aims as its command;
   * on one host the dispatcher never parses and passes the argument as
     typed.
+
+Since D13 Discord's dispatcher does the same (`DiscordBot._aim_for`):
+per command that reaches hosts, every option spelling with and without
+a container, on multi, one host and no registry, gives what that
+command's handler resolved before (a hand table, `OLD_DC`); a command
+that reaches none gets no aim, and one without a `host` option on
+Discord is never aimed by one.
 
 `--app DIR` runs it against another tree's app/ (that is how the
 Telegram half was measured on main before the core function existed,
@@ -451,7 +458,7 @@ checks["D12 TG the walk aims by the word before calling the command"] = (
 
 # ── Discord: the same core, the `host` option as typed ────────────────
 # Discord has no `@` to parse: the option holds a bare name, and `all`
-# (any case) is the sentinel. `_hosts_for` answers None for "no such
+# (any case) is the sentinel. `_targets` answers None for "no such
 # host", where the core answers ([], Reply).
 import discord_bot                                 # noqa: E402
 
@@ -482,39 +489,116 @@ DC_MULTI = {
     "all": (EVERY, EVERY), "ALL": (EVERY, EVERY), " All ": (EVERY, EVERY),
     "typo": (None, None),
 }
+# Since D13 one method answers both, by mode (`_targets`); the tables
+# are what `_hosts_for` (read) and `_write_hosts_for` (write) gave.
 dc = dc_on(REGISTRIES["multi"])
+_dc_targets = getattr(dc, "_targets", None)
 for opt, (want_read, want_write) in DC_MULTI.items():
-    for mode, fn, want in (("read", "_hosts_for", want_read),
-                           ("write", "_write_hosts_for", want_write)):
+    for mode, want in (("read", want_read), ("write", want_write)):
         cell = f"multi/{mode}/host:{opt!r}"
-        got = call(getattr(dc, fn, None), opt)
+        got = call(_dc_targets, mode, opt)
         checks[f"DC {cell} → {want}"] = names_of(got) == want
         core = call(by_mode[mode], REGISTRIES["multi"], DC_TOKEN[opt])
         same = (isinstance(core, tuple) and len(core) == 2
                 and got == (None if core[1] is not None else core[0]))
         checks[f"DC {cell}: same targets as the core"] = same
 
-# One host: `_hosts_for` keeps its own path — the registry's one host,
-# not the core's `[None]` — and `all` stays an unknown host there, as
-# today. Writes ignore the option on one host (the core's `[None]`).
+# One host: a read keeps its own path — the registry's one host, not the
+# core's `[None]` — and `all` stays an unknown host there, as today.
+# Writes ignore the option on one host (the core's `[None]`).
 DC_ONE_READ = {None: ["local"], "": ["local"], "local": ["local"],
                "LOCAL": ["local"], "nas": None, "all": None, "ALL": None,
                "zzz": None}
 dc = dc_on(REGISTRIES["one"])
 for opt, want in DC_ONE_READ.items():
     checks[f"DC one/read/host:{opt!r} → {want}"] = (
-        names_of(call(dc._hosts_for, opt)) == want)
+        names_of(call(getattr(dc, "_targets", None), "read", opt)) == want)
     checks[f"DC one/write/host:{opt!r} → [None]"] = (
-        call(dc._write_hosts_for, opt) == [None])
+        call(getattr(dc, "_targets", None), "write", opt) == [None])
 dc = dc_on(None)
 for opt in DC_ONE_READ:
     checks[f"DC none/read/host:{opt!r} → [None]"] = (
-        call(dc._hosts_for, opt) == [None])
+        call(getattr(dc, "_targets", None), "read", opt) == [None])
 
-_dc_body = srcslice.method_source(discord_bot.DiscordBot, "_hosts_for")
-checks["DC _hosts_for routes multi-host reads through "
-       "container_flags.targets_for_read"] = (
-    _dc_body is not None and "container_flags.targets_for_read(" in _dc_body)
+_dc_body = srcslice.method_source(discord_bot.DiscordBot, "_targets")
+checks["DC _targets routes multi-host hosts through "
+       "container_flags.targets_for"] = (
+    _dc_body is not None and "container_flags.targets_for(" in _dc_body)
+
+# ── D13: Discord's dispatcher picks the hosts, by the declaration ─────
+# What each command's handler called before D13, read off discord_bot.py
+# at 68ea95d by hand: "read" `_hosts_for`, "write" `_write_hosts_for`,
+# "list" the one while no container is named and the other once one is.
+# /updates resolved nothing (it lists the pending file); /groups and
+# /audit called `_hosts_for` with no option to fill it, /groups with None
+# outright. Written out rather than derived, so a changed declaration
+# has to change this table too.
+OLD_DC = {
+    "status": "read", "check": "read", "logs": "read",
+    "checkimages": "read", "cleanup": "read",
+    "pin": "list", "autoupdate": "list", "protect": "list",
+    "cooldown": "list", "trustrunning": "list", "askmajor": "list",
+    "unpin": "write", "note": "write", "setlink": "write",
+    "update": "write", "updateall": "write",
+    "start": "write", "stop": "write", "restart": "write",
+    "groups": "read", "audit": "read", "updates": "read",
+}
+_D13_TARGETING = {c.name for c in commands.COMMANDS
+                  if c.targeting != "none"}
+checks["D13 DC the old-handler table covers every command that "
+       "reaches hosts"] = set(OLD_DC) == _D13_TARGETING
+if set(OLD_DC) != _D13_TARGETING:
+    print(f"  → OLD_DC {sorted(set(OLD_DC) ^ _D13_TARGETING)}")
+#: The declarations without a `host` option on Discord: the dispatcher
+#: does not read one for them, so they reach every host whatever comes
+#: in (Discord would not send it; a forged payload changes nothing).
+DC_NO_OPTION = {"updates", "groups", "audit"}
+#: Every option spelling the two tables above hold, per registry.
+DC_OPT_FORMS = {"multi": tuple(DC_MULTI), "one": tuple(DC_ONE_READ),
+                "none": tuple(DC_ONE_READ)}
+
+
+def _dc_old(registry_key, kind, opt):
+    """What the old resolver gave, from the tables above (names)."""
+    if registry_key == "none":
+        return [None]
+    if registry_key == "one":
+        return DC_ONE_READ[opt] if kind == "read" else [None]
+    return DC_MULTI[opt][0 if kind == "read" else 1]
+
+
+for reg_key in ("multi", "one", "none"):
+    dc = dc_on(REGISTRIES[reg_key])
+    dc._unknown_host = lambda name: render("host_unknown", name=name)
+    aim_for = getattr(dc, "_aim_for", None)
+    for name, kind in sorted(OLD_DC.items()):
+        for opt in DC_OPT_FORMS[reg_key]:
+            for container in (None, "web"):
+                opts = {"host": opt, "container": container}
+                sent = None if name in DC_NO_OPTION else opt
+                k = kind
+                if kind == "list":
+                    k = "read" if not container else "write"
+                want = _dc_old(reg_key, k, sent)
+                got = call(aim_for, name, opts)
+                ok = (isinstance(got, tuple) and len(got) == 2
+                      and names_of(got[0]) == names_of(want)
+                      and got[1] == (render("host_unknown", name=sent)
+                                     if want is None else None))
+                checks[f"D13 DC {reg_key} /{name} host:{opt!r} "
+                       f"container:{container!r} → {names_of(want)}"] = ok
+    for c in commands.COMMANDS:
+        if c.targeting == "none":
+            checks[f"D13 DC {reg_key} /{c.name} gets no aim"] = (
+                call(aim_for, c.name, {"host": "nas"}) is None)
+    checks[f"D13 DC {reg_key} an unknown command gets no aim"] = (
+        call(aim_for, "nosuch", {"host": "nas"}) is None)
+    # A confirmation button re-resolves from the params it saved, which
+    # carry no `container` for /updateall: still a write, still local.
+    got = call(aim_for, "updateall", {"host": None, "approved": []})
+    checks[f"D13 DC {reg_key} a press with no container stays a write"] = (
+        isinstance(got, tuple) and names_of(got[0]) == names_of(
+            _dc_old(reg_key, "write", None)))
 
 # Autocomplete with `host: all` lists the LOCAL host's containers — it
 # does not walk every host while someone is typing, and it does not take

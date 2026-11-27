@@ -3966,18 +3966,18 @@ GUARDED = [
     # `host: all` an unknown host again.
     ("Discord `host: all` on a read reaches every host (multi-host)",
      "app/discord_bot.py",
-     "        targets, fatal = container_flags.targets_for_read(\n"
-     "            self.hosts, self._host_token(name))\n",
-     "        targets, fatal = container_flags.targets_for_read(\n"
-     "            self.hosts, name)\n",
+     "        targets, fatal = container_flags.targets_for(\n"
+     "            mode, self.hosts, self._host_token(name), listing=listing)\n",
+     "        targets, fatal = container_flags.targets_for(\n"
+     "            mode, self.hosts, name, listing=listing)\n",
      "test_target_resolution_shared.py"),
 
     ("…and the Discord matrix sees it: `host: all` rows equal the no-host rows",
      "app/discord_bot.py",
-     "        targets, fatal = container_flags.targets_for_read(\n"
-     "            self.hosts, self._host_token(name))\n",
-     "        targets, fatal = container_flags.targets_for_read(\n"
-     "            self.hosts, name)\n",
+     "        targets, fatal = container_flags.targets_for(\n"
+     "            mode, self.hosts, self._host_token(name), listing=listing)\n",
+     "        targets, fatal = container_flags.targets_for(\n"
+     "            mode, self.hosts, name, listing=listing)\n",
      "test_discord_dispatch_matrix.py"),
 
     ("Discord's `all` is `all` in any case, for reads and writes",
@@ -8531,6 +8531,71 @@ GUARDED = [
      '        "backup": _handler("_cmd_backup", "data"),\n',
      '        "backup": _handler("_cmd_backup", "opts"),\n',
      'test_backup_channels.py'),
+
+    # D13: Discord's dispatcher picks the hosts from the declaration in
+    # commands.py and hands the handler an Aim; the handlers stopped
+    # resolving.
+    ("Discord's dispatcher hands the handler its aim",
+     "app/discord_bot.py",
+     "        fixed = entry.fixed if aim is None else dict(entry.fixed, aim=aim)\n",
+     "        fixed = entry.fixed\n",
+     "test_discord_host_options.py"),
+
+    ("…and a command that reaches no host gets none",
+     "app/discord_bot.py",
+     '        if spec is None or spec.targeting == "none":\n',
+     "        if spec is None:\n",
+     "test_discord_host_options.py"),
+
+    ("Discord aims by the declared mode: a write stays local unless aimed",
+     "app/discord_bot.py",
+     "            spec.targeting, host,\n",
+     '            "read", host,\n',
+     "test_discord_dispatch_matrix.py"),
+
+    ("Discord's flag commands list across every host while nothing is named",
+     "app/discord_bot.py",
+     '            listing=not (opts.get("container") or "").strip())\n',
+     "            listing=False)\n",
+     "test_flag_list_multihost.py"),
+
+    ("Discord reads the host option only where the declaration offers it",
+     "app/discord_bot.py",
+     '        host = opts.get("host") if offers else None\n',
+     '        host = opts.get("host")\n',
+     "test_target_resolution_shared.py"),
+
+    ("an unknown Discord host comes back as the unknown-host answer",
+     "app/discord_bot.py",
+     "                   None if targets is not None else self._unknown_host(host))\n",
+     "                   None)\n",
+     "test_target_resolution_shared.py"),
+
+    ("a one-host Discord write ignores the host option, as before D13",
+     "app/discord_bot.py",
+     "            if local:\n",
+     "            if False:\n",
+     "test_discord_dispatch_matrix.py"),
+
+    ("the handler, not the dispatcher, sends the unknown host: usage first",
+     "app/discord_bot.py",
+     "        aim = self._aim_for(name, opts)\n",
+     "        aim = self._aim_for(name, opts)\n"
+     "        if aim is not None and aim.error:\n"
+     "            return aim.error\n",
+     "test_discord_dispatch_matrix.py"),
+
+    ("the /stop button picks its hosts as /stop does",
+     "app/discord_bot.py",
+     '        aim = self._aim_for("stop", params)\n',
+     '        aim = self._aim_for("status", params)\n',
+     "test_discord_dispatch_matrix.py"),
+
+    ("the /updateall button picks its hosts as /updateall does",
+     "app/discord_bot.py",
+     '        aim = self._aim_for("updateall", params)\n',
+     '        aim = self._aim_for("status", params)\n',
+     "test_discord_dispatch_matrix.py"),
 
 ]
 

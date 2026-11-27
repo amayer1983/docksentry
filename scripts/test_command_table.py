@@ -474,7 +474,7 @@ TELEGRAM_PAYLOAD_SHA = (
 #: Targeting per command, read off the dispatchers by hand before D12
 #: (Telegram's `_resolve_targets`/`_state_targets`/`_flag_targets` call
 #: per branch, Discord's `_hosts_for`/`_write_hosts_for` per `_cmd_*`).
-#: Telegram's dispatcher reads it since D12. Written out
+#: Telegram's dispatcher reads it since D12, Discord's since D13. Written out
 #: here rather than derived, so a changed declaration has to change this
 #: table too.
 EXPECTED_TARGETING = {
@@ -654,8 +654,8 @@ checks["a command that names no host offers no Discord host option"] = (
                          and _has_host(c)])
 # The other direction: a command that targets a host offers the option.
 # Two don't today, measured: Discord's /updates reads every host and
-# /groups calls _hosts_for(None), while Telegram narrows both with
-# @host. /audit reads opts["host"] without the option, which is why
+# /groups walks every host (no option for the dispatcher to read since
+# D13), while Telegram narrows both with @host. /audit reads opts["host"] without the option, which is why
 # it's read_no_option and not on this list. Equality on purpose: a
 # write command losing its host option goes red here, and so does one
 # of these two gaining it, so whoever closes the gap updates the set.

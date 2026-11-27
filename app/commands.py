@@ -90,7 +90,7 @@ def _opt(name, description, type=3, required=False):
 
 
 #: The two `host` options most commands share. A write defaults to the
-#: LOCAL host, never to "all of them" (`discord_bot._write_hosts_for`).
+#: LOCAL host, never to "all of them" (`container_flags.stays_local`).
 HOST_WRITE = _opt("host", "Host to act on (default: local)")
 HOST_READ = _opt("host", "Limit to one host")
 

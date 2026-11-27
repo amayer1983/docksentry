@@ -183,8 +183,14 @@ dc_block = srcslice.section(db, "def _cmd_cleanup", "\n    def ",
                             label="discord_bot.py: _cmd_cleanup")
 checks["Discord /cleanup calls the core"] = (
     dc_block is not None and "container_flags.cleanup(" in dc_block)
+# The hosts come from the dispatcher since D13, by the declaration
+# ("all_default": every host unless one is named).
+import commands  # noqa: E402
+import container_flags  # noqa: E402
 checks["…and no longer stops at the local host"] = (
-    dc_block is not None and "_hosts_for(" in dc_block)
+    dc_block is not None and "aim.targets" in dc_block
+    and commands.by_name("cleanup").targeting == "all_default"
+    and container_flags.stays_local("all_default") is False)
 
 # The four new keys exist everywhere, with their placeholders intact —
 # a key that exists but drops {size} renders a sentence with a hole in it.

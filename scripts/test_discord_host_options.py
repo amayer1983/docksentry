@@ -13,10 +13,13 @@ because the only host-coverage test in the suite
 (`test_command_host_coverage.py`) reads `telegram_bot.py` and nothing
 else. Half a parity check catches half the drift.
 
-So: the option table is checked against the handlers, both directions.
-A command whose handler reads `host` must offer it, and a command that
-offers it must have a handler that reads it — an option nobody consults
-is worse than none, because it looks like it works.
+So: the option table is checked against the declarations, both
+directions. A command declared to reach hosts must offer the option (three
+listed exceptions), and a command that offers it must be declared to
+reach hosts — an option nobody consults is worse than none, because it
+looks like it works. Since D13 the dispatcher resolves the option by the
+declaration and hands the handler the hosts; that is checked on the real
+`_dispatch`, and that every handler acts on what it is handed.
 """
 import ast
 import os
@@ -43,49 +46,150 @@ for cmd in WRITES:
     checks[f"/{cmd} exists"] = cmd in opts_of
     checks[f"/{cmd} can be aimed at a host"] = "host" in opts_of.get(cmd, ())
 
-# …and reads it. Map each command to the method the dispatcher sends it
-# to, then check that method's body actually consults the option.
+# …and the host it names is the one acted on. Since D13 that is the
+# dispatcher's job: it reads the declaration in commands.py, resolves the
+# `host` option once by the declared targeting mode, and hands the
+# handler an `Aim`. Checked from the declaration, through the dispatch
+# table (`DiscordBot._HANDLERS`), on the real `_dispatch`.
+import inspect  # noqa: E402
+import commands  # noqa: E402
+
 src = open(os.path.join(APP, "discord_bot.py"), encoding="utf-8").read()
 tree = ast.parse(src)
-bodies = {}
+methods = {}
 for node in ast.walk(tree):
     if isinstance(node, ast.ClassDef) and node.name == "DiscordBot":
         for item in node.body:
             if isinstance(item, ast.FunctionDef):
-                bodies[item.name] = ast.get_source_segment(src, item) or ""
+                methods[item.name] = item
 
-# The map is the dispatcher's own table since D11 (`DiscordBot._HANDLERS`),
-# not a copy of it kept here: a command moved to another method is read
-# where it went. `/restart` with a container goes to `_cmd_lifecycle`;
-# without one it restarts Docksentry, which has no host to aim at.
 _TABLE = getattr(D.DiscordBot, "_HANDLERS", None)
 if not isinstance(_TABLE, dict):
     print("  → DiscordBot._HANDLERS is missing or not a table")
     _TABLE = {}
-HANDLER = {cmd: _TABLE[cmd].method for cmd in WRITES if cmd in _TABLE}
 checks["every write command is in the dispatch table"] = (
-    sorted(HANDLER) == sorted(WRITES))
-for cmd, meth in sorted(set(HANDLER.items())):
-    body = bodies.get(meth, "")
-    checks[f"{meth} exists"] = bool(body)
-    checks[f"{meth} reads the host option"] = 'opts.get("host")' in body
+    all(cmd in _TABLE for cmd in WRITES))
+DECL = {c.name: c for c in commands.COMMANDS}
+REACHING = sorted(n for n, c in DECL.items() if c.targeting != "none")
+checks["the declarations were read"] = len(REACHING) >= 20
 
-# An option offered but never consulted is the worse half of the same
-# bug — it looks like it works. Checked over every command, not just the
-# writes.
-unread = []
-for cmd, o in sorted(opts_of.items()):
-    if "host" not in o:
-        continue
-    meth = getattr(_TABLE.get(cmd), "method", None)
-    body = bodies.get(meth, "")
-    if not body:                          # offered, and nothing answers it
-        unread.append(f"/{cmd} → no handler")
-    elif 'opts.get("host")' not in body and '"host"' not in body:
-        unread.append(f"/{cmd} → {meth}")
-checks["no command offers a host option it ignores"] = unread == []
-if unread:
-    print("  ignoriert:", "; ".join(unread))
+#: Declared to reach hosts, and no `host` option on Discord — measured,
+#: listed so the set can only change on purpose. /updates lists the whole
+#: pending file and /groups every host's groups; Telegram narrows both
+#: with @host. /audit reads every host and gets its option in D14.
+NO_HOST_OPTION = {"updates", "groups", "audit"}
+_without = {n for n in REACHING if "host" not in opts_of.get(n, ())}
+checks["every command that reaches hosts offers a host option, "
+       "but /updates, /groups and /audit"] = _without == NO_HOST_OPTION
+if _without != NO_HOST_OPTION:
+    print(f"  → reaching hosts without a host option: {sorted(_without)}")
+# The other direction: an option offered for a command whose declaration
+# reaches no host is an option nobody consults, and it looks like it
+# works.
+_ignored = sorted(n for n, o in opts_of.items()
+                  if "host" in o and getattr(DECL.get(n), "targeting",
+                                             "none") == "none")
+checks["no command offers a host option its declaration ignores"] = (
+    _ignored == [])
+if _ignored:
+    print("  ignoriert:", "; ".join(_ignored))
+
+
+def _takes_aim(meth):
+    fn = getattr(D.DiscordBot, meth, None)
+    if fn is None:
+        return None
+    p = inspect.signature(fn).parameters.get("aim")
+    return p is not None and p.kind is p.KEYWORD_ONLY
+
+
+def _reads_aim(meth):
+    """The body uses `aim.<field>` — in code, not in a comment."""
+    node = methods.get(meth)
+    return node is not None and any(
+        isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+        and n.value.id == "aim" for n in ast.walk(node))
+
+
+#: Takes the aim and leaves it unread, with the reason next to it.
+AIM_UNREAD = {"_cmd_updates"}
+for name in sorted(_TABLE):
+    meth = _TABLE[name].method
+    reaching = name in REACHING
+    checks[f"/{name} → {meth} "
+           f"{'takes the aim' if reaching else 'takes no aim'}"] = (
+        _takes_aim(meth) is reaching)
+    if reaching:
+        checks[f"/{name} → {meth} "
+               f"{'leaves it unread, as listed' if meth in AIM_UNREAD else 'acts on it'}"] = (
+            _reads_aim(meth) is (meth not in AIM_UNREAD))
+
+# Nobody but the dispatcher picks hosts for a command: the old per-handler
+# resolvers are gone, and `_targets` (the one place) is called from
+# `_aim_for` and from autocomplete, which is not a command.
+_callers = sorted(m for m, node in methods.items() for n in ast.walk(node)
+                  if isinstance(n, ast.Attribute) and n.attr == "_targets"
+                  and isinstance(n.value, ast.Name) and n.value.id == "self")
+checks["hosts are picked in _aim_for (and autocomplete) only"] = (
+    sorted(set(_callers)) == ["_aim_for", "_container_names"])
+checks["…and the per-handler resolvers are gone"] = not [
+    m for m in ("_hosts_for", "_write_hosts_for")
+    if m in methods or f"self.{m}(" in src]
+# The confirmation buttons re-resolve through the same door.
+for _press, _cmd in (("_do_stop", "stop"), ("_do_updateall", "updateall")):
+    _node = methods.get(_press)
+    checks[f"{_press} picks its hosts as /{_cmd} does"] = (
+        _node is not None and any(
+            isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "_aim_for" and n.args
+            and isinstance(n.args[0], ast.Constant)
+            and n.args[0].value == _cmd for n in ast.walk(_node)))
+
+# On the real `_dispatch`: the handler gets exactly the aim the
+# declaration gives, and a command that reaches no host gets none. Only
+# the answering method is a recorder here — what is checked is what the
+# dispatcher hands it.
+import types as _t  # noqa: E402
+from hosts import HostRegistry, ManagedHost  # noqa: E402
+
+_reg = HostRegistry([ManagedHost("local", None, None, None, is_local=True),
+                     ManagedHost("nas", None, None, None)])
+for name in sorted(_TABLE):
+    for _opts in ({}, {"host": "nas"}, {"host": "zzz"}, {"host": "all"},
+                  {"container": "web"}, {"container": "web", "host": "nas"}):
+        _bot = D.DiscordBot.__new__(D.DiscordBot)
+        _bot.hosts = _reg
+        _bot.audit = None
+        _bot.config = _t.SimpleNamespace(language="en")
+        _got = []
+        _entry = _TABLE[name]
+        for _m in {_entry.method, _entry.no_container} - {None}:
+            setattr(_bot, _m, (lambda m: lambda *a, **k: _got.append(
+                (m, k)) or "ok")(_m))
+        try:
+            _bot._dispatch({"data": {"name": name, "options": [
+                {"name": k, "value": v} for k, v in _opts.items()]}})
+        except Exception as e:  # noqa: BLE001 — a FAIL line, not a traceback
+            _got.append(("raised", repr(e)))
+        _want_m = (_entry.no_container
+                   if _entry.no_container and not _opts.get("container")
+                   else _entry.method)
+        _aim_for = getattr(_bot, "_aim_for", None)
+        if _want_m != _entry.method:
+            _aim = None
+        elif _aim_for is None:
+            _aim = ("no _aim_for",)
+        else:
+            try:
+                _aim = _aim_for(name, _opts)
+            except Exception as e:  # noqa: BLE001 — a FAIL line
+                _aim = ("raised", repr(e))
+        _kw = dict(_entry.fixed)
+        if _aim is not None:
+            _kw["aim"] = _aim
+        checks[f"_dispatch /{name} {_opts}: the handler gets "
+               f"{'the declared aim' if _aim is not None else 'no aim'}"] = (
+            _got == [(_want_m, _kw)])
 
 # ── list mode: "which of mine have this set?" ────────────────────────
 # Telegram answered that for every flag command; Discord answered it for
@@ -139,13 +243,24 @@ _bot.config = _types.SimpleNamespace(language="en")
 _bot.hosts = None
 _bot._store_for = lambda h: _Store()
 _bot._backend_for = lambda h: _Backend()
-_bot._write_hosts_for = lambda n: [None]
 _bot._clip = lambda x: x
-out = _bot._cmd_pin({}, remove=False)
-checks["/pin with no container lists what is pinned"] = "nginx" in out
-out = _bot._cmd_autoupdate({})
+_Aim = getattr(D, "Aim", None)
+_one = _Aim([None], None) if _Aim else None
+
+
+def _say(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except Exception as e:  # noqa: BLE001 — a FAIL line, not a traceback
+        return f"raised {e!r}"
+
+
+out = _say(_bot._cmd_pin, {}, remove=False, aim=_one)
+checks["/pin with no container lists what is pinned"] = (
+    "nginx" in out and "raised" not in out)
 checks["…and an empty list says so rather than nothing"] = (
-    len(_bot._cmd_autoupdate({}).strip()) > 5)
+    len(_say(_bot._cmd_autoupdate, {}, aim=_one).strip()) > 5
+    and "raised" not in _say(_bot._cmd_autoupdate, {}, aim=_one))
 
 # The usage lines those commands used to answer with are gone from every
 # language, not just from en — a key nothing reaches is a key that rots.

@@ -380,10 +380,12 @@ checks["the ack is dispatched off the gateway loop"] = (
 checks["acknowledgement is deferred (buys 15 minutes)"] = acks[0][2] is True
 
 # ── host resolution ──────────────────────────────────────────────────
-checks["no host given → every host"] = len(bot._hosts_for(None)) == 2
+# A read's hosts, as the dispatcher picks them since D13.
+checks["no host given → every host"] = len(bot._targets("read", None)) == 2
 checks["named host → just that one"] = (
-    [h.name for h in bot._hosts_for("nas")] == ["nas"])
-checks["unknown host → None, never a fallback"] = bot._hosts_for("zzz") is None
+    [h.name for h in bot._targets("read", "nas")] == ["nas"])
+checks["unknown host → None, never a fallback"] = (
+    bot._targets("read", "zzz") is None)
 
 out = bot._dispatch({"data": {"name": "status", "options": []}})
 checks["status lists every host's containers"] = (
