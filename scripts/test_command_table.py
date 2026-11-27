@@ -655,8 +655,10 @@ checks["a command that names no host offers no Discord host option"] = (
 # The other direction: a command that targets a host offers the option.
 # Two don't today, measured: Discord's /updates reads every host and
 # /groups walks every host (no option for the dispatcher to read since
-# D13), while Telegram narrows both with @host. /audit reads opts["host"] without the option, which is why
-# it's read_no_option and not on this list. Equality on purpose: a
+# D13), while Telegram narrows both with @host. /audit offers no host
+# option either, but it's declared read_no_option, so it isn't counted
+# here: the dispatcher reads `host` only where the declaration offers
+# it, and _cmd_audit reads only its aim. Equality on purpose: a
 # write command losing its host option goes red here, and so does one
 # of these two gaining it, so whoever closes the gap updates the set.
 KNOWN_NO_HOST_OPTION = {"updates", "groups"}

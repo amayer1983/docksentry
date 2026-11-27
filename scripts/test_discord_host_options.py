@@ -36,8 +36,10 @@ checks["the command table was read"] = len(opts_of) >= 30
 
 # Commands that change per-container or per-host state. Instance-global
 # ones (/settings, /backup, /help …) have no host dimension and are not
-# listed on purpose. /cleanup is deliberately absent too: it walks every
-# host and takes no option at all.
+# listed on purpose. /cleanup isn't listed either: it does offer a host
+# option, but without one it cleans every host (all_default), so "can be
+# aimed at a host" isn't what matters for it. The option-vs-declaration
+# check below covers it, the host walk is test_cleanup_shared's.
 WRITES = ["pin", "unpin", "autoupdate", "protect", "trustrunning",
           "askmajor", "cooldown", "note", "setlink",
           "stop", "start", "restart", "update", "updateall"]
