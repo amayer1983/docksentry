@@ -167,7 +167,7 @@ def _auto_applied(windows, when_open):
     bot._display_name = lambda u: u["name"]
     # The batch runner is where the decision has landed: whatever
     # reaches it is what would actually be recreated.
-    bot._process_update_batch = lambda ups, checker, auto=False: (
+    bot._process_update_batch = lambda ups, checker, auto=False, **_k: (
         applied.extend(u["name"] for u in ups) or ([], 0, []))
     import threading
     import update_engine

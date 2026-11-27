@@ -257,8 +257,10 @@ checks["a different container tapped meanwhile is still queued and run"] = (
     "queued" in _t5.lower() or "other" in _t5)
 checks["…and is not told it is the same one"] = (
     "being updated right now" not in _t5)
+# Since UX1 the drain names it in its status message (`⏳ `other` …`
+# running, then its result), not in an "Updating `other`…" of its own.
 checks["…and really does run, rather than being dropped"] = (
-    "Updating `other" in _t5)
+    "⏳ `other` @srv30" in _t5 and "✅ `other` @srv30: OK" in _t5)
 if "being updated right now" in _t5:
     print("      → " + _t5.replace("\n", " | ")[:220])
 

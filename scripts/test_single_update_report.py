@@ -74,6 +74,28 @@ def _world(extra_pending=()):
     row.bot.engine.broadcast = seam
     for args in extra_pending:
         row.do(("add_pending",) + args)
+    # The chat as it ends up: one text per message, with the edits made
+    # to it since (UX1: a batch's or a drain's status message is edited
+    # as it runs). The log keeps the sends and edits as they happened.
+    row.chat, ids = [], {}
+    send0, api0 = row.bot.send_message, row.bot.api_call
+
+    def send_message(text, *a, **k):
+        r = send0(text, *a, **k)
+        row.chat.append(text)
+        mid = ((r or {}).get("result") or {}).get("message_id") \
+            if isinstance(r, dict) else None
+        ids[mid] = len(row.chat) - 1
+        return r
+
+    def api_call(method, data=None, *a, **k):
+        r = api0(method, data, *a, **k)
+        if method == "editMessageText" and (data or {}).get(
+                "message_id") in ids:
+            row.chat[ids[data["message_id"]]] = data.get("text", "")
+        return r
+    row.bot.send_message = send_message
+    row.bot.api_call = api_call
     # Where the update runs, in the same log as what Telegram says, so
     # the order of the two can be read off.
     cls = type(row.checker)
@@ -102,7 +124,8 @@ def _drive(row, steps):
 
 
 def _said(row):
-    return [body for kind, body, _ in row.log if kind == "send"]
+    """Every message in the chat, as it reads at the end."""
+    return list(row.chat)
 
 
 _LINE = re.compile(r"^[✅❌] (?:`([^`]+)`|\[([^\]]+)\]\([^)]*\))"
@@ -114,7 +137,9 @@ def _results(said, label):
     writes them: `✅ `web`: …` or `✅ [web](link): …` locally, with
     ` @nas` after the name remotely. `label` is `web` or `web @nas`."""
     out = []
-    for s in said:
+    # Line by line: since UX1 a drained entry's result is a line of the
+    # drain's status message, not a message of its own.
+    for s in (line for m in said for line in str(m).split("\n")):
         mt = _LINE.match(s)
         if mt and (mt.group(1) or mt.group(2)) + (mt.group(3) or "") == label:
             out.append(s)
@@ -176,8 +201,12 @@ checks["…in the order they ran"] = _names == ["db", "web", "web"]
 checks["…and Telegram says each of them once"] = (
     len(_results(said, "db")) == 1 and len(_results(said, "web")) == 1
     and len(_results(said, "web @nas")) == 1)
+# The drain's closing line says it, after the last of them; the status
+# message that closing line belongs to holds it as its last line (UX1).
 checks["…and 'all done' is said once, after the last of them"] = (
-    [s for s in said if _all_done in s] == [said[-1]])
+    [s for s in said if _all_done in s] == said[-2:]
+    and said[-2].startswith("*Update Result:*\n\n")
+    and said[-2].endswith(said[-1].split("\n")[-1]))
 # The tapped db first; then local's and nas's queued entries, each host
 # on its own drainer since P1, so between the two hosts in no set order.
 _ran_q = [b for k, b, _ in row.log if k == "ran"]
@@ -322,8 +351,9 @@ _order = [(k, b) for k, b, _ in row.log if k in ("ran", "wait")]
 checks["a cooldown container: the queued one waits its cooldown first"] = (
     _order == [("ran", "local:web"), ("wait", "60"), ("ran", "local:db")])
 _kinds = [(k, b) for k, b, _ in row.log if k in ("send", "wait")]
+# The drain's status message opens with db running (UX1).
 _upd_db = next((i for i, (k, b) in enumerate(_kinds)
-                if k == "send" and b.startswith("⏳ Updating `db`")), None)
+                if k == "send" and "\n⏳ `db`" in b), None)
 _wait_at = next((i for i, (k, b) in enumerate(_kinds) if k == "wait"), None)
 # Said before the wait, not after it: a cooldown can be minutes, and
 # until then the toast was all the chat had to show for the tap.

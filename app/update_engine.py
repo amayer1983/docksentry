@@ -322,6 +322,102 @@ class HostLocks:
 #: thread may drive more than one engine (the tests do).
 _BATCH = threading.local()
 
+#: Per thread: the status message of the queue drain running on it
+#: (`_DrainStatus`, UX1), keyed by engine like `_BATCH`.
+_DRAIN = threading.local()
+
+
+class _DrainStatus:
+    """One drain run's status message in Telegram (UX1).
+
+    A drained entry used to say "Updating `web`…", its result and maybe
+    "all done", each as a message of its own: a queue of six was twelve
+    messages or more, each one notifying. Now the first entry opens one
+    message, every entry after it is added to that message by editing
+    it, and the end of the drain closes it with a short line; a failure
+    is said at once.
+    The other channels hear nothing new: their cards come from the
+    batch, the drain's own sentences (`_say_drain`, a skipped entry)
+    still go to every channel.
+
+    `host` is the drainer's (None: the head of the queue on each turn);
+    the entries still queued for it are shown as waiting.
+    """
+
+    def __init__(self, engine, host):
+        self.engine = engine
+        self.host = host
+        self.lines = []
+        self.done = 0
+        self.all_done = False
+        self.status = None
+        self.running = None
+
+    def _waiting(self):
+        return [self.engine._key_display(k)
+                for k, _s in self.engine.queued_updates()
+                if self.host is None or _host_of_key(k) == self.host]
+
+    def _show(self, running=None):
+        waiting = self._waiting()
+        total = self.done + (0 if running is None else 1) + len(waiting)
+        self.status.step(self.lines, running, waiting, self.done, total)
+
+    def starting(self, key):
+        if self.status is None:
+            from live_status import BatchStatus
+            seam = self.engine._seam()
+            tg = getattr(seam, "telegram", None)
+            if tg is not None and not getattr(tg, "enabled", False):
+                tg = None
+            self.status = BatchStatus(tg, t=self.engine._t,
+                                      say=seam.update_line)
+        self.running = key
+        self._show(self.engine._key_display(key))
+
+    def result(self, line):
+        self.running = None
+        self.lines.append(line)
+        self.done += 1
+        if self.status is not None:
+            self._show()
+
+    def note(self, line):
+        self.lines.append(line)
+        if self.status is not None:
+            self._show()
+
+    def skipped(self, key, text):
+        """`key` did not run after all, and `text` said why to every
+        channel. Only when it had been shown running; nothing else of
+        this run saw it."""
+        if self.status is not None and self.running == key:
+            self.running = None
+            self.lines.append(text)
+            self._show()
+
+    def close(self):
+        """The last edit and the closing line, once per drain run.
+        Nothing when no entry of it started."""
+        if self.status is None:
+            return
+        try:
+            t = self.engine._t
+            head = t("update_result")
+            summary = self.engine.summarize(t, head, self.lines)
+            lines = list(self.lines)
+            if self.all_done:
+                lines.append(t("update_all_done"))
+                summary += "\n" + lines[-1]
+            if not self.done:
+                # Nothing of it ran (held at the batch's own check): the
+                # sentence that said so was the message that notified.
+                self.status.settle(head, lines)
+                return
+            self.status.close(head, lines, summary)
+        except Exception as e:                              # noqa: BLE001
+            print(f"Queue status message could not be closed: {clip(e)}")
+
 
 class UpdateEngine:
     def _t(self, key, **kw):
@@ -1472,6 +1568,12 @@ class UpdateEngine:
         still held the slot, its kick started nothing.
         """
         finished = False
+        # One status message for the whole run (UX1), closed when the
+        # queue is worked off, before the slot is given back.
+        sessions = getattr(_DRAIN, "by_engine", None)
+        if sessions is None:
+            sessions = _DRAIN.by_engine = {}
+        session = sessions[id(self)] = _DrainStatus(self, host)
         try:
             self.drain_queue(self._drain_one, group_of=self._group_of_key,
                              say=self._say_drain,
@@ -1481,6 +1583,8 @@ class UpdateEngine:
         except Exception as e:                              # noqa: BLE001
             print(f"Queue drain failed: {clip(e)}")
         finally:
+            sessions.pop(id(self), None)
+            session.close()
             with self._update_queue_lock:
                 (getattr(self, "_drainers", None) or {}).pop(host, None)
         # Not after a drain that raised: the same entry would raise again
@@ -1492,14 +1596,30 @@ class UpdateEngine:
         """One queued entry, under the drain's claim: `drain_queue`'s
         `run_one`. Returns the group its failure takes down, or None.
 
+        Said in the drain run's status message (`_DrainStatus`, UX1).
+        Called outside a drainer (the tests do), the entry gets a status
+        message of its own, closed when it is done.
+        """
+        session = (getattr(_DRAIN, "by_engine", None) or {}).get(id(self))
+        if session is not None:
+            return self._drain_entry(key, session)
+        session = _DrainStatus(self, _host_of_key(key))
+        try:
+            return self._drain_entry(key, session)
+        finally:
+            session.close()
+
+    def _drain_entry(self, key, session):
+        """`_drain_one`'s body, saying what happens in `session`.
+
         What Telegram's single update did for a queued key, said through
         the broadcast seam instead of one chat: an unreadable pin list
         refuses it, `run_keys` runs it on its own host's checker, and
-        the result is the batch's card for the plugins plus a line for
-        Telegram (`Broadcast.update_line`, beside "Updating …", the
-        cascade and "all done"). Whatever did not run is told to every
-        channel — a queued update that quietly does nothing is the
-        thing this queue exists to avoid. A container pinned or excluded
+        the result is the batch's card for the plugins plus a line in
+        Telegram's status message of the drain run (beside the running
+        line, the cascade and "all done"). Whatever did not run is told
+        to every channel — a queued update that quietly does nothing is
+        the thing this queue exists to avoid. A container pinned or excluded
         since it was queued, or by a label, is not run (`held_back`,
         Q16f) and its pending entry stays.
         """
@@ -1523,23 +1643,29 @@ class UpdateEngine:
             return None
 
         def starting(k, target):
-            seam.update_line(self._t("update_single_starting",
-                                     name=self._key_label(k)))
+            session.starting(k)
 
         def report(k, target, success, msg):
-            seam.update_line(f"{'✅' if success else '❌'} "
-                             f"{self._display_name(target)}: {msg}")
+            session.result(f"{'✅' if success else '❌'} "
+                           f"{self._display_name(target)}: {msg}")
+
+        def done():
+            session.all_done = True
 
         results, _all_done = self.run_keys(
             [key], checker_for=self._checker_for_key,
             group_of=self._group_of_key,
             enrich=self._enrich_with_source_url,
-            starting=starting, report=report,
-            done=lambda: seam.update_line(self._t("update_all_done")),
-            note=lambda k, line: seam.update_line(line))
+            starting=starting, report=report, done=done,
+            note=lambda k, line: session.note(line))
         for k, target, _success, msg, last_group in results:
             if target is None:
-                seam.tell(self._drain_skipped_text(k, msg, since=since))
+                text = self._drain_skipped_text(k, msg, since=since)
+                seam.tell(text)
+                # Held at the batch's own check, after "running" was
+                # shown: the status message says so too, and does not
+                # stay at "running".
+                session.skipped(k, text)
                 return None
             return last_group
         return None
@@ -1587,6 +1713,13 @@ class UpdateEngine:
         from container_store import split_host_key
         host, name = split_host_key(key)
         return name if host == LOCAL_HOST else f"{name} @{host}"
+
+    def _key_display(self, key):
+        """A queue key the way the result lines name a container
+        (`_display_name`): `` `web` @nas ``."""
+        from container_store import split_host_key
+        host, name = split_host_key(key)
+        return self._display_name({"name": name, "host": host})
 
     def _drain_skipped_text(self, key, why, since=None):
         """The sentence for a queued key `run_keys` ran nothing for.
@@ -2405,7 +2538,8 @@ class UpdateEngine:
     def _process_update_batch(self, updates, checker, *, auto, enrich=None,
                               checker_of=None, on_result=None, marks=True,
                               proactive_cleanup=True,
-                              snapshot_fails_entry=False, held=None):
+                              snapshot_fails_entry=False, held=None,
+                              progress=None):
         """Shared per-container update engine for BOTH the scheduled-auto
         path (handle_autoupdates) and the manual path (run_updates /
         "Update all"). This is the single source of truth that stops the
@@ -2468,6 +2602,13 @@ class UpdateEngine:
         * `held` is a dict this fills with `{(host, name): why}` for the
           entries the pin check below kept from running, so the caller
           leaves their pending entries where they are.
+        * `progress(results, current, remaining)` is called right before
+          an entry's `update_container` (`current` is that entry), once
+          its outcome is in (`current` None), and once at the end; with
+          the result lines so far and the entries after `current` in the
+          batch's own order (sorted, so the group order shows). Telegram's
+          status message runs along on it (UX1). It may not raise into
+          the batch: it is called guarded and a raise is logged.
 
         Every manual entry (`auto` False) is asked `held_back`, labels
         included, right before its `update_container` — after the
@@ -2588,6 +2729,14 @@ class UpdateEngine:
         results = []
         success_count = 0
         major_pending = []
+
+        def _tick(current, rest):
+            if progress is None:
+                return
+            try:
+                progress(list(results), current, list(rest))
+            except Exception as e:                          # noqa: BLE001
+                print(f"Update progress could not be shown: {clip(e)}")
         # (host, group_id) pairs whose remaining members are skipped — a
         # failure on one host must not abort a same-named group on another.
         group_aborted = set()
@@ -2686,6 +2835,7 @@ class UpdateEngine:
                 # "updating…" after a rollback would be the same wrong
                 # answer in the other direction.
                 _u_key = host_key(_host_of(u), u["name"])
+                _tick(u, updates[idx + 1:])
                 if marks:
                     self.mark_updating(_u_key, u.get("new_version") or "")
                 try:
@@ -2805,9 +2955,13 @@ class UpdateEngine:
             if not isinstance(recreated, dict):
                 recreated = self._last_recreate = {}
             recreated[u_host] = (u_host, cur_group, u["name"], _now(self))
+            # The outcome is shown before the cooldown, which can be
+            # minutes.
+            _tick(None, updates[idx + 1:])
             self._maybe_cooldown(u["name"], more_remaining=idx < len(updates) - 1,
                                  host=u_host)
 
+        _tick(None, [])
         return results, success_count, major_pending
 
     #: Leading glyph → what that line means. Every results-line this class
@@ -2838,6 +2992,17 @@ class UpdateEngine:
             if key:
                 counts[key] = counts.get(key, 0) + 1
         return counts
+
+    @classmethod
+    def summarize(cls, t, head, results):
+        """`head` with the count of each outcome in `results`, in `t`'s
+        words: `*Update Result:* 5 updated · 1 failed`. The closing line
+        of a batch, and the first line of the scheduled batch's report."""
+        counts = cls.count_results(results)
+        parts = [t(f"sum_{k}", n=counts[k])
+                 for k in ("updated", "failed", "held", "skipped")
+                 if counts.get(k)]
+        return head + (" " + " · ".join(parts) if parts else "")
 
     def _enrich_with_source_url(self, updates):
         """Set u['source_url'] on each update via the shared LinkResolver.

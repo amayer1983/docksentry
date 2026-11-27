@@ -586,7 +586,9 @@ BUSY_MESSAGES = {
      "update_not_queued_pinned"): (1, "claim: pinned, not queued"),
     ("update_engine.py", "UpdateEngine._held_answer",
      "update_not_queued_excluded"): (1, "claim: excluded, not queued"),
-    ("update_engine.py", "UpdateEngine._drain_one",
+    # `_drain_entry` is `_drain_one`'s body since UX1 (the wrapper picks
+    # the drain run's status message).
+    ("update_engine.py", "UpdateEngine._drain_entry",
      "update_queue_skipped_"): (1, "queue: pinned or excluded while it "
                                    "waited, not run (the key's prefix)"),
     ("update_engine.py", "UpdateEngine._drain_skipped_text",
@@ -599,7 +601,7 @@ BUSY_MESSAGES = {
             "instead of the nameless 'no pending updates' (Q16h)"),
     # Q16i: the drain's lines name the entry, and "already updated" needs
     # a success in the history since it was queued.
-    ("update_engine.py", "UpdateEngine._drain_one",
+    ("update_engine.py", "UpdateEngine._drain_entry",
      "update_queue_skipped_pin_list"):
         (1, "queue: the pin list unreadable when its turn came, named "
             "(was the nameless refusal, once per entry)"),

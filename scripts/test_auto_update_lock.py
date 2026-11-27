@@ -64,7 +64,7 @@ def make_bot():
     # The per-container work: record what the auto pass was handed.
     bot.batches = []
 
-    def batch(updates, checker, *, auto):
+    def batch(updates, checker, *, auto, **_k):
         bot.batches.append(([u["name"] for u in updates], auto))
         return ([], 0, [])
     bot._process_update_batch = batch

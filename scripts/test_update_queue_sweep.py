@@ -660,9 +660,16 @@ checks["…every line Telegram hears comes through the broadcast"] = (
 checks["…and every card the other channels get"] = (
     [(n, s) for n, s, _on in rec.results] == [("web", True), ("web", True)]
     and all(on for _n, _s, on in rec.results))
-checks["…Telegram hears 'Updating' and one result line per container"] = (
-    sum(1 for t in _texts if t.startswith("⏳")) == 2
-    and sum(1 for t in _texts if "updated (stand-in)" in t) == 2)
+# Since UX1 each host's drain opens one status message and edits it; the
+# result line is in its last edit, not a message of its own.
+_finals = [b for k, b, _kb in row.log
+           if k == "edit" and b.startswith("*Update Result:*\n\n")]
+checks["…Telegram opens one status message per drain, and its last edit "
+       "holds the container's result line"] = (
+    sum(1 for t in _texts if t.startswith("⏳ Updating · ")) == 2
+    and not any("updated (stand-in)" in t for t in _texts)
+    and len(_finals) == 2
+    and all(f.count("updated (stand-in)") == 1 for f in _finals))
 checks["…and the result lines are not copied to the other channels"] = (
     not any(t.startswith("⏳") or "stand-in" in t for t, _on in rec.messages))
 from i18n import get_translator as _gt  # noqa: E402

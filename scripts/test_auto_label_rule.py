@@ -95,7 +95,7 @@ def _updated(labels, all_auto, stored=(), broken=False):
     # `_process_update_batch`, so the cut is above the notification
     # rather than through it.
     bot.notify_updates = lambda ups, auto=False: None
-    bot._process_update_batch = lambda ups, checker, auto=False: (
+    bot._process_update_batch = lambda ups, checker, auto=False, **_k: (
         batched.extend(u["name"] for u in ups) or ([], 0, []))
     # A real UpdateEngine, made without __init__ and given the three lock
     # fields its constructor sets. A SimpleNamespace holds the same fields

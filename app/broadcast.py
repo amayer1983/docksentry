@@ -57,17 +57,22 @@ class Broadcast:
         takes the other channels down with it, which is the bug class
         this seam exists to prevent), but that is a change, and this step
         only moves the seam.
+
+        Returns what the Telegram send answered (None without Telegram):
+        the scheduled batch edits the message it opened with (UX1).
         """
         tg = self.telegram
+        sent = None
         if tg is not None and getattr(tg, "enabled", False):
-            tg.send_message(text + detail, reply_markup=reply_markup,
-                            auto=True)
+            sent = tg.send_message(text + detail, reply_markup=reply_markup,
+                                   auto=True)
         notifier = self.notifier
         try:
             if notifier is not None and notifier.has_channels():
                 notifier.send_message(text)
         except Exception as e:
             self.log(f"Could not fan out an announcement: {e}")
+        return sent
 
     def update_result(self, name, image, success, detail="", source_url=""):
         """One container finished updating.
@@ -104,10 +109,15 @@ class Broadcast:
         somebody asked for this update, and quiet hours do not swallow
         the result of it. The engine's queue drain reports through here
         (Q13), so a queued update is said in the chat as a tap's is.
+
+        Returns what the Telegram send answered (None without Telegram):
+        the drain opens its status message through here and edits it
+        afterwards (UX1).
         """
         tg = self.telegram
         if tg is not None and getattr(tg, "enabled", False):
-            tg.send_message(text)
+            return tg.send_message(text)
+        return None
 
     def tell(self, text, skip=()):
         """Every channel, and not silenced by quiet hours.

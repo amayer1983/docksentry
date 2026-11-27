@@ -70,8 +70,15 @@ def main():
     i = srcslice.position(tb, 'self.t("autoupdate_done")',
                           label="telegram_bot.py: the auto-update heading")
     seg = None if i is None else tb[i - 600:i + 400]
+    # Since UX1 the count is `UpdateEngine.summarize`, which "Update all"
+    # and the drain share; driven here, not read.
+    from i18n import get_translator
+    _sum = UpdateEngine.summarize(get_translator("en"), "H",
+                                  ["✅ a: ok", "✅ b: ok", "❌ c: no",
+                                   "🔁 head rollback"])
     checks["the bot builds the count into the heading"] = (
-        seg is not None and "count_results" in seg and "_head" in seg)
+        seg is not None and "summarize" in seg and "_head" in seg
+        and _sum == "H 2 updated · 1 failed")
 
     # ── the podman auto-update badge ─────────────────────────────
     web = src("web_ui.py")

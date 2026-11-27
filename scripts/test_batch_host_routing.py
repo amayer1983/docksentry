@@ -262,6 +262,9 @@ def run_update_all(updates, lc, rc, remote_groups=None, local_cooldowns=None,
                                 config=eng.config)
     bot.send_message = lambda text, *a, **k: sent.append(text)
     bot.t = lambda key, **kw: key
+    # The batch's status message names the containers as the result
+    # lines do (UX1).
+    bot._display_name = eng._display_name
     bot._process_update_batch = batch
     bot._remove_from_pending = removed.extend
     bot._run_queued_selfupdate = lambda: None
@@ -308,8 +311,10 @@ checks["…and every entry of the snapshot leaves pending"] = (
 # dead host there.
 lc, rc = RecChecker("local"), RecChecker("dock8520", dead=True)
 batches, sent, removed, _w = run_update_all(MIXED[:2], lc, rc)
+# Since UX1 a failure is also said at once, one message of its own
+# before the summary: the counts below add one per failed entry.
 checks["a remote host that stops answering fails its own entry only"] = (
-    len(sent) == 2 and "✅ web: OK on local" in sent[-1]
+    len(sent) == 3 and "✅ web: OK on local" in sent[-1]
     and "❌ llama-server:" in sent[-1] and "timed out" in sent[-1])
 checks["…nothing is recreated there"] = rc.updated == []
 checks["…and Update all still clears the snapshot from pending"] = (
@@ -326,7 +331,7 @@ batches, sent, removed, _w = run_update_all(
     [{"name": "web", "image": "nginx:1", "host": "local"},
      {"name": "db", "image": "pg:16", "host": "local"}], lc, rc)
 checks["a local daemon that hangs in the snapshot still gets a summary"] = (
-    len(sent) == 2 and sent[-1].startswith("update_result")
+    len(sent) == 4 and sent[-1].startswith("update_result")
     and "❌ web:" in sent[-1] and "❌ db:" in sent[-1]
     and sent[-1].count("timed out") == 2)
 checks["…nothing is recreated on it"] = lc.updated == []
@@ -345,7 +350,7 @@ batches, sent, removed, _w = run_update_all(None, lc, rc,
                                             runs=[(rc, [LLAMA])])
 checks["/update <pattern> on a host that stops answering ends with a "
        "summary"] = (
-    len(sent) == 2 and sent[-1].startswith("update_result")
+    len(sent) == 3 and sent[-1].startswith("update_result")
     and "❌ llama-server:" in sent[-1] and "timed out" in sent[-1])
 checks["…nothing is recreated there, and the entry leaves pending"] = (
     rc.updated == [] and removed == [("dock8520", "llama-server")])
@@ -356,7 +361,7 @@ batches, sent, removed, _w = run_update_all(
                                "host": "local"}])])
 checks["/update <pattern> over several hosts: the host after a dead one "
        "still updates"] = (
-    lc.updated == ["web"] and len(sent) == 4
+    lc.updated == ["web"] and len(sent) == 5
     and "✅ web: OK on local" in sent[-1])
 
 
@@ -381,7 +386,7 @@ checks["a remote head that rolls back has its dependents kicked there"] = (
 checks["…and nothing of it is restarted or awaited locally"] = (
     lc.restarted == [] and lc.healthy == [])
 checks["…and the summary says the dependents were kicked"] = (
-    len(sent) == 2 and "head rollback — dependents kicked" in sent[-1]
+    len(sent) == 3 and "head rollback — dependents kicked" in sent[-1]
     and "`sidecar`" in sent[-1])
 
 # The proactive prune of a full local disk ran once per "Update all"

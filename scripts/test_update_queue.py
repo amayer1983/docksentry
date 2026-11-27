@@ -391,6 +391,49 @@ import json  # noqa: E402
 import tempfile  # noqa: E402
 
 
+class _Chat:
+    """The Telegram chat as the drain sees it: a send gets a message id,
+    an edit replaces that message's text.
+
+    Since UX1 a drain run is one status message, edited as each entry
+    starts and ends, and a closing line. `said` keeps what a reader sees
+    appear, in order: a message that is no status message whole, and of
+    a status message each result line (`✅ …`, `❌ …`) once, the moment
+    it first shows. So "✅ a: ok" lands where the per-entry message used
+    to, between whatever was said before and after it."""
+
+    enabled = True
+
+    def __init__(self, said):
+        self.said = said
+        self.texts = {}
+        self.seen = {}
+
+    @staticmethod
+    def _is_status(text):
+        return text.startswith(("⏳ Updating · ", "*Update Result:*"))
+
+    def _show(self, mid, text):
+        self.texts[mid] = text
+        if not self._is_status(text):
+            self.said.append(text)
+            return
+        seen = self.seen.setdefault(mid, set())
+        for line in text.split("\n"):
+            if line.startswith(("✅ ", "❌ ")) and line not in seen:
+                seen.add(line)
+                self.said.append(line)
+
+    def send_message(self, text, **kw):
+        mid = len(self.texts) + 1
+        self._show(mid, text)
+        return {"ok": True, "result": {"message_id": mid}}
+
+    def edit_message_text(self, mid, text):
+        self._show(mid, text)
+        return True
+
+
 def _queued_engine(eng, pending_entries, checker):
     """`eng` with a pending file, a local checker and a recording chat,
     the way the drainer finds them on a real install. Returns the said
@@ -415,8 +458,7 @@ def _queued_engine(eng, pending_entries, checker):
     eng.local_checker = checker
     eng._swap_in_flight = False
     eng.notifier = None
-    eng.broadcast = Broadcast(telegram=types.SimpleNamespace(
-        enabled=True, send_message=lambda m_, **kw: said.append(m_)))
+    eng.broadcast = Broadcast(telegram=_Chat(said))
     # Link resolution and the display name are not under test.
     eng._enrich_with_source_url = lambda us: None
     eng._display_name = lambda u: u["name"]
@@ -916,9 +958,10 @@ checks["…and each entry's update runs under that claim"] = (
 
 # A drained entry that raises: the drain's release is the one, inside the
 # crash, so the self-update hand-over still sees it. The crash is the
-# "Updating …" line failing to go out (the `starting` hook raises past
-# run_keys). Until the Q11c follow-up a raising link lookup was the
-# vehicle here; that one is logged and the update goes on now.
+# lookup of the entry's checker raising past run_keys. Until UX1 it was
+# the "Updating …" line failing to go out; the status message is guarded
+# now (a status that cannot be shown is logged, the update goes on), and
+# until the Q11c follow-up a raising link lookup was the vehicle.
 eng = engine()
 eng._updating = {}
 for k in ("a", "b"):
@@ -928,13 +971,16 @@ said, path = _queued_engine(eng, [{"name": n, "image": f"{n}:1"}
 _exc = []
 
 
-def _send_raises(m_, **kw):
-    if m_.startswith("⏳") and "`a`" in m_:
+_cfk = eng._checker_for_key
+
+
+def _lookup_raises(key):
+    if key == "a":
         raise RuntimeError("send broke")
-    said.append(m_)
+    return _cfk(key)
 
 
-eng.broadcast.telegram.send_message = _send_raises
+eng._checker_for_key = _lookup_raises
 _kick(eng, after=lambda: _exc.append(sys.exc_info()[0]))
 os.unlink(path)
 checks["drainer: the hand-over after a crashed entry sees the crash"] = (

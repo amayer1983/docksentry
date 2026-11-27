@@ -1,0 +1,214 @@
+"""One Telegram message that runs along with a batch of updates (UX1).
+
+"Update all", the queue drain and the scheduled batch used to talk in
+separate messages: a start, a line per container as it began and as it
+ended, a closing one. Nine containers on two hosts buzzed my phone
+about fifteen times in the live test on 22.11.2026. Now a batch opens
+one message (it notifies), edits that message as it goes (an edit
+makes no sound), and closes with a short message of its own (it
+notifies). A failure is said at once in a message of its own, so a
+broken update is not left waiting for the end of the batch.
+
+The other channels are not touched by any of this: their plugins get a
+card per container and the closing line, as before.
+
+This module holds no sender and no words. The caller opens the message
+the way it always sent one (`send_message`, the seam's `announce` or
+`update_line`) and hands the result here; `LiveStatus` only edits it.
+`BatchStatus` is guarded: a status that cannot be shown must never take
+the update it reports on down with it.
+"""
+
+#: What a status message may hold. Telegram's limit is 4096; kept under
+#: it like `telegram_bot.TELEGRAM_LIMIT` (3900), so a BOT_LABEL prefix
+#: still fits.
+LIMIT = 3900
+
+#: The glyph of the container that is being updated right now, and of
+#: those still waiting for their turn.
+RUNNING = "⏳"
+WAITING = "·"
+
+
+def message_id_of(result):
+    """The message id in a `sendMessage` answer, or None.
+
+    `send_message` hands back the API answer of the last chunk it sent;
+    a stand-in hands back True, a refused or held send False or None.
+    Anything without an id is a message that cannot be edited."""
+    if not isinstance(result, dict) or not result.get("ok"):
+        return None
+    inner = result.get("result")
+    if not isinstance(inner, dict):
+        return None
+    mid = inner.get("message_id")
+    return mid if isinstance(mid, int) and not isinstance(mid, bool) else None
+
+
+def render(head, lines, running=None, waiting=(), limit=LIMIT):
+    """The status text: `head`, the finished lines, the one running and
+    the ones waiting, kept under `limit`.
+
+    Too long, the waiting list is cut to its first three plus a count,
+    then the oldest finished lines go, replaced by `… N`, newest kept:
+    what is happening now matters more than what finished a while ago.
+    """
+    lines = [str(x) for x in lines]
+    tail = []
+    if running:
+        tail.append(f"{RUNNING} {running}")
+    waiting = [f"{WAITING} {w}" for w in waiting]
+
+    def build(done, dropped, wait):
+        body = ([f"… {dropped}"] if dropped else []) + done + tail + wait
+        return head + ("\n\n" + "\n".join(body) if body else "")
+
+    text = build(lines, 0, waiting)
+    if len(text) <= limit:
+        return text
+    if len(waiting) > 3:
+        waiting = waiting[:3] + [f"{WAITING} … +{len(waiting) - 3}"]
+        text = build(lines, 0, waiting)
+    dropped = 0
+    while len(text) > limit and lines:
+        lines = lines[1:]
+        dropped += 1
+        text = build(lines, dropped, waiting)
+    return text[:limit]
+
+
+def failures(lines, seen):
+    """The lines from index `seen` on that report a failure (`❌`)."""
+    return [x for x in list(lines)[seen:] if str(x).startswith("❌")]
+
+
+class LiveStatus:
+    """The message a batch opened, kept up to date by editing it.
+
+    `sender` is the Telegram bot (anything with `edit_message_text` and
+    `send_message`), or None when nobody is there to edit for. `opened`
+    is what sending the first text answered, `text` that text.
+
+    `show(text)` edits the message to `text`, without a sound. When the
+    edit does not land — the message was deleted, is too old to edit,
+    Telegram answers 429 — the same text goes out as a new message, also
+    silent, and the next `show` edits that one. A message that never got
+    an id (a held send, a stand-in) is not edited at all; `show` answers
+    False, and `BatchStatus.settle` with it, so the caller sends the
+    whole result as it used to.
+    """
+
+    def __init__(self, sender, opened, text="", *, auto=False):
+        self.sender = sender
+        self.message_id = message_id_of(opened)
+        self.shown = text
+        self.auto = auto
+        #: Lines already looked at for failures (`new_failures`).
+        self.seen = 0
+
+    @property
+    def live(self):
+        """True while there is a message to edit."""
+        return self.sender is not None and self.message_id is not None
+
+    def show(self, text):
+        """Put `text` in the status message. True when it is there.
+        A sender that raises raises here; `BatchStatus` is the guard."""
+        if not self.live:
+            return False
+        if text == self.shown:
+            return True
+        edit = getattr(self.sender, "edit_message_text", None)
+        if edit is not None and edit(self.message_id, text):
+            self.shown = text
+            return True
+        # Not edited: a new message, silent, and the status lives there
+        # from now on.
+        mid = message_id_of(self.sender.send_message(
+            text, auto=self.auto, silent=True))
+        if mid is None:
+            return False
+        self.message_id, self.shown = mid, text
+        return True
+
+    def new_failures(self, lines):
+        """The failure lines among `lines` this status has not reported
+        yet, and remember that it has now."""
+        lines = list(lines)
+        out = failures(lines, self.seen)
+        self.seen = len(lines)
+        return out
+
+
+class BatchStatus:
+    """A batch's status message with its words: what "Update all", the
+    queue drain and the scheduled batch share.
+
+    `say(text)` sends a message that notifies and returns what the send
+    answered: the opening, a failure, the closing. `t` is the translator,
+    `progress_key` the i18n key of the running headline (`done`,
+    `total`). The opening is the first `step`, unless the caller opened
+    the message itself and handed it to `opened` (the scheduled batch
+    opens with its announcement, which the other channels get too).
+    """
+
+    def __init__(self, sender, *, t, say, progress_key="update_progress",
+                 auto=False, log=print):
+        self.sender = sender
+        self.t = t
+        self.say = say
+        self.progress_key = progress_key
+        self.auto = auto
+        self.log = log
+        self.live = None
+
+    def opened(self, text, result):
+        """The caller sent the opening `text` itself; `result` is what
+        that send answered."""
+        self.live = LiveStatus(self.sender, result, text, auto=self.auto)
+
+    def step(self, lines, running, waiting, done, total):
+        """Show the batch as it stands: `lines` finished (every result
+        line so far, in order), `running` the name of the container being
+        updated or None, `waiting` the names after it. A failure line not
+        seen before is said at once, in a message that notifies."""
+        try:
+            text = render(self.t(self.progress_key, done=done, total=total),
+                          lines, running, waiting)
+            if self.live is None:
+                self.opened(text, self.say(text))
+            else:
+                self.live.show(text)
+            for line in self.live.new_failures(lines):
+                self.say(line)
+        except Exception as e:                              # noqa: BLE001
+            self.log(f"Update status could not be shown: {e}")
+
+    def settle(self, head, lines):
+        """The last edit, with the whole result: `head`, a blank line,
+        `lines`. True when the status message holds that now. False when
+        it cannot (none was opened, it could not be edited or sent
+        again, the result is too long): the caller sends the result
+        itself. Too long, the status message still gets the end of it
+        (`render`), so it does not stay at "running"."""
+        text = head + "\n\n" + "\n".join(str(x) for x in lines)
+        try:
+            if self.live is None:
+                return False
+            if len(text) <= LIMIT:
+                return self.live.show(text)
+            self.live.show(render(head, lines))
+            return False
+        except Exception as e:                              # noqa: BLE001
+            self.log(f"Update status could not be closed: {e}")
+            return False
+
+    def close(self, head, lines, summary):
+        """End the batch: the status message gets the whole result, and
+        `summary` goes out as the short closing message that notifies.
+        When the status message cannot hold the result, the result itself
+        is the closing message, as the batch said it before UX1."""
+        if self.settle(head, lines):
+            self.say(summary)
+        else:
+            self.say(head + "\n\n" + "\n".join(str(x) for x in lines))

@@ -40,6 +40,38 @@ _BOT_COMMANDS = commands.telegram_view()
 TELEGRAM_LIMIT = 3900
 
 
+# ── a batch's status message (UX1) ────────────────────────────────────
+# "Update all" and the scheduled batch open one message, edit it as each
+# container starts and ends, and close with a short line; see
+# `live_status`. The queue drain does the same through the seam
+# (`UpdateEngine._drain_on_thread`). Functions of the bot rather than
+# methods, so that what drives `run_updates` or `handle_autoupdates` on
+# a stand-in needs nothing beyond `t`, `send_message` and `_display_name`.
+
+def batch_status(bot, *, auto=False, progress_key="update_progress"):
+    """A `BatchStatus` that speaks in `bot`'s chat. `auto` marks every
+    message of it unattended, so quiet hours hold them as they held the
+    batch's messages before."""
+    from live_status import BatchStatus
+    return BatchStatus(
+        bot, t=bot.t, progress_key=progress_key, auto=auto,
+        say=lambda text: bot.send_message(text, auto=auto))
+
+
+def batch_step(bot, status, lines, current, waiting, total):
+    """Show a batch's progress: `lines` the result lines so far,
+    `current` the pending entry being updated (or None), `waiting` the
+    entries after it, `total` how many the batch has."""
+    try:
+        done = total - len(waiting) - (0 if current is None else 1)
+        status.step(lines,
+                    None if current is None else bot._display_name(current),
+                    [bot._display_name(u) for u in waiting], done, total)
+    except Exception as e:                                  # noqa: BLE001
+        # A status that cannot be shown is no reason to stop the update.
+        print(f"Update status could not be shown: {clip(e)}")
+
+
 def split_for_telegram(text, limit=TELEGRAM_LIMIT):
     """One message per chunk, each of which renders on its own.
 
@@ -1196,13 +1228,15 @@ class TelegramBot:
                 print(f"Telegram API error: {e}")
                 return None
 
-    def send_message(self, text, reply_markup=None, auto=False, _held=False):
+    def send_message(self, text, reply_markup=None, auto=False, _held=False,
+                     silent=False):
         """Send a Telegram message.
 
         auto=False (default) — treats this as a direct response to the user
                   (e.g. answer to a /command, status output). Always sent.
         auto=True            — auto-notification (cron-triggered: updates,
                   cleanup, disk warning). Suppressed during quiet hours.
+        silent=True — no sound (UX1: a status message sent again).
 
         Three answers, three different questions:
 
@@ -1296,6 +1330,8 @@ class TelegramBot:
             }
             if self.config.telegram_topic_id:
                 data["message_thread_id"] = self.config.telegram_topic_id
+            if silent:
+                data["disable_notification"] = "true"
             # Buttons belong to the LAST chunk: they act on the whole
             # report, and hanging them off a middle piece would put them
             # above text they do not cover.
@@ -1666,7 +1702,7 @@ class TelegramBot:
             # No main.py to wire one up (tests, and anything that builds a
             # bot on its own). Same two senders, same behaviour.
             seam = Broadcast(telegram=self, notifier=self.notifier)
-        seam.announce(text, reply_markup=reply_markup, detail=detail)
+        return seam.announce(text, reply_markup=reply_markup, detail=detail)
 
     def send_document(self, filename, data, caption=""):
         """Upload a file to the configured chat. True when it landed.
@@ -1750,6 +1786,46 @@ class TelegramBot:
             "callback_query_id": callback_id,
             "text": text
         })
+
+    def edit_message_text(self, message_id, text):
+        """Replace the text of a message this bot sent. True when the
+        message shows `text` now.
+
+        For a batch's status message (UX1, `live_status`): an edit makes
+        no sound, which is the point of it. One attempt and no sleeping
+        (`once`): the update the status reports on runs on this thread,
+        and a 429 that made it wait would hold that update up. A refused
+        edit comes back False and the status goes out as a new message
+        instead. The BOT_LABEL prefix goes on as `send_message` puts it
+        on, or the edit would take it off. "Not modified" is no failure:
+        the message already says it.
+        """
+        if not getattr(self.config, "channel_telegram_enabled", True):
+            return False
+        if not self.enabled or message_id is None:
+            return False
+        label = (self.config.bot_label or "").strip()
+        if label:
+            text = f"{label} · {text}"
+        data = {
+            "chat_id": self.config.chat_id,
+            "message_id": message_id,
+            "text": text,
+            "parse_mode": "Markdown",
+            "disable_web_page_preview": "true",
+        }
+        result = self.api_call("editMessageText", data, timeout=15, once=True)
+        said = str((result or {}).get("description", "")).lower()
+        if result and not result.get("ok") and "not modified" in said:
+            return True
+        if result and not result.get("ok") and "parse" in said:
+            # A Markdown entity Telegram cannot parse: the same retry
+            # without it that `send_message` makes. Anything else it
+            # refuses (the message is gone, too old) is not retried.
+            data.pop("parse_mode", None)
+            result = self.api_call("editMessageText", data, timeout=15,
+                                   once=True)
+        return bool(result and result.get("ok"))
 
     def remove_buttons(self, chat_id, message_id):
         self.api_call("editMessageReplyMarkup", {
@@ -2336,8 +2412,16 @@ class TelegramBot:
                 _list = ", ".join(f"`{n}`" for n in _shown)
                 if _rest:
                     _list += self.t("and_n_more", n=_rest)
-                self.announce(self.t("autoupdate_running_named",
-                                     count=len(auto_updates), names=_list))
+                # The announcement opens the batch's status message in
+                # Telegram (UX1): edited as each container starts and
+                # ends, closed by the short "complete" line below. The
+                # other channels get the announcement, a card per
+                # container and that line, as before.
+                _opening = self.t("autoupdate_running_named",
+                                  count=len(auto_updates), names=_list)
+                status = batch_status(
+                    self, auto=True, progress_key="autoupdate_progress")
+                status.opened(_opening, self.announce(_opening))
                 # The scheduler leaves a trail too. The Connections page
                 # says the log covers "the Web UI, Telegram, Discord and
                 # the scheduler" and `audit.record` documents the source
@@ -2358,25 +2442,29 @@ class TelegramBot:
                             {"count": len(auto_updates)})
                 except Exception:
                     pass
+                _total = len(auto_updates)
                 results, success_count, major_pending_now = self._process_update_batch(
-                    auto_updates, checker, auto=True)
+                    auto_updates, checker, auto=True,
+                    progress=lambda lines, cur, rest: batch_step(
+                        self, status, lines, cur, rest, _total))
                 # Outcome in the first line. The lines below name every
                 # container already, but a long report is split across
                 # several messages — and then "how did it go?" is spread
                 # over all of them (#56, @LeeNX).
                 from update_engine import UpdateEngine as _UE
-                _c = _UE.count_results(results)
-                _parts = [self.t(f"sum_{k}", n=_c[k])
-                          for k in ("updated", "failed", "held", "skipped")
-                          if _c.get(k)]
-                _head = self.t("autoupdate_done")
-                if _parts:
-                    _head += " " + " · ".join(_parts)
+                _head = _UE.summarize(self.t, self.t("autoupdate_done"),
+                                      results)
                 # The list goes to Telegram only: every other channel is
                 # a notifier plugin and already got each container's
                 # result on its own, so repeating them here is the same
-                # outcome twice (#63, @NotRetarded).
-                self.announce(_head, detail="\n\n" + "\n".join(results))
+                # outcome twice (#63, @NotRetarded). In Telegram it is
+                # the status message's last edit, and the closing line
+                # is the count; a status message that cannot hold it
+                # (never opened, too long) gets the list here, as before.
+                if status.settle(_head, results):
+                    self.announce(_head)
+                else:
+                    self.announce(_head, detail="\n\n" + "\n".join(results))
 
                 # Remove fully-processed auto-updates from pending. Major-pending
                 # entries stay in pending so the user can also act on them via
@@ -3123,7 +3211,6 @@ class TelegramBot:
                 return
 
             decide("started")
-            self.send_message(self.t("update_starting", count=len(updates)))
 
             # All per-container work (enrich, group-order sort, netns snapshot,
             # update, cascade, cooldown) runs in the shared engine (#2). The
@@ -3162,11 +3249,25 @@ class TelegramBot:
             for u in updates:
                 by_host.setdefault(pending_host(u), []).append(u)
             registry = getattr(self.engine, "hosts", None) or ()
+            # One message for the whole run (UX1): it opens with every
+            # container waiting, is edited as each one starts and ends,
+            # and the closing line notifies. It used to be a "Starting
+            # update for N containers" and the result at the end.
+            status = batch_status(self)
+            total = len(updates)
+            batch_step(self, status, [], None, updates, total)
             # What the batch held back right before its update (Q16g):
             # pinned or excluded since the list was written. Those stay
             # in the pending file.
             results, cleaned, held = [], False, {}
-            for host_name, entries in by_host.items():
+            hosts_in_order = list(by_host)
+            for i, (host_name, entries) in enumerate(by_host.items()):
+                later = [u for h in hosts_in_order[i + 1:]
+                         for u in by_host[h]]
+
+                def progress(lines, current, rest, later=later):
+                    batch_step(self, status, results + lines,
+                               current, rest + later, total)
                 host_checker = updater
                 if host_name != LOCAL_HOST:
                     for host in registry:
@@ -3176,7 +3277,7 @@ class TelegramBot:
                 lines, _sc, _mp = self._process_update_batch(
                     entries, host_checker, auto=False,
                     proactive_cleanup=not cleaned, snapshot_fails_entry=True,
-                    held=held)
+                    held=held, progress=progress)
                 results.extend(lines)
                 cleaned = cleaned or bool(
                     getattr(self.engine, "_batch_cleaned", False))
@@ -3190,7 +3291,10 @@ class TelegramBot:
             self._remove_from_pending([pending_key(u) for u in updates
                                        if pending_key(u) not in held])
 
-            self.send_message(self.t("update_result") + "\n\n" + "\n".join(results))
+            from update_engine import UpdateEngine as _UE
+            status.close(self.t("update_result"), results,
+                         _UE.summarize(self.t, self.t("update_result"),
+                                       results))
         finally:
             # The hosts it claimed (P1); none named is the whole lock,
             # as the claim was.

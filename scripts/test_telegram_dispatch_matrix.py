@@ -97,7 +97,12 @@ dispatcher instead of in each command: the 268 rows of `D12_FORMS`
 (host-only, `@local`, a leading or upper-case token, stray whitespace,
 for every command that picks hosts) come from core-split just before
 it and are what it must not change; `d12_checks` drives the one order
-a table row cannot show — busy is said before an unknown host.
+a table row cannot show — busy is said before an unknown host. UX1 made
+a batch one Telegram message, opened, edited as each container starts
+and ends, and closed with a count: the send stand-in answers with a
+message id and an edit is recorded with its text (`<edit> …`). The 14
+/update and /updateall rows that run a batch come from core-split after
+UX1, and W3_SPEC/W4_SPEC say the same through `_w3_run`.
 """
 
 import contextlib
@@ -561,14 +566,25 @@ def build(setup):
     bot.bot_username = "dsbot"
     log = []
 
-    def send_message(text, reply_markup=None, auto=False, _held=False):
+    # Answers like Telegram, with a message id, so a batch's status
+    # message (UX1) is edited here as it is in the chat; an edit is
+    # recorded with its text (`<edit> …`), a send without a sound as
+    # `<silent> …`.
+    sent_ids = []
+
+    def send_message(text, reply_markup=None, auto=False, _held=False,
+                     silent=False):
         kb = sum(len(r) for r in (reply_markup or {}).get(
             "inline_keyboard", [])) if reply_markup else 0
-        log.append(("send", text, kb))
-        return True
+        log.append(("silent" if silent else "send", text, kb))
+        sent_ids.append(len(sent_ids) + 1)
+        return {"ok": True, "result": {"message_id": sent_ids[-1]}}
 
     def api_call(method, data=None, *a, **k):
-        log.append(("api", method, 0))
+        if method == "editMessageText":
+            log.append(("edit", (data or {}).get("text", ""), 0))
+        else:
+            log.append(("api", method, 0))
         return {"ok": True, "result": {}}
 
     bot.send_message = send_message
@@ -829,6 +845,21 @@ _W3_AVAIL = ("🔄 *Docker Updates Available*\n\n• [web](https://github.com/"
              "v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]")
 _W3_RESULT = ("*Update Result:*\n\n✅ [web](https://github.com/example/web/"
               "releases/latest){tag}: updated (stand-in)")
+_W3_LINK = "[web](https://github.com/example/web/releases/latest){tag}"
+
+
+def _w3_run(tag):
+    """One host's batch of one: the status message opened, edited as the
+    container starts and ends, the result as its last edit, the closing
+    count (UX1)."""
+    link = _W3_LINK.format(tag=tag)
+    return ["⏳ Updating · 0/1\n\n· `web`" + tag,
+            "<edit> ⏳ Updating · 0/1\n\n⏳ " + link,
+            "<edit> ⏳ Updating · 1/1\n\n✅ " + link + ": updated (stand-in)",
+            "<edit> " + _W3_RESULT.format(tag=tag),
+            "*Update Result:* 1 updated"]
+
+
 _W3_FLAKY = "⚠️ Host `flaky` could not be checked: registry did not answer in 15s"
 _W3_CHECKED = ["check_all@local only=['web']", "check_all@nas only=['web']",
                "check_all@flaky only=['web']"]
@@ -850,9 +881,7 @@ W3_SPEC = {
     "/update web @all": (
         [_W3_BOTH, "🔍 Checking for updates...", _W3_FLAKY,
          "⏳ Updating 2 container(s) matching `web`…",
-         "⏳ Starting update for 1 containers...", _W3_RESULT.format(tag=""),
-         "⏳ Starting update for 1 containers...",
-         _W3_RESULT.format(tag=" @nas")],
+         *_w3_run(""), *_w3_run(" @nas")],
         _W3_CHECKED + ["update_container@local:web",
                        "update_container@nas:web"]),
 }
@@ -983,9 +1012,7 @@ W4_SPEC = {
     "/update web* @all": (
         [_W3_BOTH, "🔍 Checking for updates...", _W3_FLAKY,
          "⏳ Updating 2 container(s) matching `web*`…",
-         "⏳ Starting update for 1 containers...", _W3_RESULT.format(tag=""),
-         "⏳ Starting update for 1 containers...",
-         _W3_RESULT.format(tag=" @nas")],
+         *_w3_run(""), *_w3_run(" @nas")],
         _W4_CHECKED + ["update_container@local:web",
                        "update_container@nas:web"]),
 }
@@ -2439,40 +2466,55 @@ EXPECTED = {
     ('multi', '/update web'): dict(
         out=['🔍 Checking for updates...',
              '⏳ Updating 1 container(s) matching `web`…\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web`',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest)',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=["check_all@local only=['web']", 'update_container@local:web'],
         raised=None),
     ('single', '/update web'): dict(
         out=['🔍 Checking for updates...',
              '⏳ Updating 1 container(s) matching `web`…',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web`',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest)',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=["check_all@local only=['web']", 'update_container@local:web'],
         raised=None),
     ('multi', '/update web*'): dict(
         out=['🔍 Checking for updates...',
              '⏳ Updating 1 container(s) matching `web*`…\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web`',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest)',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=["check_all@local only=['web', 'webdav']", 'update_container@local:web'],
         raised=None),
     ('single', '/update web*'): dict(
         out=['🔍 Checking for updates...',
              '⏳ Updating 1 container(s) matching `web*`…',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web`',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest)',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=["check_all@local only=['web', 'webdav']", 'update_container@local:web'],
         raised=None),
     ('multi', '/update web @nas'): dict(
         out=['🔍 Checking for updates...',
              '⏳ Updating 1 container(s) matching `web`…',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web` @nas',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest) @nas',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'inspect --format t=5',
                'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=["check_all@nas only=['web']", 'update_container@nas:web'],
@@ -2487,10 +2529,16 @@ EXPECTED = {
              '🔍 Checking for updates...',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s',
              '⏳ Updating 2 container(s) matching `web`…',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web`',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest)',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '*Update Result:* 1 updated',
+             '⏳ Updating · 0/1\n\n· `web` @nas',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest) @nas',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=5, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10',
                'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10',
                'dead': 'ps -a --format',
@@ -2558,10 +2606,16 @@ EXPECTED = {
              '🔍 Checking for updates...',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s',
              '⏳ Updating 2 container(s) matching `web*`…',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web`',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest)',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '*Update Result:* 1 updated',
+             '⏳ Updating · 0/1\n\n· `web` @nas',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest) @nas',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=5, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10',
                'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10',
                'dead': 'ps -a --format',
@@ -2617,8 +2671,11 @@ EXPECTED = {
     ('multi', '/update @NAS web'): dict(
         out=['🔍 Checking for updates...',
              '⏳ Updating 1 container(s) matching `web`…',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web` @nas',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest) @nas',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'inspect --format t=5',
                'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=["check_all@nas only=['web']", 'update_container@nas:web'],
@@ -2631,8 +2688,11 @@ EXPECTED = {
     ('multi', '/update web\t @local  '): dict(
         out=['🔍 Checking for updates...',
              '⏳ Updating 1 container(s) matching `web`…',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web`',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest)',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=["check_all@local only=['web']", 'update_container@local:web'],
         raised=None),
@@ -5444,15 +5504,21 @@ EXPECTED = {
     # through the update_all callback.
     ('multi', '/updateall'): dict(
         out=['<toast> Updates are starting...',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web`',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest)',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=['update_container@local:web'],
         raised=None),
     ('single', '/updateall'): dict(
         out=['<toast> Updates are starting...',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web`',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest)',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=['update_container@local:web'],
         raised=None),
@@ -5508,8 +5574,11 @@ EXPECTED = {
         raised=None),
     ('multi', '/updateall @nas'): dict(
         out=['<toast> Updates are starting...',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web` @nas',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest) @nas',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'nas': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=['update_container@nas:web'],
         raised=None),
@@ -5520,8 +5589,13 @@ EXPECTED = {
         raised=None),
     ('multi', '/updateall @all'): dict(
         out=['<toast> Updates are starting...',
-             '⏳ Starting update for 2 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)'],
+             '⏳ Updating · 0/2\n\n· `web`\n· `web` @nas',
+             '<edit> ⏳ Updating · 0/2\n\n⏳ [web](https://github.com/example/web/releases/latest)\n· `web` @nas',
+             '<edit> ⏳ Updating · 1/2\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n· `web` @nas',
+             '<edit> ⏳ Updating · 1/2\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n⏳ [web](https://github.com/example/web/releases/latest) @nas',
+             '<edit> ⏳ Updating · 2/2\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n✅ [web](https://github.com/example/web/releases/latest) @nas: updated (stand-in)',
+             '*Update Result:* 2 updated'],
         hosts={'local': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10',
                'nas': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=['update_container@local:web', 'update_container@nas:web'],
@@ -5543,8 +5617,11 @@ EXPECTED = {
         raised=None),
     ('multi', '/updateall @local'): dict(
         out=['<toast> Updates are starting...',
-             '⏳ Starting update for 1 containers...',
-             '*Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)'],
+             '⏳ Updating · 0/1\n\n· `web`',
+             '<edit> ⏳ Updating · 0/1\n\n⏳ [web](https://github.com/example/web/releases/latest)',
+             '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
+             '*Update Result:* 1 updated'],
         hosts={'local': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
         events=['update_container@local:web'],
         raised=None),

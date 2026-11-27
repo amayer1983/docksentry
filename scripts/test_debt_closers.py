@@ -171,7 +171,7 @@ def _auto(decisions):
     bot._display_name = lambda u: u["name"]
     bot._store_for = lambda host: _Store()
     bot.notify_updates = lambda ups, auto=False: None
-    bot._process_update_batch = lambda ups, checker, auto=False: (
+    bot._process_update_batch = lambda ups, checker, auto=False, **_k: (
         batched.extend(u["name"] for u in ups) or ([], 0, []))
     # A real UpdateEngine, made without __init__ and given the three lock
     # fields its constructor sets. A SimpleNamespace holds the same fields

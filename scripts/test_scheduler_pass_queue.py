@@ -131,7 +131,7 @@ def _world(auto_selfupdate=False, tap_on="web"):
         return None
     eng._drain_one = drain_one
 
-    def batch(updates, checker, *, auto):
+    def batch(updates, checker, *, auto, **_k):
         names = [u["name"] for u in updates]
         ev("batch:" + ",".join(names))
         if names == [tap_on]:

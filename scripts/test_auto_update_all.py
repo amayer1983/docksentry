@@ -60,7 +60,7 @@ def run(all_auto, auto_list):
     # AttributeError rather than testing anything.
     bot._age_decision = lambda u, c: UpdateEngine._age_decision(bot, u, c)
 
-    def fake_batch(updates, checker, *, auto):
+    def fake_batch(updates, checker, *, auto, **_k):
         cap["auto"] = [u["name"] for u in updates]
         return ([], 0, [])
     bot._process_update_batch = fake_batch

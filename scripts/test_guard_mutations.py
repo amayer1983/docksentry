@@ -6333,14 +6333,14 @@ GUARDED = [
     ("Update all: a host that stops answering fails its own entry, the "
      "rest still report",
      "app/telegram_bot.py",
-     "                    proactive_cleanup=not cleaned, snapshot_fails_entry=True,\n                    held=held)\n",
-     "                    proactive_cleanup=not cleaned,  # MUTATION: the snapshot raises out\n                    held=held)\n",
+     "                    proactive_cleanup=not cleaned, snapshot_fails_entry=True,\n                    held=held, progress=progress)\n",
+     "                    proactive_cleanup=not cleaned,  # MUTATION: the snapshot raises out\n                    held=held, progress=progress)\n",
      "test_telegram_callback_matrix.py"),
 
     ("Update all prunes a full local disk once, not once per host batch",
      "app/telegram_bot.py",
-     "                    proactive_cleanup=not cleaned, snapshot_fails_entry=True,\n                    held=held)\n",
-     "                    proactive_cleanup=True, snapshot_fails_entry=True,  # MUTATION\n                    held=held)\n",
+     "                    proactive_cleanup=not cleaned, snapshot_fails_entry=True,\n                    held=held, progress=progress)\n",
+     "                    proactive_cleanup=True, snapshot_fails_entry=True,  # MUTATION\n                    held=held, progress=progress)\n",
      "test_batch_host_routing.py"),
 
     ("…because it remembers that a host's batch pruned",
@@ -6377,16 +6377,16 @@ GUARDED = [
     ("Update all: a local daemon that hangs in the snapshot still ends "
      "with a summary",
      "app/telegram_bot.py",
-     "                    proactive_cleanup=not cleaned, snapshot_fails_entry=True,\n                    held=held)\n",
-     "                    proactive_cleanup=not cleaned,  # MUTATION: the snapshot raises out\n                    held=held)\n",
+     "                    proactive_cleanup=not cleaned, snapshot_fails_entry=True,\n                    held=held, progress=progress)\n",
+     "                    proactive_cleanup=not cleaned,  # MUTATION: the snapshot raises out\n                    held=held, progress=progress)\n",
      "test_batch_host_routing.py"),
 
     # Q12 second review: applied by hand, red without a traceback.
     ("/update <pattern>: a host that stops answering fails its own "
      "entries, and the host after it still updates",
      "app/telegram_bot.py",
-     "                    proactive_cleanup=not cleaned, snapshot_fails_entry=True,\n                    held=held)\n",
-     "                    proactive_cleanup=not cleaned,  # MUTATION: the snapshot raises out\n                    held=held)\n",
+     "                    proactive_cleanup=not cleaned, snapshot_fails_entry=True,\n                    held=held, progress=progress)\n",
+     "                    proactive_cleanup=not cleaned,  # MUTATION: the snapshot raises out\n                    held=held, progress=progress)\n",
      "test_batch_host_routing.py"),
 
     # S1: the end of a scheduler pass has its own method, and the
@@ -6529,25 +6529,29 @@ GUARDED = [
 
     ("a drained update is said on Telegram, beside the plugins' card",
      "app/update_engine.py",
-     "            starting=starting, report=report,\n",
-     "            starting=starting, report=None,\n",
+     "            starting=starting, report=report, done=done,\n",
+     "            starting=starting, report=None, done=done,\n",
      "test_update_queue_sweep.py"),
 
     ('…and what did not run is told to every channel',
      'app/update_engine.py',
-     '                seam.tell(self._drain_skipped_text(k, msg, since=since))\n',
-     '                seam.update_line(self._drain_skipped_text(k, msg, since=since))\n',
+     '                text = self._drain_skipped_text(k, msg, since=since)\n'
+     '                seam.tell(text)\n',
+     '                text = self._drain_skipped_text(k, msg, since=since)\n'
+     '                seam.update_line(text)\n',
      'test_update_queue_sweep.py'),
 
     ("…while the result line stays Telegram's, not a second card",
      "app/broadcast.py",
      "        if tg is not None and getattr(tg, \"enabled\", False):\n"
-     "            tg.send_message(text)\n\n"
+     "            return tg.send_message(text)\n"
+     "        return None\n\n"
      "    def tell(self, text, skip=()):",
-     "        if tg is not None and getattr(tg, \"enabled\", False):\n"
-     "            tg.send_message(text)\n"
      "        if self.notifier is not None:\n"
-     "            self.notifier.send_message(text)\n\n"
+     "            self.notifier.send_message(text)\n"
+     "        if tg is not None and getattr(tg, \"enabled\", False):\n"
+     "            return tg.send_message(text)\n"
+     "        return None\n\n"
      "    def tell(self, text, skip=()):",
      "test_update_queue_sweep.py"),
 
@@ -7068,8 +7072,9 @@ GUARDED = [
     ("…because each host's batch hands back what it held",
      'app/telegram_bot.py',
      '                    proactive_cleanup=not cleaned, snapshot_fails_entry=True,\n'
-     '                    held=held)\n',
-     '                    proactive_cleanup=not cleaned, snapshot_fails_entry=True)\n',
+     '                    held=held, progress=progress)\n',
+     '                    proactive_cleanup=not cleaned, snapshot_fails_entry=True,\n'
+     '                    progress=progress)\n',
      'test_queue_held_back.py'),
 
     ('Discord /update keeps a held entry pending',
@@ -8635,6 +8640,218 @@ GUARDED = [
      '        aim = self._aim_for("updateall", params)\n',
      '        aim = self._aim_for("status", params)\n',
      "test_discord_dispatch_matrix.py"),
+
+    # UX1: a batch of updates is one Telegram message that runs along
+    # (test_live_status.py). Each applied by hand in a copy of the tree,
+    # red without a traceback.
+    ("a batch's progress edits its status message instead of sending new ones",
+     "app/live_status.py",
+     "        if edit is not None and edit(self.message_id, text):\n",
+     "        if False:\n",
+     "test_live_status.py"),
+    ("…an edit that does not land puts the status in a new message",
+     "app/live_status.py",
+     "        mid = message_id_of(self.sender.send_message(\n"
+     "            text, auto=self.auto, silent=True))\n",
+     "        mid = None\n",
+     "test_live_status.py"),
+    ("…and that message goes out without a sound",
+     "app/telegram_bot.py",
+     "            if silent:\n"
+     "                data[\"disable_notification\"] = \"true\"\n",
+     "            if False:\n"
+     "                data[\"disable_notification\"] = \"true\"\n",
+     "test_live_status.py"),
+    ("a status edit is one attempt and never sleeps on the update's thread",
+     "app/telegram_bot.py",
+     "        result = self.api_call(\"editMessageText\", data, timeout=15, once=True)\n",
+     "        result = self.api_call(\"editMessageText\", data, timeout=15, once=False)\n",
+     "test_live_status.py"),
+    ("'message is not modified' is no failed edit",
+     "app/telegram_bot.py",
+     "        if result and not result.get(\"ok\") and \"not modified\" in said:\n"
+     "            return True\n",
+     "        if False:\n"
+     "            return True\n",
+     "test_live_status.py"),
+    ("an edit Telegram cannot parse is made again without Markdown",
+     "app/telegram_bot.py",
+     "        if result and not result.get(\"ok\") and \"parse\" in said:\n",
+     "        if False:\n",
+     "test_live_status.py"),
+    ("a status edit keeps the BOT_LABEL in front",
+     "app/telegram_bot.py",
+     "        if label:\n"
+     "            text = f\"{label} · {text}\"\n"
+     "        data = {\n"
+     "            \"chat_id\": self.config.chat_id,\n"
+     "            \"message_id\": message_id,\n",
+     "        data = {\n"
+     "            \"chat_id\": self.config.chat_id,\n"
+     "            \"message_id\": message_id,\n",
+     "test_live_status.py"),
+    ("a failed container is said at once, in a message that notifies",
+     "app/live_status.py",
+     "            for line in self.live.new_failures(lines):\n",
+     "            for line in ():\n",
+     "test_live_status.py"),
+    ("a batch closes with a short line when the status holds the result",
+     "app/live_status.py",
+     "        if self.settle(head, lines):\n"
+     "            self.say(summary)\n",
+     "        if False:\n"
+     "            self.say(summary)\n",
+     "test_live_status.py"),
+    ("…a result too long for the status still ends it, not at 'running'",
+     "app/live_status.py",
+     "            self.live.show(render(head, lines))\n"
+     "            return False\n",
+     "            return False\n",
+     "test_live_status.py"),
+    ("…and a status that cannot close takes no update down",
+     "app/live_status.py",
+     "        text = head + \"\\n\\n\" + \"\\n\".join(str(x) for x in lines)\n"
+     "        try:\n"
+     "            if self.live is None:\n"
+     "                return False\n"
+     "            if len(text) <= LIMIT:\n"
+     "                return self.live.show(text)\n"
+     "            self.live.show(render(head, lines))\n"
+     "            return False\n"
+     "        except Exception as e:                              # noqa: BLE001\n"
+     "            self.log(f\"Update status could not be closed: {e}\")\n"
+     "            return False\n",
+     "        text = head + \"\\n\\n\" + \"\\n\".join(str(x) for x in lines)\n"
+     "        if self.live is None:\n"
+     "            return False\n"
+     "        if len(text) <= LIMIT:\n"
+     "            return self.live.show(text)\n"
+     "        self.live.show(render(head, lines))\n"
+     "        return False\n",
+     "test_live_status.py"),
+    ("…nor one that cannot be shown while it runs",
+     "app/live_status.py",
+     "            for line in self.live.new_failures(lines):\n"
+     "                self.say(line)\n"
+     "        except Exception as e:                              # noqa: BLE001\n",
+     "            for line in self.live.new_failures(lines):\n"
+     "                self.say(line)\n"
+     "        except ZeroDivisionError as e:                      # MUTATION\n",
+     "test_live_status.py"),
+    ("a long status is kept under Telegram's limit, newest lines kept",
+     "app/live_status.py",
+     "    while len(text) > limit and lines:\n",
+     "    while False:\n",
+     "test_live_status.py"),
+    ("a message id is read only from an answer that has one",
+     "app/live_status.py",
+     "    return mid if isinstance(mid, int) and not isinstance(mid, bool) else None\n",
+     "    return mid if isinstance(mid, int) else None\n",
+     "test_live_status.py"),
+    ("'Update all' runs its status message along with the batch",
+     "app/telegram_bot.py",
+     "                    batch_step(self, status, results + lines,\n"
+     "                               current, rest + later, total)\n",
+     "                    pass\n",
+     "test_live_status.py"),
+    ("…and a status it cannot render takes no update down",
+     "app/telegram_bot.py",
+     "    except Exception as e:                                  # noqa: BLE001\n"
+     "        # A status that cannot be shown is no reason to stop the update.\n",
+     "    except ZeroDivisionError as e:                          # MUTATION\n"
+     "        # A status that cannot be shown is no reason to stop the update.\n",
+     "test_live_status.py"),
+    ("the batch shows an entry running before its update",
+     "app/update_engine.py",
+     "                _tick(u, updates[idx + 1:])\n",
+     "",
+     "test_live_status.py"),
+    ("…and its outcome before its cooldown",
+     "app/update_engine.py",
+     "            _tick(None, updates[idx + 1:])\n",
+     "",
+     "test_live_status.py"),
+    ("a progress hook that raises does not stop the batch",
+     "app/update_engine.py",
+     "            try:\n"
+     "                progress(list(results), current, list(rest))\n"
+     "            except Exception as e:                          # noqa: BLE001\n"
+     "                print(f\"Update progress could not be shown: {clip(e)}\")\n",
+     "            progress(list(results), current, list(rest))\n",
+     "test_live_status.py"),
+    ("a drain run closes its status message",
+     "app/update_engine.py",
+     "            sessions.pop(id(self), None)\n"
+     "            session.close()\n",
+     "            sessions.pop(id(self), None)\n",
+     "test_live_status.py"),
+    ("…its entries share that one status message",
+     "app/update_engine.py",
+     "        session = (getattr(_DRAIN, \"by_engine\", None) or {}).get(id(self))\n",
+     "        session = None\n",
+     "test_live_status.py"),
+    ("…an entry drained on its own gets a status message, closed",
+     "app/update_engine.py",
+     "        try:\n"
+     "            return self._drain_entry(key, session)\n"
+     "        finally:\n"
+     "            session.close()\n",
+     "        return self._drain_entry(key, session)\n",
+     "test_live_status.py"),
+    ("…its closing line says all is done when the list emptied",
+     "app/update_engine.py",
+     "            if self.all_done:\n",
+     "            if False:\n",
+     "test_live_status.py"),
+    ("…it shows the entries still queued as waiting",
+     "app/update_engine.py",
+     "                if self.host is None or _host_of_key(k) == self.host]\n",
+     "                if False]\n",
+     "test_live_status.py"),
+    ("…and a closing line that raises still frees the drainer's slot",
+     "app/update_engine.py",
+     "            self.status.close(head, lines, summary)\n"
+     "        except Exception as e:                              # noqa: BLE001\n",
+     "            self.status.close(head, lines, summary)\n"
+     "        except ZeroDivisionError as e:                      # MUTATION\n",
+     "test_live_status.py"),
+    ("…an entry held at the batch's own check ends the status with why",
+     "app/update_engine.py",
+     "        if self.status is not None and self.running == key:\n",
+     "        if False:\n",
+     "test_live_status.py"),
+    ("…and no empty closing line follows the sentence that told it",
+     "app/update_engine.py",
+     "            if not self.done:\n",
+     "            if False:\n",
+     "test_live_status.py"),
+    ("the drain opens its status through the seam and edits that message",
+     "app/broadcast.py",
+     "            return tg.send_message(text)\n",
+     "            tg.send_message(text)\n",
+     "test_live_status.py"),
+    ("the scheduled batch edits its announcement as it runs",
+     "app/telegram_bot.py",
+     "                status.opened(_opening, self.announce(_opening))\n",
+     "                status.opened(_opening, None); self.announce(_opening)\n",
+     "test_live_status.py"),
+    ("…because the seam hands back what Telegram answered",
+     "app/broadcast.py",
+     "        return sent\n",
+     "        return None\n",
+     "test_live_status.py"),
+    ("…and closes with the count alone when the status holds the list",
+     "app/telegram_bot.py",
+     "                if status.settle(_head, results):\n"
+     "                    self.announce(_head)\n",
+     "                if False:\n"
+     "                    self.announce(_head)\n",
+     "test_live_status.py"),
+    ("…and the bot's announce hands that answer on",
+     "app/telegram_bot.py",
+     "        return seam.announce(text, reply_markup=reply_markup, detail=detail)\n",
+     "        seam.announce(text, reply_markup=reply_markup, detail=detail)\n",
+     "test_live_status.py"),
 
 ]
 

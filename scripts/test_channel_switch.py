@@ -173,7 +173,10 @@ def main():
     # state. Asserted at the two places that make it true.
     tb = open(os.path.join(os.path.dirname(__file__), "..", "app",
                            "telegram_bot.py"), encoding="utf-8").read()
-    _send = srcslice.section(tb, "def send_message(self, text", length=2000,
+    # The whole function, not its first 2000 characters: the switch sat
+    # at 1970 of them, and a keyword more on the signature (UX1's
+    # `silent`) pushed it out of the window.
+    _send = srcslice.section(tb, "def send_message(self, text", "\n    def ",
                              label="telegram_bot.py: send_message")
     checks["send_message checks the Telegram switch"] = (
         _send is not None and "channel_telegram_enabled" in _send)

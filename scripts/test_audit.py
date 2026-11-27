@@ -401,7 +401,7 @@ def _scheduler_entries(updates):
     bot._policy_decision = lambda u, c: None
     bot._age_decision = lambda u, c: None
     bot._display_name = lambda u: f"{u['name']} @{u.get('host', 'local')}"
-    bot._process_update_batch = lambda ups, checker, auto=False: ([], 0, [])
+    bot._process_update_batch = lambda ups, checker, auto=False, **_k: ([], 0, [])
     # A real UpdateEngine, made without __init__ and given the three lock
     # fields its constructor sets. A SimpleNamespace holds the same fields
     # but none of the engine's methods, so the first lock method called on

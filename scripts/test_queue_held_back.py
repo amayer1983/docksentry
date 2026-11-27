@@ -310,7 +310,10 @@ def telegram_checks():
             out.append((f"[{setup}] tap queued, then {name}: the drain "
                         f"does not say it is updating it",
                         _ran(st[-1]) == [] and not any(
-                            o.startswith("⏳ Updating `web`")
+                            # Since UX1 the drain's status message
+                            # (`⏳ Updating · 0/1 … ⏳ `web``), before it
+                            # the line "⏳ Updating `web`…".
+                            o.startswith("⏳ Updating")
                             for o in st[-1]["out"]),
                         f"out {st[-1]['out']!r}"))
         # An unreadable pin list during the drain: refused, nothing runs,

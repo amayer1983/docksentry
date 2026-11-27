@@ -1,0 +1,742 @@
+#!/usr/bin/env python3
+"""A batch of updates is one Telegram message that runs along (UX1).
+
+"Update all", the queue drain and the scheduled batch used to say each
+step in a message of its own: a start, for a drained entry "Updating
+`x`…" and its result, an "all done", the result list at the end. My
+decision of 22.11.2026 after the live test ("vibriert dauernd das
+Handy"): the start is one message, and it notifies; the progress is an
+edit of that message, which makes no sound; the end is a short closing
+message, which notifies. A failure is said at once, in a message that
+notifies. An edit that does not land (the message is gone, too old,
+Telegram answers 429) puts the status in a new message, without a sound,
+and the next step edits that one. The other channels keep their card
+per container and the closing line.
+
+Driven here on a real `TelegramBot` with its real `send_message` and
+`edit_message_text`, a real `UpdateEngine`, the real batch, `run_keys`,
+queue and drainer, the real broadcast seam, `handle_autoupdates` and a
+real pending file. Stand-ins replace the environment only: Telegram's
+HTTP API (`api_call` records what it is asked and answers like
+Telegram, or refuses as a scenario says), a checker per host whose
+`update_container` records which status text the chat showed at that
+moment, and the notifier plugins (a recorder).
+"""
+
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import types
+from datetime import datetime, timedelta
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
+
+checks = {}
+_OUT = sys.stdout
+#: Exceptions that ended a thread (a drainer), recorded rather than
+#: printed: a thread that dies is a red line below, not a traceback.
+THREAD_ERRORS = []
+threading.excepthook = lambda a: THREAD_ERRORS.append(
+    f"{a.thread.name if a.thread else '?'}: {a.exc_type.__name__}: "
+    f"{a.exc_value}")
+
+
+def attempt(fn, *a, **kw):
+    """`(True, result)` or `(False, exception)`: a hook the old code
+    lacks is a red line, not a traceback."""
+    try:
+        return True, fn(*a, **kw)
+    except Exception as e:                                  # noqa: BLE001
+        return False, e
+
+
+# ── the world ──────────────────────────────────────────────────────────
+class Telegram:
+    """Telegram's HTTP API as `api_call` sees it.
+
+    `edit_answer(n)` says what the n-th editMessageText (from 1) gets:
+    "ok", "gone" (400, message to edit not found), "later" (None, as a
+    429 leaves it), "same" (400, message is not modified), "parse" (400,
+    can't parse entities, only while parse_mode is set) or "raise"."""
+
+    def __init__(self, edit_answer=None, ids=True):
+        self.calls = []             # (method, data, kwargs)
+        self.lock = threading.Lock()
+        self.edit_answer = edit_answer or (lambda n: "ok")
+        self.ids = ids
+        self.next_id = 100
+        self.edits = 0
+
+    def __call__(self, method, data=None, **kw):
+        data = dict(data or {})
+        with self.lock:
+            self.calls.append((method, data, kw))
+            if method == "sendMessage":
+                self.next_id += 1
+                if not self.ids:
+                    return {"ok": True, "result": {}}
+                return {"ok": True, "result": {"message_id": self.next_id}}
+            if method == "editMessageText":
+                self.edits += 1
+                how = self.edit_answer(self.edits)
+                if how == "raise":
+                    raise RuntimeError("edit exploded")
+                if how == "later":
+                    return None
+                if how == "gone":
+                    return {"ok": False, "error_code": 400,
+                            "description": "Bad Request: message to edit "
+                                           "not found"}
+                if how == "same":
+                    return {"ok": False, "error_code": 400,
+                            "description": "Bad Request: message is not "
+                                           "modified"}
+                if how == "parse" and "parse_mode" in data:
+                    return {"ok": False, "error_code": 400,
+                            "description": "Bad Request: can't parse "
+                                           "entities"}
+                return {"ok": True, "result": {}}
+            return {"ok": True, "result": {}}
+
+    def sends(self):
+        with self.lock:
+            return [(d, kw) for m, d, kw in self.calls if m == "sendMessage"]
+
+    def loud(self):
+        """The texts of the messages that notify."""
+        return [d.get("text", "") for d, _kw in self.sends()
+                if d.get("disable_notification") != "true"]
+
+    def silent(self):
+        return [d for d, _kw in self.sends()
+                if d.get("disable_notification") == "true"]
+
+    def edit_calls(self):
+        with self.lock:
+            return [(d, kw) for m, d, kw in self.calls
+                    if m == "editMessageText"]
+
+    def landed_edits(self):
+        """The texts of the edits answered ok, in order."""
+        out, n = [], 0
+        with self.lock:
+            calls = list(self.calls)
+        for m, d, _kw in calls:
+            if m != "editMessageText":
+                continue
+            n += 1
+            how = self.edit_answer(n)
+            if how == "ok" or (how == "parse" and "parse_mode" not in d):
+                out.append(d.get("text", ""))
+        return out
+
+    def showing(self):
+        """What the status message shows now: the last landed edit or
+        the last message sent, whichever came later."""
+        last = ""
+        n = 0
+        with self.lock:
+            calls = list(self.calls)
+        for m, d, _kw in calls:
+            if m == "sendMessage":
+                last = d.get("text", "")
+            elif m == "editMessageText":
+                n += 1
+                how = self.edit_answer(n)
+                if how == "ok" or (how == "parse" and "parse_mode" not in d):
+                    last = d.get("text", "")
+        return last
+
+
+class Plugins:
+    """The notifier plugins (Discord, webhook, …) behind the seam."""
+
+    def __init__(self):
+        self.cards = []
+        self.texts = []
+
+    def has_channels(self):
+        return True
+
+    def send_update_result(self, name, image, success, detail,
+                           source_url=""):
+        self.cards.append((name, success))
+
+    def send_message(self, text, skip=(), urgent=False):
+        self.texts.append(text)
+
+
+class Checker:
+    """One host's checker: the environment, nothing that decides."""
+
+    def __init__(self, host, world):
+        self.host = host
+        self.world = world
+        self.backend = types.SimpleNamespace(name=host)
+
+    def netns_target_name(self, name):
+        return None
+
+    def _get_pinned(self):
+        return []
+
+    def get_container_labels(self, name):
+        return {}
+
+    @staticmethod
+    def label_bool(labels, key):
+        return None
+
+    def update_container(self, name, image, **kw):
+        tg = self.world.telegram
+        self.world.seen[(self.host, name)] = (
+            tg.showing() if tg is not None else "")
+        self.world.order.append((self.host, name))
+        fail = self.world.fail.get(name)
+        if fail:
+            return False, fail
+        return True, self.world.msg.get(name, "updated")
+
+    def cleanup_images(self):
+        return True, "pruned"
+
+    def get_disk_usage(self):
+        return (10, 90, 100)
+
+    def get_image_created(self, *a, **k):
+        return None
+
+
+class Host:
+    def __init__(self, name, checker):
+        self.name = name
+        self.is_local = name == "local"
+        self.checker = checker
+        self.store = None
+        self.backend = checker.backend
+
+
+class Registry:
+    is_multi = True
+
+    def __init__(self, hosts):
+        self._hosts = hosts
+
+    def __iter__(self):
+        return iter(self._hosts)
+
+    def __len__(self):
+        return len(self._hosts)
+
+    def get(self, name):
+        for h in self._hosts:
+            if h.name == name:
+                return h
+        return None
+
+    @property
+    def names(self):
+        return [h.name for h in self._hosts]
+
+    @property
+    def local(self):
+        return self.get("local")
+
+
+class World:
+    def __init__(self):
+        self.telegram = None
+        self.seen = {}              # (host, name) → status text at its update
+        self.order = []
+        self.fail = {}
+        self.msg = {}
+
+
+def build(pending, *, edit_answer=None, ids=True, label="", env=None):
+    """A real bot on a real engine, registry, seam and pending file."""
+    from config import Config
+    from container_store import ContainerStore
+    from update_engine import UpdateEngine
+    from telegram_bot import TelegramBot
+    from broadcast import Broadcast
+    tmp = tempfile.mkdtemp(prefix="ux1-")
+    saved = dict(os.environ)
+    os.environ.update({"DATA_DIR": tmp, "BOT_TOKEN": "123:abc",
+                       "CHAT_ID": "4242", "LANGUAGE": "en"})
+    os.environ.update(env or {})
+    try:
+        config = Config.from_env()
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    config.language = "en"
+    config.bot_label = label
+    config.disk_warn_auto_cleanup = False
+    store = ContainerStore(config)
+    world = World()
+    hosts = sorted({h for h, _n in pending} | {"local"},
+                   key=lambda h: (h != "local", h))
+    reg = Registry([Host(h, Checker(h, world)) for h in hosts])
+    eng = UpdateEngine(config, store, hosts=reg, sleep=lambda s: None)
+    eng._clock = lambda: 1000.0
+    eng._enrich_with_source_url = lambda us: None
+    bot = TelegramBot(config, store, eng, hosts=reg)
+    bot._enrich_with_source_url = lambda us: None
+    tg = Telegram(edit_answer=edit_answer, ids=ids)
+    world.telegram = tg
+    bot.api_call = tg
+    plugins = Plugins()
+    bot.notifier = plugins
+    seam = Broadcast(telegram=bot, notifier=plugins, log=lambda *a: None)
+    bot.broadcast = seam
+    eng.broadcast = seam
+    with open(config.pending_file, "w", encoding="utf-8") as fh:
+        json.dump([{"name": n, "image": f"{n}:2", "host": h}
+                   for h, n in pending], fh)
+    return bot, eng, world, tg, plugins, reg, config
+
+
+def quiet(fn, *a, **kw):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return fn(*a, **kw)
+
+
+def join_drainers(eng, timeout=10):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if getattr(eng, "_drainer", None) is None and not eng._update_queue:
+            return True
+        time.sleep(0.02)
+    return getattr(eng, "_drainer", None) is None
+
+
+def label_of(host, name):
+    return f"`{name}`" if host == "local" else f"`{name}` @{host}"
+
+
+def pending_now(config):
+    try:
+        with open(config.pending_file, encoding="utf-8") as fh:
+            return sorted((e.get("host"), e.get("name"))
+                          for e in json.load(fh))
+    except (OSError, ValueError):
+        return None
+
+
+NINE = ([("local", n) for n in ("web", "db", "cache", "proxy", "media",
+                                "auth")]
+        + [("nas", n) for n in ("web", "backup", "photos")])
+
+
+def run_all(bot, reg):
+    return attempt(quiet, bot.run_updates, reg.local.checker)
+
+
+# ═════ 1. "Update all", nine containers on two hosts ═══════════════════
+bot, eng, w, tg, pl, reg, cfg = build(NINE)
+ok, err = run_all(bot, reg)
+loud = tg.loud()
+results = [f"✅ {label_of(h, n)}: updated" for h, n in NINE]
+full = "*Update Result:*\n\n" + "\n".join(results)
+checks["'Update all' over nine containers on two hosts notifies twice: "
+       "the opening and the closing line"] = ok and len(loud) == 2
+checks["…the opening lists every container as waiting, 0 of 9 done"] = (
+    bool(loud) and loud[0].startswith("⏳ Updating · 0/9")
+    and all(f"· {label_of(h, n)}" in loud[0] for h, n in NINE))
+checks["…while a container is updated the chat shows it running, with "
+       "the ones before it done"] = len(w.seen) == 9 and all(
+    f"⏳ {label_of(h, n)}" in w.seen[(h, n)]
+    and f"Updating · {i}/9" in w.seen[(h, n)]
+    and all(r in w.seen[(h, n)] for r in results[:i])
+    for i, (h, n) in enumerate(NINE))
+_edits = tg.edit_calls()
+_first_id = tg.next_id - 1 if len(tg.sends()) == 2 else None
+checks["…the progress is edits of the opening message, nothing new "
+       "sent in between"] = (
+    len(_edits) >= 9 and len(tg.sends()) == 2
+    and all(d.get("message_id") == 101 for d, _kw in _edits))
+checks["…the last edit holds the whole result, as the result message "
+       "said it"] = bool(_edits) and _edits[-1][0].get("text") == full
+checks["…the closing line counts the outcomes"] = (
+    len(loud) == 2 and loud[1] == "*Update Result:* 9 updated")
+checks["…every edit goes out once, without sleeping on a refusal"] = (
+    bool(_edits) and all(kw.get("once") is True for _d, kw in _edits))
+checks["…the other channels get a card per container and nothing "
+       "else, as before"] = (
+    sorted(pl.cards) == sorted((n, True) for _h, n in NINE)
+    and pl.texts == [])
+checks["…and every container ran and left the pending file"] = (
+    len(w.order) == 9 and pending_now(cfg) in ([], None))
+
+# ═════ 2. a failure is said at once ═══════════════════════════════════
+bot, eng, w, tg, pl, reg, cfg = build(NINE)
+w.fail["cache"] = "pull failed"
+ok, err = run_all(bot, reg)
+loud = tg.loud()
+_fail = "❌ `cache`: pull failed"
+checks["a failed container notifies at once, in a message of its own"] = (
+    ok and len(loud) == 3 and loud[1] == _fail)
+_fi = next((i for i, (d, _kw) in enumerate(tg.sends())
+            if d.get("text") == _fail), None)
+checks["…before the next container starts"] = (
+    _fi is not None and _fail in w.seen.get(("local", "proxy"), ""))
+checks["…and the closing line counts it"] = (
+    bool(loud) and loud[-1] == "*Update Result:* 8 updated · 1 failed")
+
+# Measured the order: the failure message goes out after the edit that
+# shows it and before the next container's update.
+_calls = [(m, d.get("text", "")) for m, d, _kw in tg.calls]
+_fi = next((i for i, (m, t) in enumerate(_calls)
+            if m == "sendMessage" and t == _fail), None)
+checks["…right after the edit that shows it"] = (
+    _fi is not None and _fi > 0 and _calls[_fi - 1][0] == "editMessageText"
+    and _fail in _calls[_fi - 1][1])
+
+# ═════ 3. an edit that does not land ═══════════════════════════════════
+bot, eng, w, tg, pl, reg, cfg = build(
+    NINE, edit_answer=lambda n: "gone" if n == 3 else "ok")
+ok, err = run_all(bot, reg)
+sil = tg.silent()
+_edits = tg.edit_calls()
+checks["an edit refused because the message is gone puts the status in "
+       "a new message, without a sound"] = (
+    ok and len(sil) == 1 and len(_edits) > 2
+    and sil[0].get("text") == _edits[2][0].get("text"))
+checks["…the edits after it go to that new message"] = (
+    len(_edits) > 3 and sil and all(d.get("message_id") == 102
+                                    for d, _kw in _edits[3:]))
+checks["…and it still notifies twice only"] = len(tg.loud()) == 2
+checks["…the refused edit is not tried again without Markdown"] = (
+    len(_edits) > 2 and sum(1 for d, _kw in _edits
+                            if d.get("text") == _edits[2][0].get("text"))
+    == 1)
+
+bot, eng, w, tg, pl, reg, cfg = build(
+    NINE, edit_answer=lambda n: "later" if n == 2 else "ok")
+ok, err = run_all(bot, reg)
+sil = tg.silent()
+checks["an edit Telegram answers 'later' (429) is sent as a new message "
+       "too, without a sound"] = (
+    ok and len(sil) == 1 and len(tg.loud()) == 2
+    and tg.edit_calls()[-1][0].get("message_id") == 102)
+
+bot, eng, w, tg, pl, reg, cfg = build(
+    NINE, edit_answer=lambda n: "same" if n == 2 else "ok")
+ok, err = run_all(bot, reg)
+checks["'message is not modified' is no failure: nothing is sent again"] = (
+    ok and tg.silent() == [] and len(tg.loud()) == 2)
+
+bot, eng, w, tg, pl, reg, cfg = build(
+    NINE, edit_answer=lambda n: "parse")
+ok, err = run_all(bot, reg)
+_edits = tg.edit_calls()
+checks["an edit Telegram cannot parse as Markdown is made again without "
+       "it, and nothing is sent again"] = (
+    ok and tg.silent() == [] and len(tg.loud()) == 2
+    and len(_edits) >= 2 and "parse_mode" in _edits[0][0]
+    and "parse_mode" not in _edits[1][0]
+    and _edits[1][0].get("text") == _edits[0][0].get("text"))
+
+bot, eng, w, tg, pl, reg, cfg = build(
+    NINE, edit_answer=lambda n: "raise")
+ok, err = run_all(bot, reg)
+checks["an edit that raises takes no update down: all nine ran, the "
+       "list is empty, the result is sent"] = (
+    ok and len(w.order) == 9 and pending_now(cfg) in ([], None)
+    and bool(tg.loud()) and tg.loud()[-1].startswith("*Update Result:*"))
+
+# ═════ 4. a message that cannot be edited ══════════════════════════════
+bot, eng, w, tg, pl, reg, cfg = build(NINE, ids=False)
+ok, err = run_all(bot, reg)
+loud = tg.loud()
+checks["an opening Telegram answered without a message id is never "
+       "edited; the closing message is the whole result"] = (
+    ok and tg.edit_calls() == [] and len(loud) == 2
+    and loud[1] == "*Update Result:*\n\n" + "\n".join(
+        f"✅ {label_of(h, n)}: updated" for h, n in NINE))
+
+# ═════ 5. a result too long for one message ════════════════════════════
+bot, eng, w, tg, pl, reg, cfg = build(NINE)
+for _h, n in NINE:
+    w.msg[n] = "rolled back: " + ("x" * 600)
+ok, err = run_all(bot, reg)
+_edits = tg.edit_calls()
+loud = tg.loud()
+_lines = [f"✅ {label_of(h, n)}: " + w.msg[n] for h, n in NINE]
+checks["every text a long batch sends or edits stays within Telegram's "
+       "4096 characters"] = ok and all(
+    len(d.get("text", "")) <= 4096 for d, _kw in tg.sends() + _edits)
+checks["…its last edit is the end of the result, not a running line"] = (
+    bool(_edits) and _edits[-1][0].get("text", "").startswith(
+        "*Update Result:*")
+    and _lines[-1] in _edits[-1][0].get("text", ""))
+checks["…and the whole result goes out in the closing messages"] = (
+    all(any(x in t for t in loud[1:]) for x in _lines))
+
+# ═════ 6. BOT_LABEL ════════════════════════════════════════════════════
+bot, eng, w, tg, pl, reg, cfg = build(NINE[:2], label="🖥 pve1")
+ok, err = run_all(bot, reg)
+_edits = tg.edit_calls()
+checks["with a BOT_LABEL every edit keeps the label in front, as the "
+       "opening has it"] = (
+    ok and bool(_edits) and tg.loud()[0].startswith("🖥 pve1 · ")
+    and all(d.get("text", "").startswith("🖥 pve1 · ") for d, _kw in _edits))
+
+# ═════ 7. the batch's own guard ════════════════════════════════════════
+bot, eng, w, tg, pl, reg, cfg = build(NINE[:3])
+
+
+def _boom(*a, **k):
+    raise RuntimeError("progress exploded")
+
+
+_ups = [{"name": n, "image": f"{n}:2", "host": h} for h, n in NINE[:3]]
+ok, out = attempt(quiet, eng._process_update_batch, _ups,
+                  reg.local.checker, auto=False, progress=_boom)
+checks["a progress hook that raises does not stop the batch: every "
+       "container is updated"] = (
+    ok and len(w.order) == 3 and out[1] == 3)
+
+# A status that cannot even be rendered (a display name that raises):
+# the opening is left out, the update runs, the result is still sent.
+bot, eng, w, tg, pl, reg, cfg = build(NINE)
+
+
+def _bad_name(u):
+    raise RuntimeError("no name")
+
+
+bot._display_name = _bad_name
+ok, err = run_all(bot, reg)
+checks["a status that cannot be rendered takes no update down: all nine "
+       "ran and the result is sent"] = (
+    ok and len(w.order) == 9 and bool(tg.loud())
+    and tg.loud()[-1].startswith("*Update Result:*"))
+
+# A cooldown after a container: its outcome is in the status message
+# before the wait, which can be minutes, not after it.
+from update_engine import host_store as _hs                 # noqa: E402
+bot, eng, w, tg, pl, reg, cfg = build(NINE[:3])
+_hs(eng, "local").set_cooldown("web", 60)
+_waits = []
+eng._sleep = lambda sec: _waits.append((sec, tg.showing()))
+ok, err = run_all(bot, reg)
+checks["during a container's cooldown the status already shows its "
+       "result"] = (
+    ok and len(_waits) == 1 and _waits[0][0] == 60
+    and "✅ `web`: updated" in _waits[0][1])
+
+# ═════ 8. the queue drain ══════════════════════════════════════════════
+_DRAIN = [("local", "web"), ("local", "db"), ("local", "cache")]
+bot, eng, w, tg, pl, reg, cfg = build(_DRAIN)
+held = quiet(eng.claim_update)
+ok_q, _out = attempt(quiet, eng.claim_or_queue_many,
+                     ["web", "db", "cache"])
+quiet(eng.release_update)
+drained = join_drainers(eng)
+time.sleep(0.05)
+loud = tg.loud()
+_res = [f"✅ {label_of(h, n)}: updated" for h, n in _DRAIN]
+checks["three queued updates drained notify twice: the opening and the "
+       "closing line"] = (
+    held and ok_q and drained and len(w.order) == 3 and len(loud) == 2)
+checks["…no 'Updating …' message of its own per entry"] = not any(
+    t.startswith("⏳ Updating `") for t in loud)
+checks["…the opening shows the first running and the others waiting"] = (
+    bool(loud) and loud[0].startswith("⏳ Updating · 0/3")
+    and "⏳ `web`" in loud[0] and "· `db`" in loud[0]
+    and "· `cache`" in loud[0])
+checks["…each entry is shown running when its update starts"] = all(
+    f"⏳ {label_of(h, n)}" in w.seen.get((h, n), "") for h, n in _DRAIN)
+_edits = tg.edit_calls()
+checks["…the last edit holds the three results and 'all done'"] = (
+    bool(_edits) and _edits[-1][0].get("text") ==
+    "*Update Result:*\n\n" + "\n".join(_res)
+    + "\n✅ All updates completed.")
+checks["…the closing line counts them and says all is done"] = (
+    len(loud) == 2 and loud[1] ==
+    "*Update Result:* 3 updated\n✅ All updates completed.")
+checks["…the other channels get a card per entry and no line of the "
+       "status"] = sorted(pl.cards) == sorted(
+    (n, True) for _h, n in _DRAIN) and pl.texts == []
+
+bot, eng, w, tg, pl, reg, cfg = build(_DRAIN)
+w.fail["db"] = "pull failed"
+quiet(eng.claim_update)
+attempt(quiet, eng.claim_or_queue_many, ["web", "db", "cache"])
+quiet(eng.release_update)
+join_drainers(eng)
+time.sleep(0.05)
+loud = tg.loud()
+checks["a drained entry that fails notifies at once, before the next "
+       "entry starts"] = (
+    "❌ `db`: pull failed" in loud
+    and "❌ `db`: pull failed" in w.seen.get(("local", "cache"), ""))
+
+# Pinned between the drain's own question and the batch's (the batch
+# asks again right before the update, Q16g): shown running, then held.
+# The status says so instead of staying at "running", and no empty
+# closing line follows the sentence that told it.
+bot, eng, w, tg, pl, reg, cfg = build(_DRAIN[:1])
+_asked = []
+_real_held = eng.held_back
+
+
+def _late_pin(key, **kw):
+    # Only the batch hands its checker over; the queue's and the drain's
+    # own questions do not.
+    _asked.append(key)
+    return "pinned" if kw.get("checker") is not None else None
+
+
+eng.held_back = _late_pin
+quiet(eng.claim_update)
+attempt(quiet, eng.claim_or_queue_many, ["web"])
+quiet(eng.release_update)
+join_drainers(eng)
+time.sleep(0.05)
+loud = tg.loud()
+_pinned = bot.t("update_queue_skipped_pinned", name="web")
+checks["an entry held at the batch's own check after it was shown running: "
+       "the status ends with why, not at 'running'"] = (
+    len(w.order) == 0 and _pinned in tg.showing()
+    and "⏳ `web`" not in tg.showing())
+checks["…and the sentence is the only message after the opening"] = (
+    len(loud) == 2 and loud[0].startswith("⏳ Updating · 0/1")
+    and loud[1] == _pinned)
+
+# A drain whose status edits raise: every entry still runs, and each is
+# reported once, as the success it was.
+bot, eng, w, tg, pl, reg, cfg = build(_DRAIN, edit_answer=lambda n: "raise")
+sys.stdout = io.StringIO()          # the drainer's log lines, not ours
+quiet(eng.claim_update)
+attempt(quiet, eng.claim_or_queue_many, ["web", "db", "cache"])
+quiet(eng.release_update)
+join_drainers(eng)
+time.sleep(0.05)
+sys.stdout = _OUT
+checks["a drain whose status edits raise still runs every entry, each "
+       "reported once as a success"] = (
+    len(w.order) == 3 and sorted(pl.cards) == sorted(
+        (n, True) for _h, n in _DRAIN)
+    and not any(t.startswith("❌") for t in tg.loud()))
+
+# A drain whose closing line cannot be sent: the drainer still gives its
+# slot back, so the next queued entry runs.
+bot, eng, w, tg, pl, reg, cfg = build(_DRAIN[:2])
+_real_line = eng.broadcast.update_line
+
+
+def _closing_raises(text):
+    if text.startswith("*Update Result:*"):
+        raise RuntimeError("closing line broke")
+    return _real_line(text)
+
+
+eng.broadcast.update_line = _closing_raises
+sys.stdout = io.StringIO()          # the drainers' log lines, not ours
+quiet(eng.claim_update)
+attempt(quiet, eng.claim_or_queue_many, ["web"])
+quiet(eng.release_update)
+first = join_drainers(eng)
+time.sleep(0.05)
+quiet(eng.claim_update)
+attempt(quiet, eng.claim_or_queue_many, ["db"])
+quiet(eng.release_update)
+second = join_drainers(eng)
+time.sleep(0.05)
+sys.stdout = _OUT
+checks["a drain whose closing line raises still frees its slot: the next "
+       "queued entry runs"] = (
+    first and second and w.order == [("local", "web"), ("local", "db")])
+
+# One entry drained outside a drainer (as the tests call it): its own
+# status message, opened and closed.
+bot, eng, w, tg, pl, reg, cfg = build([("local", "web")])
+quiet(eng.claim_update)
+ok, _r = attempt(quiet, eng._drain_one, "web")
+quiet(eng.release_update, kick=False)
+loud = tg.loud()
+checks["an entry drained on its own gets a status message of its own, "
+       "opened and closed"] = (
+    ok and len(loud) == 2 and loud[0].startswith("⏳ Updating · 0/1")
+    and loud[1] == "*Update Result:* 1 updated\n✅ All updates completed.")
+
+# ═════ 9. the scheduled batch ══════════════════════════════════════════
+_AUTO = [("local", "web"), ("local", "db"), ("local", "cache")]
+bot, eng, w, tg, pl, reg, cfg = build(_AUTO)
+cfg.auto_update_all = True
+_ups = [{"name": n, "image": f"{n}:2", "host": h} for h, n in _AUTO]
+ok, err = attempt(quiet, bot.handle_autoupdates, _ups, reg.local.checker)
+loud = tg.loud()
+# The doubled backticks are older than UX1 (`_display_name` already
+# quotes a name, the list quotes it again); pinned as measured, not
+# this slice's to change.
+_opening = ("⚡ Auto-updating 3 container(s): ``web``, ``db``, ``cache``")
+checks["the scheduled batch notifies twice in Telegram: its announcement "
+       "and the closing line"] = (
+    ok and len(loud) == 2 and loud[0] == _opening
+    and loud[1] == "⚡ Auto-update complete: 3 updated")
+_edits = tg.edit_calls()
+checks["…in between it edits the announcement as each container runs"] = (
+    len(_edits) >= 3 and all(d.get("message_id") == 101
+                             for d, _kw in _edits)
+    and all(f"⏳ {label_of(h, n)}" in w.seen.get((h, n), "")
+            for h, n in _AUTO)
+    and all("⚡ Auto-updating · " in w.seen.get((h, n), "")
+            for h, n in _AUTO))
+checks["…its last edit holds the whole result"] = (
+    bool(_edits) and _edits[-1][0].get("text") ==
+    "⚡ Auto-update complete: 3 updated\n\n" + "\n".join(
+        f"✅ {label_of(h, n)}: updated" for h, n in _AUTO))
+checks["…the other channels get the announcement, a card each and the "
+       "closing line, without the list"] = (
+    pl.texts == [_opening, "⚡ Auto-update complete: 3 updated"]
+    and len(pl.cards) == 3)
+
+_now = datetime.now()
+bot, eng, w, tg, pl, reg, cfg = build(_AUTO)
+cfg.auto_update_all = True
+cfg.quiet_hours_start = (_now - timedelta(hours=2)).strftime("%H:%M")
+cfg.quiet_hours_end = (_now + timedelta(hours=2)).strftime("%H:%M")
+_ups = [{"name": n, "image": f"{n}:2", "host": h} for h, n in _AUTO]
+ok, err = attempt(quiet, bot.handle_autoupdates, _ups, reg.local.checker)
+checks["in quiet hours the scheduled batch says nothing in Telegram, "
+       "not even an edit, and still updates"] = (
+    ok and tg.calls == [] and len(w.order) == 3)
+
+# ═════ 10. the pieces ══════════════════════════════════════════════════
+_have, ls = attempt(__import__, "live_status")
+if not _have:
+    ls = types.SimpleNamespace(LIMIT=3900, render=lambda *a, **k: "",
+                               message_id_of=lambda r: "missing")
+
+_long = ls.render("H", [f"✅ `c{i}`: " + "y" * 300 for i in range(40)],
+                  "`now`", [f"`w{i}`" for i in range(40)])
+checks["render keeps a long status under the limit with the running "
+       "line, the newest result and a count of what it left out"] = (
+    len(_long) <= ls.LIMIT and "⏳ `now`" in _long
+    and "✅ `c39`" in _long and "· … +37" in _long and "\n… " in _long)
+checks["message_id_of reads an id only from an answer that has one"] = (
+    ls.message_id_of({"ok": True, "result": {"message_id": 7}}) == 7
+    and ls.message_id_of(True) is None
+    and ls.message_id_of({"ok": False, "result": {"message_id": 7}}) is None
+    and ls.message_id_of({"ok": True, "result": {"message_id": True}})
+    is None)
+
+checks["no thread died on the way"] = THREAD_ERRORS == []
+
+# ── verdict ────────────────────────────────────────────────────────────
+sys.stdout = _OUT
+print("UX1 — a batch of updates is one Telegram message that runs along")
+failed = 0
+for name, ok in checks.items():
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}")
+    failed += not ok
+print(f"{len(checks) - failed}/{len(checks)} passed")
+sys.exit(1 if failed else 0)
