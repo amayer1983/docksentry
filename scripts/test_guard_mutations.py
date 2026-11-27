@@ -339,6 +339,22 @@ GUARDED = [
      "        name, host, findings, err = container_flags.audit_container(\n",
      "test_discord_dispatch_matrix.py"),
 
+    # D14 review: a host without a container is not the self-audit with
+    # the host dropped; it answers like Telegram's `/audit @host`.
+    ("Discord /audit with a host and no container is not the self-audit",
+     "app/discord_bot.py",
+     "        if not arg and not (opts.get(\"host\") or \"\").strip():\n",
+     "        if not arg:\n",
+     "test_discord_dispatch_matrix.py"),
+
+    ("Discord /audit with a known host and no container answers the usage",
+     "app/discord_bot.py",
+     "            # without a word; Telegram's `/audit @nas` answers the usage.\n"
+     "            return self.t(\"audit_usage\")\n",
+     "            # without a word; Telegram's `/audit @nas` answers the usage.\n"
+     "            return self._self_audit_text()\n",
+     "test_discord_dispatch_matrix.py"),
+
     ("/stop is declared as asking first",
      "app/commands.py",
      "            targeting=\"write\", confirm=True),\n",

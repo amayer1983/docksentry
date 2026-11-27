@@ -2142,7 +2142,7 @@ class DiscordBot:
         """
         import container_flags
         arg = (opts.get("container") or "").strip()
-        if not arg:
+        if not arg and not (opts.get("host") or "").strip():
             # No name: audit OURSELVES. Same rule as Telegram's bare
             # `/audit`, and the same reason — every Compose mount
             # question so far ended with somebody pasting shell output
@@ -2150,6 +2150,10 @@ class DiscordBot:
             return self._self_audit_text()
         if aim.error:
             return aim.error
+        if not arg:
+            # A host and no name. The self-audit would drop the host
+            # without a word; Telegram's `/audit @nas` answers the usage.
+            return self.t("audit_usage")
         targets = aim.targets
         name, host, findings, err = container_flags.audit_container(
             targets, backend_for=self._backend_for,

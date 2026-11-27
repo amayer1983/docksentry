@@ -976,8 +976,11 @@ for _cmd_ in ("check", "cleanup", "checkimages", "pin", "autoupdate",
               "protect", "cooldown", "trustrunning", "askmajor"):
     A2_TWINS.append(f"/{_cmd_} host:all")
 # D14: /audit has a host option now, and `all` on it is the read it was
-# before the option existed: every host.
-for _c_ in (None, "web", "web*", "nosuch"):
+# before the option existed: every host. Not the bare /audit: that is
+# the self-audit, which reads no host, so `host: all` without a container
+# answers the usage like any other host does (and like Telegram's
+# `/audit @all`).
+for _c_ in ("web", "web*", "nosuch"):
     A2_TWINS.append("/audit" + (f" container:{_c_}" if _c_ else "")
                     + " host:all")
 
@@ -1583,8 +1586,9 @@ BRANCH_NOTES = {
     "/checkimages": ":1426 → :2777, read targeting.",
     "/audit": ":1409 → :2239; read targeting. No host option until D14, "
               "so a name was looked for on every host; now `host` narrows "
-              "it like /status. No container is the self-audit, whatever "
-              "`host` says.",
+              "it like /status. No container and no host is the "
+              "self-audit; a host alone answers unknown host or the "
+              "usage, as Telegram's `/audit @host` does.",
     "/restore": ":1411 → :1897, attachment checked by name and size, "
                 "fetched, then a confirmation.",
     "/selfupdate": ":1401 → :2030, selfupdate.start on a thread; private "
@@ -1721,6 +1725,11 @@ D14_ROWS = [
      "Unknown host `zzz`"),
     ("one", [("container", "web"), ("host", "zzz")], set(),
      "Unknown host `zzz`"),
+    # A host and no container: not the self-audit with the host dropped
+    # on the floor, but what Telegram's `/audit @nas` / `@zzz` answers.
+    ("multi", [("host", "nas")], set(), "Usage: `/audit container_name`"),
+    ("multi", [("host", "zzz")], set(), "Unknown host `zzz`"),
+    ("one", [("host", "nas")], set(), "Unknown host `nas`"),
 ]
 
 
@@ -3351,7 +3360,8 @@ EXPECTED = {
     # ── /audit ──────────────────────────────────────────────────────
     # :1409 → :2239; read targeting. No host option until D14, so a name was
     # looked for on every host; now `host` narrows it like /status. No
-    # container is the self-audit, whatever `host` says.
+    # container and no host is the self-audit. A host without a container
+    # answers like Telegram's `/audit @host`: unknown host, or the usage.
     ('multi', '/audit'): {'steps': [{'do': 'cmd /audit',
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔍 **Docksentry, looking at itself**\n'
@@ -3378,79 +3388,40 @@ EXPECTED = {
                'audit': ['{"action": "/audit", "actor": "u7", "source": "discord"}']}},
     ('multi', '/audit host:nas'): {'steps': [{'do': "cmd /audit host:'nas'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔍 **Docksentry, looking at itself**\n'
-                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
-                        'with nothing mounted.\n'
-                        '• I am container `docksentry`\n'
-                        '• 0 mount(s) of my own  []'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
-                                   'inspect t=30, inspect --format ×2'}}],
+                        "<edit> Usage: `/audit container_name` — checks the container's "
+                        "inspect for fields we don't restore on recreate.  []"]}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "nas"}, '
                          '"source": "discord"}']}},
     ('one', '/audit host:nas'): {'steps': [{'do': "cmd /audit host:'nas'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔍 **Docksentry, looking at itself**\n'
-                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
-                        'with nothing mounted.\n'
-                        '• I am container `docksentry`\n'
-                        '• 0 mount(s) of my own  []'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
-                                   'inspect t=30, inspect --format ×2'}}],
+                        '<edit> ❌ Unknown host `nas`. Managed hosts: `local`  []']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "nas"}, '
                          '"source": "discord"}']}},
     ('multi', '/audit host:all'): {'steps': [{'do': "cmd /audit host:'all'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔍 **Docksentry, looking at itself**\n'
-                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
-                        'with nothing mounted.\n'
-                        '• I am container `docksentry`\n'
-                        '• 0 mount(s) of my own  []'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
-                                   'inspect t=30, inspect --format ×2'}}],
+                        "<edit> Usage: `/audit container_name` — checks the container's "
+                        "inspect for fields we don't restore on recreate.  []"]}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "all"}, '
                          '"source": "discord"}']}},
     ('one', '/audit host:all'): {'steps': [{'do': "cmd /audit host:'all'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔍 **Docksentry, looking at itself**\n'
-                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
-                        'with nothing mounted.\n'
-                        '• I am container `docksentry`\n'
-                        '• 0 mount(s) of my own  []'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
-                                   'inspect t=30, inspect --format ×2'}}],
+                        '<edit> ❌ Unknown host `all`. Managed hosts: `local`  []']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "all"}, '
                          '"source": "discord"}']}},
     ('multi', '/audit host:zzz'): {'steps': [{'do': "cmd /audit host:'zzz'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔍 **Docksentry, looking at itself**\n'
-                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
-                        'with nothing mounted.\n'
-                        '• I am container `docksentry`\n'
-                        '• 0 mount(s) of my own  []'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
-                                   'inspect t=30, inspect --format ×2'}}],
+                        '<edit> ❌ Unknown host `zzz`. Managed hosts: `local`, `nas`, '
+                        '`dead`, `refused`, `flaky`  []']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "zzz"}, '
                          '"source": "discord"}']}},
     ('one', '/audit host:zzz'): {'steps': [{'do': "cmd /audit host:'zzz'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔍 **Docksentry, looking at itself**\n'
-                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
-                        'with nothing mounted.\n'
-                        '• I am container `docksentry`\n'
-                        '• 0 mount(s) of my own  []'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
-                                   'inspect t=30, inspect --format ×2'}}],
+                        '<edit> ❌ Unknown host `zzz`. Managed hosts: `local`  []']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "zzz"}, '
                          '"source": "discord"}']}},
