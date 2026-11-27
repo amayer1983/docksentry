@@ -1243,7 +1243,7 @@ GUARDED = [
     ("…and the redelivery asks for exactly that",
      "app/telegram_bot.py",
      "            result = self.api_call(\"sendMessage\", data, timeout=timeout,\n"
-     "                                   once=_held, answer=answer)",
+     "                                   once=_held or once, answer=answer)",
      "            result = self.api_call(\"sendMessage\", data, timeout=timeout,\n"
      "                                   once=False, answer=answer)",
      "test_telegram_transient.py"),
@@ -8652,7 +8652,7 @@ GUARDED = [
     ("…an edit that does not land puts the status in a new message",
      "app/live_status.py",
      "        mid = message_id_of(self.sender.send_message(\n"
-     "            text, auto=self.auto, silent=True))\n",
+     "            text, auto=self.auto, silent=True, once=True))\n",
      "        mid = None\n",
      "test_live_status.py"),
     ("…and that message goes out without a sound",
@@ -8662,7 +8662,7 @@ GUARDED = [
      "            if False:\n"
      "                data[\"disable_notification\"] = \"true\"\n",
      "test_live_status.py"),
-    ("a status edit is one attempt and never sleeps on the update's thread",
+    ("a status edit itself is one HTTP attempt (`once`), no retry loop",
      "app/telegram_bot.py",
      "        result = self.api_call(\"editMessageText\", data, timeout=15, once=True)\n",
      "        result = self.api_call(\"editMessageText\", data, timeout=15, once=False)\n",
@@ -8851,6 +8851,54 @@ GUARDED = [
      "app/telegram_bot.py",
      "        return seam.announce(text, reply_markup=reply_markup, detail=detail)\n",
      "        seam.announce(text, reply_markup=reply_markup, detail=detail)\n",
+     "test_live_status.py"),
+
+    # UX1 review: the status sent again after a failed edit went through
+    # the normal send — three attempts with sleeps on the update's thread,
+    # and held for a redelivery that came later with a sound. Measured on
+    # 25c1c97 under a 429: 90 s asleep and nine stale messages held for
+    # three containers. Each applied by hand in a copy, red, no traceback.
+    ("a status sent again is one attempt (`once`), not the normal send",
+     "app/live_status.py",
+     "            text, auto=self.auto, silent=True, once=True))\n",
+     "            text, auto=self.auto, silent=True))\n",
+     "test_live_status.py"),
+    ("…a status that could not be sent again is given up, not tried per step",
+     "app/live_status.py",
+     "        if mid is None:\n"
+     "            self.message_id = None\n"
+     "            return False\n",
+     "        if mid is None:\n"
+     "            return False\n",
+     "test_live_status.py"),
+    ("…a send with `once` is one HTTP attempt with no sleeping",
+     "app/telegram_bot.py",
+     "            result = self.api_call(\"sendMessage\", data, timeout=timeout,\n"
+     "                                   once=_held or once, answer=answer)\n",
+     "            result = self.api_call(\"sendMessage\", data, timeout=timeout,\n"
+     "                                   once=_held, answer=answer)\n",
+     "test_live_status.py"),
+    ("…its retry without Markdown is one attempt too",
+     "app/telegram_bot.py",
+     "                result = self.api_call(\"sendMessage\", data, timeout=timeout,\n"
+     "                                       once=_held or once, answer=answer)\n",
+     "                result = self.api_call(\"sendMessage\", data, timeout=timeout,\n"
+     "                                       once=_held, answer=answer)\n",
+     "test_live_status.py"),
+    ("…a send with `once` waits at most 15 s for an answer",
+     "app/telegram_bot.py",
+     "        timeout = 15 if (_held or once) else 60\n",
+     "        timeout = 15 if _held else 60\n",
+     "test_live_status.py"),
+    ("…a send with `once` that does not go out is not held for redelivery",
+     "app/telegram_bot.py",
+     "        if unsent and not _held and not once:\n",
+     "        if unsent and not _held:\n",
+     "test_live_status.py"),
+    ("…and does not take the supergroup notice with it",
+     "app/telegram_bot.py",
+     "        if (not _held and not once\n",
+     "        if (not _held\n",
      "test_live_status.py"),
 
 ]

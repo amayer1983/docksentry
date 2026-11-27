@@ -450,6 +450,138 @@ checks["an edit that raises takes no update down: all nine ran, the "
     ok and len(w.order) == 9 and pending_now(cfg) in ([], None)
     and bool(tg.loud()) and tg.loud()[-1].startswith("*Update Result:*"))
 
+# ═════ 3b. Telegram limits or is gone while the batch runs ═════════════
+# Here the bot's real `api_call` runs, with only `urlopen` answering:
+# the stand-in above returns None for "later" and never reaches the
+# retry loop or the redelivery queue. Measured on 25c1c97 with this
+# driver: under a 429 with retry_after 5 the update thread slept 90 s
+# for three containers and nine stale status messages were held, sent
+# later with a sound. Sleeps and held messages are recorded, not done.
+def run_limited(how, pending=NINE):
+    """'Update all' over `pending`; the opening goes out, then Telegram
+    answers every sendMessage and editMessageText with `how`: "429"
+    (retry_after 5), "down" (no answer) or "parse" (a send with
+    Markdown is refused as unparseable, everything else 429). Returns the world and what
+    happened: the calls (method, data, timeout), the sleeps on this
+    thread, the texts held for redelivery."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    import notify_retry
+    bot, eng, w, tg, pl, reg, cfg = build(pending)
+    del bot.api_call                    # the real one again
+    calls, slept, held, state = [], [], [], {"opened": False, "id": 200}
+
+    def urlopen(req, timeout=None):
+        method = req.full_url.rsplit("/", 1)[1]
+        data = (dict(urllib.parse.parse_qsl(req.data.decode()))
+                if req.data else {})
+        calls.append((method, data, timeout))
+        if method == "sendMessage" and not state["opened"]:
+            state["opened"] = True
+        elif method in ("sendMessage", "editMessageText"):
+            if (how == "parse" and method == "sendMessage"
+                    and "parse_mode" in data):
+                raise urllib.error.HTTPError(
+                    req.full_url, 400, "Bad Request", {},
+                    io.BytesIO(json.dumps({
+                        "ok": False, "error_code": 400,
+                        "description": "Bad Request: can't parse "
+                                       "entities"}).encode()))
+            if how == "down":
+                raise urllib.error.URLError("unreachable")
+            raise urllib.error.HTTPError(
+                req.full_url, 429, "Too Many Requests", {},
+                io.BytesIO(json.dumps({
+                    "ok": False, "error_code": 429,
+                    "description": "Too Many Requests: retry after 5",
+                    "parameters": {"retry_after": 5}}).encode()))
+        state["id"] += 1
+        body = json.dumps({"ok": True,
+                           "result": {"message_id": state["id"]}}).encode()
+        return _Resp(body)
+
+    saved = (urllib.request.urlopen, time.sleep, notify_retry.remember)
+    me = threading.current_thread()
+
+    def sleep(s):
+        if threading.current_thread() is me:
+            slept.append(s)
+        else:
+            saved[1](s)
+
+    urllib.request.urlopen = urlopen
+    time.sleep = sleep
+    notify_retry.remember = lambda ch, text, fn, *a, **k: held.append(text)
+    try:
+        ok, err = run_all(bot, reg)
+    finally:
+        (urllib.request.urlopen, time.sleep,
+         notify_retry.remember) = saved
+    return ok, w, calls, slept, held
+
+
+class _Resp:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+for _how, _waits in (("429", [5.0, 5.0]), ("down", [2, 4])):
+    ok, w, _calls, _slept, _held = run_limited(_how)
+    _edits = [c for c in _calls if c[0] == "editMessageText"]
+    _again = [c for c in _calls if c[0] == "sendMessage"
+              and c[1].get("disable_notification") == "true"]
+    _what = "answers 429" if _how == "429" else "cannot be reached"
+    checks[f"Telegram {_what} after the opening: the status is edited "
+           f"once and sent again once, then left alone"] = (
+        ok and len(_edits) == 1 and len(_again) == 1)
+    checks[f"…({_how}) the status sent again is one attempt of at most "
+           f"15 s, like the edit"] = (
+        len(_again) == 1 and len(_edits) == 1
+        and _again[0][2] == 15 and _edits[0][2] == 15)
+    checks[f"…({_how}) no status text is held for redelivery; the result "
+           f"is, once, as before UX1"] = (
+        len(_held) == 1 and _held[0].startswith("*Update Result:*\n\n"))
+    checks[f"…({_how}) the update thread waits only for the result's own "
+           f"retries"] = _slept == _waits
+    checks[f"…({_how}) and all nine updates ran"] = len(w.order) == 9
+
+# The status sent again is refused as unparseable, and its retry without
+# Markdown meets the 429: that retry is one attempt too. The closing
+# result takes the same two steps and keeps its retries.
+ok, w, _calls, _slept, _held = run_limited("parse")
+_again = [c for c in _calls if c[0] == "sendMessage"
+          and c[1].get("disable_notification") == "true"]
+checks["a status sent again that Telegram cannot parse is tried once "
+       "without Markdown, also without waiting"] = (
+    ok and len(_again) == 2 and "parse_mode" in _again[0][1]
+    and "parse_mode" not in _again[1][1] and _slept == [5.0, 5.0]
+    and len(_held) == 1 and _held[0].startswith("*Update Result:*"))
+
+# The supergroup notice rides along with the next message. A status sent
+# again may never arrive and is not held, so it does not take the notice.
+bot, eng, w, tg, pl, reg, cfg = build([("local", "web")])
+bot._migration_notice_pending = True
+bot._migrated_chat_id = "-1009"
+_ok1, _r = attempt(quiet, bot.send_message, "status", silent=True,
+                   once=True)
+_first = [d.get("text") for d, _kw in tg.sends()]
+quiet(bot.send_message, "next")
+_texts = [d.get("text", "") for d, _kw in tg.sends()]
+checks["a status sent again leaves the supergroup notice for the next "
+       "message"] = (
+    _ok1 and _first == ["status"] and len(_texts) == 2
+    and _texts[1].endswith("\n\nnext") and "-1009" in _texts[1])
+
 # ═════ 4. a message that cannot be edited ══════════════════════════════
 bot, eng, w, tg, pl, reg, cfg = build(NINE, ids=False)
 ok, err = run_all(bot, reg)

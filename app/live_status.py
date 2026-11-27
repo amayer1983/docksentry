@@ -92,8 +92,13 @@ class LiveStatus:
     `show(text)` edits the message to `text`, without a sound. When the
     edit does not land — the message was deleted, is too old to edit,
     Telegram answers 429 — the same text goes out as a new message, also
-    silent, and the next `show` edits that one. A message that never got
-    an id (a held send, a stand-in) is not edited at all; `show` answers
+    silent, and the next `show` edits that one. That send is one attempt
+    and is never held for redelivery (`once`): a status is a snapshot,
+    and one sent later would be stale and arrive with a sound. When it
+    does not go out either, the status is given up: no further edit or
+    send for it, so a Telegram that limits or is gone costs the batch two
+    attempts, not two per step. A message that never got an id (a held
+    send, a stand-in) is not edited at all. In both cases `show` answers
     False, and `BatchStatus.settle` with it, so the caller sends the
     whole result as it used to.
     """
@@ -123,10 +128,11 @@ class LiveStatus:
             self.shown = text
             return True
         # Not edited: a new message, silent, and the status lives there
-        # from now on.
+        # from now on. Not there either: given up (see the class).
         mid = message_id_of(self.sender.send_message(
-            text, auto=self.auto, silent=True))
+            text, auto=self.auto, silent=True, once=True))
         if mid is None:
+            self.message_id = None
             return False
         self.message_id, self.shown = mid, text
         return True

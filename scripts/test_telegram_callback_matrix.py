@@ -395,7 +395,7 @@ class Row:
         sent_ids = []
 
         def send_message(text, reply_markup=None, auto=False, _held=False,
-                         silent=False):
+                         silent=False, once=False):
             log.append(("silent" if silent else "send", text,
                         _kb_str(reply_markup)))
             self.markups.append(reply_markup)

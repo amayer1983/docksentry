@@ -1229,7 +1229,7 @@ class TelegramBot:
                 return None
 
     def send_message(self, text, reply_markup=None, auto=False, _held=False,
-                     silent=False):
+                     silent=False, once=False):
         """Send a Telegram message.
 
         auto=False (default) — treats this as a direct response to the user
@@ -1237,6 +1237,10 @@ class TelegramBot:
         auto=True            — auto-notification (cron-triggered: updates,
                   cleanup, disk warning). Suppressed during quiet hours.
         silent=True — no sound (UX1: a status message sent again).
+        once=True   — one HTTP attempt of at most 15 s, no sleeping, and
+                  nothing held for redelivery when it does not go out
+                  (UX1: a status message sent again; it is a snapshot, and
+                  the batch's update runs on this thread).
 
         Three answers, three different questions:
 
@@ -1301,7 +1305,8 @@ class TelegramBot:
         # is dead — because from their side everything just works again.
         # Rides along with the next message rather than costing a send of
         # its own, and only ever once.
-        if not _held and getattr(self, "_migration_notice_pending", False):
+        if (not _held and not once
+                and getattr(self, "_migration_notice_pending", False)):
             self._migration_notice_pending = False
             text = (self.t("chat_migrated", old=self.config.chat_id,
                            new=self._migrated_chat_id) + "\n\n" + text)
@@ -1320,7 +1325,7 @@ class TelegramBot:
         # monitor. For the same reason it is one HTTP attempt with no
         # sleeping (`once`): measured before that, a sustained 429 with
         # `retry_after: 30` slept 60 s on the scheduler thread every pass.
-        timeout = 15 if _held else 60
+        timeout = 15 if (_held or once) else 60
         for i, part in enumerate(parts):
             data = {
                 "chat_id": self.config.chat_id,
@@ -1339,7 +1344,7 @@ class TelegramBot:
                 data["reply_markup"] = json.dumps(reply_markup)
             answer = {}
             result = self.api_call("sendMessage", data, timeout=timeout,
-                                   once=_held, answer=answer)
+                                   once=_held or once, answer=answer)
             # Only retry without Markdown when Telegram actively rejected
             # the message (ok=False, typically a parse error). Don't retry
             # when the request itself failed (None) — that's a network or
@@ -1347,7 +1352,7 @@ class TelegramBot:
             if result and not result.get("ok"):
                 data.pop("parse_mode", None)
                 result = self.api_call("sendMessage", data, timeout=timeout,
-                                       once=_held, answer=answer)
+                                       once=_held or once, answer=answer)
             if result is None:
                 unsent.append((part, answer.get("code")))
             elif not result.get("ok"):
@@ -1372,7 +1377,11 @@ class TelegramBot:
             print("Telegram send failed: the redelivery was answered 504 "
                   "too — it may have arrived already, so it is dropped "
                   "rather than sent again")
-        if unsent and not _held:
+        if unsent and once and not _held:
+            print("Telegram status message not sent again: no answer or "
+                  "a temporary status — not held, the batch's result "
+                  "follows on its own")
+        if unsent and not _held and not once:
             for part, code in unsent:
                 if code == 504:
                     print("Telegram send failed: Telegram answered 504 "
@@ -1796,9 +1805,10 @@ class TelegramBot:
         (`once`): the update the status reports on runs on this thread,
         and a 429 that made it wait would hold that update up. A refused
         edit comes back False and the status goes out as a new message
-        instead. The BOT_LABEL prefix goes on as `send_message` puts it
-        on, or the edit would take it off. "Not modified" is no failure:
-        the message already says it.
+        instead, one attempt as well (`send_message(once=True)`). The
+        BOT_LABEL prefix goes on as `send_message` puts it on, or the
+        edit would take it off. "Not modified" is no failure: the
+        message already says it.
         """
         if not getattr(self.config, "channel_telegram_enabled", True):
             return False
