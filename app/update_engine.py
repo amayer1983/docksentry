@@ -3011,13 +3011,18 @@ class UpdateEngine:
         a bot instance to stub link resolution out."""
         self.link_resolver.enrich_with_source_url(updates)
 
-    def _display_name(self, u):
+    def _display_name(self, u, host=True):
         """Format a container name for Telegram messages: `[name](url)`
         when we have a source_url, plain ``code`` otherwise. Used by
         every results-line and notification builder so the same
         container renders consistently across "Updates Available",
         "Auto-update complete", "Update Result", history etc.
+
+        `host=False` leaves the `@host` marker off — for a message whose
+        heading already names the one host it is about (UX2).
         """
+        if not host:
+            u = dict(u, host=None) if isinstance(u, dict) else u
         url = u.get("source_url") if isinstance(u, dict) else None
         name = f"[{u['name']}]({url})" if url else f"`{u['name']}`"
         # With several hosts managed (#7), say WHICH one — otherwise two

@@ -1,5 +1,6 @@
 {
-  "updates_available": "🔄 *Docker-updates beschikbaar*",
+  "updates_head_one": "🔄 *1 update beschikbaar*",
+  "updates_head_many": "🔄 *{count} updates beschikbaar*",
   "all_up_to_date": "✅ *Docker Update Controle*\nAlle images zijn up-to-date.",
   "checking_updates": "🔍 Controleren op updates...",
   "current": "Huidig",

@@ -1,5 +1,6 @@
 {
-  "updates_available": "🔄 *Docker güncellemeleri mevcut*",
+  "updates_head_one": "🔄 *1 güncelleme*",
+  "updates_head_many": "🔄 *{count} güncelleme*",
   "all_up_to_date": "✅ *Docker Güncelleme Kontrolü*\nTüm imajlar güncel.",
   "checking_updates": "🔍 Güncellemeler kontrol ediliyor...",
   "current": "Mevcut",

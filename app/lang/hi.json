@@ -1,5 +1,6 @@
 {
-  "updates_available": "🔄 *Docker अपडेट उपलब्ध*",
+  "updates_head_one": "🔄 *1 अपडेट*",
+  "updates_head_many": "🔄 *{count} अपडेट*",
   "all_up_to_date": "✅ *Docker अपडेट जाँच*\nसभी इमेज अद्यतित हैं।",
   "checking_updates": "🔍 अपडेट की जाँच हो रही है...",
   "current": "वर्तमान",

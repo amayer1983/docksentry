@@ -1,5 +1,6 @@
 {
-  "updates_available": "🔄 *Docker 업데이트 가능*",
+  "updates_head_one": "🔄 *업데이트 1건*",
+  "updates_head_many": "🔄 *업데이트 {count}건*",
   "all_up_to_date": "✅ *Docker 업데이트 확인*\n모든 이미지가 최신입니다.",
   "checking_updates": "🔍 업데이트 확인 중...",
   "current": "현재",

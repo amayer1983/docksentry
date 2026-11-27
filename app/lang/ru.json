@@ -1,5 +1,6 @@
 {
-  "updates_available": "🔄 *Доступны обновления Docker*",
+  "updates_head_one": "🔄 *1 обновление*",
+  "updates_head_many": "🔄 *Обновлений: {count}*",
   "all_up_to_date": "✅ *Проверка Docker*\nВсе образы актуальны.",
   "checking_updates": "🔍 Проверка обновлений...",
   "current": "Текущая",

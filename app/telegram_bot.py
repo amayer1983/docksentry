@@ -915,8 +915,8 @@ class TelegramBot:
         `targets=None` (single host) walks exactly one checker — the one
         the caller passed — in exactly the original order, so a one-host
         install sends precisely the messages it always did. With several
-        hosts each one gets its own "Updates Available" notification;
-        the container lines carry the `@host` marker via `_display_name`.
+        hosts each one gets its own "Updates Available" notification,
+        and its heading names the host (UX2, see `notify_updates`).
         """
         import container_flags
         self.send_message(self.t("checking_updates"))
@@ -1940,8 +1940,9 @@ class TelegramBot:
                 data = btn.get("callback_data") or ""
                 if data == callback_data:
                     # The one just tapped → mark done and de-activate it.
-                    # Its label already carries name/host/size; keep all of
-                    # that, only swap the leading 🔄 marker for ✅.
+                    # Its label already carries name/size (and the host,
+                    # in a message about several); keep all of that, only
+                    # swap the leading 🔄 marker for ✅.
                     label = btn.get("text", "")
                     label = label.split(" ", 1)[-1] if " " in label else label
                     new_row.append({"text": f"✅ {label}",
@@ -2659,6 +2660,19 @@ class TelegramBot:
             return (0, gp[0], gp[1])
         updates = sorted(updates, key=_sort_key)
 
+        # One host of several (UX2): the heading names it, and the lines
+        # and buttons drop their `@host`. A message mixing hosts (the Web
+        # UI's check sends one) keeps the marker where it is — there it
+        # is what tells two `web`s apart — and a single-host install
+        # names no host at all.
+        _hosts = {self._pending_host(u) for u in updates}
+        one_host = next(iter(_hosts)) if (
+            len(_hosts) == 1 and self._multi()) else None
+        head = self.t("updates_head_one" if len(updates) == 1
+                      else "updates_head_many", count=len(updates))
+        if one_host is not None:
+            head += f" · `{one_host}`"
+
         names = []
         for u in updates:
             size = u.get('size', '?')
@@ -2679,8 +2693,10 @@ class TelegramBot:
             # [text](url) as a tap-to-open hyperlink. Falls back to
             # plain `name` when no URL is available. Shared with the
             # result-message paths via _display_name().
-            names.append(f"• {self._display_name(u)}{head_badge} ({u['image']}){compose_tag}{self._version_badge(u)}\n  📦 {size} | 🗓️ {self.t('current')}: {created}")
-        text = self.t("updates_available") + "\n\n" + "\n".join(names)
+            shown = (self._display_name(u, host=False) if one_host
+                     else self._display_name(u))
+            names.append(f"• {shown}{head_badge} ({u['image']}){compose_tag}{self._version_badge(u)}\n  📦 {size} | 🗓️ {self.t('current')}: {created}")
+        text = head + "\n\n" + "\n".join(names)
 
         # Snapshot this notification's exact container set, keyed by a
         # short token carried in the "Update all" button. So tapping
@@ -2701,7 +2717,9 @@ class TelegramBot:
         for u in updates:
             size = u.get('size', '?')
             keyboard.append([
-                {"text": f"🔄 {u['name']}{self._entry_host_tag(u)} ({size})",
+                {"text": f"🔄 {u['name']}"
+                         f"{'' if one_host else self._entry_host_tag(u)}"
+                         f" ({size})",
                  "callback_data": f"update_one:{self._update_one_key(u)}"}
             ])
         keyboard.append([

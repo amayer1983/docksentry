@@ -1087,6 +1087,8 @@ def main():
 # ── update leaves) from core-split after Q6, against q6_checks ──────
 # ── the 26 update_all, queue-drain and lock-release rows from ───────
 # ── core-split after UX1 (one status message, edited as it runs) ────
+# ── the 32 rows with an "Updates Available" message, after UX2 ──────
+# ── (count and host in the heading; only that line changed) ─────────
 EXPECTED = {
     # ── unauthorised chat ───────────────────────────────────────────
     # `_handle_callback`: `_check_auth` refuses before the audit seam and
@@ -1835,7 +1837,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('multi', 'update_all:<tok> local'): {'steps': [{'do': "notify ['local']",
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update* · `local`\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -1873,7 +1875,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'update_all:<tok> local'): {'steps': [{'do': "notify ['local']",
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -1911,7 +1913,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('multi', 'update_all:<tok> mixed'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -1972,7 +1974,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'update_all:<tok> mixed'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2015,7 +2017,7 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas 👑 '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2087,7 +2089,7 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) 👑 '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2136,7 +2138,7 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *3 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2228,7 +2230,7 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2293,7 +2295,7 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *3 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2384,7 +2386,7 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2474,7 +2476,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('multi', 'update_all lock held'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2507,7 +2509,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'update_all lock held'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2532,7 +2534,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('multi', 'update_all lock held, then released'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2592,7 +2594,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'update_all lock held, then released'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2665,7 +2667,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('multi', 'update_all lock held, web being updated'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2703,7 +2705,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'update_all lock held, web being updated'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2737,7 +2739,7 @@ EXPECTED = {
     # `_cb_update_skip`: multi keeps the other hosts' entries, single
     # deletes the file.
     ('multi', 'update_skip'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2765,7 +2767,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'update_skip'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2802,7 +2804,7 @@ EXPECTED = {
     # and a queued key waits the last recreate's cooldown and its group's
     # pause first.
     ('multi', 'update_one:web'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2835,7 +2837,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'update_one:web'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2862,7 +2864,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('multi', 'update_one:nas/web'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -2894,7 +2896,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'update_one:nas/web'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -3008,7 +3010,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('multi', 'update_one after the last single update'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -3050,7 +3052,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'update_one after the last single update'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -3156,7 +3158,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('multi', 'update_all:<tok> unreadable file'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -3222,7 +3224,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'update_all:<tok> unreadable file'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -3265,7 +3267,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('multi', 'update_skip unreadable file'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -3298,7 +3300,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'update_skip unreadable file'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -3636,7 +3638,7 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -3674,7 +3676,7 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -4700,7 +4702,7 @@ EXPECTED = {
     # `_cb_noop`: an empty answer, so Telegram's spinner stops without a
     # toast (D10). Nothing else happens.
     ('multi', 'noop'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *2 updates*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
@@ -4738,7 +4740,7 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'noop'): {'steps': [{'do': 'notify None',
-                'out': ['🔄 *Docker Updates Available*\n'
+                'out': ['🔄 *1 update*\n'
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'

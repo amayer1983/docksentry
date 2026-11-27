@@ -274,8 +274,14 @@ out = drive(bot, "/check", checker)
 checks["read /check: both hosts checked"] = (
     hosts.hosts[0].checker.check_calls == [None]
     and hosts.hosts[1].checker.check_calls == [None])
-checks["read /check: remote results carry @nas"] = any(
-    "`web` @nas" in t for t in out)
+# UX2: each host's "Updates Available" message names its host in the
+# heading, and the line under it carries no `@host`.
+checks["read /check: the remote result names its host in the heading"] = any(
+    t.split("\n", 1)[0].endswith(" · `nas`") and "• `web` (" in t
+    and "@nas" not in t for t in out)
+checks["read /check: …and the local one names `local`"] = any(
+    t.split("\n", 1)[0].endswith(" · `local`") and "• `web` (" in t
+    for t in out)
 checks["read /check: local results carry no marker"] = any(
     "• `web` (reg/web:1)" in t for t in out)
 

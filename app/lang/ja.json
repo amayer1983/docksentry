@@ -1,5 +1,6 @@
 {
-  "updates_available": "🔄 *Dockerアップデートあり*",
+  "updates_head_one": "🔄 *アップデート 1 件*",
+  "updates_head_many": "🔄 *アップデート {count} 件*",
   "all_up_to_date": "✅ *Dockerアップデート確認*\nすべてのイメージは最新です。",
   "checking_updates": "🔍 アップデートを確認中...",
   "current": "現在",

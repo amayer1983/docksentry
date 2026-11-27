@@ -1,5 +1,6 @@
 {
-  "updates_available": "🔄 *Docker 更新可用*",
+  "updates_head_one": "🔄 *1 个更新*",
+  "updates_head_many": "🔄 *{count} 个更新*",
   "all_up_to_date": "✅ *Docker 更新检查*\n所有镜像均为最新。",
   "checking_updates": "🔍 正在检查更新...",
   "current": "当前",
