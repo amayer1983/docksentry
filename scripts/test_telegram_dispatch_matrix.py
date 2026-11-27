@@ -573,7 +573,7 @@ def build(setup):
     sent_ids = []
 
     def send_message(text, reply_markup=None, auto=False, _held=False,
-                     silent=False, once=False):
+                     silent=False, once=False, single=False):
         kb = sum(len(r) for r in (reply_markup or {}).get(
             "inline_keyboard", [])) if reply_markup else 0
         log.append(("silent" if silent else "send", text, kb))

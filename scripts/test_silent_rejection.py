@@ -156,15 +156,22 @@ checks["the log names the new id, not just the error"] = (
     "-1005212345678" in log and "supergroup" in log)
 checks["…and says which setting to change"] = "CHAT_ID" in log
 
-# The next message carries the notice into the chat, where he is looking.
+# The next message brings the notice into the chat, where he is looking:
+# as a message of its own, right before it. It used to ride on top of
+# that message, and a batch's status message is edited away (UX1).
+_before = len(net.seen)
 with redirect_stdout(io.StringIO()):
     b.send_message("Update available: sonarr")
 notice = [d for _, d in net.seen if "supergroup" in d.get("text", "")]
-checks["the chat is told once, on the next message"] = len(notice) == 1
+_after = [d.get("text", "") for m, d in net.seen[_before:]
+          if m == "sendMessage"]
+checks["the chat is told once, with the next message"] = len(notice) == 1
 checks["…naming both the dead id and the live one"] = (
     "-52123456" in notice[0]["text"] and "-1005212345678" in notice[0]["text"])
-checks["…without swallowing the message it rode along with"] = (
-    "sonarr" in notice[0]["text"])
+checks["…in a message of its own, and the message it came with goes out "
+       "whole after it"] = (
+    len(_after) == 2 and "supergroup" in _after[0]
+    and "sonarr" not in _after[0] and _after[1] == "Update available: sonarr")
 with redirect_stdout(io.StringIO()):
     b.send_message("Update available: radarr")
 checks["…and never again"] = len(

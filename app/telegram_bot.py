@@ -39,6 +39,9 @@ _BOT_COMMANDS = commands.telegram_view()
 #: BOT_LABEL prefix and a continuation marker still fit.
 TELEGRAM_LIMIT = 3900
 
+#: What one Telegram message holds at most.
+TELEGRAM_MAX = 4096
+
 
 # ── a batch's status message (UX1) ────────────────────────────────────
 # "Update all" and the scheduled batch open one message, edit it as each
@@ -1229,7 +1232,7 @@ class TelegramBot:
                 return None
 
     def send_message(self, text, reply_markup=None, auto=False, _held=False,
-                     silent=False, once=False):
+                     silent=False, once=False, single=False):
         """Send a Telegram message.
 
         auto=False (default) — treats this as a direct response to the user
@@ -1241,6 +1244,9 @@ class TelegramBot:
                   nothing held for redelivery when it does not go out
                   (UX1: a status message sent again; it is a snapshot, and
                   the batch's update runs on this thread).
+        single=True — one message, never split: what does not fit is cut
+                  off (UX1: a status sent again; the status lives on in
+                  the message this sends, so it must be all of it).
 
         Three answers, three different questions:
 
@@ -1310,20 +1316,27 @@ class TelegramBot:
         # whoever goes looking; this is for the person who only ever sees
         # Telegram, and who would otherwise never learn that their CHAT_ID
         # is dead — because from their side everything just works again.
-        # Rides along with the next message rather than costing a send of
-        # its own, and only ever once.
+        # Only ever once, as a message of its own, just before this one.
+        # It used to ride on top of this one, and since UX1 that is often
+        # a batch's status message, which the first edit replaces within a
+        # second: the notice was gone before anyone could read it, on
+        # every way a batch opens (measured on 5fbae27, test_live_status).
         if (not _held and not once
                 and getattr(self, "_migration_notice_pending", False)):
             self._migration_notice_pending = False
-            text = (self.t("chat_migrated", old=self.config.chat_id,
-                           new=self._migrated_chat_id) + "\n\n" + text)
+            self.send_message(self.t("chat_migrated", old=self.config.chat_id,
+                                     new=self._migrated_chat_id))
 
         # Over Telegram's limit the whole message is rejected and lost —
         # measured against @LeeNX's three-container rollback report, which
         # never arrived (#56). Split here rather than at the call sites, so
         # a caller cannot forget; short messages take the same path they
         # always did and are not touched.
-        parts = split_for_telegram(text, TELEGRAM_LIMIT + room)
+        # A single message is cut instead: split, its id would be the
+        # tail's (measured on 5fbae27 with a 190-character label: a status
+        # sent again went out as 4083 + 9 characters and lived in the 9).
+        parts = ([text[:TELEGRAM_MAX]] if single
+                 else split_for_telegram(text, TELEGRAM_LIMIT + room))
         result = None
         unsent, rejected = [], []
         # A held message is retried inside the scheduler loop, so it gets a
@@ -1814,8 +1827,10 @@ class TelegramBot:
         edit comes back False and the status goes out as a new message
         instead, one attempt as well (`send_message(once=True)`). The
         BOT_LABEL prefix goes on as `send_message` puts it on, or the
-        edit would take it off. "Not modified" is no failure: the
-        message already says it.
+        edit would take it off, and what does not fit in one message
+        then is cut off: a label of 300 characters made every edit of a
+        full status 4203 characters long (measured on 5fbae27). "Not
+        modified" is no failure: the message already says it.
         """
         if not getattr(self.config, "channel_telegram_enabled", True):
             return False
@@ -1824,6 +1839,7 @@ class TelegramBot:
         label = (self.config.bot_label or "").strip()
         if label:
             text = f"{label} · {text}"
+        text = text[:TELEGRAM_MAX]
         data = {
             "chat_id": self.config.chat_id,
             "message_id": message_id,

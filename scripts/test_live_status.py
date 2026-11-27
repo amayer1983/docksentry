@@ -196,6 +196,8 @@ class Checker:
         tg = self.world.telegram
         self.world.seen[(self.host, name)] = (
             tg.showing() if tg is not None else "")
+        self.world.loud_at[(self.host, name)] = (
+            tg.loud() if tg is not None else [])
         self.world.order.append((self.host, name))
         fail = self.world.fail.get(name)
         if fail:
@@ -252,6 +254,10 @@ class World:
     def __init__(self):
         self.telegram = None
         self.seen = {}              # (host, name) → status text at its update
+        #: (host, name) → the messages that notified before its update.
+        #: `seen` cannot tell an alert from the edit that shows the same
+        #: line, so a failure held back to the end passed through it.
+        self.loud_at = {}
         self.order = []
         self.fail = {}
         self.msg = {}
@@ -383,8 +389,10 @@ checks["a failed container notifies at once, in a message of its own"] = (
     ok and len(loud) == 3 and loud[1] == _fail)
 _fi = next((i for i, (d, _kw) in enumerate(tg.sends())
             if d.get("text") == _fail), None)
+# Its own message, not the status edit that shows the same line: a
+# failure held back to the end of the batch is in the status as well.
 checks["…before the next container starts"] = (
-    _fi is not None and _fail in w.seen.get(("local", "proxy"), ""))
+    _fi is not None and _fail in w.loud_at.get(("local", "proxy"), []))
 checks["…and the closing line counts it"] = (
     bool(loud) and loud[-1] == "*Update Result:* 8 updated · 1 failed")
 
@@ -595,7 +603,7 @@ checks["a status sent again that Telegram cannot parse is tried once "
     and "parse_mode" not in _again[1][1] and _slept == [5.0, 5.0]
     and len(_held) == 1 and _held[0].startswith("*Update Result:*"))
 
-# The supergroup notice rides along with the next message. A status sent
+# The supergroup notice goes out with the next message. A status sent
 # again may never arrive and is not held, so it does not take the notice.
 bot, eng, w, tg, pl, reg, cfg = build([("local", "web")])
 bot._migration_notice_pending = True
@@ -607,8 +615,8 @@ quiet(bot.send_message, "next")
 _texts = [d.get("text", "") for d, _kw in tg.sends()]
 checks["a status sent again leaves the supergroup notice for the next "
        "message"] = (
-    _ok1 and _first == ["status"] and len(_texts) == 2
-    and _texts[1].endswith("\n\nnext") and "-1009" in _texts[1])
+    _ok1 and _first == ["status"] and len(_texts) == 3
+    and "-1009" in _texts[1] and _texts[2] == "next")
 
 # ═════ 4. a message that cannot be edited ══════════════════════════════
 bot, eng, w, tg, pl, reg, cfg = build(NINE, ids=False)
@@ -682,6 +690,44 @@ checks["with a BOT_LABEL a status near the limit sent again is one "
 checks["…and the next edit goes to that message"] = (
     _ok2 and _r2 is True and len(_again) == 1 and _last.get("message_id")
     == tg.next_id and len(_last.get("text", "")) <= 4096)
+
+# A label longer than the room a split leaves it (188 with the label's
+# " · "). Measured on 5fbae27: with 190 characters the status sent again
+# went out as 4083 + 9 characters and lived on in the 9; with 300 as
+# 4067 + 135, and every edit was 4203 characters, over Telegram's 4096. A status
+# sent again is never split now, and a status, sent again or edited, is
+# cut to what one message holds.
+for _lab in ("L" * 190, "L" * 300):
+    bot, eng, w, tg, pl, reg, cfg = build(
+        NINE[:1], label=_lab, edit_answer=lambda n: "gone" if n == 1
+        else "ok")
+    _st = _ls.LiveStatus(bot, {"ok": True, "result": {"message_id": 5}}, "")
+    _ok1, _r1 = attempt(quiet, _st.show, _big)
+    _again = tg.silent()
+    _ok2, _r2 = attempt(quiet, _st.show, _big[:-1] + "b")
+    _ed = [d for d, _kw in tg.edit_calls()]
+    checks[f"with a BOT_LABEL of {len(_lab)} characters a status near the "
+           f"limit sent again is one message within 4096, label in front"] = (
+        _ok1 and _r1 is True and len(_again) == 1
+        and len(_again[0].get("text", "")) <= 4096
+        and _again[0].get("text", "").startswith(_lab + " · "))
+    checks[f"…({len(_lab)}) every edit stays within 4096, the next one "
+           f"goes to that message"] = (
+        _ok2 and _r2 is True and len(_ed) == 2
+        and all(len(d.get("text", "")) <= 4096 for d in _ed)
+        and _ed[-1].get("message_id") == tg.next_id)
+
+# A message that fits on its own is not split for the label in front:
+# a batch's opening is a normal send, and its id is the status's. Since
+# the status sent again is `single`, this is the only check on the room
+# a normal send gives the label.
+bot, eng, w, tg, pl, reg, cfg = build(NINE[:1], label="🖥 pve1")
+_ok1, _r1 = attempt(quiet, bot.send_message, _big)
+_parts = [d.get("text", "") for d, _kw in tg.sends()]
+checks["a message near the limit with a BOT_LABEL in front is one "
+       "message, not split for the label (a batch's opening)"] = (
+    _ok1 and _parts == ["🖥 pve1 · " + _big]
+    and _ls.message_id_of(_r1) == tg.next_id)
 
 # A long message with a label is still split, every part within 4096.
 bot, eng, w, tg, pl, reg, cfg = build(NINE[:1], label="🖥 pve1")
@@ -788,7 +834,7 @@ loud = tg.loud()
 checks["a drained entry that fails notifies at once, before the next "
        "entry starts"] = (
     "❌ `db`: pull failed" in loud
-    and "❌ `db`: pull failed" in w.seen.get(("local", "cache"), ""))
+    and "❌ `db`: pull failed" in w.loud_at.get(("local", "cache"), []))
 
 # Pinned between the drain's own question and the batch's (the batch
 # asks again right before the update, Q16g): shown running, then held.
@@ -940,6 +986,80 @@ checks["message_id_of reads an id only from an answer that has one"] = (
     and ls.message_id_of({"ok": False, "result": {"message_id": 7}}) is None
     and ls.message_id_of({"ok": True, "result": {"message_id": True}})
     is None)
+
+# ═════ 11. the supergroup notice ═══════════════════════════════════════
+# Once a group was upgraded, the next message tells the chat the new
+# CHAT_ID, once. It used to ride on top of that message, and since UX1
+# that is often a batch's opening status, which the first edit replaces
+# within a second: measured on 5fbae27, the notice was edited away on
+# every opening path below. Now it is a message of its own that no edit
+# touches, whichever way the batch opened.
+def notice_messages(tg):
+    """The sent messages that carry the notice: (message id, edited)."""
+    with tg.lock:
+        calls = list(tg.calls)
+    ids, nid = [], 100
+    for m, d, _kw in calls:
+        if m == "sendMessage":
+            nid += 1
+            if "-1009" in d.get("text", ""):
+                ids.append(nid)
+    edited = {d.get("message_id") for d, _kw in tg.edit_calls()}
+    return [(i, i in edited) for i in ids]
+
+
+def with_notice(pending):
+    built = build(pending)
+    built[0]._migration_notice_pending = True
+    built[0]._migrated_chat_id = "-1009"
+    return built
+
+
+def _ran_update_all(bot, eng, reg, ups):
+    return attempt(quiet, bot.run_updates, reg.local.checker)
+
+
+def _ran_update_list(bot, eng, reg, ups):
+    return attempt(quiet, bot.run_updates, reg.local.checker, updates=ups)
+
+
+def _ran_drain(bot, eng, reg, ups):
+    quiet(eng.claim_update)
+    attempt(quiet, eng.claim_or_queue_many, [u["name"] for u in ups])
+    quiet(eng.release_update)
+    done = join_drainers(eng)
+    time.sleep(0.05)
+    return done, None
+
+
+def _ran_auto(bot, eng, reg, ups):
+    bot.config.auto_update_all = True
+    return attempt(quiet, bot.handle_autoupdates, ups, reg.local.checker)
+
+
+_THREE = [("local", "web"), ("local", "db"), ("local", "cache")]
+for _path, _run, _head in (
+        ("'Update all'", _ran_update_all, "⏳ Updating · 0/3"),
+        ("a batch handed its list (/update <pattern>)", _ran_update_list,
+         "⏳ Updating · 0/3"),
+        ("the queue drain", _ran_drain, "⏳ Updating · 0/3"),
+        ("the scheduled batch", _ran_auto, "⚡ Auto-updating 3")):
+    bot, eng, w, tg, pl, reg, cfg = with_notice(_THREE)
+    _ups = [{"name": n, "image": f"{n}:2", "host": h} for h, n in _THREE]
+    ok, _r = _run(bot, eng, reg, _ups)
+    _notes = notice_messages(tg)
+    _texts = [d.get("text", "") for d, _kw in tg.sends()]
+    _status = next((i for i, t in enumerate(_texts, start=101)
+                    if t.startswith(_head)), None)
+    checks[f"{_path}: the supergroup notice is a message of its own that "
+           f"no status edit replaces"] = (
+        ok and len(_notes) == 1 and _notes[0][1] is False)
+    checks[f"…({_path}) the batch's status still opens on its own and is "
+           f"the message edited"] = (
+        ok and _status is not None and len(w.order) == 3
+        and bool(tg.edit_calls())
+        and all(d.get("message_id") == _status
+                for d, _kw in tg.edit_calls()))
 
 checks["no thread died on the way"] = THREAD_ERRORS == []
 

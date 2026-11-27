@@ -6,8 +6,11 @@ ended, a closing one. Nine containers on two hosts buzzed my phone
 about fifteen times in the live test on 22.11.2026. Now a batch opens
 one message (it notifies), edits that message as it goes (an edit
 makes no sound), and closes with a short message of its own (it
-notifies). A failure is said at once in a message of its own, so a
-broken update is not left waiting for the end of the batch.
+notifies). While the status message is live, a failure is said at once
+in a message of its own, so a broken update is not left waiting for the
+end of the batch. A status that never got a message id, or was given
+up because Telegram limits or is gone, says no failure on its own: the
+closing message then is the whole result, as before UX1, and lists it.
 
 The other channels are not touched by any of this: their plugins get a
 card per container and the closing line, as before.
@@ -22,7 +25,9 @@ the update it reports on down with it.
 #: What a status message may hold. Telegram's limit is 4096; kept under
 #: it like `telegram_bot.TELEGRAM_LIMIT` (3900), so a BOT_LABEL prefix
 #: still fits: in an edit, and in a send, which does not count the
-#: label against its limit.
+#: label against its limit. A label too long even for that is cut off
+#: with the end of the status (`edit_message_text`, `single`): a status
+#: is never split, its id would be the tail's.
 LIMIT = 3900
 
 #: The glyph of the container that is being updated right now, and of
@@ -93,8 +98,9 @@ class LiveStatus:
     `show(text)` edits the message to `text`, without a sound. When the
     edit does not land — the message was deleted, is too old to edit,
     Telegram answers 429 — the same text goes out as a new message, also
-    silent, and the next `show` edits that one. That send is one attempt
-    and is never held for redelivery (`once`): a status is a snapshot,
+    silent, and the next `show` edits that one. That send is one message,
+    never split (`single`), and one attempt, never held for redelivery
+    (`once`): a status is a snapshot,
     and one sent later would be stale and arrive with a sound. When it
     does not go out either, the status is given up: no further edit or
     send for it, so a Telegram that limits or is gone costs the batch two
@@ -131,7 +137,8 @@ class LiveStatus:
         # Not edited: a new message, silent, and the status lives there
         # from now on. Not there either: given up (see the class).
         mid = message_id_of(self.sender.send_message(
-            text, auto=self.auto, silent=True, once=True))
+            text, auto=self.auto, silent=True, once=True,
+            single=True))
         if mid is None:
             self.message_id = None
             return False
@@ -179,8 +186,8 @@ class BatchStatus:
         """Show the batch as it stands: `lines` finished (every result
         line so far, in order), `running` the name of the container being
         updated or None, `waiting` the names after it. A failure line not
-        seen before is said at once, in a message that notifies
-        (`alert`)."""
+        seen before is said at once, in a message that notifies, while
+        the status is live (`alert`)."""
         try:
             text = render(self.t(self.progress_key, done=done, total=total),
                           lines, running, waiting)

@@ -8652,7 +8652,8 @@ GUARDED = [
     ("…an edit that does not land puts the status in a new message",
      "app/live_status.py",
      "        mid = message_id_of(self.sender.send_message(\n"
-     "            text, auto=self.auto, silent=True, once=True))\n",
+     "            text, auto=self.auto, silent=True, once=True,\n"
+     "            single=True))\n",
      "        mid = None\n",
      "test_live_status.py"),
     ("…and that message goes out without a sound",
@@ -8683,14 +8684,23 @@ GUARDED = [
      "app/telegram_bot.py",
      "        if label:\n"
      "            text = f\"{label} · {text}\"\n"
+     "        text = text[:TELEGRAM_MAX]\n"
      "        data = {\n"
      "            \"chat_id\": self.config.chat_id,\n"
      "            \"message_id\": message_id,\n",
+     "        text = text[:TELEGRAM_MAX]\n"
      "        data = {\n"
      "            \"chat_id\": self.config.chat_id,\n"
      "            \"message_id\": message_id,\n",
      "test_live_status.py"),
+    # Held back to the last step, not removed: the status edit shows the
+    # line all along, so only a check on the alert itself sees the delay.
     ("a failed container is said at once, in a message that notifies",
+     "app/live_status.py",
+     "            for line in self.live.new_failures(lines):\n",
+     "            for line in (self.live.new_failures(lines) if done == total else ()):\n",
+     "test_live_status.py"),
+    ("…and said at all",
      "app/live_status.py",
      "            for line in self.live.new_failures(lines):\n",
      "            for line in ():\n",
@@ -8860,8 +8870,8 @@ GUARDED = [
     # three containers. Each applied by hand in a copy, red, no traceback.
     ("a status sent again is one attempt (`once`), not the normal send",
      "app/live_status.py",
-     "            text, auto=self.auto, silent=True, once=True))\n",
-     "            text, auto=self.auto, silent=True))\n",
+     "            text, auto=self.auto, silent=True, once=True,\n",
+     "            text, auto=self.auto, silent=True,\n",
      "test_live_status.py"),
     ("…a status that could not be sent again is given up, not tried per step",
      "app/live_status.py",
@@ -8926,6 +8936,35 @@ GUARDED = [
      "app/telegram_bot.py",
      "            room = min(len(label) + 3, 4096 - 8 - TELEGRAM_LIMIT)\n",
      "            room = len(label) + 3\n",
+     "test_live_status.py"),
+
+    # UX1 followup: the supergroup notice rode on the next message, often
+    # a batch's status, and the first edit replaced it (measured on
+    # 5fbae27 on all four opening paths). A status sent again went out in
+    # two parts with a label over 185 characters, and an edit with one
+    # over 193 was longer than Telegram takes. Each applied by hand in a
+    # copy, red, no traceback.
+    ("the supergroup notice is a message of its own, not on top of the next",
+     "app/telegram_bot.py",
+     "            self.send_message(self.t(\"chat_migrated\", old=self.config.chat_id,\n"
+     "                                     new=self._migrated_chat_id))\n",
+     "            text = (self.t(\"chat_migrated\", old=self.config.chat_id,\n"
+     "                           new=self._migrated_chat_id) + \"\\n\\n\" + text)\n",
+     "test_live_status.py"),
+    ("a status sent again is one message, never split (`single`)",
+     "app/live_status.py",
+     "            single=True))\n",
+     "            single=False))\n",
+     "test_live_status.py"),
+    ("…a send with `single` is cut to one message, not split",
+     "app/telegram_bot.py",
+     "        parts = ([text[:TELEGRAM_MAX]] if single\n",
+     "        parts = ([text[:TELEGRAM_MAX]] if False\n",
+     "test_live_status.py"),
+    ("…and a status edit is cut to what one message holds",
+     "app/telegram_bot.py",
+     "        text = text[:TELEGRAM_MAX]\n",
+     "",
      "test_live_status.py"),
 
 ]
