@@ -988,7 +988,8 @@ class DiscordBot:
         writes stay on the local host. Turning auto-update on for `nginx`
         because you didn't name a host must not turn it on for every
         host's `nginx` — that is the #7 state collision, and the Telegram
-        side already draws the line here (`_resolve_targets(write=True)`).
+        side already draws the line here (the command's targeting mode in
+        commands.py, through `container_flags.stays_local`).
         """
         # Through the core, which is what finally gives Discord `@all`:
         # this used to look the name up directly and had no branch for the

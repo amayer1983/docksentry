@@ -656,7 +656,7 @@ class TelegramBot:
     def _pending_matching(self, arg, targets):
         """The pending entries a typed `/update <arg>` means, read off
         the pending file alone: no host is asked. `targets` as
-        `_resolve_targets` gave them (None: the local host). A glob
+        `aim.targets` carries them (None: the local host). A glob
         matches through `lifecycle.glob_filter`, as the lookups on a free
         lock do (case-insensitively); a plain name only exactly — the prefix match `_select_containers` does
         needs the host's container list, and a guess against the pending
@@ -701,7 +701,7 @@ class TelegramBot:
     #
     # All of it is inert on a single-host install: `_multi()` is False
     # whenever no registry was handed to the bot or the registry holds
-    # only the local host, and then `_resolve_targets` hands back
+    # only the local host, and then `_aim` hands back an Aim with
     # `targets=None`, which every call site walks as the single pseudo-host
     # `None` → the bot's own backend/checker and an empty host tag. Same
     # calls, same order, same text as before #7.
