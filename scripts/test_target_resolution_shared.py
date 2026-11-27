@@ -192,8 +192,9 @@ checks["core: a read hands back a list of its own, not the registry's"] = (
     and _fresh[0] is not REGISTRIES["multi"].hosts)
 
 # ── D12: every declared mode, in the core ─────────────────────────────
-# commands.py declares seven modes; "none" picks no host and never gets
-# here, the other six are the core's. Each is a read or a write by its
+# commands.py declares six modes; "none" picks no host and never gets
+# here, the other five are the core's (D14 dropped "read_no_option",
+# which only /audit had and which was a read). Each is a read or a write by its
 # no-host default; "list_read_else_write" is a read while it lists
 # (`listing=True`, nothing named) and a write once a container is.
 import commands as _commands                      # noqa: E402
@@ -206,7 +207,7 @@ _ALL3, _LOC = ["local", "nas", "pve1"], ["local"]
 D12_CORE = {
     "read": (_ALL3, _ALL3), "write": (_LOC, _LOC),
     "list_read_else_write": (_ALL3, _LOC), "write_strict": (_LOC, _LOC),
-    "all_default": (_ALL3, _ALL3), "read_no_option": (_ALL3, _ALL3),
+    "all_default": (_ALL3, _ALL3),
 }
 _stays = getattr(cf, "stays_local", None)
 for mode, (listed, named) in D12_CORE.items():
@@ -552,7 +553,8 @@ if set(OLD_DC) != _D13_TARGETING:
 #: The declarations without a `host` option on Discord: the dispatcher
 #: does not read one for them, so they reach every host whatever comes
 #: in (Discord would not send it; a forged payload changes nothing).
-DC_NO_OPTION = {"updates", "groups", "audit"}
+#: /audit was one of them until D14 gave it the option.
+DC_NO_OPTION = {"updates", "groups"}
 #: Every option spelling the two tables above hold, per registry.
 DC_OPT_FORMS = {"multi": tuple(DC_MULTI), "one": tuple(DC_ONE_READ),
                 "none": tuple(DC_ONE_READ)}

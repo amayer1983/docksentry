@@ -159,10 +159,8 @@ def _is_local(host):
 #:   write_strict          the local host; a write with no listing form
 #:   all_default           every host — /cleanup frees space everywhere
 #:                         unless one host is named
-#:   read_no_option        every host; what Discord lacks is the option
-#:                         to narrow it, not a different default
 TARGET_MODES = ("read", "write", "list_read_else_write", "write_strict",
-                "all_default", "read_no_option")
+                "all_default")
 
 
 def stays_local(mode, listing=False):

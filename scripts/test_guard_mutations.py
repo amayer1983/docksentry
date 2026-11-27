@@ -310,11 +310,34 @@ GUARDED = [
      "            d[\"options\"] = list(c.discord_options)\n",
      "test_command_table.py"),
 
-    ("/audit's declared targeting is the read without a Discord option",
+    # D14: /audit offers Discord's host option and is a plain read; the
+    # mode that only existed for the gap is gone with it.
+    ("/audit offers Discord's host option",
      "app/commands.py",
-     "            targeting=\"read_no_option\"),\n",
-     "            targeting=\"read\"),\n",
+     "                _opt(\"container\", \"Container to audit — leave empty to audit Docksentry\"),\n"
+     "                HOST_READ,),\n",
+     "                _opt(\"container\", \"Container to audit — leave empty to audit Docksentry\"),),\n",
+     "test_discord_dispatch_matrix.py"),
+
+    ("/audit is declared a read, every host unless one is named",
+     "app/commands.py",
+     "                HOST_READ,),\n            targeting=\"read\"),\n    Command(\"backup\",\n",
+     "                HOST_READ,),\n            targeting=\"write\"),\n    Command(\"backup\",\n",
      "test_command_table.py"),
+
+    ("no targeting mode outlives the last command declared with it",
+     "app/commands.py",
+     "                   \"write_strict\", \"all_default\")\n",
+     "                   \"write_strict\", \"all_default\", \"read_no_option\")\n",
+     "test_command_table.py"),
+
+    ("Discord /audit looks where the dispatcher's aim points",
+     "app/discord_bot.py",
+     "        targets = aim.targets\n"
+     "        name, host, findings, err = container_flags.audit_container(\n",
+     "        targets = self._targets(\"read\", None)\n"
+     "        name, host, findings, err = container_flags.audit_container(\n",
+     "test_discord_dispatch_matrix.py"),
 
     ("/stop is declared as asking first",
      "app/commands.py",

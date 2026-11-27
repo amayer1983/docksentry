@@ -13,11 +13,13 @@ What this holds:
   * the two views are exactly what the two literal lists were on the
     tree before D1 (frozen copies below, generated from 421b326 with
     `ast.literal_eval` and `pprint(sort_dicts=False)`, not retyped) —
-    same entries, same order, same dict key order;
+    same entries, same order, same dict key order — apart from the
+    changes made on purpose since, each marked where it sits (D14:
+    /audit's `host` option);
   * the payloads that leave the process are byte-identical: the Discord
     registration (`_harden_commands(COMMANDS)` as JSON) and the Telegram
     `setMyCommands` call, driven through the real method — pinned by
-    their SHA-256 measured on 421b326;
+    their SHA-256 measured on 421b326 (Discord's re-measured after D14);
   * the views are computed from `commands.COMMANDS` (swap the table and
     both views follow), and marking autocomplete on Discord's copy does
     not write back into the declaration;
@@ -274,6 +276,12 @@ FROZEN_DISCORD = [{'name': 'status',
                'description': 'Container to audit — leave empty to audit '
                               'Docksentry',
                'type': 3,
+               'required': False},
+              # D14: the one entry changed since 421b326. /audit had no
+              # host option, so Discord looked on every host for the name.
+              {'name': 'host',
+               'description': 'Limit to one host',
+               'type': 3,
                'required': False}]},
  {'name': 'restore',
   'description': 'Restore settings, groups and pins from a backup file',
@@ -465,9 +473,10 @@ FROZEN_DISCORD = [{'name': 'status',
 #: SHA-256 of `json.dumps(discord_bot._harden_commands(discord_bot.COMMANDS))`
 #: (10607 bytes) and of the `commands` parameter Telegram's
 #: `_register_commands_with_telegram` hands to setMyCommands (3086 bytes),
-#: both measured on 421b326.
+#: both measured on 421b326. Discord's again after D14 added /audit's
+#: `host` option (10713 bytes); Telegram's is untouched by it.
 DISCORD_PAYLOAD_SHA = (
-    "5aeeb106f8b44d276576c869051d67ccff881198714c14a96a342e442f0aba96")
+    "8dbdfa77bdde5bd8d954966ceef7bf9effd61e5d31c1f1d26d2f32bf6f36c1bd")
 TELEGRAM_PAYLOAD_SHA = (
     "a53d0b5ebdca56bb863165a998f0a035728b583a0dacea0006d314a747706848")
 
@@ -488,7 +497,7 @@ EXPECTED_TARGETING = {
     "unpin": "write_strict", "note": "write_strict",
     "setlink": "write_strict",
     "cleanup": "all_default",
-    "audit": "read_no_option",
+    "audit": "read",
     "maintenance": "none", "history": "none", "events": "none",
     "backup": "none", "restore": "none", "testchannel": "none",
     "hosts": "none", "selfupdate": "none", "changelog": "none",
@@ -585,9 +594,10 @@ checks["Discord's autocomplete marks stay on Discord's copy"] = (
     and not any("autocomplete" in o
                 for c in commands.discord_view()
                 for o in c.get("options", [])))
-checks["…while Discord's copy carries them (36 options)"] = (
+# 37 since D14 (/audit's `host`).
+checks["…while Discord's copy carries them (37 options)"] = (
     sum(1 for c in discord_bot.COMMANDS for o in c.get("options", [])
-        if o.get("autocomplete")) == 36)
+        if o.get("autocomplete")) == 37)
 
 # ── the views are computed, not copied ──────────────────────────────
 # Swap the table for one with a single altered entry: both views have to
@@ -636,6 +646,14 @@ checks["every command declares a known targeting mode"] = (
 _tmap = {c.name: c.targeting for c in table}
 checks["…and it is the one today's dispatchers use"] = (
     _tmap == EXPECTED_TARGETING)
+# No mode only a gap kept alive: "read_no_option" was /audit's until D14
+# gave it Discord's host option, and went with the gap.
+checks["every declared mode is one some command uses"] = (
+    bool(table) and bool(_modes)
+    and set(_modes) == {c.targeting for c in table})
+if table and set(_modes) != {c.targeting for c in table}:
+    print(f"  → declared but unused: "
+          f"{sorted(set(_modes) - {c.targeting for c in table})}")
 for n in sorted(set(_tmap) | set(EXPECTED_TARGETING)):
     if _tmap.get(n) != EXPECTED_TARGETING.get(n):
         print(f"  → {n}: declared {_tmap.get(n)!r}, "
@@ -650,21 +668,17 @@ def _has_host(c):
 
 checks["a command that names no host offers no Discord host option"] = (
     bool(table) and not [c.name for c in table
-                         if c.targeting in ("none", "read_no_option")
-                         and _has_host(c)])
+                         if c.targeting == "none" and _has_host(c)])
 # The other direction: a command that targets a host offers the option.
 # Two don't today, measured: Discord's /updates reads every host and
 # /groups walks every host (no option for the dispatcher to read since
-# D13), while Telegram narrows both with @host. /audit offers no host
-# option either, but it's declared read_no_option, so it isn't counted
-# here: the dispatcher reads `host` only where the declaration offers
-# it, and _cmd_audit reads only its aim. Equality on purpose: a
+# D13), while Telegram narrows both with @host. /audit was a third
+# until D14 gave it the option. Equality on purpose: a
 # write command losing its host option goes red here, and so does one
 # of these two gaining it, so whoever closes the gap updates the set.
 KNOWN_NO_HOST_OPTION = {"updates", "groups"}
 _targets_without_host = {c.name for c in table
-                         if c.targeting not in ("none", "read_no_option")
-                         and not _has_host(c)}
+                         if c.targeting != "none" and not _has_host(c)}
 checks["…and every command that targets offers one, but /updates and /groups"] = (
     bool(table) and _targets_without_host == KNOWN_NO_HOST_OPTION)
 if table and _targets_without_host != KNOWN_NO_HOST_OPTION:

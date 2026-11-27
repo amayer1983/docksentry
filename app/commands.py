@@ -62,11 +62,11 @@ from dataclasses import dataclass
 #:   write_strict          per-container state writes that have no listing
 #:                         form (unpin, note, setlink); a write, like above
 #:   all_default           /cleanup: every host by default, one if named
-#:   read_no_option        a read whose Discord command offers no `host`
-#:                         option yet (/audit; D14 adds one), so Discord
-#:                         always reads every host
+#:
+#: There was a seventh, "read_no_option", for /audit while its Discord
+#: command had no `host` option; it went when /audit got one.
 TARGETING_MODES = ("none", "read", "write", "list_read_else_write",
-                   "write_strict", "all_default", "read_no_option")
+                   "write_strict", "all_default")
 
 
 @dataclass(frozen=True)
@@ -253,8 +253,9 @@ COMMANDS = [
             "help_audit", "help_detail_audit",
             discord_desc="Audit a container, or Docksentry itself when you name none",
             discord_options=(
-                _opt("container", "Container to audit — leave empty to audit Docksentry"),),
-            targeting="read_no_option"),
+                _opt("container", "Container to audit — leave empty to audit Docksentry"),
+                HOST_READ,),
+            targeting="read"),
     Command("backup",
             "Send a backup of settings, groups and pins as a file",
             "help_backup", "help_detail_backup",

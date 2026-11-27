@@ -1006,8 +1006,9 @@ class DiscordBot:
         its declaration reaches no host.
 
         The one read of the `host` option, and only where the declaration
-        offers one: /updates, /groups and (until D14) /audit have none on
-        Discord, so they get every host, which is what they read before.
+        offers one: /updates and /groups have none on Discord, so they
+        get every host, which is what they read before. /audit was the
+        third, until it got one.
         Also what a confirmation button re-resolves through, with the
         params it saved, so the press picks hosts by the same rule as the
         command that asked.

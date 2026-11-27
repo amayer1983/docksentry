@@ -953,11 +953,10 @@ PINNED_FOR = {}
 for _setup_ in SETUPS:
     PINNED_FOR[(_setup_, "auto container host:all")] = (
         "A2: autocomplete with `host: all` lists the local host")
-    PINNED_FOR[(_setup_, "/audit container:web")] = (
-        "D14: /audit has no host option and reads every host")
 for _r_ in ("/status host:all", "/status container:web host:all",
             "/logs container:web host:all", "/status host:zzz",
-            "/status host:local", "/logs container:web host:local"):
+            "/status host:local", "/logs container:web host:local",
+            "/audit container:web host:all"):
     PINNED_FOR.setdefault(("one", _r_), (
         "A2: on one host `all` stays an unknown host"
         if "all" in _r_ else "A2: one-host rows stay as they are"))
@@ -976,6 +975,11 @@ for _c_ in (None, "web", "web*", "nosuch"):
 for _cmd_ in ("check", "cleanup", "checkimages", "pin", "autoupdate",
               "protect", "cooldown", "trustrunning", "askmajor"):
     A2_TWINS.append(f"/{_cmd_} host:all")
+# D14: /audit has a host option now, and `all` on it is the read it was
+# before the option existed: every host.
+for _c_ in (None, "web", "web*", "nosuch"):
+    A2_TWINS.append("/audit" + (f" container:{_c_}" if _c_ else "")
+                    + " host:all")
 
 
 def _sans_host(rec):
@@ -1577,8 +1581,10 @@ BRANCH_NOTES = {
     "/cleanup": ":1424 → :2723, every host by default (read-style), the "
                 "lock guard per host.",
     "/checkimages": ":1426 → :2777, read targeting.",
-    "/audit": ":1409 → :2239; no host option, so a name is looked for on "
-              "every host.",
+    "/audit": ":1409 → :2239; read targeting. No host option until D14, "
+              "so a name was looked for on every host; now `host` narrows "
+              "it like /status. No container is the self-audit, whatever "
+              "`host` says.",
     "/restore": ":1411 → :1897, attachment checked by name and size, "
                 "fetched, then a confirmation.",
     "/selfupdate": ":1401 → :2030, selfupdate.start on a thread; private "
@@ -1696,6 +1702,42 @@ def q15_checks(recs):
                    "queued" not in st and "locked" not in st)
 
 
+#: D14: /audit's `host` option, driven on its own rather than read off
+#: the generated rows, which exist only while the option is declared.
+#: Before D14 the dispatcher did not read `host` for /audit (no option to
+#: offer), so every one of these looked on every host.
+#: (setup, options, hosts the backends may be asked on, text the answer
+#: must hold)
+_CLEAN = ("`{}`: clean — every non-default HostConfig and Config field "
+          "is restored on recreate. @{}")
+D14_ROWS = [
+    ("multi", [("container", "web"), ("host", "nas")], {"nas"},
+     _CLEAN.format("web", "nas")),
+    ("multi", [("container", "media"), ("host", "nas")], {"nas"},
+     _CLEAN.format("media", "nas")),
+    ("multi", [("container", "media"), ("host", "dead")], {"dead"},
+     "@dead"),
+    ("multi", [("container", "web"), ("host", "zzz")], set(),
+     "Unknown host `zzz`"),
+    ("one", [("container", "web"), ("host", "zzz")], set(),
+     "Unknown host `zzz`"),
+]
+
+
+def d14_checks():
+    for setup, opts, asked, said in D14_ROWS:
+        rec, esc = run_scenario(setup, [_c("audit", *opts)])
+        step = rec["steps"][0] if rec["steps"] else {}
+        text = "\n".join(o for o in step.get("out", [])
+                         if o.startswith("<edit> "))
+        label = " ".join(f"{k}:{v}" for k, v in opts)
+        yield (f"[{setup}] D14 /audit {label}: asks "
+               f"{', '.join(sorted(asked)) or 'no host'} only",
+               not esc and set(step.get("hosts") or {}) == asked)
+        yield (f"[{setup}] D14 /audit {label}: answers {said!r}",
+               said in text)
+
+
 def check():
     failed = 0
     for label, ok in trap_checks():
@@ -1740,6 +1782,9 @@ def check():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
     for label, ok in q15_checks(recs):
+        print(f"  {'PASS' if ok else 'FAIL'}  {label}")
+        failed += not ok
+    for label, ok in d14_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
     for label, ok in w3d_checks():
@@ -1813,7 +1858,7 @@ def main():
 # ── rows from core-split after A2, the 22 /status overview rows after
 # ── W5d, the 29 /status, /check and autocomplete rows after W7d,
 # ── the 4 busy rows and 18 new lock/updateall rows after Q15,
-# ── reviewed ──
+# ── the 24 /audit host rows after D14, reviewed ──
 EXPECTED = {
     # ── /status ─────────────────────────────────────────────────────
     # :1361 → :1447. `_hosts_for` (:1172, read: no host = every host, `all`
@@ -3304,7 +3349,9 @@ EXPECTED = {
                'audit': ['{"action": "/setlink", "actor": "u7", "detail": {"container": '
                          '"nosuch", "host": "zzz"}, "source": "discord"}']}},
     # ── /audit ──────────────────────────────────────────────────────
-    # :1409 → :2239; no host option, so a name is looked for on every host.
+    # :1409 → :2239; read targeting. No host option until D14, so a name was
+    # looked for on every host; now `host` narrows it like /status. No
+    # container is the self-audit, whatever `host` says.
     ('multi', '/audit'): {'steps': [{'do': 'cmd /audit',
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔍 **Docksentry, looking at itself**\n'
@@ -3329,6 +3376,84 @@ EXPECTED = {
                                    'inspect t=30, inspect --format ×2'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/audit", "actor": "u7", "source": "discord"}']}},
+    ('multi', '/audit host:nas'): {'steps': [{'do': "cmd /audit host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> 🔍 **Docksentry, looking at itself**\n'
+                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
+                        'with nothing mounted.\n'
+                        '• I am container `docksentry`\n'
+                        '• 0 mount(s) of my own  []'],
+                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
+                                   'inspect t=30, inspect --format ×2'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "nas"}, '
+                         '"source": "discord"}']}},
+    ('one', '/audit host:nas'): {'steps': [{'do': "cmd /audit host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> 🔍 **Docksentry, looking at itself**\n'
+                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
+                        'with nothing mounted.\n'
+                        '• I am container `docksentry`\n'
+                        '• 0 mount(s) of my own  []'],
+                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
+                                   'inspect t=30, inspect --format ×2'}}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "nas"}, '
+                         '"source": "discord"}']}},
+    ('multi', '/audit host:all'): {'steps': [{'do': "cmd /audit host:'all'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> 🔍 **Docksentry, looking at itself**\n'
+                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
+                        'with nothing mounted.\n'
+                        '• I am container `docksentry`\n'
+                        '• 0 mount(s) of my own  []'],
+                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
+                                   'inspect t=30, inspect --format ×2'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "all"}, '
+                         '"source": "discord"}']}},
+    ('one', '/audit host:all'): {'steps': [{'do': "cmd /audit host:'all'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> 🔍 **Docksentry, looking at itself**\n'
+                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
+                        'with nothing mounted.\n'
+                        '• I am container `docksentry`\n'
+                        '• 0 mount(s) of my own  []'],
+                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
+                                   'inspect t=30, inspect --format ×2'}}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "all"}, '
+                         '"source": "discord"}']}},
+    ('multi', '/audit host:zzz'): {'steps': [{'do': "cmd /audit host:'zzz'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> 🔍 **Docksentry, looking at itself**\n'
+                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
+                        'with nothing mounted.\n'
+                        '• I am container `docksentry`\n'
+                        '• 0 mount(s) of my own  []'],
+                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
+                                   'inspect t=30, inspect --format ×2'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "zzz"}, '
+                         '"source": "discord"}']}},
+    ('one', '/audit host:zzz'): {'steps': [{'do': "cmd /audit host:'zzz'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> 🔍 **Docksentry, looking at itself**\n'
+                        '0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 '
+                        'with nothing mounted.\n'
+                        '• I am container `docksentry`\n'
+                        '• 0 mount(s) of my own  []'],
+                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                                   'inspect --format ×2, inspect t=10, ps -a -q t=15, '
+                                   'inspect t=30, inspect --format ×2'}}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"host": "zzz"}, '
+                         '"source": "discord"}']}},
     ('multi', '/audit container:web'): {'steps': [{'do': "cmd /audit container:'web'",
                 'out': ['<ack deferred ephemeral>',
                         '<edit> ✅ `web`: clean — every non-default HostConfig and Config '
@@ -3345,6 +3470,47 @@ EXPECTED = {
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
                          '"web"}, "source": "discord"}']}},
+    ('multi', '/audit container:web host:nas'): {'steps': [{'do': "cmd /audit container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ✅ `web`: clean — every non-default HostConfig and Config '
+                        'field is restored on recreate. @nas  []'],
+                'hosts': {'nas': 'ps -a --format, inspect t=10'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('one', '/audit container:web host:nas'): {'steps': [{'do': "cmd /audit container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `nas`. Managed hosts: `local`  []']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('multi', '/audit container:web host:all'): {'steps': [{'do': "cmd /audit container:'web' host:'all'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ✅ `web`: clean — every non-default HostConfig and Config '
+                        'field is restored on recreate.  []'],
+                'hosts': {'local': 'ps -a --format, inspect t=10'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "all"}, "source": "discord"}']}},
+    ('one', '/audit container:web host:all'): {'steps': [{'do': "cmd /audit container:'web' host:'all'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `all`. Managed hosts: `local`  []']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "all"}, "source": "discord"}']}},
+    ('multi', '/audit container:web host:zzz'): {'steps': [{'do': "cmd /audit container:'web' host:'zzz'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `zzz`. Managed hosts: `local`, `nas`, '
+                        '`dead`, `refused`, `flaky`  []']}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "zzz"}, "source": "discord"}']}},
+    ('one', '/audit container:web host:zzz'): {'steps': [{'do': "cmd /audit container:'web' host:'zzz'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `zzz`. Managed hosts: `local`  []']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "zzz"}, "source": "discord"}']}},
     ('multi', '/audit container:web*'): {'steps': [{'do': "cmd /audit container:'web*'",
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `web*` not found.  []'],
@@ -3363,6 +3529,49 @@ EXPECTED = {
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
                          '"web*"}, "source": "discord"}']}},
+    ('multi', '/audit container:web* host:nas'): {'steps': [{'do': "cmd /audit container:'web*' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> Container `web*` not found. @nas  []'],
+                'hosts': {'nas': 'ps -a --format'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web*", "host": "nas"}, "source": "discord"}']}},
+    ('one', '/audit container:web* host:nas'): {'steps': [{'do': "cmd /audit container:'web*' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `nas`. Managed hosts: `local`  []']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web*", "host": "nas"}, "source": "discord"}']}},
+    ('multi', '/audit container:web* host:all'): {'steps': [{'do': "cmd /audit container:'web*' host:'all'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> Container `web*` not found.  []'],
+                'hosts': {'local': 'ps -a --format',
+                          'nas': 'ps -a --format',
+                          'dead': 'ps -a --format',
+                          'refused': 'ps -a --format',
+                          'flaky': 'ps -a --format'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web*", "host": "all"}, "source": "discord"}']}},
+    ('one', '/audit container:web* host:all'): {'steps': [{'do': "cmd /audit container:'web*' host:'all'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `all`. Managed hosts: `local`  []']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web*", "host": "all"}, "source": "discord"}']}},
+    ('multi', '/audit container:web* host:zzz'): {'steps': [{'do': "cmd /audit container:'web*' host:'zzz'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `zzz`. Managed hosts: `local`, `nas`, '
+                        '`dead`, `refused`, `flaky`  []']}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web*", "host": "zzz"}, "source": "discord"}']}},
+    ('one', '/audit container:web* host:zzz'): {'steps': [{'do': "cmd /audit container:'web*' host:'zzz'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `zzz`. Managed hosts: `local`  []']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"web*", "host": "zzz"}, "source": "discord"}']}},
     ('multi', '/audit container:nosuch'): {'steps': [{'do': "cmd /audit container:'nosuch'",
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `nosuch` not found.  []'],
@@ -3381,6 +3590,49 @@ EXPECTED = {
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
                          '"nosuch"}, "source": "discord"}']}},
+    ('multi', '/audit container:nosuch host:nas'): {'steps': [{'do': "cmd /audit container:'nosuch' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> Container `nosuch` not found. @nas  []'],
+                'hosts': {'nas': 'ps -a --format'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"nosuch", "host": "nas"}, "source": "discord"}']}},
+    ('one', '/audit container:nosuch host:nas'): {'steps': [{'do': "cmd /audit container:'nosuch' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `nas`. Managed hosts: `local`  []']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"nosuch", "host": "nas"}, "source": "discord"}']}},
+    ('multi', '/audit container:nosuch host:all'): {'steps': [{'do': "cmd /audit container:'nosuch' host:'all'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> Container `nosuch` not found.  []'],
+                'hosts': {'local': 'ps -a --format',
+                          'nas': 'ps -a --format',
+                          'dead': 'ps -a --format',
+                          'refused': 'ps -a --format',
+                          'flaky': 'ps -a --format'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"nosuch", "host": "all"}, "source": "discord"}']}},
+    ('one', '/audit container:nosuch host:all'): {'steps': [{'do': "cmd /audit container:'nosuch' host:'all'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `all`. Managed hosts: `local`  []']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"nosuch", "host": "all"}, "source": "discord"}']}},
+    ('multi', '/audit container:nosuch host:zzz'): {'steps': [{'do': "cmd /audit container:'nosuch' host:'zzz'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `zzz`. Managed hosts: `local`, `nas`, '
+                        '`dead`, `refused`, `flaky`  []']}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"nosuch", "host": "zzz"}, "source": "discord"}']}},
+    ('one', '/audit container:nosuch host:zzz'): {'steps': [{'do': "cmd /audit container:'nosuch' host:'zzz'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `zzz`. Managed hosts: `local`  []']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/audit", "actor": "u7", "detail": {"container": '
+                         '"nosuch", "host": "zzz"}, "source": "discord"}']}},
     # ── /restore ────────────────────────────────────────────────────
     # :1411 → :1897, attachment checked by name and size, fetched, then a
     # confirmation.

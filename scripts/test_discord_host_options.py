@@ -78,11 +78,11 @@ checks["the declarations were read"] = len(REACHING) >= 20
 #: Declared to reach hosts, and no `host` option on Discord — measured,
 #: listed so the set can only change on purpose. /updates lists the whole
 #: pending file and /groups every host's groups; Telegram narrows both
-#: with @host. /audit reads every host and gets its option in D14.
-NO_HOST_OPTION = {"updates", "groups", "audit"}
+#: with @host. /audit was the third until D14 gave it the option.
+NO_HOST_OPTION = {"updates", "groups"}
 _without = {n for n in REACHING if "host" not in opts_of.get(n, ())}
 checks["every command that reaches hosts offers a host option, "
-       "but /updates, /groups and /audit"] = _without == NO_HOST_OPTION
+       "but /updates and /groups"] = _without == NO_HOST_OPTION
 if _without != NO_HOST_OPTION:
     print(f"  → reaching hosts without a host option: {sorted(_without)}")
 # The other direction: an option offered for a command whose declaration
