@@ -1296,8 +1296,15 @@ class TelegramBot:
         # multiple Docksentry instances posting into a shared Telegram
         # group. Empty by default — no-op on single-host setups.
         label = "" if _held else (self.config.bot_label or "").strip()
+        room = 0
         if label:
             text = f"{label} · {text}"
+            # TELEGRAM_LIMIT leaves room for the label, so the label does
+            # not count against it — up to what still keeps a part with
+            # its closing fence under 4096. Counted against it, a batch
+            # status near the limit sent again went out in two parts and
+            # the status lived on in the tiny second one (UX1 review).
+            room = min(len(label) + 3, 4096 - 8 - TELEGRAM_LIMIT)
 
         # Say it where it will actually be read. The log line is for
         # whoever goes looking; this is for the person who only ever sees
@@ -1316,7 +1323,7 @@ class TelegramBot:
         # never arrived (#56). Split here rather than at the call sites, so
         # a caller cannot forget; short messages take the same path they
         # always did and are not touched.
-        parts = split_for_telegram(text)
+        parts = split_for_telegram(text, TELEGRAM_LIMIT + room)
         result = None
         unsent, rejected = [], []
         # A held message is retried inside the scheduler loop, so it gets a

@@ -396,6 +396,11 @@ _fi = next((i for i, (m, t) in enumerate(_calls)
 checks["…right after the edit that shows it"] = (
     _fi is not None and _fi > 0 and _calls[_fi - 1][0] == "editMessageText"
     and _fail in _calls[_fi - 1][1])
+# The failure message is a send of the update thread too: one attempt,
+# no sleeping, never held. The closing result carries the line anyway.
+_fsend = [kw for d, kw in tg.sends() if d.get("text") == _fail]
+checks["…in one attempt, never held for redelivery"] = (
+    len(_fsend) == 1 and _fsend[0].get("once") is True)
 
 # ═════ 3. an edit that does not land ═══════════════════════════════════
 bot, eng, w, tg, pl, reg, cfg = build(
@@ -457,18 +462,21 @@ checks["an edit that raises takes no update down: all nine ran, the "
 # driver: under a 429 with retry_after 5 the update thread slept 90 s
 # for three containers and nine stale status messages were held, sent
 # later with a sound. Sleeps and held messages are recorded, not done.
-def run_limited(how, pending=NINE):
+def run_limited(how, pending=NINE, fail=()):
     """'Update all' over `pending`; the opening goes out, then Telegram
     answers every sendMessage and editMessageText with `how`: "429"
     (retry_after 5), "down" (no answer) or "parse" (a send with
     Markdown is refused as unparseable, everything else 429). Returns the world and what
     happened: the calls (method, data, timeout), the sleeps on this
-    thread, the texts held for redelivery."""
+    thread, the texts held for redelivery. The containers in `fail`
+    fail their update."""
     import urllib.error
     import urllib.parse
     import urllib.request
     import notify_retry
     bot, eng, w, tg, pl, reg, cfg = build(pending)
+    for n in fail:
+        w.fail[n] = "pull failed"
     del bot.api_call                    # the real one again
     calls, slept, held, state = [], [], [], {"opened": False, "id": 200}
 
@@ -555,6 +563,26 @@ for _how, _waits in (("429", [5.0, 5.0]), ("down", [2, 4])):
            f"retries"] = _slept == _waits
     checks[f"…({_how}) and all nine updates ran"] = len(w.order) == 9
 
+# The same with every container failing. Measured on 8eaa3c1 with this
+# driver: each failure line went out as a normal send, under the 429
+# 40 s of sleeping instead of 10 and four messages held instead of one,
+# under the outage 24 s instead of 6. A status that is given up says no
+# failure of its own; the closing result lists them.
+_FAIL3 = ("web", "db", "cache")
+for _how, _waits in (("429", [5.0, 5.0]), ("down", [2, 4])):
+    ok, w, _calls, _slept, _held = run_limited(_how, NINE[:3], _FAIL3)
+    _lone = [c for c in _calls if c[0] == "sendMessage"
+             and c[1].get("text", "").startswith("❌")]
+    checks[f"…({_how}) three containers fail: no failure line of its own "
+           f"once the status is given up"] = ok and _lone == []
+    checks[f"…({_how}) the update thread still waits only for the "
+           f"result's own retries"] = _slept == _waits
+    checks[f"…({_how}) and only the result is held, with the three "
+           f"failures in it"] = (
+        len(_held) == 1 and _held[0].startswith("*Update Result:*\n\n")
+        and all(f"❌ `{n}`: pull failed" in _held[0] for n in _FAIL3)
+        and len(w.order) == 3)
+
 # The status sent again is refused as unparseable, and its retry without
 # Markdown meets the 429: that retry is one attempt too. The closing
 # result takes the same two steps and keeps its retries.
@@ -592,6 +620,18 @@ checks["an opening Telegram answered without a message id is never "
     and loud[1] == "*Update Result:*\n\n" + "\n".join(
         f"✅ {label_of(h, n)}: updated" for h, n in NINE))
 
+# The same with a failure: no status to show it in, so the failure is
+# not said on its own either; the closing result lists it, as the
+# batch said it before UX1 (a start and a result).
+bot, eng, w, tg, pl, reg, cfg = build(NINE, ids=False)
+w.fail["cache"] = "pull failed"
+ok, err = run_all(bot, reg)
+loud = tg.loud()
+checks["…a failure under such an opening is not said on its own; the "
+       "closing result lists it"] = (
+    ok and len(loud) == 2 and "❌ `cache`: pull failed" in loud[1]
+    and loud[1].startswith("*Update Result:*\n\n"))
+
 # ═════ 5. a result too long for one message ════════════════════════════
 bot, eng, w, tg, pl, reg, cfg = build(NINE)
 for _h, n in NINE:
@@ -618,6 +658,46 @@ checks["with a BOT_LABEL every edit keeps the label in front, as the "
        "opening has it"] = (
     ok and bool(_edits) and tg.loud()[0].startswith("🖥 pve1 · ")
     and all(d.get("text", "").startswith("🖥 pve1 · ") for d, _kw in _edits))
+
+# A status near the limit, sent again after a refused edit with a label
+# in front: one message, and the next edit goes to it. Measured on
+# 8eaa3c1: the label counted against the limit, so 3897 characters went
+# out as 3898 + 7, the status took the id of the 7, and every later edit
+# put the whole status there and left a stale first part behind.
+import live_status as _ls                                   # noqa: E402
+bot, eng, w, tg, pl, reg, cfg = build(
+    NINE[:1], label="🖥 pve1", edit_answer=lambda n: "gone" if n == 1
+    else "ok")
+_big = _ls.render("⏳ Updating · 100/121", ["✅ `c`: " + "y" * 34] * 120,
+                 "`x`", ["a"])
+_st = _ls.LiveStatus(bot, {"ok": True, "result": {"message_id": 5}}, "")
+_ok1, _r1 = attempt(quiet, _st.show, _big)
+_again = tg.silent()
+_ok2, _r2 = attempt(quiet, _st.show, _big[:-1] + "b")
+_last = tg.edit_calls()[-1][0] if tg.edit_calls() else {}
+checks["with a BOT_LABEL a status near the limit sent again is one "
+       "message, label in front"] = (
+    _ok1 and _r1 is True and len(_big) == 3900 and len(_again) == 1
+    and _again[0].get("text") == "🖥 pve1 · " + _big)
+checks["…and the next edit goes to that message"] = (
+    _ok2 and _r2 is True and len(_again) == 1 and _last.get("message_id")
+    == tg.next_id and len(_last.get("text", "")) <= 4096)
+
+# A long message with a label is still split, every part within 4096.
+bot, eng, w, tg, pl, reg, cfg = build(NINE[:1], label="🖥 pve1")
+quiet(bot.send_message, "\n".join("z" * 70 for _ in range(120)))
+_parts = [d.get("text", "") for d, _kw in tg.sends()]
+checks["…a message too long for one is still split with a label, each "
+       "part within Telegram's 4096"] = (
+    len(_parts) == 3 and all(len(t) <= 4096 for t in _parts)
+    and _parts[0].startswith("🖥 pve1 · "))
+# A label far longer than anyone sets: the room it gets is capped, so a
+# part still fits.
+bot, eng, w, tg, pl, reg, cfg = build(NINE[:1], label="L" * 300)
+quiet(bot.send_message, "\n".join("z" * 70 for _ in range(120)))
+_parts = [d.get("text", "") for d, _kw in tg.sends()]
+checks["…and with a label of 300 characters"] = (
+    len(_parts) >= 3 and all(len(t) <= 4096 for t in _parts))
 
 # ═════ 7. the batch's own guard ════════════════════════════════════════
 bot, eng, w, tg, pl, reg, cfg = build(NINE[:3])

@@ -8732,10 +8732,10 @@ GUARDED = [
     ("…nor one that cannot be shown while it runs",
      "app/live_status.py",
      "            for line in self.live.new_failures(lines):\n"
-     "                self.say(line)\n"
+     "                self.alert(line)\n"
      "        except Exception as e:                              # noqa: BLE001\n",
      "            for line in self.live.new_failures(lines):\n"
-     "                self.say(line)\n"
+     "                self.alert(line)\n"
      "        except ZeroDivisionError as e:                      # MUTATION\n",
      "test_live_status.py"),
     ("a long status is kept under Telegram's limit, newest lines kept",
@@ -8899,6 +8899,33 @@ GUARDED = [
      "app/telegram_bot.py",
      "        if (not _held and not once\n",
      "        if (not _held\n",
+     "test_live_status.py"),
+
+    # UX1 review, second round: a failed container's own line still went
+    # through the normal send. Measured on 8eaa3c1 with three failing
+    # containers under a 429: 40 s asleep and four messages held instead
+    # of 10 s and one. And a status near the limit sent again with a
+    # BOT_LABEL went out in two parts. Each applied by hand in a copy,
+    # red, no traceback.
+    ("a failed container's own line is one attempt (`once`), never held",
+     "app/live_status.py",
+     "            self.live.sender.send_message(line, auto=self.auto, once=True)\n",
+     "            self.live.sender.send_message(line, auto=self.auto)\n",
+     "test_live_status.py"),
+    ("…and said only while the status is live; the result lists it otherwise",
+     "app/live_status.py",
+     "        if self.live is not None and self.live.live:\n",
+     "        if self.live is not None:\n",
+     "test_live_status.py"),
+    ("a BOT_LABEL does not count against the split limit",
+     "app/telegram_bot.py",
+     "            room = min(len(label) + 3, 4096 - 8 - TELEGRAM_LIMIT)\n",
+     "            room = 0\n",
+     "test_live_status.py"),
+    ("…up to what keeps a part under 4096",
+     "app/telegram_bot.py",
+     "            room = min(len(label) + 3, 4096 - 8 - TELEGRAM_LIMIT)\n",
+     "            room = len(label) + 3\n",
      "test_live_status.py"),
 
 ]

@@ -21,7 +21,8 @@ the update it reports on down with it.
 
 #: What a status message may hold. Telegram's limit is 4096; kept under
 #: it like `telegram_bot.TELEGRAM_LIMIT` (3900), so a BOT_LABEL prefix
-#: still fits.
+#: still fits: in an edit, and in a send, which does not count the
+#: label against its limit.
 LIMIT = 3900
 
 #: The glyph of the container that is being updated right now, and of
@@ -151,7 +152,8 @@ class BatchStatus:
     queue drain and the scheduled batch share.
 
     `say(text)` sends a message that notifies and returns what the send
-    answered: the opening, a failure, the closing. `t` is the translator,
+    answered: the opening and the closing. A failure goes to the
+    status's own sender instead (`alert`). `t` is the translator,
     `progress_key` the i18n key of the running headline (`done`,
     `total`). The opening is the first `step`, unless the caller opened
     the message itself and handed it to `opened` (the scheduled batch
@@ -177,7 +179,8 @@ class BatchStatus:
         """Show the batch as it stands: `lines` finished (every result
         line so far, in order), `running` the name of the container being
         updated or None, `waiting` the names after it. A failure line not
-        seen before is said at once, in a message that notifies."""
+        seen before is said at once, in a message that notifies
+        (`alert`)."""
         try:
             text = render(self.t(self.progress_key, done=done, total=total),
                           lines, running, waiting)
@@ -186,9 +189,21 @@ class BatchStatus:
             else:
                 self.live.show(text)
             for line in self.live.new_failures(lines):
-                self.say(line)
+                self.alert(line)
         except Exception as e:                              # noqa: BLE001
             self.log(f"Update status could not be shown: {e}")
+
+    def alert(self, line):
+        """A failure, said at once in a message that notifies, while the
+        status is live. One attempt and never held (`once`), like the
+        status's own send: it goes out on the update's thread, and under
+        a 429 or an outage a normal send slept 10 s and more for every
+        failed container and delivered the line later on top of the
+        result (measured on 8eaa3c1). A status that is not live — never
+        got an id, or was given up — says no failure on its own: `close`
+        sends the whole result then, and that lists it."""
+        if self.live is not None and self.live.live:
+            self.live.sender.send_message(line, auto=self.auto, once=True)
 
     def settle(self, head, lines):
         """The last edit, with the whole result: `head`, a blank line,
