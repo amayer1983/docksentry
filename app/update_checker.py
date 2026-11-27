@@ -4115,7 +4115,7 @@ class UpdateChecker:
             # eye on it, but treat as a soft success so the group-abort
             # logic doesn't skip the rest of the group.
             tail = self._tail_logs(name, lines=10)
-            detail = f"🗓️ {old_created} → {new_created}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
+            detail = f"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
             msg = (f"⚠ Updated but still 'starting' after our wait — left in place, "
                    f"Docker will keep checking. ({detail})")
             if tail:
@@ -4123,7 +4123,7 @@ class UpdateChecker:
             self._save_history(name, image, True, f"compose: {detail} (slow start)")
             return True, msg
 
-        detail = f"🗓️ {old_created} → {new_created}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
+        detail = f"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
         self._save_history(name, image, True, f"compose: {detail}")
         return True, f"OK ({detail}){layer_note}"
 
@@ -4857,6 +4857,21 @@ class UpdateChecker:
             return ""
         return v
 
+    def _date_detail(self, old_created, new_created):
+        """The date part of an update's result line: `🗓️ old → new`.
+
+        Two equal dates read like "nothing happened" — a rebuild published
+        the same day as the image it replaces (UX4). Then the line says it
+        is a new build of that date. The update only runs because the
+        registry has a different digest for the tag, and the container is
+        checked to run the pulled image; that the two image IDs differ is
+        not compared here. Unknown dates (`?`) stay as they are: two
+        unknowns are not the same build.
+        """
+        if old_created == new_created and old_created not in ("", "?"):
+            return "🗓️ " + self._t("update_new_build", date=new_created)
+        return f"🗓️ {old_created} → {new_created}"
+
     @staticmethod
     def _format_version_arrow(old_version, new_version):
         """Return ` (v{old} → v{new})` when both versions are present
@@ -5341,7 +5356,8 @@ class UpdateChecker:
                     return False, msg
                 self._attach_extra_networks(name, config)
                 outcome, state, health = self._wait_healthy(name)
-                detail = (f"🗓️ {old_created} → {new_created}, 📦 {new_size}"
+                detail = (f"{self._date_detail(old_created, new_created)}, "
+                          f"📦 {new_size}"
                           f"{getattr(self, '_version_arrow', '')}")
                 # No rollback target exists for a --rm container, so even
                 # on an unhealthy result we leave the freshly-created
@@ -5513,7 +5529,7 @@ class UpdateChecker:
                 # whose failure nobody notices is how `<name>_old`
                 # containers pile up (#56, @LeeNX).
                 self.backend.rm(old_name, force=True, timeout=30)
-                detail = f"🗓️ {old_created} → {new_created}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
+                detail = f"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
                 msg = (f"⚠ Updated but still 'starting' after our wait — left running. "
                        f"Docker's own healthcheck will keep checking. ({detail})")
                 if tail:
@@ -5544,7 +5560,7 @@ class UpdateChecker:
             self.backend.rm(old_name, force=True, timeout=30)
             self._debug(f"  Recreated successfully: {name} (health: {health or 'ok'})")
 
-            detail = f"🗓️ {old_created} → {new_created}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
+            detail = f"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
             if "force-killed" in (stop_detail or ""):
                 # The old container ignored SIGTERM and had to be SIGKILLed
                 # (exit 137). Say so, rather than a bare ✅ that leaves the

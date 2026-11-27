@@ -7633,10 +7633,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01\n'
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01  [4 buttons]',
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [4 buttons]',
                         '<webhook ok> {"containers": [{"compose": false, "created": '
                         '"2026-01-01", "image": "nginx:1.25", "name": "web", '
                         '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
@@ -7664,7 +7664,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
                         '<webhook ok> {"containers": [{"compose": false, "created": '
                         '"2026-01-01", "image": "nginx:1.25", "name": "web", '
                         '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
@@ -7738,10 +7738,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01\n'
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01  [4 buttons]',
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [4 buttons]',
                         '<webhook ok> {"containers": [{"compose": false, "created": '
                         '"2026-01-01", "image": "nginx:1.25", "name": "web", '
                         '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
@@ -7774,10 +7774,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01\n'
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01  [4 buttons]',
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [4 buttons]',
                         '<webhook ok> {"containers": [{"compose": false, "created": '
                         '"2026-01-01", "image": "nginx:1.25", "name": "web", '
                         '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
@@ -7797,7 +7797,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
                         '<webhook ok> {"containers": [{"compose": false, "created": '
                         '"2026-01-01", "image": "nginx:1.25", "name": "web", '
                         '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
@@ -7814,7 +7814,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
                         '<webhook ok> {"containers": [{"compose": false, "created": '
                         '"2026-01-01", "image": "nginx:1.25", "name": "web", '
                         '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
@@ -7862,10 +7862,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01\n'
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01  [4 buttons]',
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [4 buttons]',
                         '<webhook ok> {"containers": [{"compose": false, "created": '
                         '"2026-01-01", "image": "nginx:1.25", "name": "web", '
                         '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
@@ -7893,7 +7893,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
                         '<webhook ok> {"containers": [{"compose": false, "created": '
                         '"2026-01-01", "image": "nginx:1.25", "name": "web", '
                         '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '

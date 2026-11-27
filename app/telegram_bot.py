@@ -2444,7 +2444,10 @@ class TelegramBot:
                 _names = [self._display_name(u) for u in auto_updates]
                 _shown = _names[:12]
                 _rest = len(_names) - len(_shown)
-                _list = ", ".join(f"`{n}`" for n in _shown)
+                # `_display_name` quotes a name (or makes it a link)
+                # already; quoting it again gave ``web`` and a link
+                # inside code (UX4).
+                _list = ", ".join(_shown)
                 if _rest:
                     _list += self.t("and_n_more", n=_rest)
                 # The announcement opens the batch's status message in
@@ -2678,7 +2681,6 @@ class TelegramBot:
         for u in updates:
             size = u.get('size', '?')
             created = u.get('created', '?')
-            compose_tag = " 🐳" if u.get("compose_project") else ""
             # HEAD badge for the first member of a group (matches the
             # Web UI Groups page badge added in v1.21.0). Only emitted
             # when the user has at least two members in the group —
@@ -2696,7 +2698,11 @@ class TelegramBot:
             # result-message paths via _display_name().
             shown = (self._display_name(u, host=False) if one_host
                      else self._display_name(u))
-            names.append(f"• {shown}{head_badge} ({u['image']}){compose_tag}{self._version_badge(u)}\n  📦 {size} | 🗓️ {self.t('current')}: {created}")
+            # The date is the build date of the image the container runs
+            # now; "Current: …" read like "the newest is from …" (UX4).
+            # No 🐳 for a Compose container: it sat where the 🔖 version
+            # goes and told nobody anything they act on.
+            names.append(f"• {shown}{head_badge} ({u['image']}){self._version_badge(u)}\n  📦 {size} | 🗓️ {self.t('update_image_from', date=created)}")
         text = head + "\n\n" + "\n".join(names)
 
         # Snapshot this notification's exact container set, keyed by a
@@ -2820,9 +2826,11 @@ class TelegramBot:
             name = u["name"]
             size = u.get("size", "?")
             created = u.get("created", "?")
-            compose_tag = " 🐳" if u.get("compose_project") else ""
-            block = [f"\n• {self._display_name(u)} ({u['image']}){compose_tag}"
-                     f"\n  📦 {size} | 🗓️ {self.t('current')}: {created}"]
+            # The same line as "Updates Available" (UX4); how a Compose
+            # container is recreated is the path line below.
+            block = [f"\n• {self._display_name(u)} ({u['image']})"
+                     f"\n  📦 {size} | 🗓️ "
+                     f"{self.t('update_image_from', date=created)}"]
             # Update path — mirror _update_compose's own fallback rule: the
             # compose path only runs when the YAML is actually reachable from
             # inside Docksentry, otherwise it falls back to standalone.

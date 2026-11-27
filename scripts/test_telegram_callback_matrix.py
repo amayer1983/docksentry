@@ -1842,7 +1842,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -1880,7 +1880,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -1918,10 +1918,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -1979,7 +1979,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2022,10 +2022,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas 👑 '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web @nas→update_one:nas/web | 🔄 '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web @nas→update_one:nas/web | 🔄 '
                         'web→update_one:web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -2094,7 +2094,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) 👑 '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2143,13 +2143,13 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://hub.docker.com/_/nginx) @dead (nginx:1.25) 🔖 '
                         'v1.0.0 → v1.1.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🔄 web @dead→update_one:dead/web] [🚀 '
                         'Update all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -2235,10 +2235,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @dead '
                         '(nginx:1.25) 🔖 v1.0.0 → v1.1.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@dead→update_one:dead/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
@@ -2300,13 +2300,13 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @gone '
                         '(nginx:1.25) 🔖 v1.0.0 → v1.1.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🔄 web @gone→update_one:gone/web] [🚀 '
                         'Update all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
@@ -2391,10 +2391,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @gone '
                         '(nginx:1.25) 🔖 v1.0.0 → v1.1.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@gone→update_one:gone/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
@@ -2481,10 +2481,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -2514,7 +2514,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2539,10 +2539,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -2599,7 +2599,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2672,10 +2672,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -2710,7 +2710,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2744,10 +2744,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -2772,7 +2772,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2809,10 +2809,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -2842,7 +2842,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2869,10 +2869,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -2901,7 +2901,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -3015,10 +3015,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -3057,7 +3057,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -3163,10 +3163,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -3229,7 +3229,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -3272,10 +3272,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -3305,7 +3305,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -3643,10 +3643,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -3681,7 +3681,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -4707,10 +4707,10 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
                         '• [web](https://github.com/example/web/releases/latest) @nas '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web | 🔄 web '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
@@ -4745,7 +4745,7 @@ EXPECTED = {
                         '\n'
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 ? | 🗓️ Current: ?  [🔄 web→update_one:web] [🚀 Update '
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
                         'all→update_all:1 | ✋ Manual→update_skip]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],

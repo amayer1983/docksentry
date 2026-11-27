@@ -844,7 +844,7 @@ _W3_FOUND = (_W3_DETAIL.format(tag="", health=" (healthy)") + "  [2 buttons]",
 #: and its line carries no `@host`.
 _W3_AVAIL = ("🔄 *1 update* · `{host}`\n\n• [web](https://github.com/"
              "example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → "
-             "v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]")
+             "v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]")
 _W3_RESULT = ("*Update Result:*\n\n✅ [web](https://github.com/example/web/"
               "releases/latest){tag}: updated (stand-in)")
 _W3_LINK = "[web](https://github.com/example/web/releases/latest){tag}"
@@ -2197,8 +2197,8 @@ EXPECTED = {
     # so it resolves '--dry-run' as a container name.
     ('multi', '/check'): dict(
         out=['🔍 Checking for updates...',
-             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
-             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
+             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
+             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '⚠️ Host `dead` could not be checked: no answer within 30 seconds',
              '⚠️ Host `refused` could not be checked: could not list containers (rc=255): ssh: connect to host 192.0.2.30 port 22: Connection refused',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
@@ -2210,15 +2210,15 @@ EXPECTED = {
         raised=None),
     ('single', '/check'): dict(
         out=['🔍 Checking for updates...',
-             '🔄 *1 update*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+             '🔄 *1 update*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
         hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local'],
         raised=None),
     ('multi', '/check web'): dict(
         out=['⚠ `dead` unreachable: no answer within 10 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused',
              '🔍 Checking for updates...',
-             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
-             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
+             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
+             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
                'nas': 'ps -a --format t=10, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
@@ -2229,15 +2229,15 @@ EXPECTED = {
         raised=None),
     ('single', '/check web'): dict(
         out=['🔍 Checking for updates...',
-             '🔄 *1 update*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+             '🔄 *1 update*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=["check_all@local only=['web']"],
         raised=None),
     ('multi', '/check web*'): dict(
         out=['⚠ `dead` unreachable: no answer within 10 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused',
              '🔍 Checking for updates...',
-             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
-             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
+             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
+             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
                'nas': 'ps -a --format t=10, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
@@ -2248,13 +2248,13 @@ EXPECTED = {
         raised=None),
     ('single', '/check web*'): dict(
         out=['🔍 Checking for updates...',
-             '🔄 *1 update*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+             '🔄 *1 update*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=["check_all@local only=['web', 'webdav']"],
         raised=None),
     ('multi', '/check web @nas'): dict(
         out=['🔍 Checking for updates...',
-             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
         hosts={'local': 'inspect --format t=5',
                'nas': 'ps -a --format t=10, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=["check_all@nas only=['web']"],
@@ -2267,8 +2267,8 @@ EXPECTED = {
     ('multi', '/check web @all'): dict(
         out=['⚠ `dead` unreachable: no answer within 10 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused',
              '🔍 Checking for updates...',
-             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
-             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
+             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
+             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
                'nas': 'ps -a --format t=10, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
@@ -2294,8 +2294,8 @@ EXPECTED = {
         raised=None),
     ('multi', '/check --dry-run'): dict(
         out=['🔍 Checking for updates...',
-             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
-             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
              '⚠️ Host `dead` could not be checked: no answer within 30 seconds',
              '⚠️ Host `refused` could not be checked: could not list containers (rc=255): ssh: connect to host 192.0.2.30 port 22: Connection refused',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
@@ -2307,14 +2307,14 @@ EXPECTED = {
         raised=None),
     ('single', '/check --dry-run'): dict(
         out=['🔍 Checking for updates...',
-             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
         hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local', 'tags@local:library/nginx'],
         raised=None),
     ('multi', '/check dry-run'): dict(
         out=['🔍 Checking for updates...',
-             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
-             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
              '⚠️ Host `dead` could not be checked: no answer within 30 seconds',
              '⚠️ Host `refused` could not be checked: could not list containers (rc=255): ssh: connect to host 192.0.2.30 port 22: Connection refused',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
@@ -2326,7 +2326,7 @@ EXPECTED = {
         raised=None),
     ('single', '/check dry-run'): dict(
         out=['🔍 Checking for updates...',
-             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
         hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local', 'tags@local:library/nginx'],
         raised=None),
@@ -2382,7 +2382,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/check @nas'): dict(
         out=['🔍 Checking for updates...',
-             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
         hosts={'local': 'inspect --format t=5',
                'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@nas'],
@@ -2394,8 +2394,8 @@ EXPECTED = {
         raised=None),
     ('multi', '/check @all'): dict(
         out=['🔍 Checking for updates...',
-             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
-             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]',
+             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
+             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '⚠️ Host `dead` could not be checked: no answer within 30 seconds',
              '⚠️ Host `refused` could not be checked: could not list containers (rc=255): ssh: connect to host 192.0.2.30 port 22: Connection refused',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
@@ -2422,7 +2422,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/check @local'): dict(
         out=['🔍 Checking for updates...',
-             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
         hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local'],
         raised=None),
@@ -2433,7 +2433,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/check @NAS web'): dict(
         out=['🔍 Checking for updates...',
-             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+             '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
         hosts={'local': 'inspect --format t=5',
                'nas': 'ps -a --format t=10, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=["check_all@nas only=['web']"],
@@ -2445,7 +2445,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/check web\t @local  '): dict(
         out=['🔍 Checking for updates...',
-             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Current: 2026-01-01  [3 buttons]'],
+             '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
         hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=["check_all@local only=['web']"],
         raised=None),
@@ -6176,8 +6176,8 @@ EXPECTED = {
     # -?'). '/status@otherbot' is for another bot (:3641) and stays silent.
     ('multi', '/dryrun'): dict(
         out=['🔍 Checking for updates...',
-             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
-             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
              '⚠️ Host `dead` could not be checked: no answer within 30 seconds',
              '⚠️ Host `refused` could not be checked: could not list containers (rc=255): ssh: connect to host 192.0.2.30 port 22: Connection refused',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
@@ -6189,7 +6189,7 @@ EXPECTED = {
         raised=None),
     ('single', '/dryrun'): dict(
         out=['🔍 Checking for updates...',
-             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
         hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local', 'tags@local:library/nginx'],
         raised=None),
@@ -6325,7 +6325,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/dryrun @nas'): dict(
         out=['🔍 Checking for updates...',
-             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
         hosts={'local': 'inspect --format t=5',
                'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@nas', 'tags@nas:library/nginx'],
@@ -6337,7 +6337,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/dryrun @local'): dict(
         out=['🔍 Checking for updates...',
-             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Current: 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
+             '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
         hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local', 'tags@local:library/nginx'],
         raised=None),

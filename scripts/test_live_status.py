@@ -932,10 +932,9 @@ cfg.auto_update_all = True
 _ups = [{"name": n, "image": f"{n}:2", "host": h} for h, n in _AUTO]
 ok, err = attempt(quiet, bot.handle_autoupdates, _ups, reg.local.checker)
 loud = tg.loud()
-# The doubled backticks are older than UX1 (`_display_name` already
-# quotes a name, the list quotes it again); pinned as measured, not
-# this slice's to change.
-_opening = ("⚡ Auto-updating 3 container(s): ``web``, ``db``, ``cache``")
+# Each name quoted once. Until UX4 they came out doubled (``web``):
+# `_display_name` already quotes a name and the list quoted it again.
+_opening = ("⚡ Auto-updating 3 container(s): `web`, `db`, `cache`")
 checks["the scheduled batch notifies twice in Telegram: its announcement "
        "and the closing line"] = (
     ok and len(loud) == 2 and loud[0] == _opening
@@ -956,6 +955,18 @@ checks["…the other channels get the announcement, a card each and the "
        "closing line, without the list"] = (
     pl.texts == [_opening, "⚡ Auto-update complete: 3 updated"]
     and len(pl.cards) == 3)
+
+# A name with a source link is a link, not a link inside code — that
+# showed in Telegram as a raw `[web](…)` (UX4).
+bot, eng, w, tg, pl, reg, cfg = build(_AUTO[:2])
+cfg.auto_update_all = True
+_ups = [{"name": n, "image": f"{n}:2", "host": h} for h, n in _AUTO[:2]]
+_ups[0]["source_url"] = "https://example.org/web"
+ok, err = attempt(quiet, bot.handle_autoupdates, _ups, reg.local.checker)
+loud = tg.loud()
+checks["…a name with a source link is announced as the link, unquoted"] = (
+    ok and bool(loud) and loud[0] == "⚡ Auto-updating 2 container(s): "
+    "[web](https://example.org/web), `db`")
 
 _now = datetime.now()
 bot, eng, w, tg, pl, reg, cfg = build(_AUTO)

@@ -9060,6 +9060,91 @@ GUARDED = [
      "                 \"callback_data\": f\"update_one:{u['name']}\"})\n",
      "test_update_buttons.py"),
 
+    # UX4: the date on an update line says what it is — "Image from …"
+    # instead of "Current: …", no 🐳, a same-day rebuild named as a new
+    # build in the result line, the auto-update announcement quoting each
+    # name once. Each applied by hand in a copy, red, no traceback.
+    ("Updates Available: the date line names the image's build date",
+     "app/telegram_bot.py",
+     "| 🗓️ {self.t('update_image_from', date=created)}\")\n",
+     "| 🗓️ {created}\")\n",
+     "test_update_lines.py"),
+    ("…and a Compose container's line carries no 🐳",
+     "app/telegram_bot.py",
+     "({u['image']}){self._version_badge(u)}\\n",
+     "({u['image']}){' 🐳' if u.get('compose_project') else ''}"
+     "{self._version_badge(u)}\\n",
+     "test_update_lines.py"),
+    ("the dry run: the same date line",
+     "app/telegram_bot.py",
+     "                     f\"{self.t('update_image_from', date=created)}\"]\n",
+     "                     f\"{created}\"]\n",
+     "test_update_lines.py"),
+    ("…and no 🐳 there either",
+     "app/telegram_bot.py",
+     "            block = [f\"\\n• {self._display_name(u)} ({u['image']})\"\n",
+     "            block = [f\"\\n• {self._display_name(u)} ({u['image']})\"\n"
+     "                     f\"{' 🐳' if u.get('compose_project') else ''}\"\n",
+     "test_update_lines.py"),
+    ("a result with the same date before and after reads as a new build",
+     "app/update_checker.py",
+     "        if old_created == new_created and old_created not in (\"\", \"?\"):\n",
+     "        if False:\n",
+     "test_update_lines.py"),
+    ("…two unknown dates are not called one",
+     "app/update_checker.py",
+     "        if old_created == new_created and old_created not in (\"\", \"?\"):\n",
+     "        if old_created == new_created:\n",
+     "test_update_lines.py"),
+    ("…in the configured language",
+     "app/update_checker.py",
+     "            return \"🗓️ \" + self._t(\"update_new_build\", date=new_created)\n",
+     "            return \"🗓️ new build from \" + new_created\n",
+     "test_update_lines.py"),
+    ("…on the compose path",
+     "app/update_checker.py",
+     "        detail = f\"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}\"\n"
+     "        self._save_history(name, image, True, f\"compose: {detail}\")\n",
+     "        detail = f\"🗓️ {old_created} → {new_created}, 📦 {new_size}{getattr(self, '_version_arrow', '')}\"\n"
+     "        self._save_history(name, image, True, f\"compose: {detail}\")\n",
+     "test_update_lines.py"),
+    ("…on the compose path's slow start",
+     "app/update_checker.py",
+     "            detail = f\"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}\"\n"
+     "            msg = (f\"⚠ Updated but still 'starting' after our wait — left in place, \"\n",
+     "            detail = f\"🗓️ {old_created} → {new_created}, 📦 {new_size}{getattr(self, '_version_arrow', '')}\"\n"
+     "            msg = (f\"⚠ Updated but still 'starting' after our wait — left in place, \"\n",
+     "test_update_lines.py"),
+    ("…on the standalone path",
+     "app/update_checker.py",
+     "            detail = f\"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}\"\n"
+     "            if \"force-killed\" in (stop_detail or \"\"):\n",
+     "            detail = f\"🗓️ {old_created} → {new_created}, 📦 {new_size}{getattr(self, '_version_arrow', '')}\"\n"
+     "            if \"force-killed\" in (stop_detail or \"\"):\n",
+     "test_update_lines.py"),
+    ("…on the standalone path's slow start",
+     "app/update_checker.py",
+     "                detail = f\"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}\"\n"
+     "                msg = (f\"⚠ Updated but still 'starting' after our wait — left running. \"\n",
+     "                detail = f\"🗓️ {old_created} → {new_created}, 📦 {new_size}{getattr(self, '_version_arrow', '')}\"\n"
+     "                msg = (f\"⚠ Updated but still 'starting' after our wait — left running. \"\n",
+     "test_update_lines.py"),
+    ("…and on a recreate after --rm",
+     "app/update_checker.py",
+     "                detail = (f\"{self._date_detail(old_created, new_created)}, \"\n",
+     "                detail = (f\"🗓️ {old_created} → {new_created}, \"\n",
+     "test_update_lines.py"),
+    ("the new strings are each language's own (de)",
+     "app/lang/de.json",
+     "  \"update_image_from\": \"Image vom {date}\",\n",
+     "  \"update_image_from\": \"Image from {date}\",\n",
+     "test_update_lines.py"),
+    ("the auto-update announcement quotes each name once",
+     "app/telegram_bot.py",
+     "                _list = \", \".join(_shown)\n",
+     "                _list = \", \".join(f\"`{n}`\" for n in _shown)\n",
+     "test_live_status.py"),
+
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
