@@ -791,6 +791,12 @@ class Config:
         self.weekly_report_state_file = os.path.join(data_dir, "weekly_report_state.json")
         # First-run wizard flag — auto-true if env vars look configured
         self.web_setup_done = False
+        # Ticked "no password" in the setup wizard: the Web UI runs open
+        # because somebody chose that, not because a password got lost.
+        # Kept in settings.json but deliberately NOT in PERSISTENT_KEYS,
+        # so no backup restore (Web, Telegram, Discord, the one at boot)
+        # can carry it in. See `web_ui.open_by_choice`.
+        self.web_auth_disabled = False
         # UI mode: "simple" hides advanced fields/cards; "advanced" shows
         # everything. New installs default simple via the wizard;
         # existing installs default advanced (preserved on migration).
@@ -1238,7 +1244,35 @@ class Config:
         # Tighten permissions on existing settings file (covers upgrade case
         # where the file was created with the umask default, typically 0644).
         self._restrict_settings_perms()
+        self._load_open_choice(saved if isinstance(saved, dict) else {})
         self._migrate_web_password(saved if isinstance(saved, dict) else {})
+
+    def _load_open_choice(self, saved):
+        """Read the wizard's "no password" tick, and drop it once a
+        password exists.
+
+        A password from anywhere ends the choice, `WEB_PASSWORD` in the
+        environment included. Clearing it only in memory is not enough
+        for that one: the file would still say "open", and the start
+        after the variable is removed would open the Web UI to whoever
+        comes first, which is exactly what the lock is there to stop.
+        So it comes off the disk here, and nothing else in the file is
+        touched.
+        """
+        self.web_auth_disabled = saved.get("web_auth_disabled") is True
+        if "web_auth_disabled" not in saved:
+            return
+        if not (getattr(self, "web_password", "") or ""):
+            return
+        self.web_auth_disabled = False
+        from container_store import atomic_write_json
+        try:
+            atomic_write_json(self.settings_file,
+                              {k: v for k, v in saved.items()
+                               if k != "web_auth_disabled"}, indent=2)
+            self._restrict_settings_perms()
+        except OSError as e:
+            print(f"Failed to save settings: {e}")
 
     def _quarantine_settings(self, why):
         """Move a damaged settings.json aside, loudly, and carry on.
@@ -1373,6 +1407,10 @@ class Config:
         #
         # Falls back to writing everything if the snapshot is missing,
         # which can only happen to a Config built by a test.
+        # A password, however it got here, ends the wizard's "no
+        # password" choice: the two are never stored side by side.
+        if getattr(self, "web_password", "") or "":
+            self.web_auth_disabled = False
         base = getattr(self, "_boot_state", None)
         was_saved = getattr(self, "_loaded_keys", set())
         data = {}
@@ -1386,6 +1424,8 @@ class Config:
                                and value != PERSISTENT_ENV_DEFAULTS.get(key))
             if changed_now or kept_on_purpose:
                 data[key] = value
+        if getattr(self, "web_auth_disabled", False) is True:
+            data["web_auth_disabled"] = True
         try:
             atomic_write_json(self.settings_file, data, indent=2)
             self._restrict_settings_perms()

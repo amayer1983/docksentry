@@ -419,6 +419,30 @@ class _ReplayedBody:
         return getattr(self._rest, name)
 
 
+def open_by_choice(config):
+    """True when the Web UI runs without a password because someone chose it.
+
+    The setup wizard offers "run without a password" as a tick, and the
+    lock below used to answer that tick with a 401 on the very next
+    request: the wizard saves settings, `.settings_seen` appears, and an
+    instance that was configured once and has no password is exactly
+    what the lock shuts. Measured on v2.19.2 and v2.20.0-beta.2, fresh
+    data directory, the form as the browser sends it: 303 /?saved=1,
+    then 401 for everything, after a restart too.
+
+    So the tick is stored as its own state (`web_auth_disabled` in
+    settings.json). Only the wizard sets it, no backup can carry it in
+    (it is not on PERSISTENT_KEYS), and any password ends it — see
+    `Config.save_persistent` and `Config._load_open_choice`. An instance
+    without it keeps the lock as it was: what the 2.19.x wizard wrote
+    after the tick is byte for byte what it writes when the password
+    comes from WEB_PASSWORD, so an old file proves no choice and stays
+    shut.
+    """
+    return (not (getattr(config, "web_password", "") or "")
+            and getattr(config, "web_auth_disabled", False) is True)
+
+
 def locked_without_password(config):
     """True when the Web UI has no password and still stays shut.
 
@@ -436,6 +460,8 @@ def locked_without_password(config):
     on the live 2.20.0-beta.1 instance, any user, empty password).
     """
     if getattr(config, "web_password", "") or "":
+        return False
+    if open_by_choice(config):
         return False
     ever = getattr(config, "settings_ever_saved", None)
     configured_before = bool(ever()) if callable(ever) else False
@@ -3161,6 +3187,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         self._send_redirect("/setup?pw=1")
                         return
                     config.web_password = webauth.hash_password(pw)
+                else:
+                    # The tick is a choice, and it is kept as one, or
+                    # the lock reads this save as "configured once, no
+                    # password" and shuts the door it just opened. With
+                    # a password in force (WEB_PASSWORD) it stores
+                    # nothing: `save_persistent` drops it.
+                    config.web_auth_disabled = True
                 if "web_username" in params:
                     config.web_username = params["web_username"][0].strip()
 
@@ -7701,6 +7734,10 @@ class WebUI:
                   "instance was configured before, so it does not open to "
                   "whoever comes first. To get in, set WEB_PASSWORD in the "
                   "container's environment and restart the container.")
+        elif open_by_choice(self.config):
+            print("Web UI is open without a password, as chosen in the "
+                  "setup wizard. Anyone who can reach this port can use "
+                  "it; set a password under Settings to close it.")
 
     def stop(self):
         if self.server:
