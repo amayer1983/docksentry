@@ -83,6 +83,28 @@ def batch_step(bot, status, lines, current, waiting, total):
         print(f"Update status could not be shown: {clip(e)}")
 
 
+def _all_held(bot, updates, checker_on):
+    """True when every entry of a manual batch is pinned or excluded now
+    (UX8): `held_back` on each, without labels (they need the host, and
+    the batch reads them right before each update anyway), on the
+    checker its batch will run on (`checker_on(host)`). A function, for
+    the stand-in bots that borrow `run_updates`; a question it cannot
+    ask, or one that raises, is False, and the batch opens as before."""
+    held_back = getattr(getattr(bot, "engine", None), "held_back", None)
+    if not updates or not callable(held_back):
+        return False
+    from container_store import host_key
+    pins = {}
+    try:
+        return all(
+            held_back(host_key(pending_host(u), u.get("name")), pins=pins,
+                      checker=checker_on(pending_host(u))) is not None
+            for u in updates)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Pin check before the batch failed: {clip(e)}")
+        return False
+
+
 #: Per thread: the scheduled pass running on it (`auto_pass_begin`,
 #: UX6), keyed by bot like the engine's `_DRAIN`.
 _AUTO_PASS = threading.local()
@@ -2150,8 +2172,9 @@ class TelegramBot:
         key is the drainer's to say (`UpdateEngine._drain_skipped_text`)."""
         if why in ("pinned", "pinned_label", "excluded",
                    "pin_list_unreadable"):
-            # Held right before the update (Q16g): pinned or excluded
-            # since the notification, and its entry is still pending.
+            # Pinned or excluded since the notification (Q16g). Its entry
+            # may still be pending, or a check has taken it off the list
+            # since: then this is the reason it is not there (UX8).
             return self.t(f"update_held_{why}",
                           name=f"`{self._key_label(container_key)}`")
         if why == "no_pending_updates":
@@ -3481,6 +3504,22 @@ class TelegramBot:
             for u in updates:
                 by_host.setdefault(pending_host(u), []).append(u)
             registry = getattr(self.engine, "hosts", None) or ()
+
+            def checker_on(host_name):
+                """The checker a host's batch runs on: the registry's,
+                the caller's for local and for a host it does not know."""
+                if host_name != LOCAL_HOST:
+                    for host in registry:
+                        if getattr(host, "name", None) == host_name:
+                            return getattr(host, "checker", None) or updater
+                return updater
+            # Every entry pinned or excluded since the list was written
+            # (UX8): nothing will run, so no status opens. It used to open
+            # with all of them waiting and close with an empty count, two
+            # messages that notify for nothing; now the result alone goes
+            # out, one message (`BatchStatus.close` with no status open).
+            # The batch still asks each entry itself, labels included.
+            quiet_run = _all_held(self, updates, checker_on)
             # One message for the whole run (UX1): it opens with every
             # container waiting, is edited as each one starts and ends,
             # and the closing line notifies. It used to be a "Starting
@@ -3507,21 +3546,19 @@ class TelegramBot:
             # pinned or excluded since the list was written. Those stay
             # in the pending file.
             results, cleaned, held = [], False, {}
-            batch_step(self, status, so_far(), None, updates, total)
+            if not quiet_run:
+                batch_step(self, status, so_far(), None, updates, total)
             for i, (host_name, entries) in enumerate(by_host.items()):
                 later = [u for h in hosts_in_order[i + 1:]
                          for u in by_host[h]]
 
                 def progress(lines, current, rest, later=later,
                              host_name=host_name):
+                    if quiet_run:
+                        return
                     batch_step(self, status, so_far(host_name, lines),
                                current, rest + later, total)
-                host_checker = updater
-                if host_name != LOCAL_HOST:
-                    for host in registry:
-                        if getattr(host, "name", None) == host_name:
-                            host_checker = getattr(host, "checker", None) or updater
-                            break
+                host_checker = checker_on(host_name)
                 lines, _sc, _mp = self._process_update_batch(
                     entries, host_checker, auto=False,
                     proactive_cleanup=not cleaned, snapshot_fails_entry=True,

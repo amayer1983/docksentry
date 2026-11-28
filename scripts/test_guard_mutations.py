@@ -2259,8 +2259,9 @@ GUARDED = [
 
     ("…and a key that is not pending still says so, whatever its host",
      "app/update_engine.py",
-     "                if not target:\n                    results.append((key, None, None, \"not_pending\", None))\n                    continue\n",
-     "                if not self._manages_host(host_name):\n                    results.append((key, None, None, \"host_unknown\", None))\n                    continue\n                if not target:\n                    results.append((key, None, None, \"not_pending\", None))\n                    continue\n",
+     "                        why = \"not_pending\"\n",
+     "                        why = (\"not_pending\" if self._manages_host(host_name)\n"
+     "                               else \"host_unknown\")\n",
      "test_telegram_callback_matrix.py"),
 
     ("Telegram answers the refusal with the unknown-host sentence",
@@ -6331,14 +6332,14 @@ GUARDED = [
 
     ("…each host's batch takes that host's checker, not the caller's",
      "app/telegram_bot.py",
-     "                            host_checker = getattr(host, \"checker\", None) or updater\n",
-     "                            host_checker = updater  # MUTATION: the caller's checker\n",
+     "                            return getattr(host, \"checker\", None) or updater\n",
+     "                            return updater  # MUTATION: the caller's checker\n",
      "test_telegram_callback_matrix.py"),
 
     ("…so a remote group head's dependents restart on that host",
      "app/telegram_bot.py",
-     "                            host_checker = getattr(host, \"checker\", None) or updater\n",
-     "                            host_checker = updater  # MUTATION: the caller's checker\n",
+     "                            return getattr(host, \"checker\", None) or updater\n",
+     "                            return updater  # MUTATION: the caller's checker\n",
      "test_batch_host_routing.py"),
 
     ("Update all: a host that stops answering fails its own entry, the "
@@ -9780,6 +9781,89 @@ GUARDED = [
      "        if old_created == \"?\" and old_ref != image:\n",
      "        if False:\n",
      "test_update_before.py"),
+    # UX8: a held container is answered with its pin, and nothing says
+    # an update starts that will not. Each applied by hand in a copy,
+    # red, no traceback.
+    ("a tap on a container a check left out for its pin says the pin, not 'not in update list'",
+     'app/update_engine.py',
+     '                        why = self._held_now(key, checker_for(key),\n'
+     '                                             labels=True)\n',
+     '                        why = None\n',
+     'test_held_tap_words.py'),
+    ('…a docksentry.pin label as well',
+     'app/update_engine.py',
+     '                        why = self._held_now(key, checker_for(key),\n'
+     '                                             labels=True)\n',
+     '                        why = self._held_now(key, checker_for(key),\n'
+     '                                             labels=False)\n',
+     'test_held_tap_words.py'),
+    ("…only on a host this engine manages, not with the local checker's pins",
+     'app/update_engine.py',
+     '                    if self._manages_host(host_name):\n'
+     '                        why = self._held_now(key, checker_for(key),\n',
+     '                    if True:\n'
+     '                        why = self._held_now(key, checker_for(key),\n',
+     'test_held_tap_words.py'),
+    ("…and only for a pin, an exclusion or a label: anything else stays 'not_pending'",
+     'app/update_engine.py',
+     '                    if why not in ("pinned", "pinned_label", "excluded"):\n',
+     '                    if why is None:\n',
+     'test_held_tap_words.py'),
+    ('…a label read that raises on the way leaves the answer as it was',
+     'app/update_engine.py',
+     '            return self.held_back(key, labels=labels, checker=checker)\n'
+     '        except Exception as e:                              # noqa: BLE001\n',
+     '            return self.held_back(key, labels=labels, checker=checker)\n'
+     '        except ZeroDivisionError as e:\n',
+     'test_held_tap_words.py'),
+    ("a tap on a pinned pending container says the pin without 'Updating …' first",
+     'app/update_engine.py',
+     '                why = self._held_now(key, ck, labels=False)\n',
+     '                why = None\n',
+     'test_held_tap_words.py'),
+    ("…and that question asks no host: the labels are the batch's to read",
+     'app/update_engine.py',
+     '                why = self._held_now(key, ck, labels=False)\n',
+     '                why = self._held_now(key, ck, labels=True)\n',
+     'test_held_tap_words.py'),
+    ("'Update all' with every entry held opens no status and sends the result alone",
+     'app/telegram_bot.py',
+     '            quiet_run = _all_held(self, updates, checker_on)\n',
+     '            quiet_run = False\n',
+     'test_held_tap_words.py'),
+    ("…no opening 'Updating · 0/N'",
+     'app/telegram_bot.py',
+     '            if not quiet_run:\n'
+     '                batch_step(self, status, so_far(), None, updates, total)\n',
+     '            if True:\n'
+     '                batch_step(self, status, so_far(), None, updates, total)\n',
+     'test_held_tap_words.py'),
+    ("…and no status opened by the batch's progress",
+     'app/telegram_bot.py',
+     '                    if quiet_run:\n'
+     '                        return\n',
+     '                    if False:\n'
+     '                        return\n',
+     'test_held_tap_words.py'),
+    ('…only when every entry is held: one that runs opens the status as before',
+     'app/telegram_bot.py',
+     '        return all(\n'
+     '            held_back(host_key(pending_host(u), u.get("name")), pins=pins,\n',
+     '        return any(\n'
+     '            held_back(host_key(pending_host(u), u.get("name")), pins=pins,\n',
+     'test_held_tap_words.py'),
+    ('…a label is no reason to be quiet up front',
+     'app/telegram_bot.py',
+     '            held_back(host_key(pending_host(u), u.get("name")), pins=pins,\n',
+     '            held_back(host_key(pending_host(u), u.get("name")), pins=pins, labels=True,\n',
+     'test_held_tap_words.py'),
+    ('…a pin question that raises up front: the batch opens as before',
+     'app/telegram_bot.py',
+     '            for u in updates)\n'
+     '    except Exception as e:                                  # noqa: BLE001\n',
+     '            for u in updates)\n'
+     '    except ZeroDivisionError as e:\n',
+     'test_held_tap_words.py'),
 
 ]
 

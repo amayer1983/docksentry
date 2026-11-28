@@ -315,7 +315,11 @@ BRANCH_NOTES = {
         "Q11c `run_keys` runs each key through the shared batch: the netns "
         "snapshot asks the tapped key's own host (the extra `inspect "
         "--format`), a group head's dependents are restarted, and a queued "
-        "key waits the last recreate's cooldown and its group's pause first.",
+        "key waits the last recreate's cooldown and its group's pause first. "
+        "Since UX8 a key that is not pending, on a managed host, has its "
+        "labels read (the `inspect --format` in the not-pending rows): a "
+        "pinned, excluded or labelled container is answered with that, "
+        "only one held by nothing with 'not in update list'.",
     "queue": "`_run_single_update`: lock busy → enqueue (position, then "
         "'already in the queue'). Since Q13 the engine's drainer works it "
         "off once the tap that held the lock releases it, whatever that tap "
@@ -1090,6 +1094,8 @@ def main():
 # ── core-split after UX1 (one status message, edited as it runs) ────
 # ── the 32 rows with an "Updates Available" message, after UX2 ──────
 # ── (count and host in the heading; only that line changed) ─────────
+# ── the host column of the four not-pending update_one taps, after ──
+# ── UX8 (the tap reads the labels to tell a pin from "not listed") ──
 EXPECTED = {
     # ── unauthorised chat ───────────────────────────────────────────
     # `_handle_callback`: `_check_auth` refuses before the audit seam and
@@ -2841,7 +2847,10 @@ EXPECTED = {
     # shared batch: the netns snapshot asks the tapped key's own host (the
     # extra `inspect --format`), a group head's dependents are restarted,
     # and a queued key waits the last recreate's cooldown and its group's
-    # pause first.
+    # pause first. Since UX8 a key that is not pending, on a managed host,
+    # has its labels read (the `inspect --format` in the not-pending rows):
+    # a pinned, excluded or labelled container is answered with that, only
+    # one held by nothing with 'not in update list'.
     ('multi', 'update_one:web'): {'steps': [{'do': 'notify None',
                 'out': ['🔄 *2 updates*\n'
                         '\n'
@@ -2961,7 +2970,7 @@ EXPECTED = {
                 'out': ['<toast> Update db...',
                         '<api> editMessageReplyMarkup  []',
                         '⚠️ Container `db` not in update list.'],
-                'hosts': {},
+                'hosts': {'local': 'inspect --format t=10'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -2974,7 +2983,7 @@ EXPECTED = {
                 'out': ['<toast> Update db...',
                         '<api> editMessageReplyMarkup  []',
                         '⚠️ Container `db` not in update list.'],
-                'hosts': {},
+                'hosts': {'local': 'inspect --format t=10'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local'],
@@ -3081,7 +3090,7 @@ EXPECTED = {
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
                         'Manual→update_skip]',
                         '⚠️ Container `web` not in update list.'],
-                'hosts': {},
+                'hosts': {'local': 'inspect --format t=10'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@nas'],
@@ -3115,7 +3124,7 @@ EXPECTED = {
                 'out': ['<toast> Update web...',
                         '<api> editMessageReplyMarkup  [✅ web→noop]',
                         '⚠️ Container `web` not in update list.'],
-                'hosts': {},
+                'hosts': {'local': 'inspect --format t=10'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': [],

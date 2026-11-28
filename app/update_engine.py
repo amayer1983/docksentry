@@ -1288,6 +1288,19 @@ class UpdateEngine:
                 return "excluded"
         return None
 
+    def _held_now(self, key, checker, *, labels):
+        """`held_back` for `run_keys`, before anything is marked or said
+        (UX8). A read that raises answers None: the key goes on as it did
+        before this question, and the batch asks its own right before the
+        update."""
+        if checker is None:
+            return None
+        try:
+            return self.held_back(key, labels=labels, checker=checker)
+        except Exception as e:                              # noqa: BLE001
+            print(f"Pin check for {key} failed: {clip(e)}")
+            return None
+
     def _unqueue_held(self, held):
         """Take the keys `held_back` just held off the queue, if one of
         them was already waiting there.
@@ -2150,9 +2163,14 @@ class UpdateEngine:
         `"no_pending_updates"` (no usable file at all), `"not_pending"`
         (the file has no entry for this key), `"host_unknown"` (it has
         one, but for a host this engine does not manage), or what
-        `held_back` answered right before the update (`"pinned"`,
-        `"pinned_label"`, `"excluded"`, `"pin_list_unreadable"`; the
-        entry stays in the file) and `success` is None. A raising
+        `held_back` answered (`"pinned"`, `"pinned_label"`, `"excluded"`,
+        `"pin_list_unreadable"`; the entry stays in the file) and
+        `success` is None. `held_back` is asked before the key is marked
+        or `starting` is called (pins and the setting), and by the batch
+        right before the update (labels too). A key with no entry that is
+        pinned, excluded or labelled so gets that answer instead of
+        `"not_pending"` (UX8): a check leaves such a container out of the
+        file, and the pin is the reason it is not there. A raising
         `update_container` is a failure with its error as
         `msg`, clipped the way the batch clips it (`errfmt.clip`; until
         Q11c the single update cut at 200 characters and lost the end).
@@ -2234,7 +2252,21 @@ class UpdateEngine:
                                if _pending.key_of(u) == (host_name, name)),
                               None)
                 if not target:
-                    results.append((key, None, None, "not_pending", None))
+                    # A check leaves a pinned or excluded container out,
+                    # so a tap on its old button finds no entry. The pin
+                    # is the reason, and the answer says that one (UX8,
+                    # my live test 22.11.2026: "not in update list" for a
+                    # container I had pinned). Labels too: the check
+                    # leaves those out as well. Only on a host this
+                    # engine manages; Telegram's `checker_for` falls back
+                    # to the local checker for any other.
+                    why = None
+                    if self._manages_host(host_name):
+                        why = self._held_now(key, checker_for(key),
+                                             labels=True)
+                    if why not in ("pinned", "pinned_label", "excluded"):
+                        why = "not_pending"
+                    results.append((key, None, None, why, None))
                     continue
                 if not self._manages_host(host_name):
                     # Pending, but for a host that has left DOCKER_HOSTS
@@ -2252,6 +2284,17 @@ class UpdateEngine:
                     # Nobody can reach that host: the same answer, before
                     # anything is marked or waited for.
                     results.append((key, None, None, "host_unknown", None))
+                    continue
+                # Pinned or excluded already: answered here, before the
+                # mark, `starting` and the wait (UX8). The batch's own
+                # check came only after "Updating …" had gone out, so a
+                # tap on a pinned container said it would update and then
+                # that it would not. Pins and the setting only, which ask
+                # no host; a label is read by the batch right before the
+                # update, as before, and so is a pin set during the wait.
+                why = self._held_now(key, ck, labels=False)
+                if why is not None:
+                    results.append((key, None, None, why, None))
                     continue
                 # A copy, because the batch writes into its entries (the
                 # link, the netns owner) and the file must not get those.

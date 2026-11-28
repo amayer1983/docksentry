@@ -870,10 +870,13 @@ _real_held = eng.held_back
 
 
 def _late_pin(key, **kw):
-    # Only the batch hands its checker over; the queue's and the drain's
-    # own questions do not.
+    # Only the batch hands its checker over with labels; the queue's and
+    # the drain's own questions name no checker, and `run_keys`' before
+    # "running" (UX8) asks without labels. A pin set during the wait is
+    # seen by the batch's alone.
     _asked.append(key)
-    return "pinned" if kw.get("checker") is not None else None
+    return ("pinned" if kw.get("checker") is not None and kw.get("labels")
+            else None)
 
 
 eng.held_back = _late_pin
