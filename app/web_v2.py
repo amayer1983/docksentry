@@ -210,12 +210,14 @@ def payload(views, host_key, stats=None, can=None, updating_label=None):
     }
 
 
-def shell(t, version, lang="en"):
+def shell(t, version, lang="en", banner=""):
     """The V2 page: a skeleton the browser fills in.
 
     Everything visible is rendered client-side from `/api/v2/status`, so
     what the server sends is a few kilobytes regardless of how many
     containers there are. The old page grew to 173 kB at 25 of them.
+    `banner` is the one exception: the update card the server already
+    built (HTML, escaped by its builder), put above the list as it is.
     """
     # `lang` reaches here from `config.language`, which is writable
     # through the settings form AND through a backup bundle — and the
@@ -227,7 +229,7 @@ def shell(t, version, lang="en"):
     lang = safe_language(lang)
     return f"""
 <div id="v2" class="v2" data-lang="{html.escape(lang, quote=True)}">
-  <header class="v2-bar">
+  {banner}<header class="v2-bar">
     <div class="v2-stats" id="v2-stats"></div>
     <div class="v2-tools">
       <input type="search" id="v2-search" class="v2-search"

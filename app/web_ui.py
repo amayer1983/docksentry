@@ -4315,6 +4315,100 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 </div>"""
             return row, tile
 
+        def _update_banner(self, t):
+            """The card that says what came of the last click on Update,
+            read from this request's query; "" when there is nothing to
+            say. The table and the V2 list view both show it (WB2: the
+            list view's bulk Update goes to the URL its POST answers).
+            """
+            # What came of the last click on Update. The POST hands the
+            # work to a thread and redirects immediately, so the answer
+            # cannot ride on the response — and the worker's own "an
+            # update is already running" reply goes to Telegram, and
+            # only when the bot is enabled. On a Web-UI-only install the
+            # button therefore did nothing visible at all: a 302 back to
+            # this page and no sign that the click had been dropped
+            # (audit, 07.11.2026).
+            #
+            # Since Q14 a click during another update is queued, and the
+            # page says where it went. Only numbers ride along, and they
+            # are read back as numbers: the URL is anybody's to type.
+            _uq = parse_qs(urlparse(self.path).query)
+            _upd = (_uq.get("update") or [""])[0]
+
+            def _unum(name):
+                try:
+                    return max(0, int((_uq.get(name) or ["0"])[0]))
+                except ValueError:
+                    return 0
+            update_banner = ""
+            if _upd in ("started", "gone", "pinlist", "queued",
+                        "already_queued", "queue_full", "same_running",
+                        "host_unknown", "pending_unreadable", "held",
+                        "pinned", "restarting", "stopping"):
+                _calm = _upd in ("started", "queued", "already_queued",
+                                 "same_running")
+                _kind = "card" if _calm else "card-warn"
+                if _upd == "started":
+                    _icon = _ICONS["arrow_up"]
+                elif _calm:
+                    _icon = _ICONS["queued"]
+                else:
+                    _icon = _ICONS["alert"]
+                # What the queue waits behind (UX6): the batch running
+                # on each host something waits on, how far it is and
+                # what is left of it. Read now, from the engine: the URL
+                # carries numbers only. With none running, the banner
+                # says what it said.
+                _jobs = []
+                if _upd in ("queued", "already_queued"):
+                    _eng = getattr(bot, "engine", None)
+                    try:
+                        for _h in (_eng.queued_hosts() if hasattr(
+                                _eng, "queued_hosts") else ()):
+                            _w = _eng.job_words(_h, t)
+                            if _w:
+                                _jobs.append(_e(_w))
+                    except Exception as _je:                # noqa: BLE001
+                        print(f"Web UI: could not say what runs: {_je}")
+                        _jobs = []
+                if _upd == "queued" and _unum("n") > 1:
+                    _text = (" ".join(_jobs + [t(
+                        "web_update_queued_many_after", count=_unum("n"))])
+                        if _jobs else
+                        t("web_update_queued_many", count=_unum("n")))
+                elif _upd == "queued":
+                    _text = (" ".join(_jobs + [t(
+                        "web_update_queued_after", pos=_unum("pos"))])
+                        if _jobs else t("web_update_queued", pos=_unum("pos")))
+                elif _upd == "already_queued":
+                    from notify_retry import _ago
+                    _text = " ".join(_jobs + [t(
+                        "web_update_already_queued",
+                        since=_ago(_unum("since")))])
+                elif _upd == "queue_full":
+                    _text = t("web_update_queue_full", max=_unum("max"))
+                elif _upd in ("held", "pinned"):
+                    _text = t("web_update_" + _upd, count=_unum("n"))
+                else:
+                    _text = t("web_update_" + _upd)
+                if (_upd in ("queued", "already_queued", "same_running")
+                        and _unum("held")):
+                    # Part of a selection was pinned or excluded and
+                    # stayed off the queue (Q16f).
+                    _text += " " + t("web_update_held",
+                                     count=_unum("held"))
+                if _upd == "started" and _unum("held"):
+                    # …or, on a free lock, is not updated (Q16g).
+                    _text += " " + t("web_update_pinned",
+                                     count=_unum("held"))
+                update_banner = (
+                    f'<div class="card {_kind}">'
+                    f'<h2>{_icon} {t("web_update_" + _upd + "_title")}</h2>'
+                    f'<p class="card-intro">{_text}</p>'
+                    f'</div>')
+            return update_banner
+
         def _page_status(self):
             from container_store import LOCAL_HOST, host_key
             t = _web_translator(config.language)
@@ -4347,8 +4441,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 import web_v2
                 from version import VERSION as _V
                 self._v2_views = views
+                # The banner the table shows too: the list view's bulk
+                # Update lands here with ?update=… (WB2). It is the only
+                # part the server renders; the rest fills in from JSON.
                 self._send_html(self._render_page(
-                    web_v2.shell(t, _V, config.language), "status", wide=False))
+                    web_v2.shell(t, _V, config.language,
+                                 banner=self._update_banner(t)),
+                    "status", wide=False))
                 return
 
             rows = ""
@@ -4506,92 +4605,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                               and n[:-4] not in _busy]
             leftovers = sorted(set(leftovers))
 
-            # What came of the last click on Update. The POST hands the
-            # work to a thread and redirects immediately, so the answer
-            # cannot ride on the response — and the worker's own "an
-            # update is already running" reply goes to Telegram, and
-            # only when the bot is enabled. On a Web-UI-only install the
-            # button therefore did nothing visible at all: a 302 back to
-            # this page and no sign that the click had been dropped
-            # (audit, 07.11.2026).
-            #
-            # Since Q14 a click during another update is queued, and the
-            # page says where it went. Only numbers ride along, and they
-            # are read back as numbers: the URL is anybody's to type.
-            _uq = parse_qs(urlparse(self.path).query)
-            _upd = (_uq.get("update") or [""])[0]
-
-            def _unum(name):
-                try:
-                    return max(0, int((_uq.get(name) or ["0"])[0]))
-                except ValueError:
-                    return 0
-            update_banner = ""
-            if _upd in ("started", "gone", "pinlist", "queued",
-                        "already_queued", "queue_full", "same_running",
-                        "host_unknown", "pending_unreadable", "held",
-                        "pinned", "restarting", "stopping"):
-                _calm = _upd in ("started", "queued", "already_queued",
-                                 "same_running")
-                _kind = "card" if _calm else "card-warn"
-                if _upd == "started":
-                    _icon = _ICONS["arrow_up"]
-                elif _calm:
-                    _icon = _ICONS["queued"]
-                else:
-                    _icon = _ICONS["alert"]
-                # What the queue waits behind (UX6): the batch running
-                # on each host something waits on, how far it is and
-                # what is left of it. Read now, from the engine: the URL
-                # carries numbers only. With none running, the banner
-                # says what it said.
-                _jobs = []
-                if _upd in ("queued", "already_queued"):
-                    _eng = getattr(bot, "engine", None)
-                    try:
-                        for _h in (_eng.queued_hosts() if hasattr(
-                                _eng, "queued_hosts") else ()):
-                            _w = _eng.job_words(_h, t)
-                            if _w:
-                                _jobs.append(_e(_w))
-                    except Exception as _je:                # noqa: BLE001
-                        print(f"Web UI: could not say what runs: {_je}")
-                        _jobs = []
-                if _upd == "queued" and _unum("n") > 1:
-                    _text = (" ".join(_jobs + [t(
-                        "web_update_queued_many_after", count=_unum("n"))])
-                        if _jobs else
-                        t("web_update_queued_many", count=_unum("n")))
-                elif _upd == "queued":
-                    _text = (" ".join(_jobs + [t(
-                        "web_update_queued_after", pos=_unum("pos"))])
-                        if _jobs else t("web_update_queued", pos=_unum("pos")))
-                elif _upd == "already_queued":
-                    from notify_retry import _ago
-                    _text = " ".join(_jobs + [t(
-                        "web_update_already_queued",
-                        since=_ago(_unum("since")))])
-                elif _upd == "queue_full":
-                    _text = t("web_update_queue_full", max=_unum("max"))
-                elif _upd in ("held", "pinned"):
-                    _text = t("web_update_" + _upd, count=_unum("n"))
-                else:
-                    _text = t("web_update_" + _upd)
-                if (_upd in ("queued", "already_queued", "same_running")
-                        and _unum("held")):
-                    # Part of a selection was pinned or excluded and
-                    # stayed off the queue (Q16f).
-                    _text += " " + t("web_update_held",
-                                     count=_unum("held"))
-                if _upd == "started" and _unum("held"):
-                    # …or, on a free lock, is not updated (Q16g).
-                    _text += " " + t("web_update_pinned",
-                                     count=_unum("held"))
-                update_banner = (
-                    f'<div class="card {_kind}">'
-                    f'<h2>{_icon} {t("web_update_" + _upd + "_title")}</h2>'
-                    f'<p class="card-intro">{_text}</p>'
-                    f'</div>')
+            update_banner = self._update_banner(t)
 
             leftover_banner = ""
             if leftovers:

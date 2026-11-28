@@ -21,8 +21,25 @@ same-origin form body and Basic auth:
     has (`check_all@<host>` in the events);
   * every other path the page posts answers something other than 404.
 
+The bulk bar's Update (WB2) fired one `/api/update` POST per selected
+container, all at once, and threw the answers away: on a free lock the
+first claimed it and every other one was queued behind it as a run of
+its own; on a held lock each got its own place and nobody saw a banner,
+because the V2 page renders none. So:
+
+  * the bulk Update branch of the click handler posts once, to the
+    path `/api/bulk` with `action: 'update'` and the selection joined
+    with commas (what the server's bulk branch splits), comes before
+    the generic per-key bulk loop, and goes to the URL the answer was
+    redirected to;
+  * that request, with three pending keys and the update lock held,
+    is answered with `?update=queued&n=3` and queues all three, on all
+    three set-ups;
+  * the V2 page at that URL shows the queued banner once, with the
+    count, and without the query it shows none.
+
 `--app DIR` runs it against another tree's app/ (that is how it was seen
-red before the POST branch existed).
+red before the POST branch existed, and the bulk checks before WB2).
 """
 
 import os
@@ -63,6 +80,117 @@ def posted_paths(src):
     return sorted(set(re.findall(r"\bpost\('(/[^']+)'", src)))
 
 
+def bulk_update_branch(src):
+    """The click handler's branch for the bulk bar's Update, or None:
+    from `a === 'bulk-update'` up to its first `return;`."""
+    start = src.find("a === 'bulk-update'")
+    if start < 0:
+        return None
+    end = src.find("return;", start)
+    return src[start:end if end > 0 else len(src)]
+
+
+def bulk_update_request(branch):
+    """(path, fields source) of the one `post(…)` in the branch."""
+    hit = re.search(r"post\('([^']+)',\s*\{([\s\S]*?)\}\)", branch or "")
+    return (hit.group(1), hit.group(2)) if hit else (None, "")
+
+
+#: Pending on the local host of every set-up after the two add_pending
+#: steps below (web is seeded), in the order the page would send them.
+BULK_KEYS = ("web", "db", "webdav")
+
+
+def _bulk_steps(path):
+    return [("add_pending", "db", "postgres:16", "local"),
+            ("add_pending", "webdav", "bytemark/webdav:2.4", "local"),
+            ("lock",),
+            w.P(path, ("action", "update"), ("names", ",".join(BULK_KEYS)))]
+
+
+def _raw_last(setup, steps):
+    """run_scenario, plus the last response's bytes as text: the table
+    shortens a long body to a hash, and a page is long."""
+    seen = []
+    real = w.Row.response
+
+    def keep(row, raw):
+        seen.append(raw)
+        return real(row, raw)
+    w.Row.response = keep
+    try:
+        rec, escapes = w.run_scenario(setup, steps)
+    finally:
+        w.Row.response = real
+    raw = seen[-1] if seen else None
+    return rec, escapes, (raw or b"").decode("utf-8", "replace")
+
+
+def bulk_checks(src):
+    out = []
+    branch = bulk_update_branch(src)
+    out.append(("v2.js: the bulk Update has a branch of its own",
+                branch is not None,
+                "no `a === 'bulk-update'` in the click handler"))
+    generic = src.find("a.indexOf('bulk-') === 0")
+    out.append(("v2.js: …ahead of the per-key bulk loop",
+                branch is not None and 0 <= src.find(branch) < generic,
+                f"branch at {src.find(branch) if branch else None}, "
+                f"loop at {generic}"))
+    n_posts = len(re.findall(r"\bpost\(", branch or ""))
+    out.append(("v2.js: …which posts once", n_posts == 1,
+                f"{n_posts} post( calls in {branch!r}"))
+    path, fields = bulk_update_request(branch)
+    out.append(("v2.js: …to /api/bulk", path == "/api/bulk",
+                f"posts {path!r}"))
+    out.append(("v2.js: …with action=update",
+                re.search(r"\baction:\s*'update'", fields) is not None,
+                f"fields {fields!r}"))
+    out.append(("v2.js: …and the selection joined with commas",
+                re.search(r"\bnames:\s*Array\.from\(S\.selected\)"
+                          r"\.join\(','\)", fields) is not None,
+                f"fields {fields!r}"))
+    out.append(("v2.js: …and goes to the URL the answer was redirected to",
+                re.search(r"if \(r\.redirected\)\s*\{\s*location\.href = "
+                          r"r\.url;", branch or "") is not None,
+                f"branch {branch!r}"))
+    # The server half, driven with what the page sends (or with the
+    # path it should send, so this half is measured on its own).
+    path = path or "/api/bulk"
+    want = "/?update=queued&n=3"
+    for setup in w.SETUPS:
+        rec, escapes = w.run_scenario(setup, _bulk_steps(path))
+        http = rec["steps"][-1].get("http", "")
+        out.append((f"[{setup}] bulk Update of 3, lock held: one answer, "
+                    f"all three queued", http == f"303 | Location: {want}",
+                    f"http {http!r}"))
+        queued = rec["state"].get("queued")
+        out.append((f"[{setup}] …and the queue holds the three",
+                    sorted(queued or []) == sorted(BULK_KEYS),
+                    f"queued {queued!r}"))
+        out.append((f"[{setup}] …nothing escaped the stand-ins",
+                    not escapes, f"escapes {escapes!r}"))
+    import i18n
+    t = i18n.get_translator("en")
+    title = t("web_update_queued_title")
+    text = t("web_update_queued_many", count=3)
+    for setup in w.SETUPS:
+        for url, n in ((want, 1), ("/", 0)):
+            rec, escapes, http = _raw_last(setup, [
+                ("lock",), ("config", "web_setup_done", True),
+                ("config", "status_view", "list"), w.G(url)])
+            out.append((f"[{setup}] the V2 page at {url}: the list view",
+                        'id="v2"' in http, f"http {http[:200]!r}"))
+            out.append((f"[{setup}] …shows the queued banner {n}x",
+                        http.count(title) == n
+                        and http.count(text) == n,
+                        f"title {http.count(title)}x, text "
+                        f"{http.count(text)}x"))
+            out.append((f"[{setup}] …nothing escaped the stand-ins",
+                        not escapes, f"escapes {escapes!r}"))
+    return out
+
+
 def _step(setup, path, *form):
     rec, escapes = w.run_scenario(setup, [w.P(path, *form)])
     return rec["steps"][0], escapes
@@ -100,7 +228,7 @@ def checks():
                     f"http {http!r}"))
         out.append((f"[one] POST {path}: nothing escaped the stand-ins",
                     not escapes, f"escapes {escapes!r}"))
-    return out
+    return out + bulk_checks(src)
 
 
 def main():

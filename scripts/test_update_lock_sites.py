@@ -549,28 +549,30 @@ BUSY_MESSAGES = {
     # Web
     # The page's banners for a click that was queued (Q14): the kinds it
     # knows, which of them are calm, and the sentences with numbers.
-    ("web_ui.py", "create_handler.WebHandler._page_status",
+    # Built in `_update_banner` since WB2, which the table and the V2
+    # list view both call.
+    ("web_ui.py", "create_handler.WebHandler._update_banner",
      "already_queued"): (5, "render: the banners the page knows, which of "
                             "them carry a held-back count (Q16f), and "
                             "which name what runs (UX6)"),
-    ("web_ui.py", "create_handler.WebHandler._page_status",
+    ("web_ui.py", "create_handler.WebHandler._update_banner",
      "same_running"): (3, "render: the banners the page knows, and the "
                           "one beside a held-back count (Q16g)"),
-    ("web_ui.py", "create_handler.WebHandler._page_status",
+    ("web_ui.py", "create_handler.WebHandler._update_banner",
      "web_update_queued"): (1, "render: queued, with its place"),
-    ("web_ui.py", "create_handler.WebHandler._page_status",
+    ("web_ui.py", "create_handler.WebHandler._update_banner",
      "web_update_queued_many"): (1, "render: several of a selection queued"),
     # …after what runs, named first (UX6).
-    ("web_ui.py", "create_handler.WebHandler._page_status",
+    ("web_ui.py", "create_handler.WebHandler._update_banner",
      "web_update_queued_after"): (1, "render: queued after what runs"),
-    ("web_ui.py", "create_handler.WebHandler._page_status",
+    ("web_ui.py", "create_handler.WebHandler._update_banner",
      "web_update_queued_many_after"): (1, "render: several queued after "
                                           "what runs"),
-    ("web_ui.py", "create_handler.WebHandler._page_status",
+    ("web_ui.py", "create_handler.WebHandler._update_banner",
      "web_update_already_queued"): (1, "render: already waiting, since"),
-    ("web_ui.py", "create_handler.WebHandler._page_status",
+    ("web_ui.py", "create_handler.WebHandler._update_banner",
      "web_update_queue_full"): (1, "render: the queue was full"),
-    ("web_ui.py", "create_handler.WebHandler._page_status",
+    ("web_ui.py", "create_handler.WebHandler._update_banner",
      "t(web_update_…)"): (3, "render: title, the sentences without "
                              "numbers (same_running among them), and the "
                              "held-back counts (Q16f, Q16g)"),

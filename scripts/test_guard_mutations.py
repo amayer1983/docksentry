@@ -3516,6 +3516,50 @@ GUARDED = [
      '            path = self._get_path()\n',
      "test_web_action_matrix.py"),
 
+    # WB2: the V2 bulk bar's Update fired one /api/update per selected
+    # key and dropped the answers; the V2 page showed no banner at all.
+    # Measured by hand, each in a copy, none with a traceback: renaming
+    # the branch (the per-key loop takes over again) turns 7 checks of
+    # test_v2_endpoints red, posting /api/update instead 7, sending
+    # only the first key 1, reloading the list instead of following the
+    # answer 1, leaving the banner out of the V2 page (handler or shell)
+    # 3 each.
+    ("the V2 bulk Update has a branch of its own, ahead of the per-key loop",
+     "app/static/v2.js",
+     "            if (a === 'bulk-update') {\n                // One request",
+     "            if (a === 'bulk-update-gone') {\n                // One request",
+     "test_v2_endpoints.py"),
+
+    ("…which posts the selection to /api/bulk",
+     "app/static/v2.js",
+     "                post('/api/bulk', { action: 'update',\n",
+     "                post('/api/update', { action: 'update',\n",
+     "test_v2_endpoints.py"),
+
+    ("…all of it, joined with commas",
+     "app/static/v2.js",
+     "names: Array.from(S.selected).join(',') })\n",
+     "names: Array.from(S.selected)[0] })\n",
+     "test_v2_endpoints.py"),
+
+    ("…and goes to the page the answer was redirected to",
+     "app/static/v2.js",
+     "                        if (r.redirected) { location.href = r.url; return; }\n",
+     "                        if (false) { location.href = r.url; return; }\n",
+     "test_v2_endpoints.py"),
+
+    ("the V2 page shows the update banner the table shows",
+     "app/web_ui.py",
+     "                                 banner=self._update_banner(t)),\n",
+     '                                 banner=""),\n',
+     "test_v2_endpoints.py"),
+
+    ("…and the V2 shell puts it above the list",
+     "app/web_v2.py",
+     '  {banner}<header class="v2-bar">',
+     '  <header class="v2-bar">',
+     "test_v2_endpoints.py"),
+
     # Follow-up to T5: a self-update queued behind the lock is handed
     # over by the Web worker once it releases. Dropping the hand-over or
     # running it before the release both turn the two "hands over" rows

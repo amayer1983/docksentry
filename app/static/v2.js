@@ -322,11 +322,25 @@
             if (a === 'panel') { openPanel(key); return; }
             if (a === 'close') { closePanel(); return; }
             if (a === 'bulk-clear') { S.selected.clear(); render(); return; }
+            if (a === 'bulk-update') {
+                // One request for the whole selection (WB2). The server
+                // claims the update lock once for all of it, or queues
+                // every key, and its redirect says which: the page goes
+                // there, so the banner shows. One /api/update per key
+                // were as many runs, and their answers went nowhere.
+                post('/api/bulk', { action: 'update',
+                                    names: Array.from(S.selected).join(',') })
+                    .then(function (r) {
+                        if (r.redirected) { location.href = r.url; return; }
+                        S.selected.clear(); load();
+                    }).catch(function () { load(); });
+                return;
+            }
             if (a.indexOf('bulk-') === 0) {
                 var what = a.slice(5);
                 var keys = Array.from(S.selected);
                 Promise.all(keys.map(function (k) {
-                    return ACTIONS[what === 'update' ? 'update' : what](byKey(k));
+                    return ACTIONS[what](byKey(k));
                 })).then(function () { S.selected.clear(); load(); });
                 return;
             }

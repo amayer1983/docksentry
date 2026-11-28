@@ -842,6 +842,14 @@ def _rows():
         ("fill", 1), P(
         "/api/bulk", ("action", "update"), ("names", "web,nas/web")),
         ("unlock",))
+    # What the V2 bulk bar's Update sends since WB2: one request for the
+    # whole selection, which queues every key of it behind a held lock
+    # and answers with one banner (n=3).
+    add("bulk: update web,db,webdav, lock held",
+        ("add_pending", "db", "postgres:16", "local"),
+        ("add_pending", "webdav", "bytemark/webdav:2.4", "local"),
+        ("lock",), P("/api/bulk", ("action", "update"),
+                     ("names", "web,db,webdav")), ("unlock",))
     # A bulk that names a group's members out of order still runs the
     # head first, whether it starts at once or waits on the queue. The
     # queued one ran them in selection order until the Q14 review: each
@@ -1223,7 +1231,10 @@ BRANCH_NOTES = {
             "`_start_web_update` over those keys, one claim or all of them "
             "queued (?update=queued&n when more than one waits), in "
             "the order the batch would run them, so a group's head goes "
-            "before its dependents either way; the "
+            "before its dependents either way. Since WB2 the V2 bulk "
+            "bar's Update posts here once for the whole selection (it "
+            "fired one /api/update per key) and goes to the answer's "
+            "URL, where the V2 page shows the same banner; the "
             "flags: a thread → `_api_bulk` (:7444), straight to each "
             "host's store, unknown host printed.",
     "check_one": ":2726 → `_api_check_one` (:7317), synchronous JSON. "
@@ -3423,6 +3434,39 @@ EXPECTED = {
                'queued': ['q0…q48 (49)', 'web'],
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
                          '"update", "names": "web,nas/web"}, "source": "web"}'],
+               'backups': 1}},
+    ('multi', 'bulk: update web,db,webdav, lock held'): {'steps': [{'do': 'add_pending db postgres:16 local'},
+               {'do': 'add_pending webdav bytemark/webdav:2.4 local'},
+               {'do': 'lock'},
+               {'do': 'POST /api/bulk action=update&names=web,db,webdav',
+                'http': '303 | Location: /?update=queued&n=3'},
+               {'do': 'unlock'}],
+     'state': {'pending': ['web@local', 'web@nas', 'db@local', 'webdav@local'],
+               'queued': ['web', 'db', 'webdav'],
+               'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
+                         '"update", "names": "web,db,webdav"}, "source": "web"}'],
+               'backups': 1}},
+    ('one', 'bulk: update web,db,webdav, lock held'): {'steps': [{'do': 'add_pending db postgres:16 local'},
+               {'do': 'add_pending webdav bytemark/webdav:2.4 local'},
+               {'do': 'lock'},
+               {'do': 'POST /api/bulk action=update&names=web,db,webdav',
+                'http': '303 | Location: /?update=queued&n=3'},
+               {'do': 'unlock'}],
+     'state': {'pending': ['web@local', 'db@local', 'webdav@local'],
+               'queued': ['web', 'db', 'webdav'],
+               'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
+                         '"update", "names": "web,db,webdav"}, "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'bulk: update web,db,webdav, lock held'): {'steps': [{'do': 'add_pending db postgres:16 local'},
+               {'do': 'add_pending webdav bytemark/webdav:2.4 local'},
+               {'do': 'lock'},
+               {'do': 'POST /api/bulk action=update&names=web,db,webdav',
+                'http': '303 | Location: /?update=queued&n=3'},
+               {'do': 'unlock'}],
+     'state': {'pending': ['web@local', 'db@local', 'webdav@local'],
+               'queued': ['web', 'db', 'webdav'],
+               'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
+                         '"update", "names": "web,db,webdav"}, "source": "web"}'],
                'backups': 1}},
     ('multi', 'bulk: update db,web of a group'): {'steps': [{'do': 'POST /api/group_save name=My '
                       'Stack!&containers=web&containers=db&wait_seconds=0',
