@@ -46,6 +46,7 @@ edges of that as well:
   in a box on the page, and the browser still gets to see it after the
   login a new password asks for. A password set that way on an instance
   open by choice held only until the next start, which came back open.
+  The box speaks the page's language, it was fixed English.
 
 Driven against the real handler with a real `Config` on temporary data
 directories; restarts are a fresh `Config.from_env()` on the same one.
@@ -228,6 +229,14 @@ def _locked(cfg):
     """Refused, with the lock's own explanation."""
     st, _h, text = _request(cfg, "GET", "/")
     return st == 401 and web_ui._e(HINT) in text
+
+
+def _lang(code):
+    """One language file, as the app reads it."""
+    path = os.path.join(os.path.dirname(__file__), "..", "app", "lang",
+                        code + ".json")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def _startup_log(cfg):
@@ -549,10 +558,45 @@ f2_st, f2_hd, _t = _post(fc2, "/settings", [("language", "de")])
 f2_loc = f2_hd.get("location", "")
 fc2.settings_file = _real2
 _s2, _w2, f2_page, _c = _browser(fc2, _server(), f2_loc, "")
+
+
+# The box speaks the page's language. It was fixed English in all 16;
+# the save above switched this page to German, so the box has to be
+# German too, the words from de.json and not the English ones.
+_en, _de = _lang("en"), _lang("de")
+_SF_KEYS = ("web_save_failed_title", "web_save_failed_text",
+            "web_save_failed_password")
+checks["the failed-save box has its words in en.json and de.json, "
+       "translated"] = all(
+    _en.get(k) and _de.get(k) and _de[k] != _en[k] for k in _SF_KEYS)
+
+
+def _de_has(page, key):
+    return bool(_de.get(key)) and web_ui._e(_de[key]) in _alert(page)
+
+
 checks["…without a new password it says the save failed, and doesn't "
        "mention one"] = (
-    "saved=1" not in f2_loc and SAVE_FAILED in _alert(f2_page)
-    and "password" not in _alert(f2_page).lower())
+    "saved=1" not in f2_loc and _alert(f2_page) != ""
+    and not _de_has(f2_page, "web_save_failed_password")
+    and PW_TOO not in _alert(f2_page))
+checks["…in the page's language: German after switching to German, "
+       "title and text"] = (
+    _de_has(f2_page, "web_save_failed_title")
+    and _de_has(f2_page, "web_save_failed_text")
+    and SAVE_FAILED not in _alert(f2_page))
+g_dir = _data_dir()
+gc, _r = _wizard_ticked(g_dir)
+_real_g = _blocked(gc, g_dir)
+g_st, g_hd, _t = _post(gc, "/settings", [("language", "de"),
+                                         ("web_password", "hunter2")])
+gc.settings_file = _real_g
+_sg, _wg, g_page, _c = _browser(gc, _server(), g_hd.get("location", ""),
+                                "hunter2")
+checks["…and the sentence about the new password in German too"] = (
+    _sg == 200 and _de_has(g_page, "web_save_failed_text")
+    and _de_has(g_page, "web_save_failed_password")
+    and PW_TOO not in _alert(g_page))
 _s3, _w3, ok_page, _c = _browser(fc2, _server(), "/settings", "")
 checks["…and a Settings page without a failed save shows no such box"] = (
     _s3 == 200 and _alert(ok_page) == "" and SAVE_FAILED not in ok_page)
