@@ -1,0 +1,788 @@
+#!/usr/bin/env python3
+"""A cleanup asked for while updates run waits for them (C1).
+
+Until C1 a cleanup during an update answered `cleanup_busy` and did
+nothing: "try again once they finish". My decision of 28.11.2026: it
+goes in the queue instead, as an entry of its own, and runs once no
+host updates and nothing is queued before it — and only when every
+container that ran before the updates runs cleanly again: healthy with
+a healthcheck, without one stable (no restart in the window, the same
+check an update ends with). Not green within the gate's time, and no
+cleanup runs: the message names what is not clean, and the rollback
+images stay. An update asked for while it waits goes first, and the
+cleanup waits again.
+
+Driven on a real `UpdateEngine` with a real host registry, the real
+claim, release and queue, the real `container_flags.cleanup` walk and
+the real `selfupdate.start`/`run_queued`. Stand-ins replace the
+environment only: per host a backend answering `ps` and `inspect` from
+a table of containers (the shape `docker inspect --format` and podman
+print, measured on both on 28.11.2026), a checker whose
+`cleanup_images` records which host it pruned and what it saw while it
+did, and a clock the gate is handed — the gate's ten minutes are
+numbers here, not seconds of the suite.
+"""
+
+import contextlib
+import io
+import os
+import sys
+import tempfile
+import threading
+import time
+import types
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
+
+checks = {}
+_OUT = sys.stdout
+
+
+def attempt(fn, *a, **kw):
+    """`(True, result)`, or `(False, the exception)` — the old code has
+    no queue for a cleanup, and a missing door must be a red line here,
+    not a traceback."""
+    try:
+        return True, fn(*a, **kw)
+    except Exception as e:                                  # noqa: BLE001
+        return False, e
+
+
+def quiet(fn, *a, **kw):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return fn(*a, **kw)
+
+
+# ── the world ──────────────────────────────────────────────────────────
+class Seam:
+    def __init__(self):
+        self.said = []
+
+    def update_result(self, name, image, success, detail="", source_url=""):
+        self.said.append(("result", name, success))
+
+    def update_line(self, text):
+        self.said.append(("line", text))
+
+    def tell(self, text, skip=(), others=None):
+        self.said.append(("tell", text))
+
+    def announce(self, text, **kw):
+        self.said.append(("announce", text))
+
+
+class Clock:
+    """The gate's clock and its sleep. `on_sleep` runs once per poll, on
+    the gate's thread, after the time moved on."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.lock = threading.Lock()
+        self.on_sleep = None
+        self.sleeps = 0
+
+    def clock(self):
+        with self.lock:
+            return self.now
+
+    def sleep(self, s):
+        with self.lock:
+            self.now += s
+            self.sleeps += 1
+        hook = self.on_sleep
+        if hook is not None:
+            hook(self)
+        time.sleep(0.001)
+
+
+def R(rc, out="", err=""):
+    return types.SimpleNamespace(returncode=rc, stdout=out, stderr=err)
+
+
+class Backend:
+    """`ps` and `inspect` from a table. A container is
+    `{status, health, restarts, started}`; `dead` is a host that does not
+    answer at all."""
+
+    def __init__(self, host):
+        self.host = host
+        self.ctr = {}
+        self.dead = False
+        self.on_inspect = None
+        self.inspects = 0
+
+    def add(self, name, health="", status="running"):
+        self.ctr[name] = {"status": status, "health": health,
+                          "restarts": 0, "started": "2026-11-28T10:00:00Z"}
+
+    def ps(self, *, all=False, quiet=False, fmt=None, timeout=None):
+        if self.dead:
+            return R(1, "", "Cannot connect to the Docker daemon")
+        return R(0, "".join(f"{n}\n" for n, c in self.ctr.items()
+                            if c["status"] == "running"))
+
+    def inspect(self, refs, *, fmt=None, timeout=None):
+        if self.dead:
+            return R(1, "", "Cannot connect to the Docker daemon")
+        self.inspects += 1
+        if self.on_inspect is not None:
+            self.on_inspect(self)
+        refs = [refs] if isinstance(refs, str) else list(refs)
+        out, rc = [], 0
+        for n in refs:
+            c = self.ctr.get(n)
+            if c is None:
+                rc = 1
+                continue
+            out.append(f"/{n}\t{c['status']}\t{c['health']}\t"
+                       f"{c['restarts']}\t{c['started']}")
+        return R(rc, "".join(x + "\n" for x in out),
+                 "" if rc == 0 else "Error: no such object")
+
+    def run(self, args, **kw):
+        return R(1, "", "not driven here")
+
+
+class World:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pruned = []
+        self.during = []            # what each prune saw
+        self.order = []             # ("prune", host) / ("update", key)
+
+
+class Checker:
+    def __init__(self, host, world, engine_ref):
+        self.host = host
+        self.world = world
+        self.backend = Backend(host)
+        self.engine_ref = engine_ref
+        self.trusted = set()
+
+    def _is_trust_running(self, name):
+        return name in self.trusted
+
+    def cleanup_images(self):
+        eng = self.engine_ref[0]
+        other = "nas/web" if self.host == "local" else "web"
+        refused = attempt(quiet, eng.claim_update, keys=[other])
+        with self.world.lock:
+            self.world.pruned.append(self.host)
+            self.world.order.append(("prune", self.host))
+            self.world.during.append(refused == (True, False))
+        return True, f"pruned {self.host}"
+
+
+class Host:
+    def __init__(self, name, checker):
+        self.name = name
+        self.is_local = name == "local"
+        self.checker = checker
+        self.backend = checker.backend
+        self.store = None
+
+
+class Registry:
+    is_multi = True
+
+    def __init__(self, hosts):
+        self._hosts = hosts
+
+    def __iter__(self):
+        return iter(self._hosts)
+
+    def __len__(self):
+        return len(self._hosts)
+
+    def get(self, name):
+        for h in self._hosts:
+            if h.name == name:
+                return h
+        return None
+
+    @property
+    def names(self):
+        return [h.name for h in self._hosts]
+
+    @property
+    def local(self):
+        return self.get("local")
+
+
+def build(hosts=("local", "nas")):
+    """A real engine on a real registry; every host runs `web` and `db`,
+    no healthcheck, never restarting."""
+    from config import Config
+    from container_store import ContainerStore
+    from update_engine import UpdateEngine
+    tmp = tempfile.mkdtemp(prefix="c1-")
+    os.environ["DATA_DIR"] = tmp
+    config = Config.from_env()
+    os.environ.pop("DATA_DIR", None)
+    config.language = "en"
+    store = ContainerStore(config)
+    world = World()
+    ref = [None]
+    reg = Registry([Host(h, Checker(h, world, ref)) for h in hosts])
+    for h in reg:
+        h.checker.backend.add("web")
+        h.checker.backend.add("db")
+    eng = UpdateEngine(config, store, hosts=reg, sleep=lambda s: None)
+    ref[0] = eng
+    eng._clock = lambda: 1000.0
+    eng.broadcast = Seam()
+    eng._enrich_with_source_url = lambda us: None
+    clk = Clock()
+    eng._gate_clock = clk.clock
+    eng._gate_sleep = clk.sleep
+    return eng, world, reg, config, clk
+
+
+def ask(eng, reg, hosts, got, channel="telegram"):
+    """A cleanup through the walk every front end uses, with the queue
+    the front ends hand it. Returns the immediate Outcome."""
+    import container_flags
+    targets = [reg.get(h) for h in hosts]
+    return container_flags.cleanup(
+        targets, checker_for=lambda h: h.checker,
+        guarded_run=eng.cleanup_guarded,
+        queue=lambda hs: eng.queue_cleanup(
+            hs, checker_for=lambda h: h.checker, deliver=got.append,
+            channel=channel))
+
+
+def keys_of(outcome):
+    return [r.key or r.text for r in getattr(outcome, "replies", ())]
+
+
+def settle(eng, got, n=1, timeout=10.0):
+    """Until `n` deliveries arrived and the gate's thread is gone."""
+    if not hasattr(eng, "queue_cleanup"):
+        return False                # the old code: nothing will come
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        t = getattr(eng, "_cleanup_thread", None)
+        if len(got) >= n and (t is None or not t.is_alive()):
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def gone(eng, timeout=5.0):
+    """Until no gate thread runs (for the rows that expect none)."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        t = getattr(eng, "_cleanup_thread", None)
+        if t is None or not t.is_alive():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def snapped(eng, timeout=5.0):
+    """Until the list of what ran when the cleanup was queued is taken."""
+    e = getattr(eng, "_queued_cleanup", None)
+    for t in list(getattr(e, "snappers", ()) or ()):
+        t.join(timeout)
+
+
+def flat(got):
+    """Every delivered reply as (key or text, host name)."""
+    out = []
+    for o in got:
+        for r in getattr(o, "replies", ()):
+            out.append((r.key or r.text, getattr(r.host, "name", None)))
+    return out
+
+
+def en(key, **kw):
+    from i18n import get_translator
+    return get_translator("en")(key, **kw)
+
+
+# ═════ 0. nothing runs: the cleanup runs at once, as before ═════════════
+eng, w, reg, cfg, clk = build()
+got = []
+ok0, out0 = attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+checks["with no update running, a cleanup runs at once on every host it "
+       "names"] = (ok0 and w.pruned == ["local", "nas"]
+                   and keys_of(out0) == ["pruned local", "pruned nas"])
+checks["…without a gate: no poll, no thread, nothing delivered later"] = (
+    ok0 and clk.sleeps == 0 and gone(eng) and got == []
+    and getattr(eng, "_queued_cleanup", "missing") is None)
+
+# ═════ 1. behind a running update: queued, then the gate, then it runs ══
+eng, w, reg, cfg, clk = build()
+got = []
+held = quiet(eng.claim_or_queue, "web")[0]
+ok1, out1 = attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+checks["a cleanup asked for while an update runs is answered 'queued', "
+       "once, not 'skipped' per host"] = (
+    held and ok1 and keys_of(out1) == ["cleanup_queued"])
+checks["…the answer says it runs after the updates"] = (
+    "queued" in en("cleanup_queued") and "cleanup_queued" != en(
+        "cleanup_queued"))
+checks["…and nothing is pruned while the update runs"] = (
+    ok1 and w.pruned == [] and got == [])
+time.sleep(0.05)
+checks["…nor does a gate start while the host is still held"] = (
+    clk.sleeps == 0 and w.pruned == [])
+t_release = clk.clock()
+quiet(eng.release_update, keys=["web"])
+done1 = settle(eng, got)
+checks["once the update is done, the queued cleanup runs on every host "
+       "it was asked for, once each"] = (
+    done1 and sorted(w.pruned) == ["local", "nas"])
+checks["…after the containers were watched for the stability window "
+       "(30 s, the update's own)"] = (
+    done1 and clk.clock() - t_release >= 30 and clk.sleeps >= 3)
+checks["…holding every host while it prunes"] = (
+    done1 and w.during == [True, True])
+checks["…and the asker hears what each host freed"] = (
+    done1 and flat(got) == [("pruned local", "local"),
+                            ("pruned nas", "nas")])
+checks["…leaving nothing held and nothing queued"] = (
+    done1 and not eng._update_lock.locked()
+    and getattr(eng, "_queued_cleanup", "missing") is None)
+
+# ═════ 1b. queued updates count as running ═════════════════════════════
+eng, w, reg, cfg, clk = build()
+got = []
+quiet(eng.enqueue_updates, ["nas/web"])
+ok1b, out1b = attempt(quiet, ask, eng, reg, ["local"], got)
+gone(eng)
+checks["a cleanup asked for while updates are queued (none running) "
+       "waits behind them too"] = (
+    ok1b and keys_of(out1b) == ["cleanup_queued"] and w.pruned == []
+    and clk.sleeps == 0)
+quiet(eng.drop_queued_updates)
+attempt(quiet, getattr(eng, "kick_cleanup", lambda: None))
+checks["…and runs once the queue is empty"] = (
+    ok1b and settle(eng, got) and w.pruned == ["local"])
+
+# ═════ 2. a container unhealthy after the updates: no cleanup ══════════
+eng, w, reg, cfg, clk = build()
+got = []
+reg.get("nas").checker.backend.add("web", health="unhealthy")
+quiet(eng.claim_or_queue, "nas/web")
+ok2, out2 = attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+t0 = clk.clock()
+quiet(eng.release_update, keys=["nas/web"])
+done2 = settle(eng, got)
+f2 = flat(got)
+p2 = (got[0].replies[0].params if done2 and got and got[0].replies
+      else {})
+checks["a container unhealthy after the updates: no host is cleaned up"] = (
+    ok2 and done2 and w.pruned == [])
+checks["…the asker is told it did not run, as one message"] = (
+    done2 and [k for k, _h in f2] == ["cleanup_gate_failed"])
+checks["…naming the container with its host and why"] = (
+    done2 and "`web` @nas" in str(p2.get("containers", ""))
+    and en("cleanup_gate_unhealthy", name="`web` @nas")
+    in str(p2.get("containers", "")))
+checks["…and only that one: the healthy ones are not listed"] = (
+    done2 and "db" not in str(p2.get("containers", ""))
+    and "local" not in str(p2.get("containers", "")))
+checks["…the sentence says the rollback images stay"] = (
+    "rollback" in en("cleanup_gate_failed", containers="x").lower())
+checks["…after the gate's full time (10 min), not before"] = (
+    done2 and 600 <= clk.clock() - t0 < 600 + 20)
+checks["…and the queue is empty afterwards"] = (
+    done2 and getattr(eng, "_queued_cleanup", "missing") is None
+    and not eng._update_lock.locked())
+
+# A healthcheck still starting at the end is named as such.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+reg.get("local").checker.backend.add("web", health="starting")
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+quiet(eng.release_update, keys=["web"])
+done2s = settle(eng, got)
+p2s = (got[0].replies[0].params if done2s and got and got[0].replies
+       else {})
+checks["a healthcheck that never leaves 'starting': no cleanup, named "
+       "'still starting'"] = (
+    done2s and w.pruned == [] and en("cleanup_gate_starting", name="`web`")
+    in str(p2s.get("containers", "")))
+
+# trust_running relaxes the health rule the same way the update check does.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+ck = reg.get("local").checker
+ck.backend.add("web", health="unhealthy")
+ck.trusted.add("web")
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+quiet(eng.release_update, keys=["web"])
+checks["a container marked trust-running counts as clean while running "
+       "unhealthy, as after an update"] = (
+    settle(eng, got) and w.pruned == ["local"])
+
+# A healthcheck that turns healthy within the time: cleaned.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+ck = reg.get("local").checker
+ck.backend.add("web", health="starting")
+
+
+def _turns_healthy(b):
+    if b.inspects >= 5:
+        b.ctr["web"]["health"] = "healthy"
+
+
+ck.backend.on_inspect = _turns_healthy
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+quiet(eng.release_update, keys=["web"])
+checks["a healthcheck that turns healthy within the time: the cleanup "
+       "runs once it stayed so for the window"] = (
+    settle(eng, got) and w.pruned == ["local"] and clk.clock() >= 70)
+
+# ═════ 3. no healthcheck, but a restart loop: no cleanup ═══════════════
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+ck = reg.get("local").checker
+
+
+def _loop(b):
+    c = b.ctr["db"]
+    c["restarts"] += 1
+    c["started"] = f"2026-11-28T10:{c['restarts']:02d}:00Z"
+    c["status"] = "running" if c["restarts"] % 2 else "restarting"
+
+
+ck.backend.on_inspect = _loop
+quiet(eng.claim_or_queue, "db")
+attempt(quiet, ask, eng, reg, ["local"], got)
+quiet(eng.release_update, keys=["db"])
+done3 = settle(eng, got)
+p3 = (got[0].replies[0].params if done3 and got and got[0].replies
+      else {})
+checks["no healthcheck, but restarting over and over: no cleanup"] = (
+    done3 and w.pruned == [])
+checks["…named 'restarted', not 'running fine'"] = (
+    done3 and en("cleanup_gate_restarted", name="`db`")
+    in str(p3.get("containers", "")))
+
+# One restart, then stable for the window: clean.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+ck = reg.get("local").checker
+
+
+def _once(b):
+    if b.inspects == 2:
+        b.ctr["db"]["restarts"] += 1
+        b.ctr["db"]["started"] = "2026-11-28T10:05:00Z"
+
+
+ck.backend.on_inspect = _once
+quiet(eng.claim_or_queue, "db")
+attempt(quiet, ask, eng, reg, ["local"], got)
+t3b = clk.clock()
+quiet(eng.release_update, keys=["db"])
+checks["one restart, then a full window without one: the cleanup runs, "
+       "and the window started again at the restart"] = (
+    settle(eng, got) and w.pruned == ["local"]
+    and clk.clock() - t3b >= 40)
+
+# A container gone after the update (it ran before): not clean.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+ck = reg.get("local").checker
+
+
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+snapped(eng)                        # the list of what ran is taken
+ck.backend.ctr.pop("web")           # gone before the gate lists anything
+quiet(eng.release_update, keys=["web"])
+done3c = settle(eng, got)
+p3c = (got[0].replies[0].params if done3c and got and got[0].replies
+       else {})
+checks["a container that ran before the updates and is gone after them: "
+       "no cleanup, named 'not running'"] = (
+    done3c and w.pruned == [] and en("cleanup_gate_down", name="`web`")
+    in str(p3c.get("containers", "")))
+
+# Mid-recreate when the cleanup is queued: not in `ps`, but it ran
+# before the updates — what updates then is watched too.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+ck = reg.get("local").checker
+quiet(eng.claim_or_queue, "web")
+eng.mark_updating("web")
+ck.backend.ctr.pop("web")               # renamed away, the new one not up
+attempt(quiet, ask, eng, reg, ["local"], got)
+snapped(eng)
+eng.clear_updating("web")
+quiet(eng.release_update, keys=["web"])
+done3e = settle(eng, got)
+p3e = (got[0].replies[0].params if done3e and got and got[0].replies
+       else {})
+checks["a container mid-update when the cleanup is queued (not in `ps`) "
+       "is watched too: gone after it, no cleanup"] = (
+    done3e and w.pruned == [] and en("cleanup_gate_down", name="`web`")
+    in str(p3e.get("containers", "")))
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+ck = reg.get("local").checker
+ck.backend.add("app", status="exited")  # not running when queued
+quiet(eng.claim_or_queue, "db")
+attempt(quiet, ask, eng, reg, ["local"], got)
+snapped(eng)
+eng.mark_updating("app")                # an update starts on it later
+quiet(eng.release_update, keys=["db"])
+done3f = settle(eng, got)
+p3f = (got[0].replies[0].params if done3f and got and got[0].replies
+       else {})
+checks["…and so is one an update starts on after the cleanup was "
+       "queued"] = (
+    done3f and w.pruned == [] and en("cleanup_gate_down", name="`app`")
+    in str(p3f.get("containers", "")))
+eng.clear_updating("app")
+
+# The gate's time follows HEALTHCHECK_MAX_STARTING when that is longer.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+cfg.healthcheck_max_starting = 900
+reg.get("local").checker.backend.add("web", health="unhealthy")
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+t3d = clk.clock()
+quiet(eng.release_update, keys=["web"])
+checks["with HEALTHCHECK_MAX_STARTING above 10 min the gate waits that "
+       "long, as an update does"] = (
+    settle(eng, got) and 900 <= clk.clock() - t3d < 920)
+
+# ═════ 4. an update asked for while the cleanup waits goes first ═══════
+eng, w, reg, cfg, clk = build()
+got = []
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+_tap = {}
+
+
+def _tap_once(c):
+    if c.sleeps == 1 and not _tap:
+        _tap["claim"] = attempt(quiet, eng.claim_or_queue, "nas/web")
+        _tap["at"] = c.now
+
+
+clk.on_sleep = _tap_once
+quiet(eng.release_update, keys=["web"])
+waited = gone(eng)
+clk.on_sleep = None
+_claim4 = _tap.get("claim", (False, None))
+checks["an update asked for while the cleanup waits for its gate runs "
+       "at once"] = (
+    _claim4[0] and isinstance(_claim4[1], tuple) and _claim4[1][0] is True)
+checks["…the cleanup steps aside: no prune while it runs, and it hears "
+       "nothing yet"] = (waited and w.pruned == [] and got == []
+                         and getattr(eng, "_queued_cleanup", None)
+                         is not None)
+t4 = clk.clock()
+quiet(eng.release_update, keys=["nas/web"])
+done4 = settle(eng, got)
+checks["…once that update is done it waits again, a full window, then "
+       "runs"] = (done4 and sorted(w.pruned) == ["local", "nas"]
+                  and clk.clock() - t4 >= 30)
+
+# ═════ 5. a second wish merges with the waiting one ════════════════════
+eng, w, reg, cfg, clk = build()
+tg1, tg2, dc = [], [], []
+quiet(eng.claim_or_queue, "web")
+okA, oA = attempt(quiet, ask, eng, reg, ["nas"], tg1, "telegram")
+okB, oB = attempt(quiet, ask, eng, reg, ["local"], dc, "discord:1")
+okC, oC = attempt(quiet, ask, eng, reg, ["local"], tg2, "telegram")
+checks["a second and a third wish are answered 'queued' as well"] = (
+    okA and okB and okC and keys_of(oB) == ["cleanup_queued"]
+    and keys_of(oC) == ["cleanup_queued"])
+quiet(eng.release_update, keys=["web"])
+done5 = settle(eng, tg2) and settle(eng, dc)
+checks["…they run as one cleanup: each host pruned once"] = (
+    done5 and sorted(w.pruned) == ["local", "nas"])
+checks["…each asker hears about the hosts it asked for, a chat that "
+       "asked twice once, for both"] = (
+    done5 and sorted(flat(tg2)) == [("pruned local", "local"),
+                                    ("pruned nas", "nas")]
+    and tg1 == [] and flat(dc) == [("pruned local", "local")])
+
+# A cleanup waiting for its gate keeps a new one from running past it.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got, got2 = [], []
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+_mid = {}
+
+
+def _ask_mid(c):
+    if c.sleeps == 1 and not _mid:
+        _mid["out"] = attempt(quiet, ask, eng, reg, ["local"], got2,
+                              "web")
+
+
+clk.on_sleep = _ask_mid
+quiet(eng.release_update, keys=["web"])
+done5b = settle(eng, got) and settle(eng, got2)
+clk.on_sleep = None
+_o = _mid.get("out", (False, None))
+checks["a cleanup asked for while another waits for its gate does not "
+       "run past the gate: it joins it"] = (
+    _o[0] and keys_of(_o[1]) == ["cleanup_queued"] and done5b
+    and w.pruned == ["local"])
+
+# ═════ 6. a stop while it waits ════════════════════════════════════════
+import selfupdate  # noqa: E402
+
+eng, w, reg, cfg, clk = build()
+got = []
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+selfupdate.stopping.set()
+try:
+    quiet(eng.release_update, keys=["web"])
+    time.sleep(0.05)
+    gone(eng)
+finally:
+    selfupdate.stopping.clear()
+checks["Docksentry stopped while a cleanup waits behind an update: it "
+       "does not run, and the asker is told why"] = (
+    w.pruned == [] and [k for k, _h in flat(got)]
+    == ["cleanup_queue_dropped_stopping"])
+attempt(quiet, eng._update_lock.release)
+
+# A stop during the gate itself.
+eng, w, reg, cfg, clk = build()
+got = []
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+
+
+def _stop_at_2(c):
+    if c.sleeps == 2:
+        selfupdate.stopping.set()
+
+
+clk.on_sleep = _stop_at_2
+try:
+    quiet(eng.release_update, keys=["web"])
+    done6 = settle(eng, got)
+finally:
+    selfupdate.stopping.clear()
+    clk.on_sleep = None
+checks["…a stop while it watches the containers ends it the same way"] = (
+    done6 and w.pruned == [] and [k for k, _h in flat(got)]
+    == ["cleanup_queue_dropped_stopping"])
+
+# ═════ 7. a self-update while it waits ═════════════════════════════════
+eng, w, reg, cfg, clk = build()
+got = []
+ctx = selfupdate.Context(eng, cfg, say=lambda text, skip=(): None)
+eng.selfupdate_ctx = ctx
+_real_run = selfupdate.run
+_su = []
+
+
+def _swap_run(ctx_, target=None, reply_to=None):
+    # What `swap` does once the helper has started: the flag up, then
+    # the queue named and dropped.
+    _su.append(1)
+    ctx_._swap_in_flight = True
+    selfupdate._drop_queue(ctx_)
+
+
+selfupdate.run = _swap_run
+try:
+    quiet(eng.claim_or_queue, "web")
+    attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+    quiet(selfupdate.start, ctx)            # queues behind `web`
+    queued_su = eng._queued_selfupdate is not None
+    quiet(eng.release_update, keys=["web"],
+          after=lambda: selfupdate.run_queued(ctx))
+    time.sleep(0.05)
+    gone(eng)
+finally:
+    selfupdate.run = _real_run
+checks["a self-update that comes up while a cleanup waits: the cleanup "
+       "does not run, and the asker is told Docksentry restarts"] = (
+    queued_su and _su == [1] and w.pruned == []
+    and [k for k, _h in flat(got)] == ["cleanup_queue_dropped_selfupdate"])
+eng._swap_in_flight = False
+attempt(quiet, eng._update_lock.release)
+
+# A self-update queued while the cleanup could go: it is not passed.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+eng._queued_selfupdate = (None,)
+quiet(eng.release_update, keys=["web"])
+time.sleep(0.05)
+checks["…while a self-update is queued, the cleanup's gate does not "
+       "start"] = (gone(eng) and clk.sleeps == 0 and w.pruned == []
+                   and got == [])
+eng._queued_selfupdate = None
+
+# ═════ 8. a host that does not answer ══════════════════════════════════
+eng, w, reg, cfg, clk = build()
+got = []
+reg.get("nas").checker.backend.dead = True
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+quiet(eng.release_update, keys=["web"])
+done8 = settle(eng, got)
+f8 = flat(got)
+checks["a host that does not answer is left out: the others are cleaned "
+       "once they run cleanly"] = (done8 and w.pruned == ["local"])
+checks["…and the asker hears that host was not cleaned up"] = (
+    done8 and ("cleanup_gate_host_skipped", "nas") in f8
+    and ("pruned local", "local") in f8)
+
+# ═════ 9. the scheduled cleanup after automatic updates queues too ═════
+eng, w, reg, cfg, clk = build(hosts=("local",))
+import scheduler as _sched  # noqa: E402
+_told = []
+_bot = types.SimpleNamespace(
+    engine=eng, enabled=True, notifier=None, broadcast=None,
+    t=lambda k, **kw: en(k, **kw),
+    send_message=lambda text, **kw: _told.append(text),
+    cleanup_guarded=lambda c: (lambda r: (r[0], en(r[1]) if r[0] is None
+                                          else r[1]))(
+        eng.cleanup_guarded(c)))
+_s = object.__new__(_sched.Scheduler)
+_s.bot = _bot
+_s.checker = reg.get("local").checker
+_s.config = cfg
+quiet(eng.claim_or_queue, "web")
+ok9, _r9 = attempt(quiet, getattr(_s, "_auto_cleanup", None))
+checks["the cleanup after automatic updates, met by a running update, "
+       "is queued instead of skipped"] = (
+    ok9 and w.pruned == [] and getattr(eng, "_queued_cleanup", None)
+    is not None)
+quiet(eng.release_update, keys=["web"])
+_end = time.monotonic() + 10
+while time.monotonic() < _end and not w.pruned:
+    time.sleep(0.005)
+gone(eng)
+checks["…and runs after it, telling Telegram what it freed"] = (
+    ok9 and w.pruned == ["local"] and _told == ["pruned local"])
+
+# ═════ 10. queued when nothing goes before it any more ═════════════════
+# The last release can come between the walk's "busy" and the entry:
+# queued then, it starts by itself instead of waiting for a release.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+okq, rq = attempt(quiet, getattr(eng, "queue_cleanup", None),
+                  [reg.get("local")], checker_for=lambda h: h.checker,
+                  deliver=got.append, channel="telegram")
+checks["a cleanup queued with nothing running starts its gate by itself"] = (
+    okq and settle(eng, got) and w.pruned == ["local"])
+
+failed = [k for k, v in checks.items() if not v]
+for k, v in checks.items():
+    print(f"  {'PASS' if v else 'FAIL'} {k}", file=_OUT)
+print("FAIL" if failed else "PASS", file=_OUT)
+_OUT.flush()
+sys.exit(1 if failed else 0)

@@ -103,6 +103,7 @@ import re
 import shutil
 import sys
 import tempfile
+import types
 
 import test_telegram_dispatch_matrix as m
 import test_discord_dispatch_matrix as dm
@@ -250,6 +251,17 @@ LOCK_OPS = {
         ("DOOR", ["claim_update(keys=[container_key])"]),
     ("update_engine.py", "UpdateEngine.claim_or_queue_many"):
         ("DOOR", ["claim_update(keys=keys)"]),
+    # The queued cleanup (C1): its gate claims every host once the
+    # containers run cleanly, prunes, and gives them back with the
+    # self-update hand-on, as `cleanup_guarded` does; the bare release is
+    # for the claim that finds its entry gone (dropped meanwhile).
+    ("cleanup_queue.py", "_gate"):
+        ("CLAIM", ["claim_update()", "release_update()",
+                   "release_update(after=getattr(engine, "
+                   "'_hand_on_selfupdate', None))"]),
+    # Whether anything goes before a waiting cleanup: only looks.
+    ("cleanup_queue.py", "blocked"):
+        ("READER", ["locked"]),
 }
 
 #: Functions outside update_engine.py that take the lock with a raw
@@ -384,6 +396,11 @@ LOCK_HELPER_CALLS = {
         (1, "Discord's hand-over"),
     ("update_engine.py", "UpdateEngine._hand_on_selfupdate", "run_queued"):
         (1, "the drainer's hand-over"),
+    ("cleanup_queue.py", "_gate", "blocked"):
+        (1, "the waiting cleanup's gate steps aside while anything goes "
+            "before it (C1)"),
+    ("cleanup_queue.py", "kick", "blocked"):
+        (1, "no gate starts while anything goes before it (C1)"),
 }
 
 
@@ -645,7 +662,28 @@ BUSY_MESSAGES = {
         (1, "queue: gone from the pending list with no success in the "
             "history since it was queued — neutral, not 'already updated'"),
     ("update_engine.py", "UpdateEngine.cleanup_guarded",
-     "cleanup_busy"): (1, "claim: the key; Telegram and Discord translate it"),
+     "cleanup_busy"): (2, "claim: the key; Telegram and Discord translate "
+                          "it — also while updates are queued or a "
+                          "queued cleanup waits (C1)"),
+    # The cleanup queue (C1): met by an update, a cleanup waits for it.
+    ("cleanup_queue.py", "queue", "cleanup_queued"):
+        (1, "queue: a cleanup waits behind the updates, said once"),
+    ("cleanup_queue.py", "blocked", "has_queued_updates"):
+        (1, "not a sentence: the engine method a waiting cleanup asks"),
+    ("cleanup_queue.py", "_gate", "cleanup_queue_dropped_stopping"):
+        (1, "queue: the waiting cleanup dropped in a stop, said by its gate"),
+    ("update_engine.py", "UpdateEngine.drop_queue_for_swap",
+     "cleanup_queue_dropped_selfupdate"):
+        (1, "queue: the waiting cleanup dropped before the swap"),
+    ("update_engine.py", "UpdateEngine.drop_queue_for_swap",
+     "cleanup_queue_dropped_stopping"):
+        (1, "queue: the waiting cleanup dropped in a stop"),
+    ("update_engine.py", "UpdateEngine.drop_queue_for_swap",
+     "update_queue_dropped_stopping"):
+        (1, "not said here: which of the two cleanup sentences goes with "
+            "the caller's"),
+    ("web_ui.py", "create_handler.WebHandler._cleanup_banner",
+     "web_cleanup_queued"): (1, "queue: the banner says the cleanup waits"),
     # Self-update and lifecycle
     ("selfupdate.py", "start", "selfupdate_queued"): (1, "claim: queued"),
     ("selfupdate.py", "run_queued", "selfupdate_queue_cancelled"):
@@ -1137,6 +1175,42 @@ def _auto(w):
     w.tg._store_for("local").save_autoupdate(["web"])
 
 
+class _GateBackend:
+    """`ps` and `inspect` for the queued cleanup's gate: `web` runs, no
+    healthcheck, never restarts."""
+
+    @staticmethod
+    def ps(**kw):
+        return types.SimpleNamespace(returncode=0, stdout="web\n",
+                                     stderr="")
+
+    @staticmethod
+    def inspect(refs, **kw):
+        return types.SimpleNamespace(
+            returncode=0, stdout="/web\trunning\t\t0\t2026-11-28\n",
+            stderr="")
+
+
+def _cleanup_gate(w):
+    """The queued cleanup's gate (C1), on this thread, with a clock that
+    moves only when it sleeps. Its prune is the local checker's
+    recorded `cleanup_images`."""
+    import cleanup_queue
+    entry = cleanup_queue.Entry()
+    ck = types.SimpleNamespace(
+        backend=_GateBackend(), cleanup_images=w.local.cleanup_images,
+        _is_trust_running=lambda name: False)
+    entry.hosts["local"] = None
+    entry.checker_for["local"] = lambda h: ck
+    entry.seen["local"] = {"web"}
+    entry.wanted["drive"] = (lambda o: None, {"local"})
+    w.engine._queued_cleanup = entry
+    clk = [0.0]
+    w.engine._gate_clock = lambda: clk[0]
+    w.engine._gate_sleep = lambda sec: clk.__setitem__(0, clk[0] + sec)
+    return cleanup_queue._gate(w.engine, entry)
+
+
 def _queued(w):
     # `web` because it is the local entry in the pending file: a queued
     # key that is not pending returns before the update (T3's note on
@@ -1241,6 +1315,14 @@ DRIVES = [
     (("update_engine.py", "UpdateEngine.sweep_queue"),
      "poll-cycle sweep with web queued", _queued,
      lambda w: w.engine.sweep_queue(w.engine.kick_drain)),
+    # The queued cleanup's gate (C1): held, it steps aside; free, it
+    # prunes under every host.
+    (("cleanup_queue.py", "_gate"),
+     "queued cleanup's gate, local clean", None,
+     lambda w: _cleanup_gate(w)),
+    (("cleanup_queue.py", "blocked"),
+     "does anything go before a waiting cleanup", None,
+     lambda w: __import__("cleanup_queue").blocked(w.engine)),
 ]
 
 
@@ -1632,6 +1714,12 @@ EXPECTED_BUSY = {
     (('update_engine.py', 'UpdateEngine.sweep_queue'),
      'poll-cycle sweep with web queued'):
         {'kind': 'LEAVES_QUEUED', 'lock_after': 'held', 'queue_after': ['web']},
+    (('cleanup_queue.py', '_gate'),
+     "queued cleanup's gate, local clean"):
+        {'kind': 'SKIP', 'lock_after': 'held'},
+    (('cleanup_queue.py', 'blocked'),
+     'does anything go before a waiting cleanup'):
+        {'kind': 'SAYS_BUSY', 'lock_after': 'held', 'returned': True},
 }
 
 

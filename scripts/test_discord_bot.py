@@ -188,6 +188,9 @@ class FakeEngine:
     release_update = UpdateEngine.release_update
     update_claim = UpdateEngine.update_claim
     cleanup_guarded = UpdateEngine.cleanup_guarded
+    # A cleanup met by an update waits in the engine's queue (C1).
+    queue_cleanup = UpdateEngine.queue_cleanup
+    kick_cleanup = UpdateEngine.kick_cleanup
     # The engine's queue, for real (Q15): a busy /update and a confirmed
     # /updateall put their containers on it through claim_or_queue_many.
     claim_or_queue_many = UpdateEngine.claim_or_queue_many
@@ -1224,10 +1227,33 @@ checks["/cleanup runs the prune"] = LOCAL_CHECKER.cleanups == 1
 checks["…and reports what it freed"] = "1.2 GB" in out
 engine._update_lock.acquire()
 out = call("cleanup")
-checks["/cleanup skips while the update lock is held"] = "skipped" in out
+checks["/cleanup while the update lock is held is queued, not skipped "
+       "(C1)"] = (_EN["cleanup_queued"] in out and "skipped" not in out)
 checks["…and prunes nothing"] = LOCAL_CHECKER.cleanups == 1
 engine._update_lock.release()
 checks["…and left the lock alone"] = engine._update_lock.acquire(blocking=False)
+# The queued one is the engine's from here (test_cleanup_queue.py); this
+# engine has no gate to pass, so it is let go.
+engine._queued_cleanup = None
+# Asked in a channel, the result comes back there when it ran, to the
+# one who asked — the interaction's reply window is long gone by then.
+from container_flags import Outcome as _Oc, Reply as _Rp  # noqa: E402
+sbot.rest = FakeREST()
+engine._update_lock.release()
+engine._update_lock.acquire()
+_qout = sbot._dispatch({
+    "member": {"user": {"id": ASKER}}, "channel_id": "c-42",
+    "data": {"name": "cleanup", "options": []}})
+_qe = getattr(engine, "_queued_cleanup", None)
+_qd = (_qe.wanted.get("discord:c-42") if _qe is not None else None)
+if _qd is not None:
+    _qd[0](_Oc((_Rp("", text="✅ freed 1.2 GB", host=None),)))
+checks["…and the result of the queued one comes to the channel it was "
+       "asked in, addressed to the asker"] = (
+    _EN["cleanup_queued"] in _qout and _qd is not None
+    and ("channel", "c-42", f"<@{ASKER}> ✅ freed 1.2 GB")
+    in sbot.rest.calls)
+engine._queued_cleanup = None
 engine._update_lock.release()
 
 # /cleanup walks every managed host — the deliberate exception to

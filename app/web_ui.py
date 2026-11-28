@@ -2910,7 +2910,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 else:
                     run = {"hosts": ([h.name for h in targets]
                                      if targets != [None] else None),
-                           "done": False, "lines": []}
+                           "done": False, "queued": False, "lines": []}
                     with _cleanup_lock:
                         _cleanup_last["run"] = run
                     threading.Thread(target=self._api_cleanup,
@@ -4396,13 +4396,17 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 run = _cleanup_last["run"]
                 run = None if run is None else {
                     "hosts": run["hosts"], "done": run["done"],
+                    "queued": run.get("queued", False),
                     "lines": list(run["lines"])}
             if run is None:
                 return ""
             if not run["done"]:
-                text = (t("web_cleanup_running_hosts",
-                          hosts=", ".join(run["hosts"]))
-                        if run["hosts"] else t("web_cleanup_running"))
+                if run["queued"]:
+                    text = t("web_cleanup_queued")
+                else:
+                    text = (t("web_cleanup_running_hosts",
+                              hosts=", ".join(run["hosts"]))
+                            if run["hosts"] else t("web_cleanup_running"))
                 return (f'<div class="card">'
                         f'<h2>{_ICONS["broom"]} {title}</h2>'
                         f'<p class="card-intro">{_e(text)}</p></div>')
@@ -7811,37 +7815,23 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             """
             import container_flags
             lines = []
+            queued = False
+            _ck = (lambda h: (checker if (h is None or h.is_local)
+                              else h.checker))
             try:
                 outcome = container_flags.cleanup(
-                    list(targets),
-                    checker_for=lambda h: (checker if (h is None
-                                                       or h.is_local)
-                                           else h.checker),
-                    guarded_run=bot.cleanup_guarded)
-                for r in outcome.replies:
-                    body = r.text or bot.t(r.key, **r.params)
-                    msg = body + bot._host_tag(r.host)
-                    skipped = bool((r.values or {}).get("skipped"))
-                    lines.append({"host": getattr(r.host, "name", None),
-                                  "text": body, "ok": r.ok,
-                                  "skipped": skipped})
-                    if bot.enabled:
-                        # No icon added here: `cleanup_images` returns a
-                        # message that already starts with ✅ or ❌, and
-                        # this used to put a second one in front of it.
-                        bot.send_message(msg)
-                    if skipped:
-                        print(f"Cleanup skipped: {msg}")
-                        continue
-                    # Not the seam, on purpose: the plugins get the text
-                    # under `cleanup_manual_prefix` while Telegram gets it
-                    # bare, and the seam carries one text to everybody.
-                    # The prefix is what tells a webhook reader this run
-                    # was not the automatic one.
-                    if bot.notifier and bot.notifier.has_channels():
-                        bot.notifier.send_message(
-                            bot.t("cleanup_manual_prefix", message=msg))
-                    print(f"Cleanup: {msg}")
+                    list(targets), checker_for=_ck,
+                    guarded_run=bot.cleanup_guarded,
+                    # Met by an update, it waits in the engine's queue
+                    # (C1); the banner says so, and the result lands in
+                    # `run` when it ran.
+                    queue=lambda hs: bot.engine.queue_cleanup(
+                        hs, checker_for=_ck,
+                        deliver=lambda o: self._cleanup_said(o, run, True),
+                        channel="web"))
+                queued = any((r.values or {}).get("queued")
+                             for r in outcome.replies)
+                lines = self._cleanup_lines(outcome)
             except Exception as e:
                 print(f"Web UI cleanup error: {e}")
                 lines.append({"host": None, "ok": False, "skipped": False,
@@ -7851,7 +7841,57 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 if run is not None:
                     with _cleanup_lock:
                         run["lines"] = lines
-                        run["done"] = True
+                        run["queued"] = queued
+                        run["done"] = not queued
+
+        def _cleanup_said(self, outcome, run, done):
+            """A queued cleanup's result (C1): told as an immediate one
+            is, and into `run` for the banner."""
+            try:
+                lines = self._cleanup_lines(outcome)
+            except Exception as e:                          # noqa: BLE001
+                print(f"Web UI cleanup error: {e}")
+                lines = [{"host": None, "ok": False, "skipped": False,
+                          "text": bot.t("cleanup_error",
+                                        error=str(e)[:200])}]
+            if run is not None:
+                with _cleanup_lock:
+                    run["lines"] = [ln for ln in run["lines"]
+                                    if not ln.get("queued")] + lines
+                    run["done"] = done
+
+        def _cleanup_lines(self, outcome):
+            """Each host's answer as /cleanup words it, with the host tag,
+            to Telegram, the plugins and the log; returned as the banner's
+            lines."""
+            lines = []
+            for r in outcome.replies:
+                body = r.text or bot.t(r.key, **r.params)
+                msg = body + bot._host_tag(r.host)
+                skipped = bool((r.values or {}).get("skipped"))
+                queued = bool((r.values or {}).get("queued"))
+                lines.append({"host": getattr(r.host, "name", None),
+                              "text": body, "ok": r.ok,
+                              "skipped": skipped, "queued": queued})
+                if bot.enabled:
+                    # No icon added here: `cleanup_images` returns a
+                    # message that already starts with ✅ or ❌, and
+                    # this used to put a second one in front of it.
+                    bot.send_message(msg)
+                if skipped or queued:
+                    print(f"Cleanup {'queued' if queued else 'skipped'}"
+                          f": {msg}")
+                    continue
+                # Not the seam, on purpose: the plugins get the text
+                # under `cleanup_manual_prefix` while Telegram gets it
+                # bare, and the seam carries one text to everybody.
+                # The prefix is what tells a webhook reader this run
+                # was not the automatic one.
+                if bot.notifier and bot.notifier.has_channels():
+                    bot.notifier.send_message(
+                        bot.t("cleanup_manual_prefix", message=msg))
+                print(f"Cleanup: {msg}")
+            return lines
 
         def _api_selfupdate(self):
             """Trigger a self-update of the Docksentry container."""

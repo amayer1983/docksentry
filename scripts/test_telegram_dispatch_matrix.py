@@ -1733,6 +1733,29 @@ D12_BUSY_FIRST = ("/check @typo", "/check web @typo", "/dryrun @typo")
 D12_HOST_FIRST = ("/update web @typo",)
 
 
+def c1_checks():
+    """C1: `/cleanup` while an update runs is queued, not skipped — one
+    "queued" line in place of a "skipped" per host, and no prune."""
+    import json as _json
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "..", "app", "lang", "en.json"),
+              encoding="utf-8") as fh:
+        en = _json.load(fh)
+    results = []
+    for setup in ("multi", "one"):
+        rec, esc = _locked_row(setup, "/cleanup")
+        out = rec["out"]
+        pruned = [n for n, v in rec["hosts"].items() if "image prune" in v]
+        results.append((
+            f"C1 [{setup}] '/cleanup' while an update runs answers "
+            f"'queued' once, prunes nothing",
+            sum(en["cleanup_queued"] in ln for ln in out) == 1
+            and not any(en["cleanup_busy"] in ln for ln in out)
+            and not pruned and not esc and rec["raised"] is None,
+            f"out {out!r}, pruned {pruned!r}, escapes {esc!r}"))
+    return results
+
+
 def d12_checks():
     results = []
 
@@ -1958,7 +1981,8 @@ def check():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
     for label, ok, detail in (w3_checks() + w4_checks() + w7_checks()
-                              + q6_checks() + d9_checks() + d12_checks()):
+                              + q6_checks() + d9_checks() + d12_checks()
+                              + c1_checks()):
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         if not ok:
             print(f"      → {detail}")

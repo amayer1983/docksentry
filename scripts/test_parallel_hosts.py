@@ -6,8 +6,9 @@ while the local batch ran queued it behind containers it has nothing to
 do with. My decision of 19.11.2026: the lock is one per host. A host
 never runs twice at once, every host works its own queue off, and what
 needs everything takes them all: the self-update waits until no host is
-updating, a cleanup asked for while one is still answers "busy" (not
-waiting, as the decision says — open for my confirmation). What runs
+updating, a cleanup asked for while one is still answers "busy" here
+(the engine's `cleanup_guarded`; the waiting is the cleanup queue's,
+test_cleanup_queue.py, C1). What runs
 side by side are separate requests for different hosts: one request
 over several hosts ("Update all" in Telegram, the Web UI's bulk update,
 Discord's /updateall) holds all of them and still runs its host

@@ -1875,6 +1875,7 @@ def main():
 # ── the 24 /audit host rows after D14, the 10 lock-release rows
 # ── after UX1 (the drain's Telegram status; this stand-in answers
 # ── without a message id, so it is opened and closed, never edited),
+# ── the 2 lock-held /cleanup rows after C1 (queued, not skipped),
 # ── reviewed ──
 EXPECTED = {
     # ── /status ─────────────────────────────────────────────────────
@@ -3368,9 +3369,10 @@ EXPECTED = {
     # ── /audit ──────────────────────────────────────────────────────
     # :1409 → :2239; read targeting. No host option until D14, so a name was
     # looked for on every host; now `host` narrows it like /status. No
-    # container and no host is the self-audit. A host without a container
-    # answers unknown host, or the usage; on multi that matches Telegram's
-    # `/audit @host`, on one host Telegram says the container is not found.
+    # container and no host is the self-audit; a host alone answers unknown
+    # host or the usage. On multi that is what Telegram's `/audit @host`
+    # says; on one host Telegram reads `@nas` as a container name and
+    # answers not found, Discord validates the host.
     ('multi', '/audit'): {'steps': [{'do': 'cmd /audit',
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔍 **Docksentry, looking at itself**\n'
@@ -7970,12 +7972,13 @@ EXPECTED = {
                         '<edit> ⏳ Working on it — this can take a few minutes.\n'
                         "If it runs past Discord's reply window I will post the result in "
                         'the channel instead.',
-                        "<edit> ⏳ Updates in progress — cleanup skipped so it can't delete "
-                        'a freshly pulled image. Try again once they finish.\n'
-                        "⏳ Updates in progress — cleanup skipped so it can't delete a "
-                        'freshly pulled image. Try again once they finish. @nas\n'
-                        "⏳ Updates in progress — cleanup skipped so it can't delete a "
-                        'freshly pull…#f615d4a3c8  []']},
+                        '<edit> ⏳ Updates are running — the cleanup is queued. It runs '
+                        'once they are done and every container runs cleanly again.  []'],
+                'hosts': {'local': 'ps --format t=30',
+                          'nas': 'ps --format t=30',
+                          'dead': 'ps --format t=30',
+                          'refused': 'ps --format t=30',
+                          'flaky': 'ps --format t=30'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/cleanup", "actor": "u7", "source": "discord"}']}},
@@ -7985,8 +7988,9 @@ EXPECTED = {
                         '<edit> ⏳ Working on it — this can take a few minutes.\n'
                         "If it runs past Discord's reply window I will post the result in "
                         'the channel instead.',
-                        "<edit> ⏳ Updates in progress — cleanup skipped so it can't delete "
-                        'a freshly pulled image. Try again once they finish.  []']},
+                        '<edit> ⏳ Updates are running — the cleanup is queued. It runs '
+                        'once they are done and every container runs cleanly again.  []'],
+                'hosts': {'local': 'ps --format t=30'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/cleanup", "actor": "u7", "source": "discord"}']}},

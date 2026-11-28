@@ -913,7 +913,8 @@ def reclaimable(targets, *, checker_for):
 
 
 
-def cleanup(targets, *, checker_for, guarded_run, defaulted_to_local=False):
+def cleanup(targets, *, checker_for, guarded_run, defaulted_to_local=False,
+            queue=None):
     """Run image cleanup on every named host. Returns an `Outcome`.
 
     `guarded_run(checker)` is the caller's mutex wrapper — it returns
@@ -931,9 +932,16 @@ def cleanup(targets, *, checker_for, guarded_run, defaulted_to_local=False):
     One unreachable host reports and does not stop the rest: the whole
     point of running this is the box that is full, and giving up at the
     first refused connection is how you never reach it.
+
+    `queue(hosts)` is the front end's door to the engine's cleanup queue
+    (`UpdateEngine.queue_cleanup`, C1): the hosts an update kept busy go
+    there, and their "skipped" replies become the one Reply it returns —
+    "queued, runs after the updates". When it returns None (a stop, a
+    swap), they stay "skipped", as before C1.
     """
     replies = []
     changed = False
+    busy = []
     for host in targets:
         local = _is_local(host)
         checker = checker_for(host)
@@ -955,7 +963,15 @@ def cleanup(targets, *, checker_for, guarded_run, defaulted_to_local=False):
                              ok=ok is not False, text=str(msg),
                              values={"skipped": True} if ok is None
                              else None))
+        if ok is None:
+            busy.append((host, replies[-1]))
         changed = changed or bool(ok)
+    if busy and queue is not None:
+        queued = queue([h for h, _r in busy])
+        if queued is not None:
+            skipped = {id(r) for _h, r in busy}
+            replies = [r for r in replies if id(r) not in skipped]
+            replies.append(queued)
     return Outcome(tuple(replies), None, defaulted_to_local, changed)
 
 def audit_container(targets, *, backend_for, checker_for, partial):

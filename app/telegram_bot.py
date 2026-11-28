@@ -5036,10 +5036,15 @@ class TelegramBot:
             self.send_message(host_err)
             return
         self.send_message(self.t("cleanup_starting"))
+        # Met by an update, it waits in the engine's queue and the chat
+        # hears the result later, through the same `_emit` (C1).
         self._emit(container_flags.cleanup(
             targets or [None],
             checker_for=lambda h: self._checker_for(h, checker),
-            guarded_run=self.cleanup_guarded))
+            guarded_run=self.cleanup_guarded,
+            queue=lambda hs: self.engine.queue_cleanup(
+                hs, checker_for=lambda h: self._checker_for(h, checker),
+                deliver=self._emit, channel="telegram")))
 
     def _cmd_checkimages(self, text, checker, scheduler, user_id, *, aim):
         # Dry-run counterpart to /cleanup — how much would `/cleanup`

@@ -1248,7 +1248,7 @@ class DiscordBot:
                             no_container="_cmd_restart_self"),
         "stop": _handler("_cmd_lifecycle", "name", "opts", "data"),
         "start": _handler("_cmd_lifecycle", "name", "opts", "data"),
-        "cleanup": _handler("_cmd_cleanup", "opts"),
+        "cleanup": _handler("_cmd_cleanup", "opts", "data"),
         "checkimages": _handler("_cmd_checkimages", "opts"),
     }
 
@@ -2720,7 +2720,7 @@ class DiscordBot:
     # `_is_protected` was here so `/stop` could refuse before offering a
     # button. `lifecycle.plan` runs that check now, together with the
     # other two, so the question and the refusal come from one place.
-    def _cmd_cleanup(self, opts, *, aim):
+    def _cmd_cleanup(self, opts, data=None, *, aim):
         """Guarded image cleanup, on every managed host.
 
         `image prune -a` filters on image CREATION time, so an image
@@ -2745,9 +2745,34 @@ class DiscordBot:
         if aim.error:
             return aim.error
         targets = aim.targets
+        # Met by an update, it waits in the engine's queue (C1); the
+        # result comes later as a message in the channel it was asked in.
+        channel = ((data or {}).get("channel_id")
+                   or ((data or {}).get("channel") or {}).get("id"))
         return self._clip(self._render(container_flags.cleanup(
             targets, checker_for=self._checker_for,
-            guarded_run=self._cleanup_guarded)))
+            guarded_run=self._cleanup_guarded,
+            queue=lambda hs: self.engine.queue_cleanup(
+                hs, checker_for=self._checker_for,
+                deliver=lambda o: self._say_later(data, self._render(o)),
+                channel=f"discord:{channel}"))))
+
+    def _say_later(self, data, body):
+        """A result that comes long after the interaction (a queued
+        cleanup, C1), as a message in the channel it was asked in, to
+        the one who asked."""
+        channel = ((data or {}).get("channel_id")
+                   or ((data or {}).get("channel") or {}).get("id"))
+        if not channel:
+            self.log("Discord: no channel for a late result:\n"
+                     + body[:500])
+            return
+        user = self._invoker(data or {})
+        prefix = f"<@{user}> " if user else ""
+        try:
+            self.rest.create_message(channel, self._clip(prefix + body))
+        except DiscordRESTError as e:
+            self.log(f"Discord: late result could not be sent: {e}")
 
     def _cleanup_guarded(self, checker):
         """`(ok, message)` from a prune, or `(None, busy)` if an update

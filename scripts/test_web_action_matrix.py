@@ -1449,6 +1449,7 @@ def main():
 # ── Telegram status message, `<edit>` lines with their text) ────────
 # ── the 6 /api/check rows after UX2 (count in the heading) ──────────
 # ── the 18 cleanup rows from core-split after WB3 ───────────────────
+# ── the 6 lock-held cleanup rows after C1 (queued, not skipped) ─────
 EXPECTED = {
     # ── gate ────────────────────────────────────────────────────────
     # do_POST :2257 — /login first, then `_check_auth` (:938, Basic or
@@ -2840,8 +2841,11 @@ EXPECTED = {
     # `_start_web_update` over those keys, one claim or all of them queued
     # (?update=queued&n when more than one waits), in the order the batch
     # would run them, so a group's head goes before its dependents either
-    # way; the flags: a thread → `_api_bulk` (:7444), straight to each
-    # host's store, unknown host printed.
+    # way. Since WB2 the V2 bulk bar's Update posts here once for the whole
+    # selection (it fired one /api/update per key) and goes to the answer's
+    # URL, where the V2 page shows the same banner; the flags: a thread →
+    # `_api_bulk` (:7444), straight to each host's store, unknown host
+    # printed.
     ('multi', 'bulk: pin web,nas/web,zzz/web'): {'steps': [{'do': 'POST /api/bulk action=pin&names=web,nas/web,zzz/web',
                 'http': '303 | Location: /',
                 'out': ["<log> Web UI bulk: unknown host 'zzz' — skipped"]}],
@@ -5731,11 +5735,12 @@ EXPECTED = {
     ('one', 'cleanup: lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/cleanup',
                 'http': '303 | Location: /settings?cleanup=started',
-                'out': ["<telegram> ⏳ Updates in progress — cleanup skipped so it can't "
-                        'delete a freshly pulled image. Try again once they finish.',
-                        '<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
-                        "it can't delete a freshly pulled image. Try again once they "
-                        'finish.']},
+                'out': ['<telegram> ⏳ Updates are running — the cleanup is queued. It runs '
+                        'once they are done and every container runs cleanly again.',
+                        '<log> Cleanup queued: ⏳ Updates are running — the cleanup is '
+                        'queued. It runs once they are done and every container runs '
+                        'cleanly again.'],
+                'hosts': {'local': 'ps --format t=30'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/cleanup", "actor": "admin", "source": "web"}'],
@@ -5743,9 +5748,10 @@ EXPECTED = {
     ('headless', 'cleanup: lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/cleanup',
                 'http': '303 | Location: /settings?cleanup=started',
-                'out': ['<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
-                        "it can't delete a freshly pulled image. Try again once they "
-                        'finish.']},
+                'out': ['<log> Cleanup queued: ⏳ Updates are running — the cleanup is '
+                        'queued. It runs once they are done and every container runs '
+                        'cleanly again.'],
+                'hosts': {'local': 'ps --format t=30'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/cleanup", "actor": "admin", "source": "web"}'],
@@ -5873,16 +5879,12 @@ EXPECTED = {
     ('multi', 'cleanup: hosts=local,nas, lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/cleanup hosts=local,nas',
                 'http': '303 | Location: /settings?cleanup=started',
-                'out': ["<telegram> ⏳ Updates in progress — cleanup skipped so it can't "
-                        'delete a freshly pulled image. Try again once they finish.',
-                        '<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
-                        "it can't delete a freshly pulled image. Try again once they "
-                        'finish.',
-                        "<telegram> ⏳ Updates in progress — cleanup skipped so it can't "
-                        'delete a freshly pulled image. Try again once they finish. @nas',
-                        '<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
-                        "it can't delete a freshly pulled image. Try again once they "
-                        'finish. @nas']},
+                'out': ['<telegram> ⏳ Updates are running — the cleanup is queued. It runs '
+                        'once they are done and every container runs cleanly again.',
+                        '<log> Cleanup queued: ⏳ Updates are running — the cleanup is '
+                        'queued. It runs once they are done and every container runs '
+                        'cleanly again.'],
+                'hosts': {'local': 'ps --format t=30', 'nas': 'ps --format t=30'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
@@ -5891,11 +5893,12 @@ EXPECTED = {
     ('one', 'cleanup: hosts=local,nas, lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/cleanup hosts=local,nas',
                 'http': '303 | Location: /settings?cleanup=started',
-                'out': ["<telegram> ⏳ Updates in progress — cleanup skipped so it can't "
-                        'delete a freshly pulled image. Try again once they finish.',
-                        '<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
-                        "it can't delete a freshly pulled image. Try again once they "
-                        'finish.']},
+                'out': ['<telegram> ⏳ Updates are running — the cleanup is queued. It runs '
+                        'once they are done and every container runs cleanly again.',
+                        '<log> Cleanup queued: ⏳ Updates are running — the cleanup is '
+                        'queued. It runs once they are done and every container runs '
+                        'cleanly again.'],
+                'hosts': {'local': 'ps --format t=30'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
@@ -5904,9 +5907,10 @@ EXPECTED = {
     ('headless', 'cleanup: hosts=local,nas, lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/cleanup hosts=local,nas',
                 'http': '303 | Location: /settings?cleanup=started',
-                'out': ['<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
-                        "it can't delete a freshly pulled image. Try again once they "
-                        'finish.']},
+                'out': ['<log> Cleanup queued: ⏳ Updates are running — the cleanup is '
+                        'queued. It runs once they are done and every container runs '
+                        'cleanly again.'],
+                'hosts': {'local': 'ps --format t=30'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '

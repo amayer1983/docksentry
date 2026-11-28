@@ -3567,10 +3567,8 @@ GUARDED = [
     # test_web_cleanup_hosts, 3 to 5 rows of the Web matrix).
     ('the Web cleanup prunes the hosts it was given, not the local one alone',
      'app/web_ui.py',
-     '                    list(targets),\n'
-     '                    checker_for=lambda h: (checker if (h is None\n',
-     '                    [None],\n'
-     '                    checker_for=lambda h: (checker if (h is None\n',
+     '                    list(targets), checker_for=_ck,\n',
+     '                    [None], checker_for=_ck,\n',
      'test_web_cleanup_hosts.py'),
 
     ('…on several hosts with none posted it asks and prunes nothing',
@@ -3627,9 +3625,9 @@ GUARDED = [
 
     ('…which shows the result once the run is done',
      'app/web_ui.py',
-     '                        run["lines"] = lines\n'
-     '                        run["done"] = True\n',
-     '                        run["lines"] = lines\n',
+     '                        run["queued"] = queued\n'
+     '                        run["done"] = not queued\n',
+     '                        run["queued"] = queued\n',
      'test_web_cleanup_hosts.py'),
 
     ('…names the hosts while it still runs',
@@ -3658,22 +3656,22 @@ GUARDED = [
 
     ("the Web cleanup tags each host's answer as /cleanup does",
      'app/web_ui.py',
-     '                    msg = body + bot._host_tag(r.host)\n',
-     '                    msg = body\n',
+     '                msg = body + bot._host_tag(r.host)\n',
+     '                msg = body\n',
      'test_web_action_matrix.py'),
 
     ('…and a host skipped for a running update stays out of the plugins',
      'app/web_ui.py',
-     '                        print(f"Cleanup skipped: {msg}")\n'
-     '                        continue\n',
-     '                        print(f"Cleanup skipped: {msg}")\n',
-     'test_web_action_matrix.py'),
+     '                          f": {msg}")\n'
+     '                    continue\n',
+     '                          f": {msg}")\n',
+     'test_web_cleanup_hosts.py'),
 
     ('the core cleanup marks a host skipped for a running update',
      'app/container_flags.py',
      '                             values={"skipped": True} if ok is None\n',
      '                             values=None if ok is None\n',
-     'test_web_action_matrix.py'),
+     'test_web_cleanup_hosts.py'),
 
     # Follow-up to T5: a self-update queued behind the lock is handed
     # over by the Web worker once it releases. Dropping the hand-over or
@@ -5652,7 +5650,9 @@ GUARDED = [
 
     ('…and the busy answer is the key, each chat says it itself',
      'app/update_engine.py',
+     '        if not self.claim_update():\n'
      '            return None, "cleanup_busy"\n',
+     '        if not self.claim_update():\n'
      '            return None, "⏳ Updates in progress — cleanup skipped."\n',
      'test_op_coordination.py'),
 
@@ -8710,7 +8710,7 @@ GUARDED = [
 
     ("Discord /cleanup runs its own method, not /checkimages's",
      'app/discord_bot.py',
-     '        "cleanup": _handler("_cmd_cleanup", "opts"),\n',
+     '        "cleanup": _handler("_cmd_cleanup", "opts", "data"),\n',
      '        "cleanup": _handler("_cmd_checkimages", "opts"),\n',
      'test_discord_dispatch_matrix.py'),
 
@@ -10368,6 +10368,227 @@ GUARDED = [
      '                        _dead + ("\\n\\n" + hc.hint if hc.hint else ""))\n',
      '                        _dead)\n',
      'test_check_status.py'),
+    # C1: a cleanup met by an update waits for it in the engine's
+    # cleanup queue, then for its gate — every container that ran before
+    # the updates runs cleanly again — and only then prunes, holding
+    # every host. Each mutation applied by hand in a copy, red without a
+    # traceback (scratchpad c1/runmut.py, entries.py).
+    ("a cleanup met by an update is queued in place of the per-host 'skipped'",
+     'app/container_flags.py',
+     '    if busy and queue is not None:\n',
+     '    if False:\n',
+     'test_cleanup_queue.py'),
+    ("Telegram /cleanup hands the walk the engine's cleanup queue",
+     'app/telegram_bot.py',
+     '            guarded_run=self.cleanup_guarded,\n'
+     '            queue=lambda hs: self.engine.queue_cleanup(\n',
+     '            guarded_run=self.cleanup_guarded,\n'
+     '            queue=lambda hs: None and self.engine.queue_cleanup(\n',
+     'test_telegram_dispatch_matrix.py'),
+    ("Discord /cleanup hands the walk the engine's cleanup queue",
+     'app/discord_bot.py',
+     '            queue=lambda hs: self.engine.queue_cleanup(\n'
+     '                hs, checker_for=self._checker_for,\n',
+     '            queue=lambda hs: None and self.engine.queue_cleanup(\n'
+     '                hs, checker_for=self._checker_for,\n',
+     'test_discord_bot.py'),
+    ('…and its result comes to the channel it was asked in',
+     'app/discord_bot.py',
+     '            self.rest.create_message(channel, self._clip(prefix + body))\n',
+     '            pass\n',
+     'test_discord_bot.py'),
+    ("the Web cleanup button hands the walk the engine's cleanup queue",
+     'app/web_ui.py',
+     '                    queue=lambda hs: bot.engine.queue_cleanup(\n',
+     '                    queue=lambda hs: None and bot.engine.queue_cleanup(\n',
+     'test_web_cleanup_hosts.py'),
+    ('…and its result lands on the page once it ran',
+     'app/web_ui.py',
+     '                        deliver=lambda o: self._cleanup_said(o, run, True),\n',
+     '                        deliver=lambda o: None,\n',
+     'test_web_cleanup_hosts.py'),
+    ('…and the page says it is queued while it waits',
+     'app/web_ui.py',
+     '                if run["queued"]:\n'
+     '                    text = t("web_cleanup_queued")\n',
+     '                if False:\n'
+     '                    text = t("web_cleanup_queued")\n',
+     'test_web_cleanup_hosts.py'),
+    ('the cleanup after automatic updates queues behind a running update',
+     'app/scheduler.py',
+     '        if engine is not None and hasattr(engine, "queue_cleanup"):\n',
+     '        if False:\n',
+     'test_cleanup_queue.py'),
+    ('…and reports what it freed when it ran',
+     'app/scheduler.py',
+     '            self._report_auto_cleanup(True if r.text and r.ok else False,\n',
+     '            self._report_auto_cleanup(False,\n',
+     'test_cleanup_queue.py'),
+    ("every release starts a waiting cleanup's gate",
+     'app/update_engine.py',
+     '            _kick_waiting_cleanup(self)\n',
+     '            pass\n',
+     'test_cleanup_queue.py'),
+    ('a cleanup queued with nothing running starts by itself',
+     'app/cleanup_queue.py',
+     '    # this entry: nothing would start the gate then.\n'
+     '    kick(engine)\n',
+     '    # this entry: nothing would start the gate then.\n'
+     '    pass\n',
+     'test_cleanup_queue.py'),
+    ("a waiting cleanup's gate does not start while updates are queued",
+     'app/cleanup_queue.py',
+     '        if has is not None and has():\n'
+     '            return True\n',
+     '        if False:\n'
+     '            return True\n',
+     'test_cleanup_queue.py'),
+    ('a cleanup asked for while one waits joins it, never prunes past the gate',
+     'app/update_engine.py',
+     '        if getattr(engine, "_queued_cleanup", None) is not None:\n'
+     '            return True\n'
+     '        if getattr(engine, "_drain_holds", 0):\n',
+     '        if getattr(engine, "_drain_holds", 0):\n',
+     'test_cleanup_queue.py'),
+    ('a cleanup asked for while updates are queued waits behind them',
+     'app/update_engine.py',
+     '        return bool(engine.has_queued_updates())\n',
+     '        return False\n',
+     'test_cleanup_queue.py'),
+    ("…except the scheduled pass's own cleanups during its hold",
+     'app/update_engine.py',
+     '        if getattr(engine, "_drain_holds", 0):\n'
+     '            return False\n',
+     '',
+     'test_scheduler_pass_queue.py'),
+    ("a self-update's swap or a stop drops a waiting cleanup and says so",
+     'app/update_engine.py',
+     '        cleanup_queue.drop(self, "cleanup_queue_dropped_stopping"\n'
+     '                           if key == "update_queue_dropped_stopping"\n'
+     '                           else "cleanup_queue_dropped_selfupdate")\n',
+     '        pass\n',
+     'test_cleanup_queue.py'),
+    ("…with the stop's words in a stop",
+     'app/update_engine.py',
+     '                           if key == "update_queue_dropped_stopping"\n',
+     '                           if False\n',
+     'test_cleanup_queue.py'),
+    ('a stop while the gate watches ends the waiting cleanup, said',
+     'app/cleanup_queue.py',
+     '        if _being_stopped():\n'
+     '            drop(engine, "cleanup_queue_dropped_stopping")\n',
+     '        if False:\n'
+     '            drop(engine, "cleanup_queue_dropped_stopping")\n',
+     'test_cleanup_queue.py'),
+    ('the gate: an unhealthy container is not clean',
+     'app/cleanup_queue.py',
+     '            if health == "unhealthy":\n',
+     '            if False:\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a healthcheck still starting is not clean',
+     'app/cleanup_queue.py',
+     '            if health == "starting":\n',
+     '            if False:\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a restart restarts the stability window',
+     'app/cleanup_queue.py',
+     '        if self.sig is not None and sig != self.sig:\n',
+     '        if False:\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a container not running is not clean',
+     'app/cleanup_queue.py',
+     '        if state != "running":\n',
+     '        if False:\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a container gone since it was listed is not clean',
+     'app/cleanup_queue.py',
+     '        if row is None:\n'
+     '            self.why, self.since = "down", None\n'
+     '            return\n',
+     '        if row is None:\n'
+     '            self.since = now if self.since is None else self.since\n'
+     '            return\n',
+     'test_cleanup_queue.py'),
+    ('the gate honours trust-running as the update check does',
+     'app/cleanup_queue.py',
+     '        if not trusted:\n',
+     '        if True:\n',
+     'test_cleanup_queue.py'),
+    ('the gate waits HEALTHCHECK_MAX_STARTING when that is longer',
+     'app/cleanup_queue.py',
+     '    return max(GATE_SECONDS, mx)\n',
+     '    return GATE_SECONDS\n',
+     'test_cleanup_queue.py'),
+    ('the gate wants the whole stability window',
+     'app/cleanup_queue.py',
+     '        return self.since is not None and now - self.since >= stable\n',
+     '        return self.since is not None\n',
+     'test_cleanup_queue.py'),
+    ('the gate gives up only after its time',
+     'app/cleanup_queue.py',
+     '        if now - start >= limit:\n',
+     '        if now - start >= 0:\n',
+     'test_cleanup_queue.py'),
+    ('the gate steps aside for an update asked for while it waits',
+     'app/cleanup_queue.py',
+     '            if blocked(engine):\n'
+     '                # An update goes first;',
+     '            if False:\n'
+     '                # An update goes first;',
+     'test_cleanup_queue.py'),
+    ('the queued cleanup prunes holding every host',
+     'app/cleanup_queue.py',
+     '            if engine.claim_update():\n',
+     '            if engine.claim_update(hosts=["local"]):\n',
+     'test_cleanup_queue.py'),
+    ('each asker hears about the hosts it asked for',
+     'app/cleanup_queue.py',
+     '                     if everyone or _host_name(r.host) in names)\n',
+     '                     if True)\n',
+     'test_cleanup_queue.py'),
+    ('a channel asking twice is told once, for both',
+     'app/cleanup_queue.py',
+     '        if old is not None:\n'
+     '            names |= old[1]\n',
+     '        if False:\n'
+     '            names |= old[1]\n',
+     'test_cleanup_queue.py'),
+    ('a host that does not answer at the gate is left out',
+     'app/cleanup_queue.py',
+     '                go = [n for n in entry.hosts if n not in down]\n',
+     '                go = list(entry.hosts)\n',
+     'test_cleanup_queue.py'),
+    ('…and named',
+     'app/cleanup_queue.py',
+     '                            for n in entry.hosts if n in down]\n',
+     '                            for n in entry.hosts if False]\n',
+     'test_cleanup_queue.py'),
+    ('what updates when the cleanup is queued is watched',
+     'app/cleanup_queue.py',
+     '        entry.touched.update(getattr(engine, "_updating", None) or ())\n',
+     '        pass\n',
+     'test_cleanup_queue.py'),
+    ('…and what an update starts on afterwards',
+     'app/update_engine.py',
+     '            cleanup_queue.touch(self, key)\n',
+     '            pass\n',
+     'test_cleanup_queue.py'),
+    ('…and the gate looks at them',
+     'app/cleanup_queue.py',
+     '        names = set(names) | {split_host_key(k)[1] for k in entry.touched\n'
+     '                              if split_host_key(k)[0] == n}\n',
+     '        names = set(names)\n',
+     'test_cleanup_queue.py'),
+    ('what ran when the cleanup was queued is what the gate watches',
+     'app/cleanup_queue.py',
+     '            got = _running(_backend(entry, n))\n',
+     '            got = None\n',
+     'test_cleanup_queue.py'),
+    ('the not-clean message names each container and why',
+     'app/cleanup_queue.py',
+     '    parts = [t(f"cleanup_gate_{tracks[k].reason()}", name=_label(engine, k))\n',
+     '    parts = [t("cleanup_gate_down", name="?")\n',
+     'test_cleanup_queue.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

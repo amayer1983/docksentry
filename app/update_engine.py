@@ -195,6 +195,34 @@ def _may_prune_local(engine, u_host):
     return bool(getattr(getattr(engine, "_update_lock", None), "whole", True))
 
 
+def _kick_waiting_cleanup(engine):
+    """`UpdateEngine.kick_cleanup` for the stand-in `self`s the tests
+    drive `release_update` with. Never raises."""
+    if getattr(engine, "_queued_cleanup", None) is None:
+        return
+    try:
+        import cleanup_queue
+        cleanup_queue.kick(engine)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Queued cleanup could not start: {clip(e)}")
+
+
+def _cleanup_must_wait(engine):
+    """Whether a cleanup asked for now goes behind something even though
+    no host is held (C1): a queued cleanup waits (one asked for now must
+    not prune past its gate), or updates are queued — unless the drain is
+    held, which is the scheduled pass keeping its taps for after it, and
+    its own cleanups belong to the pass. Never raises."""
+    try:
+        if getattr(engine, "_queued_cleanup", None) is not None:
+            return True
+        if getattr(engine, "_drain_holds", 0):
+            return False
+        return bool(engine.has_queued_updates())
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
 def _report_result(engine, name, image, success, detail, source_url=""):
     """One finished container, out through the seam.
 
@@ -550,6 +578,16 @@ class UpdateEngine:
         # in progress) is queued instead of killing the batch mid-flight
         # (#2, @famewolf). Holds the 1-tuple `(target,)` or None.
         self._queued_selfupdate = None
+        #: A cleanup asked for while updates ran, waiting for them and
+        #: then for its gate (`cleanup_queue`, C1): None, or its
+        #: `cleanup_queue.Entry`. The thread that runs the gate, and the
+        #: lock both are read and set under.
+        self._queued_cleanup = None
+        self._cleanup_thread = None
+        self._cleanup_lock = threading.Lock()
+        #: The gate's clock and sleep; None is time.monotonic/time.sleep.
+        self._gate_clock = None
+        self._gate_sleep = None
         # Container updates tapped while the lock was held. Before this,
         # they were answered with "an update is already running" and then
         # thrown away, so tapping four containers in the notification ran
@@ -795,6 +833,10 @@ class UpdateEngine:
         """
         with self._update_queue_lock:
             self._updating[key] = version or ""
+        # A cleanup waiting for the updates watches what they touched (C1).
+        if getattr(self, "_queued_cleanup", None) is not None:
+            import cleanup_queue
+            cleanup_queue.touch(self, key)
 
     def clear_updating(self, key):
         """Forget `key` — the update finished, failed or was rolled back."""
@@ -1047,6 +1089,10 @@ class UpdateEngine:
         finally:
             if kick:
                 self.kick_drain(after=after)
+            # A cleanup that waited for this one goes once nothing else
+            # does (C1). After the drainer's kick, so a queued update
+            # still goes first.
+            _kick_waiting_cleanup(self)
 
     @contextlib.contextmanager
     def update_claim(self, after=None, *, keys=None, hosts=None):
@@ -1092,6 +1138,11 @@ class UpdateEngine:
         Returns the keys it took off. Never raises: a sentence that fails
         must not stop the self-update it is about.
         """
+        # A waiting cleanup goes with the process just the same (C1).
+        import cleanup_queue
+        cleanup_queue.drop(self, "cleanup_queue_dropped_stopping"
+                           if key == "update_queue_dropped_stopping"
+                           else "cleanup_queue_dropped_selfupdate")
         try:
             left = self.drop_queued_updates()
         except Exception as e:                              # noqa: BLE001
@@ -2423,16 +2474,41 @@ class UpdateEngine:
 
         Since P1 the claim is every host: busy while any host still
         updates, and no host starts while it prunes
-        (test_parallel_hosts.py, section 4). It answers busy
-        rather than waiting — my decision of 19.11. says "wait", and that
-        is still open.
+        (test_parallel_hosts.py, section 4). It answers busy rather
+        than waiting; the waiting is `queue_cleanup`'s, which the front
+        ends hand `container_flags.cleanup` (C1). Busy too while updates
+        are queued — they go before a cleanup, except during the
+        scheduled pass's hold — and while a queued cleanup waits: one
+        asked for now must not prune past its gate (`_cleanup_must_wait`).
         """
+        if _cleanup_must_wait(self):
+            return None, "cleanup_busy"
         if not self.claim_update():
             return None, "cleanup_busy"
         try:
             return checker.cleanup_images()
         finally:
             self.release_update(after=after)
+
+    def queue_cleanup(self, hosts, *, checker_for, deliver, channel):
+        """Queue a cleanup of `hosts` behind the updates, or join the one
+        waiting (C1, `cleanup_queue`). Returns the Reply to answer with,
+        or None when nothing may be queued (a stop, a swap).
+
+        `deliver(Outcome)` hears the result from the gate's thread;
+        `channel` names the asker, so one asking again is told once.
+        """
+        import cleanup_queue
+        return cleanup_queue.queue(self, hosts, checker_for=checker_for,
+                                   deliver=deliver, channel=channel)
+
+    def kick_cleanup(self):
+        """Start a waiting cleanup's gate when nothing goes before it.
+        Never raises."""
+        if getattr(self, "_queued_cleanup", None) is None:
+            return
+        import cleanup_queue
+        cleanup_queue.kick(self)
 
     # ── Neutral orchestration helpers ──────────────────────────────────
     # Telegram-agnostic building blocks (no send_message, no inline

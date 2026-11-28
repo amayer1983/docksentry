@@ -282,15 +282,16 @@ def ask_checks():
                 len(cards5) == 1 and lines(cards5[0][2]) == [
                     "nas: " + t("cleanup_reclaimed", size="0 B")],
                 f"cards {cards5!r}"))
-    # The update lock held: each host is skipped, and the card says so.
+    # The update lock held: the cleanup is queued behind it (C1), and
+    # the card says so instead of "skipped" per host.
     rec6, esc6, pages6 = _scenario("multi", [
         ("lock",), w.P("/api/cleanup", ("hosts", "local,nas")),
         ("unlock",), w.G("/settings?cleanup=started")])
     cards6 = banners(pages6[-1]) if pages6 else []
-    want6 = [f"{h}: {t('cleanup_busy')}" for h in ("local", "nas")]
-    out.append(("[multi] lock held: each host says it was skipped",
-                len(cards6) == 1 and lines(cards6[0][2]) == want6
-                and cards6[0][0] == "card card-warn", f"cards {cards6!r}"))
+    want6 = f'<p class="card-intro">{t("web_cleanup_queued")}</p>'
+    out.append(("[multi] lock held: the card says the cleanup is queued",
+                len(cards6) == 1 and cards6[0][2] == want6
+                and cards6[0][0] == "card", f"cards {cards6!r}"))
     out.append(("[multi] lock held: no host is pruned",
                 _pruned(rec6["steps"][1]) == [],
                 f"pruned {_pruned(rec6['steps'][1])!r}"))
@@ -361,6 +362,78 @@ def running_checks():
     return out
 
 
+def queued_checks():
+    """Met by an update, the click is queued (C1); once the update is
+    done and the gate is green, the banner shows each host's answer."""
+    out = []
+    for setup in ("multi", "one"):
+        with _row(setup) as (row, _sink):
+            clk = [0.0]
+            row.engine._gate_clock = lambda: clk[0]
+            row.engine._gate_sleep = (
+                lambda sec: clk.__setitem__(0, clk[0] + sec))
+            form = cleanup_form(_body(row.request("GET", "/settings")))
+            fields = form[1] if form else []
+            row.engine._update_lock.acquire()
+            row.request("POST", "/api/cleanup",
+                        urllib.parse.urlencode(fields).encode(), {})
+            w._join()
+            during = banners(_body(row.request(
+                "GET", "/settings?cleanup=started")))
+            row.engine.release_update()
+            w._join()
+            t_ = getattr(row.engine, "_cleanup_thread", None)
+            if t_ is not None:
+                t_.join(20)
+            after = banners(_body(row.request(
+                "GET", "/settings?cleanup=started")))
+        said = (html.unescape(re.sub(r"<[^>]+>", "", during[0][2]))
+                if len(during) == 1 else None)
+        out.append((f"[{setup}] update running: the banner says the "
+                    f"cleanup is queued", said == t("web_cleanup_queued"),
+                    f"cards {during!r}"))
+        got = lines(after[0][2]) if len(after) == 1 else []
+        out.append((f"[{setup}] once it ran, each host's answer, none of "
+                    f"them 'queued'",
+                    len(got) == len(HOSTS[setup])
+                    and not any(t("web_cleanup_queued") in g for g in got),
+                    f"cards {after!r}, gate at {clk[0]}"))
+    return out
+
+
+def stop_checks():
+    """In a stop nothing may be queued (C1): each host says it was
+    skipped, as before, and the skipped ones stay out of the plugins."""
+    import selfupdate
+    out = []
+    with _row("multi") as (row, _sink):
+        form = cleanup_form(_body(row.request("GET", "/settings")))
+        fields = form[1] if form else []
+        row.engine._update_lock.acquire()
+        del w.LOG[:]
+        selfupdate.stopping.set()
+        try:
+            row.request("POST", "/api/cleanup",
+                        urllib.parse.urlencode(fields).encode(), {})
+            w._join()
+        finally:
+            selfupdate.stopping.clear()
+        hooks = [e for e in w.LOG if e[0] == "webhook"]
+        cards = banners(_body(row.request(
+            "GET", "/settings?cleanup=started")))
+        queued = getattr(row.engine, "_queued_cleanup", None)
+        row.engine._update_lock.release()
+    got = lines(cards[0][2]) if len(cards) == 1 else []
+    out.append(("[multi] in a stop: nothing queued, each host says it was "
+                "skipped, on a warning card",
+                queued is None and len(got) == len(HOSTS["multi"])
+                and all(g.endswith(t("cleanup_busy")) for g in got)
+                and cards[0][0] == "card card-warn", f"cards {cards!r}"))
+    out.append(("[multi] in a stop: the skipped hosts stay out of the "
+                "plugins", not hooks, f"webhooks {hooks!r}"))
+    return out
+
+
 def escape_checks():
     """Docker's words reach the page as text, never as markup."""
     out = []
@@ -380,7 +453,7 @@ def main():
     failed = 0
     try:
         for part in (page_checks, press_checks, ask_checks, running_checks,
-                     escape_checks):
+                     queued_checks, stop_checks, escape_checks):
             try:
                 results = part()
             except Exception as e:                  # noqa: BLE001

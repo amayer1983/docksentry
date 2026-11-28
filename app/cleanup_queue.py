@@ -1,0 +1,504 @@
+"""A cleanup asked for while updates run waits for them (C1).
+
+Until C1 a cleanup that met an update answered `cleanup_busy` — "try
+again once they finish" — and did nothing. That was safe and useless in
+equal measure: `/cleanup` is what you type after a round of updates,
+and a round of updates is exactly when it said no. My decision of
+28.11.2026 (Andreas: "Cleanup gerne in die Schlange, aber erst wenn die
+Container alle sauber laufen und sicher auf healthy stehen"):
+
+* It goes in the queue, as an entry of its own, and the answer says so
+  (`cleanup_queued`). A second wish while one waits joins it: one prune
+  per host, and every asker hears about the hosts it asked for — a
+  channel that asked twice once.
+* It is its turn when no host updates, nothing is queued before it and
+  no self-update waits. Then the gate: every container that ran before
+  the updates runs again — with a healthcheck `healthy`, without one
+  stable, i.e. no restart inside the window an update itself watches for
+  (`UpdateChecker.CRASHLOOP_STABLE_SECONDS`). Only then does it prune,
+  holding every host, as before (P1).
+* Not green within the gate's time, and no cleanup runs: the message
+  names what is not clean, with its host, and the rollback images stay.
+* An update asked for while it waits goes first. The gate then ends, and
+  the next release starts it again from the beginning.
+* A stop or a self-update while it waits: it does not run, and the asker
+  is told — the queue lives in memory and goes with the process.
+
+The gate's time is ten minutes, or `HEALTHCHECK_MAX_STARTING` when that
+is longer: what an update itself gives a container to come up. Measured
+on my own machine on 28.11.2026 (`docker inspect`, 22 containers, 13
+with a healthcheck): the slowest verdict a healthcheck can reach is
+GitLab's, interval 60 s × 5 retries = 300 s until "unhealthy"; the next
+are 180 s (interval 60 s × 3) and 150 s (start period 30 s + 10 s × 12).
+Ten minutes is twice the slowest. A container still starting after that
+is one an update would also have left "starting" and warned about.
+
+Which containers "ran before the updates": the host's `ps` taken when
+the cleanup is queued (on a thread of its own, so a slow host does not
+hold up the command), plus whatever an update touched from then on
+(`touch`, from `mark_updating`) — a container mid-recreate at that
+moment is not in `ps`. A host whose list could not be read then is
+listed at the gate. A host that does not answer at the gate is left
+out of the cleanup and named: it could not be pruned anyway, so its
+rollback images are not at stake.
+
+The state lives on the engine (`_queued_cleanup`, `_cleanup_thread`,
+under `_cleanup_lock`), read with getattr throughout, so an engine
+assembled by hand simply has none. The gate's clock and sleep are the
+engine's `_gate_clock` / `_gate_sleep` when set — not the engine's
+`_sleep`, which tests replace with a no-op: with a real clock and a
+sleep that returns at once the gate would spin for ten minutes.
+"""
+
+import threading
+import time
+
+from container_store import LOCAL_HOST, host_key, split_host_key
+
+#: The gate's minimum time; see the module docstring for the measurement.
+GATE_SECONDS = 600
+#: How often the gate looks — the update's own health poll.
+POLL_SECONDS = 10
+#: The stability window when the checker does not name one.
+STABLE_SECONDS = 30
+#: How many containers the "not clean" message names before "+N more".
+NAMED_MAX = 10
+
+#: One line per container: name, state, health (empty without a
+#: healthcheck), restart count, start time. Measured on 28.11.2026:
+#: Docker prints `/name`, podman 4.9.3 `name`; both print the found ones
+#: and exit non-zero for a name that is gone (1 and 125).
+INSPECT_FMT = ("{{.Name}}\t{{.State.Status}}\t"
+               "{{if .State.Health}}{{.State.Health.Status}}{{end}}\t"
+               "{{.RestartCount}}\t{{.State.StartedAt}}")
+
+
+def _being_stopped():
+    try:
+        import selfupdate
+        return selfupdate.stopping.is_set()
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
+def _host_name(host):
+    if host is None:
+        return LOCAL_HOST
+    return getattr(host, "name", None) or LOCAL_HOST
+
+
+def _lock(engine):
+    lock = getattr(engine, "_cleanup_lock", None)
+    if lock is None:
+        lock = threading.Lock()
+        try:
+            engine._cleanup_lock = lock
+        except Exception:                                   # noqa: BLE001
+            pass
+    return lock
+
+
+def gate_seconds(config):
+    """Ten minutes, or HEALTHCHECK_MAX_STARTING when that is longer."""
+    try:
+        mx = int(getattr(config, "healthcheck_max_starting", 0) or 0)
+    except (TypeError, ValueError):
+        mx = 0
+    return max(GATE_SECONDS, mx)
+
+
+class Entry:
+    """The one waiting cleanup."""
+
+    def __init__(self):
+        #: host name → the host object the first asker named.
+        self.hosts = {}
+        #: host name → that asker's `checker_for`.
+        self.checker_for = {}
+        #: channel → (deliver, {host names it asked for}).
+        self.wanted = {}
+        #: host name → container names running when it was queued, or
+        #: None while that list is not there (yet).
+        self.seen = {}
+        #: Host keys an update touched since.
+        self.touched = set()
+        self.snappers = []
+
+
+def blocked(engine):
+    """Whether anything goes before a waiting cleanup: a host held, an
+    update queued, a self-update waiting or under way."""
+    try:
+        lock = engine._update_lock
+        if lock.locked():
+            return True
+        has = getattr(engine, "has_queued_updates", None)
+        if has is not None and has():
+            return True
+        if getattr(engine, "_queued_selfupdate", None):
+            return True
+        if getattr(engine, "_swap_in_flight", False):
+            return True
+    except Exception:                                       # noqa: BLE001
+        return True
+    return False
+
+
+def waiting(engine):
+    return getattr(engine, "_queued_cleanup", None) is not None
+
+
+def queue(engine, hosts, *, checker_for, deliver, channel):
+    """Queue a cleanup of `hosts`, or join the one waiting.
+
+    Returns the Reply to answer with, or None when nothing may be queued
+    (a stop, a self-update's swap): the caller then answers as before.
+    `deliver(Outcome)` hears the result later, from the gate's thread;
+    one per `channel` — the same channel asking again replaces its own.
+    """
+    from container_flags import Reply
+    if _being_stopped() or getattr(engine, "_swap_in_flight", False):
+        return None
+    fresh = []
+    with _lock(engine):
+        entry = getattr(engine, "_queued_cleanup", None)
+        if entry is None:
+            entry = Entry()
+            engine._queued_cleanup = entry
+        names = set()
+        for h in hosts:
+            n = _host_name(h)
+            names.add(n)
+            if n not in entry.hosts:
+                entry.hosts[n] = h
+                entry.checker_for[n] = checker_for
+                entry.seen[n] = None
+                fresh.append(n)
+        old = entry.wanted.get(channel)
+        if old is not None:
+            names |= old[1]
+        entry.wanted[channel] = (deliver, names)
+        # What updates right now ran before it, and is not in `ps` while
+        # it is being recreated.
+        entry.touched.update(getattr(engine, "_updating", None) or ())
+    if fresh:
+        t = threading.Thread(target=_snapshot, args=(entry, fresh),
+                             name="cleanup-snapshot", daemon=True)
+        entry.snappers.append(t)
+        t.start()
+    # The last release may have come between the caller's "busy" and
+    # this entry: nothing would start the gate then.
+    kick(engine)
+    return Reply("cleanup_queued", host=None, ok=True,
+                 values={"queued": True})
+
+
+def touch(engine, key):
+    """An update started on `key` while a cleanup waits."""
+    try:
+        with _lock(engine):
+            entry = getattr(engine, "_queued_cleanup", None)
+            if entry is not None:
+                entry.touched.add(key)
+    except Exception:                                       # noqa: BLE001
+        pass
+
+
+def _backend(entry, n):
+    return entry.checker_for[n](entry.hosts[n]).backend
+
+
+def _running(backend):
+    """The names `ps` lists, or None when the host did not answer."""
+    try:
+        r = backend.ps(fmt="{{.Names}}", timeout=30)
+    except Exception:                                       # noqa: BLE001
+        return None
+    if getattr(r, "returncode", 1) != 0:
+        return None
+    return {ln.strip() for ln in (r.stdout or "").splitlines()
+            if ln.strip()}
+
+
+def _snapshot(entry, names):
+    for n in names:
+        try:
+            got = _running(_backend(entry, n))
+        except Exception:                                   # noqa: BLE001
+            got = None
+        entry.seen[n] = got
+
+
+def _inspect(backend, names):
+    """`{name: (state, health, restarts, started)}` for the names found,
+    or None when the host did not answer."""
+    try:
+        r = backend.inspect(sorted(names), fmt=INSPECT_FMT, timeout=30)
+    except Exception:                                       # noqa: BLE001
+        return None
+    rows = {}
+    for ln in (getattr(r, "stdout", "") or "").splitlines():
+        parts = ln.split("\t")
+        if len(parts) < 5:
+            continue
+        rows[parts[0].strip().lstrip("/")] = (
+            parts[1].strip(), parts[2].strip(), parts[3].strip(),
+            parts[4].strip())
+    if not rows and getattr(r, "returncode", 1) != 0:
+        # Every one of them gone, or no answer at all: `ps` tells.
+        if _running(backend) is None:
+            return None
+    return rows
+
+
+class Track:
+    """One container through the gate."""
+
+    def __init__(self):
+        self.sig = None
+        self.since = None
+        self.why = None
+        self.restarted = False
+
+    def see(self, row, now, trusted):
+        if row is None:
+            self.why, self.since = "down", None
+            return
+        state, health, restarts, started = row
+        sig = (restarts, started)
+        if self.sig is not None and sig != self.sig:
+            self.restarted = True
+            self.since = None
+        self.sig = sig
+        if state != "running":
+            self.why, self.since = "down", None
+            return
+        if not trusted:
+            if health == "unhealthy":
+                self.why, self.since = "unhealthy", None
+                return
+            if health == "starting":
+                self.why, self.since = "starting", None
+                return
+        if self.since is None:
+            self.since = now
+
+    def clean(self, now, stable):
+        return self.since is not None and now - self.since >= stable
+
+    def reason(self):
+        if self.restarted:
+            return "restarted"
+        return self.why or "starting"
+
+
+def _poll(entry, tracks, trust, now, stable):
+    """One look at every host. Returns (not clean: [key], no answer:
+    {host name})."""
+    bad, down = [], set()
+    for n in list(entry.hosts):
+        try:
+            checker = entry.checker_for[n](entry.hosts[n])
+            backend = checker.backend
+        except Exception:                                   # noqa: BLE001
+            down.add(n)
+            continue
+        names = entry.seen.get(n)
+        if names is None:
+            names = _running(backend)
+            if names is None:
+                down.add(n)
+                continue
+            entry.seen[n] = names
+        names = set(names) | {split_host_key(k)[1] for k in entry.touched
+                              if split_host_key(k)[0] == n}
+        if not names:
+            continue
+        rows = _inspect(backend, names)
+        if rows is None:
+            down.add(n)
+            # What it showed before the gap is not evidence for after it.
+            for nm in names:
+                tracks.pop(host_key(n, nm), None)
+            continue
+        for nm in sorted(names):
+            key = host_key(n, nm)
+            if key not in trust:
+                try:
+                    trust[key] = bool(checker._is_trust_running(nm))
+                except Exception:                           # noqa: BLE001
+                    trust[key] = False
+            tr = tracks.setdefault(key, Track())
+            tr.see(rows.get(nm), now, trust[key])
+            if not tr.clean(now, stable):
+                bad.append(key)
+    return bad, down
+
+
+def kick(engine):
+    """Start the gate when a cleanup waits and nothing goes before it.
+    Called at the end of every release. Never raises."""
+    try:
+        with _lock(engine):
+            entry = getattr(engine, "_queued_cleanup", None)
+            if entry is None:
+                return
+            t = getattr(engine, "_cleanup_thread", None)
+            if t is not None and t.is_alive():
+                return
+            if blocked(engine):
+                return
+            t = threading.Thread(target=_gate, args=(engine, entry),
+                                 name="cleanup-gate", daemon=True)
+            engine._cleanup_thread = t
+        t.start()
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Queued cleanup could not start: {e}")
+
+
+def _take(engine, entry):
+    """Take `entry` off; False when it was no longer the waiting one."""
+    with _lock(engine):
+        if getattr(engine, "_queued_cleanup", None) is not entry:
+            return False
+        engine._queued_cleanup = None
+        return True
+
+
+def _deliver(entry, replies, everyone=False):
+    """Each asker its hosts' replies (`everyone`: all of them)."""
+    from container_flags import Outcome
+    for channel, (deliver, names) in list(entry.wanted.items()):
+        mine = tuple(r for r in replies
+                     if everyone or _host_name(r.host) in names)
+        if not mine:
+            continue
+        try:
+            deliver(Outcome(mine))
+        except Exception as e:                              # noqa: BLE001
+            print(f"Queued cleanup: could not tell {channel}: {e}")
+
+
+def drop(engine, key):
+    """Take the waiting cleanup off and tell its askers why (`key`). For
+    a stop and for a self-update's swap. Never raises."""
+    try:
+        from container_flags import Reply
+        with _lock(engine):
+            entry = getattr(engine, "_queued_cleanup", None)
+            engine._queued_cleanup = None
+        if entry is None:
+            return False
+        print(f"Queued cleanup dropped: {key}")
+        _deliver(entry, (Reply(key, host=None, ok=False),), everyone=True)
+        return True
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Queued cleanup could not be dropped: {e}")
+        return False
+
+
+def _label(engine, key):
+    """`` `web` @nas `` — how the drain names a container (UX2)."""
+    try:
+        return engine._key_display(key)
+    except Exception:                                       # noqa: BLE001
+        h, name = split_host_key(key)
+        return f"`{name}`" if h == LOCAL_HOST else f"`{name}` @{h}"
+
+
+def _failed_reply(engine, entry, bad, tracks):
+    from container_flags import Reply
+    t = engine._t
+    parts = [t(f"cleanup_gate_{tracks[k].reason()}", name=_label(engine, k))
+             for k in bad[:NAMED_MAX]]
+    if len(bad) > NAMED_MAX:
+        parts.append(t("cleanup_more", count=len(bad) - NAMED_MAX))
+    return Reply("cleanup_gate_failed", {"containers": ", ".join(parts)},
+                 host=None, ok=False)
+
+
+def _prune(entry, hosts):
+    import container_flags
+    if not hosts:
+        return ()
+    return container_flags.cleanup(
+        [entry.hosts[n] for n in hosts],
+        checker_for=lambda h: entry.checker_for[_host_name(h)](h),
+        guarded_run=lambda c: c.cleanup_images()).replies
+
+
+def _gate(engine, entry):
+    """The gate, on its own thread: see the module docstring."""
+    from container_flags import Reply
+    clock = getattr(engine, "_gate_clock", None) or time.monotonic
+    sleep = getattr(engine, "_gate_sleep", None) or time.sleep
+    for t in list(entry.snappers):
+        t.join(60)
+    stable = STABLE_SECONDS
+    try:
+        for n in entry.hosts:
+            ck = entry.checker_for[n](entry.hosts[n])
+            stable = int(getattr(ck, "CRASHLOOP_STABLE_SECONDS", stable))
+            break
+    except Exception:                                       # noqa: BLE001
+        pass
+    limit = gate_seconds(getattr(engine, "config", None))
+    tracks, trust = {}, {}
+    start = clock()
+    me = threading.current_thread()
+    while True:
+        if _being_stopped():
+            drop(engine, "cleanup_queue_dropped_stopping")
+            return
+        with _lock(engine):
+            if getattr(engine, "_queued_cleanup", None) is not entry:
+                return
+            if blocked(engine):
+                # An update goes first; its release starts this again,
+                # from the beginning.
+                if getattr(engine, "_cleanup_thread", None) is me:
+                    engine._cleanup_thread = None
+                return
+        now = clock()
+        try:
+            bad, down = _poll(entry, tracks, trust, now, stable)
+        except Exception as e:                              # noqa: BLE001
+            print(f"Queued cleanup: gate check failed: {e}")
+            bad, down = ["?"], set()
+        if not bad and now - start >= stable:
+            if engine.claim_update():
+                if not _take(engine, entry):
+                    engine.release_update()
+                    return
+                go = [n for n in entry.hosts if n not in down]
+                replies, broke = [], None
+                try:
+                    try:
+                        replies = list(_prune(entry, go))
+                    except Exception as e:                  # noqa: BLE001
+                        broke = Reply("cleanup_error",
+                                      {"error": str(e)[:200]},
+                                      host=None, ok=False)
+                finally:
+                    engine.release_update(
+                        after=getattr(engine, "_hand_on_selfupdate", None))
+                replies += [Reply("cleanup_gate_host_skipped", {"host": n},
+                                  host=entry.hosts[n], ok=False)
+                            for n in entry.hosts if n in down]
+                print(f"Queued cleanup ran on {', '.join(go) or 'no host'}")
+                _deliver(entry, replies, everyone=False)
+                if broke is not None:
+                    _deliver(entry, (broke,), everyone=True)
+                return
+            # Somebody claimed first: the next turn sees it and steps
+            # aside, or tries again after the sleep.
+        if now - start >= limit:
+            if not _take(engine, entry):
+                return
+            bad = [k for k in bad if k in tracks]
+            print(f"Queued cleanup did not run: not clean after "
+                  f"{int(now - start)} s: {', '.join(bad)}")
+            _deliver(entry, (_failed_reply(engine, entry, bad, tracks),),
+                     everyone=True)
+            return
+        sleep(POLL_SECONDS)

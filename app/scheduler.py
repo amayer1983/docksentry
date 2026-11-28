@@ -518,27 +518,7 @@ class Scheduler:
                     # built images are saved as tarballs first.
                     if self.config.auto_cleanup and auto_updated > 0:
                         try:
-                            # Guarded: skips silently if another update flow
-                            # (e.g. a manual batch in the bot thread) holds the
-                            # mutex right now — the next trigger cleans instead.
-                            ok, msg = self.bot.cleanup_guarded(self.checker)
-                            if ok is None:
-                                print(f"Auto cleanup skipped: {msg}")
-                            else:
-                                print(f"Auto cleanup: {msg}")
-                                # Not the seam, on purpose: the plugins get
-                                # `cleanup_auto_prefix` and Telegram the bare
-                                # text, and the seam carries one text to
-                                # everybody. The prefix is what tells a
-                                # webhook reader this was the automatic run.
-                                notifier = getattr(self.bot, "notifier", None)
-                                if ok and notifier and notifier.has_channels():
-                                    notifier.send_message(self.bot.t("cleanup_auto_prefix", message=msg))
-                                if ok and self.bot.enabled:
-                                    # No 🧹 in front: `cleanup_images` already
-                                    # opens with ✅ or ❌, and two status icons
-                                    # back to back read as a rendering fault.
-                                    self.bot.send_message(msg, auto=True)
+                            self._auto_cleanup()
                         except Exception as e:
                             print(f"Auto cleanup error: {e}")
 
@@ -688,6 +668,54 @@ class Scheduler:
             return
         self._queue_held = False
         engine.let_drain_go()
+
+    def _auto_cleanup(self):
+        """The cleanup after automatic updates (AUTO_CLEANUP).
+
+        Guarded like every cleanup. Met by another update flow (a manual
+        batch in the bot thread, a queued tap) it used to be skipped — the
+        next trigger cleaned instead, which after a nightly pass meant the
+        next night. Since C1 it waits behind that flow in the engine's
+        cleanup queue, gate and all, and reports here when it ran.
+        """
+        ok, msg = self.bot.cleanup_guarded(self.checker)
+        if ok is not None:
+            self._report_auto_cleanup(ok, msg)
+            return
+        engine = getattr(self.bot, "engine", None)
+        queued = None
+        if engine is not None and hasattr(engine, "queue_cleanup"):
+            queued = engine.queue_cleanup(
+                [None], checker_for=lambda h: self.checker,
+                deliver=self._deliver_auto_cleanup, channel="auto")
+        if queued is None:
+            print(f"Auto cleanup skipped: {msg}")
+        else:
+            print("Auto cleanup queued: it runs once the updates are done "
+                  "and every container runs cleanly")
+
+    def _deliver_auto_cleanup(self, outcome):
+        """What the queued automatic cleanup came to (C1)."""
+        for r in outcome.replies:
+            text = r.text or self.bot.t(r.key, **(r.params or {}))
+            self._report_auto_cleanup(True if r.text and r.ok else False,
+                                      text)
+
+    def _report_auto_cleanup(self, ok, msg):
+        print(f"Auto cleanup: {msg}")
+        # Not the seam, on purpose: the plugins get
+        # `cleanup_auto_prefix` and Telegram the bare
+        # text, and the seam carries one text to
+        # everybody. The prefix is what tells a
+        # webhook reader this was the automatic run.
+        notifier = getattr(self.bot, "notifier", None)
+        if ok and notifier and notifier.has_channels():
+            notifier.send_message(self.bot.t("cleanup_auto_prefix", message=msg))
+        if ok and self.bot.enabled:
+            # No 🧹 in front: `cleanup_images` already
+            # opens with ✅ or ❌, and two status icons
+            # back to back read as a rendering fault.
+            self.bot.send_message(msg, auto=True)
 
     def _check_disk_space(self):
         action, percent, free_gb = self.checker.check_disk_usage()
