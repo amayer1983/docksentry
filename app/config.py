@@ -1364,6 +1364,9 @@ class Config:
         Atomic write via the shared ``atomic_write_json`` helper —
         see its docstring for the rationale. v1.22.1 refactored this
         to share the helper with every other JSON write in the codebase.
+
+        Returns False when the file could not be written, True when it
+        was. The Settings page asks: it used to say "saved" either way.
         """
         from container_store import atomic_write_json
         # Only what differs from what the environment produced.
@@ -1437,6 +1440,8 @@ class Config:
                 os.unlink(self.settings_file + ".tmp")
             except OSError:
                 pass
+            return False
+        return True
 
     def mark_settings_seen(self):
         """Record that a settings.json has existed in this data directory.

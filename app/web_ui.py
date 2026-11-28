@@ -2595,8 +2595,23 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         if sessions is not None:
                             sessions.clear()
 
-                # Persist all changes
-                config.save_persistent()
+                # Persist all changes. A save that never reached the
+                # disk used to answer "saved" too. With the data
+                # directory not writable, a password set here on an
+                # instance open by choice protected it only until the
+                # next start, and then it came back open while its
+                # owner believed it closed. Nothing can be written
+                # then, so the page at least says how things stand.
+                if config.save_persistent() is False:
+                    _save_err = ("Couldn't write settings.json (the log "
+                                 "says why). What you changed holds only "
+                                 "until the next restart.")
+                    if params.get("web_password", [""])[0]:
+                        _save_err += (" That goes for the new password "
+                                      "too: after a restart the Web UI "
+                                      "is back to how it was before.")
+                    self._send_redirect("/settings?error=" + quote(_save_err))
+                    return
 
                 self._send_redirect("/settings?saved=1")
             elif path == "/connections":

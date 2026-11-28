@@ -40,7 +40,10 @@ edges of that as well:
   ({"web_setup_done": true, "ui_mode": "simple"}) is byte for byte what
   the same tick writes on an instance whose password comes from
   WEB_PASSWORD, so it proves nothing about a choice;
-* the start says once that the Web UI is open without a password.
+* the start says once that the Web UI is open without a password;
+* a Settings save that can't be written says so instead of "saved".
+  A password set that way on an instance open by choice held only
+  until the next start, which came back open.
 
 Driven against the real handler with a real `Config` on temporary data
 directories; restarts are a fresh `Config.from_env()` on the same one.
@@ -53,7 +56,7 @@ import os
 import sys
 import tempfile
 import types
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
@@ -377,7 +380,9 @@ checks["…one with a password, no"] = callable(ono) and ono(_pwd) is False
 # The Settings page.
 s_dir = _data_dir()
 sc, _r = _wizard_ticked(s_dir)
-_post(sc, "/settings", [("web_password", "hunter2")])
+s_st, s_hd, _t = _post(sc, "/settings", [("web_password", "hunter2")])
+checks["…a Settings save that reaches the disk says saved"] = (
+    s_st == 303 and s_hd.get("location") == "/settings?saved=1")
 checks["a password set under Settings takes the open state off the disk"] = (
     bool(_settings_file(s_dir).get("web_password"))
     and FLAG not in _settings_file(s_dir))
@@ -405,6 +410,45 @@ checks["…so removing the variable later locks, it does not reopen"] = (
 checks["…and the rest of settings.json is left as it was"] = (
     _settings_file(e_dir).get("web_setup_done") is True
     and _settings_file(e_dir).get("ui_mode") == "simple")
+
+# ── a save that can't reach the disk says so ─────────────────────────
+# With the data directory not writable, a password set under Settings
+# answered "saved" and protected the instance only until the next
+# start. The open state from the tick was still on the disk, so it came
+# back open while its owner believed it closed. Nothing can be written
+# there, so the least the page owes is the truth. The settings file is
+# pointed below a plain file, which fails for root the same way.
+f_dir = _data_dir()
+fc, _r = _wizard_ticked(f_dir)
+_blocker = os.path.join(f_dir, "not-a-directory")
+with open(_blocker, "w", encoding="utf-8") as f:
+    f.write("")
+_real_settings = fc.settings_file
+fc.settings_file = os.path.join(_blocker, "settings.json")
+f_st, f_hd, _t = _post(fc, "/settings", [("web_password", "hunter2")])
+fc.settings_file = _real_settings
+f_loc = unquote(f_hd.get("location", ""))
+checks["a Settings save that can't be written does not say saved"] = (
+    f_st == 303 and f_loc.startswith("/settings?error=")
+    and "saved=1" not in f_loc)
+checks["…it says the change holds only until the next restart"] = (
+    "restart" in f_loc.lower())
+checks["…and that this goes for the new password too"] = (
+    "password" in f_loc.lower())
+checks["…while it runs, the new password is in force"] = (
+    _request(fc, "GET", "/history")[0] == 401
+    and _request(fc, "GET", "/history", _basic("x", "hunter2"))[0] == 200)
+f_dir2 = _data_dir()
+fc2, _r = _wizard_ticked(f_dir2)
+_blocker2 = os.path.join(f_dir2, "not-a-directory")
+with open(_blocker2, "w", encoding="utf-8") as f:
+    f.write("")
+fc2.settings_file = os.path.join(_blocker2, "settings.json")
+f2_st, f2_hd, _t = _post(fc2, "/settings", [("language", "de")])
+f2_loc = unquote(f2_hd.get("location", ""))
+checks["…without a new password it doesn't mention one"] = (
+    f2_loc.startswith("/settings?error=")
+    and "password" not in f2_loc.lower())
 
 # ── the two answers agree, as functions ──────────────────────────────
 obc = getattr(web_ui, "open_by_choice", None)

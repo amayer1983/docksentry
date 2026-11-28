@@ -6672,6 +6672,40 @@ GUARDED = [
      '            and not locked_without_password(config))\n',
      'test_wizard_no_password.py'),
 
+    ('a Settings save that can\'t be written does not answer "saved"',
+     'app/web_ui.py',
+     '                if config.save_persistent() is False:\n',
+     '                if config.save_persistent() is False and False:\n',
+     'test_wizard_no_password.py'),
+
+    ('…because save_persistent says when the write failed',
+     'app/config.py',
+     '            return False\n'
+     '        return True\n',
+     '            pass\n'
+     '        return True\n',
+     'test_wizard_no_password.py'),
+
+    ('…and a save that reached the disk still says saved',
+     'app/config.py',
+     '            return False\n'
+     '        return True\n',
+     '            return False\n'
+     '        return False\n',
+     'test_wizard_no_password.py'),
+
+    ('…it says the new password only holds until the next restart',
+     'app/web_ui.py',
+     '                    if params.get("web_password", [""])[0]:\n',
+     '                    if False:\n',
+     'test_wizard_no_password.py'),
+
+    ('…and only mentions a password when one was set',
+     'app/web_ui.py',
+     '                    if params.get("web_password", [""])[0]:\n',
+     '                    if True:\n',
+     'test_wizard_no_password.py'),
+
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
