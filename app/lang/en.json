@@ -789,6 +789,7 @@
   "web_save_failed_title": "Settings not saved",
   "web_save_failed_text": "Couldn't write settings.json (the log says why). What you changed holds only until the next restart.",
   "web_save_failed_password": "That goes for the new password too: after a restart the Web UI is back to how it was before.",
+  "web_import_locked": "Restored, and the Web UI is locked now: the backup has no Web UI password and no \"no password\" choice from the setup wizard (backups made before 2.19.3 don't carry that choice). To get in, set WEB_PASSWORD in the container's environment, restart the container and sign in with that password.",
   "web_logout": "Sign out",
   "web_username": "Username",
   "web_username_help": "Optional. Leave empty to accept any username, which is what Docksentry did before there was a username at all. Set it and only that name is accepted.",

@@ -3410,10 +3410,23 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 restored, errors, dropped_links = _backup.restore(
                     bundle, config, store, PERSISTENT_KEYS,
                     open_choice=open_right_now(config))
+                # A backup with neither a password nor the "no password"
+                # choice, onto a fresh instance, leaves it locked: one
+                # exported before 2.19.3 from an instance that ran open
+                # is exactly that. The answer said "ok" and the reload
+                # was the lock, with nothing in between. Locked is right,
+                # the file proves no choice; the answer says it and how
+                # to get in.
+                _locked_now = locked_without_password(config)
                 payload = json.dumps({
                     "ok": True,
                     "restored": restored,
                     "errors": errors,
+                    "locked": _locked_now,
+                    # In the language the import just set, which is
+                    # the one the page reloads into.
+                    "notice": (_web_translator(config.language)(
+                        "web_import_locked") if _locked_now else ""),
                     # Machine-readable twin of the note in `restored` —
                     # 0 when the bundle had no links section at all.
                     "links_dropped": dropped_links,

@@ -789,6 +789,7 @@
   "web_save_failed_title": "设置未保存",
   "web_save_failed_text": "无法写入 settings.json（原因见日志）。你所做的更改只在下次重启之前有效。",
   "web_save_failed_password": "新密码也是如此：重启后，Web 界面会恢复到之前的状态。",
+  "web_import_locked": "已恢复，但 Web 界面现在已锁定：该备份既没有 Web 界面密码，也没有设置向导中的“无密码”选择（2.19.3 之前的备份不包含这一选择）。要进入，请在容器环境中设置 WEB_PASSWORD，重启容器，然后用该密码登录。",
   "web_logout": "退出登录",
   "web_username": "用户名",
   "web_username_help": "可选。留空则接受任意用户名，这正是 Docksentry 在还没有用户名概念时的行为。填写后只接受该名称。",

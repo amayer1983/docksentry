@@ -789,6 +789,7 @@
   "web_save_failed_title": "Configurações não salvas",
   "web_save_failed_text": "Não foi possível gravar settings.json (o log diz por quê). O que você mudou só vale até a próxima reinicialização.",
   "web_save_failed_password": "Isso vale também para a nova senha: depois de reiniciar, a interface web volta a ser como era antes.",
+  "web_import_locked": "Restaurado, e a interface web agora está bloqueada: o backup não tem senha para a interface web nem a escolha \"sem senha\" do assistente de configuração (backups anteriores à 2.19.3 não trazem essa escolha). Para entrar, defina WEB_PASSWORD no ambiente do contêiner, reinicie o contêiner e entre com essa senha.",
   "web_logout": "Terminar sessão",
   "web_username": "Utilizador",
   "web_username_help": "Opcional. Deixado vazio aceita qualquer utilizador, como o Docksentry fazia quando não existia nenhum. Definido, só esse nome é aceite.",

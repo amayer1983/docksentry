@@ -789,6 +789,7 @@
   "web_save_failed_title": "Réglages non enregistrés",
   "web_save_failed_text": "Impossible d'écrire settings.json (le journal dit pourquoi). Ce que vous avez modifié ne tient que jusqu'au prochain redémarrage.",
   "web_save_failed_password": "Cela vaut aussi pour le nouveau mot de passe : après un redémarrage, l'interface web redevient comme avant.",
+  "web_import_locked": "Restauré, et l'interface web est maintenant verrouillée : la sauvegarde n'a ni mot de passe pour l'interface web ni le choix « sans mot de passe » de l'assistant de configuration (les sauvegardes antérieures à 2.19.3 ne contiennent pas ce choix). Pour entrer, définissez WEB_PASSWORD dans l'environnement du conteneur, redémarrez le conteneur, puis connectez-vous avec ce mot de passe.",
   "web_logout": "Se déconnecter",
   "web_username": "Nom d'utilisateur",
   "web_username_help": "Facultatif. Laissé vide, n'importe quel nom est accepté, comme le faisait Docksentry quand il n'y en avait aucun. Renseigné, seul ce nom est accepté.",

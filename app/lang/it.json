@@ -789,6 +789,7 @@
   "web_save_failed_title": "Impostazioni non salvate",
   "web_save_failed_text": "Impossibile scrivere settings.json (il log dice perché). Quello che hai cambiato vale solo fino al prossimo riavvio.",
   "web_save_failed_password": "Questo vale anche per la nuova password: dopo un riavvio l'interfaccia web torna com'era prima.",
+  "web_import_locked": "Ripristinato, e ora l'interfaccia web è bloccata: il backup non ha una password per l'interfaccia web né la scelta «senza password» della procedura guidata (i backup precedenti alla 2.19.3 non contengono questa scelta). Per entrare, imposta WEB_PASSWORD nell'ambiente del container, riavvia il container e accedi con quella password.",
   "web_logout": "Esci",
   "web_username": "Nome utente",
   "web_username_help": "Facoltativo. Se lasciato vuoto accetta qualsiasi nome, come faceva Docksentry quando non ne esisteva nessuno. Se impostato, viene accettato solo quel nome.",

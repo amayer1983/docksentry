@@ -789,6 +789,7 @@
   "web_save_failed_title": "Einstellungen nicht gespeichert",
   "web_save_failed_text": "settings.json ließ sich nicht schreiben (warum, steht im Log). Was du geändert hast, gilt nur bis zum nächsten Neustart.",
   "web_save_failed_password": "Das gilt auch für das neue Passwort: nach einem Neustart ist die Web-Oberfläche wieder so wie vorher.",
+  "web_import_locked": "Wiederhergestellt, und die Web-Oberfläche ist jetzt gesperrt: das Backup hat kein Passwort für die Web-Oberfläche und keine »ohne Passwort«-Wahl aus dem Einrichtungsassistenten (Backups von vor 2.19.3 tragen diese Wahl nicht mit). Um hineinzukommen, setz WEB_PASSWORD in der Umgebung des Containers, starte den Container neu und melde dich mit diesem Passwort an.",
   "web_logout": "Abmelden",
   "web_username": "Benutzername",
   "web_username_help": "Optional. Leer lässt jeden Benutzernamen zu, so wie es war, als es gar keinen gab. Gesetzt wird nur dieser Name akzeptiert.",

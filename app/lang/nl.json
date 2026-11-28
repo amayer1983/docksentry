@@ -789,6 +789,7 @@
   "web_save_failed_title": "Instellingen niet opgeslagen",
   "web_save_failed_text": "settings.json kon niet worden geschreven (het log zegt waarom). Wat je hebt gewijzigd, geldt alleen tot de volgende herstart.",
   "web_save_failed_password": "Dat geldt ook voor het nieuwe wachtwoord: na een herstart is de webinterface weer zoals hij was.",
+  "web_import_locked": "Hersteld, en de webinterface is nu vergrendeld: de back-up heeft geen wachtwoord voor de webinterface en geen keuze \"geen wachtwoord\" uit de installatiewizard (back-ups van vóór 2.19.3 bevatten die keuze niet). Om binnen te komen: stel WEB_PASSWORD in de omgeving van de container in, herstart de container en log in met dat wachtwoord.",
   "web_logout": "Afmelden",
   "web_username": "Gebruikersnaam",
   "web_username_help": "Optioneel. Leeg laten accepteert elke gebruikersnaam, zoals Docksentry deed toen er nog geen bestond. Ingevuld wordt alleen die naam geaccepteerd.",
