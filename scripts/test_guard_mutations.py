@@ -6708,8 +6708,27 @@ GUARDED = [
 
     ('…in a box rendered with the Settings page, not only a toast',
      'app/web_ui.py',
-     '            content = self._save_failed_html() + f"""\n',
+     '            content = self._save_failed_html(t) + f"""\n',
      '            content = f"""\n',
+     'test_wizard_no_password.py'),
+
+    ('…in the page\'s language, not fixed English',
+     'app/web_ui.py',
+     '            content = self._save_failed_html(t) + f"""\n',
+     '            content = self._save_failed_html(_web_translator("en")) + f"""\n',
+     'test_wizard_no_password.py'),
+
+    ('…its title too',
+     'app/web_ui.py',
+     '                    f\'<h2>{_e(t("web_save_failed_title"))}</h2>\'\n',
+     '                    f\'<h2>Settings not saved</h2>\'\n',
+     'test_wizard_no_password.py'),
+
+    ('…and the sentence about the new password',
+     'app/web_ui.py',
+     '                text += " " + t("web_save_failed_password")\n',
+     '                text += (" That goes for the new password too: after a "\n'
+     '                         "restart the Web UI is back to how it was before.")\n',
      'test_wizard_no_password.py'),
 
     ('…the box shows only after a failed save',

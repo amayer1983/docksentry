@@ -6291,25 +6291,25 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                    t("web_env_override_tt", var=o["var"], value=o["env"]))
             return f' <span class="env-mark" title="{_e(tip)}">env</span>'
 
-        def _save_failed_html(self):
+        def _save_failed_html(self, t):
             """The box on Settings after a save that never reached the disk.
 
             Rendered with the page, not a toast: this one says a password
             just set protects the instance only until the next restart,
             and a toast is gone after four seconds. Only the fixed text,
             picked by `?save_failed=`; nothing from the address is shown.
+            The words come from the language files, in the page's `t`.
             """
             query = urlparse(getattr(self, "path", "") or "").query
             what = parse_qs(query).get("save_failed", [""])[0]
             if what not in ("1", "password"):
                 return ""
-            text = ("Couldn't write settings.json (the log says why). What "
-                    "you changed holds only until the next restart.")
+            text = t("web_save_failed_text")
             if what == "password":
-                text += (" That goes for the new password too: after a "
-                         "restart the Web UI is back to how it was before.")
+                text += " " + t("web_save_failed_password")
             return (f'<div class="card card-warn" role="alert">'
-                    f'<h2>Settings not saved</h2><p>{_e(text)}</p></div>\n')
+                    f'<h2>{_e(t("web_save_failed_title"))}</h2>'
+                    f'<p>{_e(text)}</p></div>\n')
 
         def _page_settings(self):
             from i18n import available_languages
@@ -6338,7 +6338,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             help_ = self._help
             env_ = lambda key: self._env_mark(key, t)
 
-            content = self._save_failed_html() + f"""
+            content = self._save_failed_html(t) + f"""
 <div class="card">
 <h2>{t("web_settings")}</h2>
 <p class="card-intro">{t("web_settings_intro")}</p>
