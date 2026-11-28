@@ -10589,6 +10589,44 @@ GUARDED = [
      '    parts = [t(f"cleanup_gate_{tracks[k].reason()}", name=_label(engine, k))\n',
      '    parts = [t("cleanup_gate_down", name="?")\n',
      'test_cleanup_queue.py'),
+    # C1 review: three holes the review measured, each red on a8adfca
+    # in the new checks of test_cleanup_queue.py (sections 11-13), each
+    # mutation applied by hand in a copy, red without a traceback
+    # (scratchpad c1fix/runmut.py).
+    ('a cleanup queued while the queued one prunes or tells runs after it',
+     'app/cleanup_queue.py',
+     '            pass\n        kick(engine)\n',
+     '            pass\n',
+     'test_cleanup_queue.py'),
+    ("…because the gate's thread steps down before that kick",
+     'app/cleanup_queue.py',
+     '                    engine._cleanup_thread = None\n'
+     '        except Exception:',
+     '                    pass\n'
+     '        except Exception:',
+     'test_cleanup_queue.py'),
+    ('an update that came and went during the gate\'s look starts it over',
+     'app/cleanup_queue.py',
+     '                if gen is not None and _claims(engine) > gen + 1:\n',
+     '                if False:\n',
+     'test_cleanup_queue.py'),
+    ('…the lock counts a claim taken whole',
+     'app/update_engine.py',
+     '                self._whole = True\n'
+     '                self.claims += 1\n',
+     '                self._whole = True\n',
+     'test_cleanup_queue.py'),
+    ('…and a claim by host',
+     'app/update_engine.py',
+     '            self._hosts |= names\n'
+     '            self.claims += 1\n',
+     '            self._hosts |= names\n',
+     'test_cleanup_queue.py'),
+    ('a gate whose every look failed says what failed, not an empty list',
+     'app/cleanup_queue.py',
+     '            if not bad and err is not None:\n',
+     '            if False:\n',
+     'test_cleanup_queue.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

@@ -254,9 +254,13 @@ LOCK_OPS = {
     # The queued cleanup (C1): its gate claims every host once the
     # containers run cleanly, prunes, and gives them back with the
     # self-update hand-on, as `cleanup_guarded` does; the bare release is
-    # for the claim that finds its entry gone (dropped meanwhile).
+    # for the claim that finds its entry gone (dropped meanwhile). The
+    # second hand-on release gives back a claim that found the lock was
+    # taken while the gate looked (C1 review): it starts over.
     ("cleanup_queue.py", "_gate"):
         ("CLAIM", ["claim_update()", "release_update()",
+                   "release_update(after=getattr(engine, "
+                   "'_hand_on_selfupdate', None))",
                    "release_update(after=getattr(engine, "
                    "'_hand_on_selfupdate', None))"]),
     # Whether anything goes before a waiting cleanup: only looks.
@@ -279,6 +283,9 @@ LOCK_MENTIONS = {
         "read-only property onto engine._update_lock",
     ("selfupdate.py", "Context._update_lock"):
         "read-only property onto engine._update_lock",
+    ("cleanup_queue.py", "_claims"):
+        "reads the lock's claim count, for the queued cleanup's gate "
+        "(C1 review)",
 }
 
 #: (file, qualname) → how often it reads `update_running`, and why.

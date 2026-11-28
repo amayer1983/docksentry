@@ -13,14 +13,17 @@ Container alle sauber laufen und sicher auf healthy stehen"):
   channel that asked twice once.
 * It is its turn when no host updates, nothing is queued before it and
   no self-update waits. Then the gate: every container that ran before
-  the updates runs again — with a healthcheck `healthy`, without one
-  stable, i.e. no restart inside the window an update itself watches for
-  (`UpdateChecker.CRASHLOOP_STABLE_SECONDS`). Only then does it prune,
+  the updates runs again — stable, i.e. no restart inside the window an
+  update itself watches for (`UpdateChecker.CRASHLOOP_STABLE_SECONDS`),
+  and with a healthcheck `healthy` through that window. Only then does it
+  prune,
   holding every host, as before (P1).
 * Not green within the gate's time, and no cleanup runs: the message
   names what is not clean, with its host, and the rollback images stay.
 * An update asked for while it waits goes first. The gate then ends, and
-  the next release starts it again from the beginning.
+  the next release starts it again from the beginning — also when that
+  update came and went while the gate was looking: the lock's claim
+  count tells.
 * A stop or a self-update while it waits: it does not run, and the asker
   is told — the queue lives in memory and goes with the process.
 
@@ -142,6 +145,12 @@ def blocked(engine):
     except Exception:                                       # noqa: BLE001
         return True
     return False
+
+
+def _claims(engine):
+    """How often the update lock was claimed so far, or None for a lock
+    that does not count (a plain lock a test built)."""
+    return getattr(getattr(engine, "_update_lock", None), "claims", None)
 
 
 def waiting(engine):
@@ -348,7 +357,7 @@ def kick(engine):
                 return
             if blocked(engine):
                 return
-            t = threading.Thread(target=_gate, args=(engine, entry),
+            t = threading.Thread(target=_run, args=(engine, entry),
                                  name="cleanup-gate", daemon=True)
             engine._cleanup_thread = t
         t.start()
@@ -427,6 +436,30 @@ def _prune(entry, hosts):
         guarded_run=lambda c: c.cleanup_images()).replies
 
 
+def _run(engine, entry):
+    """The gate's thread: the gate, then the next one.
+
+    Whatever was queued while this gate pruned or told its result was
+    kicked from this very thread — its own release, or a deliver asking
+    again — and that kick found a gate alive and left it. So once the
+    gate is done the thread steps down and kicks itself (C1 review: a
+    second /cleanup during the prune was answered "queued" and then
+    never ran, and every cleanup after it said busy with nothing
+    running).
+    """
+    me = threading.current_thread()
+    try:
+        _gate(engine, entry)
+    finally:
+        try:
+            with _lock(engine):
+                if getattr(engine, "_cleanup_thread", None) is me:
+                    engine._cleanup_thread = None
+        except Exception:                                   # noqa: BLE001
+            pass
+        kick(engine)
+
+
 def _gate(engine, entry):
     """The gate, on its own thread: see the module docstring."""
     from container_flags import Reply
@@ -446,6 +479,7 @@ def _gate(engine, entry):
     tracks, trust = {}, {}
     start = clock()
     me = threading.current_thread()
+    err = None
     while True:
         if _being_stopped():
             drop(engine, "cleanup_queue_dropped_stopping")
@@ -453,6 +487,8 @@ def _gate(engine, entry):
         with _lock(engine):
             if getattr(engine, "_queued_cleanup", None) is not entry:
                 return
+            # Read before `blocked`: a claim from here on counts.
+            gen = _claims(engine)
             if blocked(engine):
                 # An update goes first; its release starts this again,
                 # from the beginning.
@@ -464,9 +500,17 @@ def _gate(engine, entry):
             bad, down = _poll(entry, tracks, trust, now, stable)
         except Exception as e:                              # noqa: BLE001
             print(f"Queued cleanup: gate check failed: {e}")
-            bad, down = ["?"], set()
+            bad, down, err = ["?"], set(), e
         if not bad and now - start >= stable:
             if engine.claim_update():
+                if gen is not None and _claims(engine) > gen + 1:
+                    # Something held the lock while this look ran — an
+                    # update on a host looked at before a slow one can
+                    # start and end inside it. What it recreated was not
+                    # seen: start over, a full window.
+                    engine.release_update(
+                        after=getattr(engine, "_hand_on_selfupdate", None))
+                    return
                 if not _take(engine, entry):
                     engine.release_update()
                     return
@@ -496,6 +540,16 @@ def _gate(engine, entry):
             if not _take(engine, entry):
                 return
             bad = [k for k in bad if k in tracks]
+            if not bad and err is not None:
+                # Not one look got through: there is no container to
+                # name, only what broke.
+                print(f"Queued cleanup did not run: the gate could not "
+                      f"look for {int(now - start)} s: {err}")
+                _deliver(entry, (Reply("cleanup_error",
+                                       {"error": str(err)[:200]},
+                                       host=None, ok=False),),
+                         everyone=True)
+                return
             print(f"Queued cleanup did not run: not clean after "
                   f"{int(now - start)} s: {', '.join(bad)}")
             _deliver(entry, (_failed_reply(engine, entry, bad, tracks),),

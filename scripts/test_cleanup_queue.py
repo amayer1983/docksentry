@@ -780,6 +780,153 @@ okq, rq = attempt(quiet, getattr(eng, "queue_cleanup", None),
 checks["a cleanup queued with nothing running starts its gate by itself"] = (
     okq and settle(eng, got) and w.pruned == ["local"])
 
+# ═════ 11. a wish while the queued cleanup prunes, or tells, runs after ══
+# The gate's own release kicks the queue while its thread still runs:
+# until the review of C1 that kick saw a gate alive and did nothing, the
+# thread then ended, and the new wish waited for a kick that never came
+# — "queued", then silence, and every later cleanup answered busy with
+# nothing running at all.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got, got2 = [], []
+_ck11 = reg.get("local").checker
+_orig11 = _ck11.cleanup_images
+_mid11, _at11 = {}, []
+
+
+def _ask_in_prune():
+    _at11.append(clk.clock())
+    if "out" not in _mid11:
+        _mid11["out"] = attempt(quiet, ask, eng, reg, ["local"], got2,
+                                "web")
+    return _orig11()
+
+
+_ck11.cleanup_images = _ask_in_prune
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+quiet(eng.release_update, keys=["web"])
+done11 = settle(eng, got) and settle(eng, got2)
+_o11 = _mid11.get("out", (False, None))
+checks["a cleanup asked for while the queued one prunes is answered "
+       "'queued'"] = (_o11[0] and keys_of(_o11[1]) == ["cleanup_queued"])
+checks["…and runs after it by itself, with a window of its own"] = (
+    done11 and w.pruned == ["local", "local"]
+    and flat(got2) == [("pruned local", "local")]
+    and len(_at11) == 2 and _at11[1] - _at11[0] >= 30)
+_left11 = gone(eng) and getattr(eng, "_queued_cleanup", None) is None
+_now11 = attempt(quiet, eng.cleanup_guarded, _ck11)
+checks["…and nothing is left waiting: a cleanup with nothing running "
+       "runs at once"] = (
+    _left11 and _now11[0] and _now11[1][0] is True)
+
+
+class _AskOnFirst(list):
+    """A deliver during which an update runs and a cleanup is asked for
+    behind it: both on the gate's own thread, while it tells its result,
+    so the update's release kicks a gate that is still alive."""
+
+    def append(self, o):
+        super().append(o)
+        if len(self) == 1:
+            ok = attempt(quiet, eng.claim_or_queue, "web")
+            _mid11b["out"] = attempt(quiet, ask, eng, reg, ["local"],
+                                     got2, "web")
+            if ok[0] and ok[1][0] is True:
+                quiet(eng.release_update, keys=["web"])
+
+
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got, got2, _mid11b = _AskOnFirst(), [], {}
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+quiet(eng.release_update, keys=["web"])
+done11b = settle(eng, got) and settle(eng, got2)
+_o11b = _mid11b.get("out", (False, None))
+checks["a cleanup queued behind an update while the queued one tells "
+       "its result runs after both by itself"] = (
+    _o11b[0] and keys_of(_o11b[1]) == ["cleanup_queued"] and done11b
+    and w.pruned == ["local", "local"]
+    and flat(got2) == [("pruned local", "local")])
+
+# ═════ 12. an update that comes and goes inside one look ═══════════════
+# The gate looks at the hosts one after the other, and a host that hangs
+# costs up to a minute (inspect and ps, 30 s each). An update on a host
+# already looked at can start and finish in that time: the gate then
+# found the lock free, saw nothing of it, and pruned right after — the
+# rollback image of the container just updated with it.
+eng, w, reg, cfg, clk = build()
+got = []
+_nas12 = reg.get("nas").checker.backend
+_loc12 = reg.get("local").checker.backend
+_ck12 = reg.get("local").checker
+_orig12 = _ck12.cleanup_images
+_log12, _at12 = [], []
+
+
+def _update_local_web():
+    ok = quiet(eng.claim_or_queue, "web")[0]
+    eng.mark_updating("web")
+    _loc12.ctr["web"]["started"] = "2026-11-28T11:00:00Z"
+    _log12.append((ok, clk.clock()))
+    eng.clear_updating("web")
+    quiet(eng.release_update, keys=["web"])
+
+
+def _nas_slow(b):
+    # Past the window already: this look would have been the green one.
+    if clk.sleeps >= 3 and not _log12:
+        t = threading.Thread(target=_update_local_web)
+        t.start()
+        t.join()
+
+
+def _prune12():
+    _at12.append(clk.clock())
+    return _orig12()
+
+
+_nas12.on_inspect = _nas_slow
+_ck12.cleanup_images = _prune12
+quiet(eng.claim_or_queue, "nas/db")
+attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+quiet(eng.release_update, keys=["nas/db"])
+done12 = settle(eng, got)
+checks["an update that starts and ends while the gate looks at another "
+       "host ran"] = (len(_log12) == 1 and _log12[0][0] is True)
+checks["…and the gate does not prune right after it: it starts over, a "
+       "full window"] = (
+    done12 and len(_log12) == 1 and len(_at12) == 1
+    and _at12[0] - _log12[0][1] >= 30
+    and sorted(w.pruned) == ["local", "nas"])
+
+# ═════ 13. a gate whose own look keeps failing ═════════════════════════
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+_okcq, _cq = attempt(__import__, "cleanup_queue")
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+if _okcq:
+    _real_poll = _cq._poll
+
+    def _broken_poll(*a, **kw):
+        raise RuntimeError("inspect output unreadable")
+
+    _cq._poll = _broken_poll
+try:
+    # Quiet: the gate logs each failed look, sixty of them.
+    with contextlib.redirect_stdout(io.StringIO()):
+        eng.release_update(keys=["web"])
+        done13 = settle(eng, got)
+finally:
+    if _okcq:
+        _cq._poll = _real_poll
+_r13 = [r for o in got for r in getattr(o, "replies", ())]
+checks["a gate whose every look fails prunes nothing and says what "
+       "failed, instead of naming no container"] = (
+    done13 and w.pruned == [] and len(_r13) == 1
+    and _r13[0].key == "cleanup_error"
+    and "inspect output unreadable" in str(_r13[0].params.get("error")))
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}", file=_OUT)

@@ -274,6 +274,10 @@ class HostLocks:
         self._cond = threading.Condition(threading.Lock())
         self._whole = False
         self._hosts = set()
+        #: Every claim that won, whole or by host. Only counted: a
+        #: queued cleanup's gate tells by it whether something held the
+        #: lock while it looked, even if it is free again (C1 review).
+        self.claims = 0
 
     def _free(self):
         return not self._whole and not self._hosts
@@ -288,6 +292,7 @@ class HostLocks:
                 ok = self._free()
             if ok:
                 self._whole = True
+                self.claims += 1
             return ok
 
     def release(self):
@@ -323,6 +328,7 @@ class HostLocks:
             if self._whole or (self._hosts & names):
                 return False
             self._hosts |= names
+            self.claims += 1
             return True
 
     def release_hosts(self, names):
