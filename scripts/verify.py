@@ -263,9 +263,10 @@ def collect(quiet=False):
 
     def one(path):
         f = os.path.basename(path)
-        t0 = time.monotonic()
         status, checks, skipped, disagrees, tail = run_one(path)
-        secs = time.monotonic() - t0
+        # From the moment it held the live lock: a live procedure that
+        # waited for the ratchet's live ones did not take that long.
+        secs = suitepool.ran_for()
         r = {
             "secs": secs,
             "disagrees": disagrees,

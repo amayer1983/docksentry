@@ -136,9 +136,10 @@ finally:
 
 # ── side by side, and the live ones alone (T7) ──────────────────────
 # Since T7 `collect` and the ratchet run procedures on a pool. Driven on
-# throwaway procedures again, with the pool five wide whatever the
-# machine has (my machine has four, so five can only come from the
-# variable). Two that only pass if they find each other running; two
+# throwaway procedures again, with the pool 37 wide whatever the
+# machine has (37 is no CPU count of any machine I run this on, so it
+# can only come from the variable; five, the first pick, is what a
+# five-CPU machine reports without it). Two that only pass if they find each other running; two
 # "live" ones (they import a stand-in `livefixture`, which is what makes
 # a procedure live) that note when they ran; and the lock itself, held
 # from here, the way another runner on the machine would hold it.
@@ -215,7 +216,7 @@ def _behind_the_lock(run, live, plain):
 
 
 _saved_env = {k: os.environ.get(k) for k in ("SUITE_JOBS", "DS_POOL_MARKS")}
-os.environ["SUITE_JOBS"] = "5"
+os.environ["SUITE_JOBS"] = "37"
 # A lock file of its own for this run. With the machine's, the real live
 # procedures of `verify.py` and the ratchet take it in between and the
 # stand-ins here wait behind them: once in three full runs the ratchet
@@ -235,7 +236,7 @@ try:
         with open(os.path.join(_pd, _n), "w", encoding="utf-8") as _f:
             _f.write(_src)
 
-    checks["SUITE_JOBS sets how wide the pool is"] = suitepool.jobs() == 5
+    checks["SUITE_JOBS sets how wide the pool is"] = suitepool.jobs() == 37
     verify.SCRIPTS = _pd
     buf = io.StringIO()
     _res = []
@@ -282,6 +283,39 @@ try:
         _ls is not None and _ls >= _rel)
     checks["…and does not wait for it with one that is not live"] = (
         _ps is not None and _ps < _rel)
+
+    # The time in the log is the procedure's own. A live one that waited
+    # for the ratchet's live ones did not take that long, and before
+    # this the top 20 counted the wait in. `collect` on one live stand-in
+    # while the lock is held from here for two seconds: what it logs has
+    # to cover the stand-in's own run (its 0.4 s sleep, by its marks) and
+    # stay under the time it was kept waiting.
+    _clear_marks()
+    _one = os.path.join(_p, "one")
+    os.makedirs(_one)
+    for _n in ("test_live_a.py", "livefixture.py"):
+        shutil.copy(os.path.join(_pd, _n), _one)
+    verify.SCRIPTS = _one
+    _got = []
+    fd = os.open(suitepool.LOCK, os.O_CREAT | os.O_RDWR, 0o666)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        _asked = time.time()
+        _tw = threading.Thread(
+            target=lambda: _got.extend(verify.collect(quiet=True)))
+        _tw.start()
+        time.sleep(2.0)
+        _waited = time.time() - _asked
+    finally:
+        os.close(fd)
+    _tw.join(30)
+    _secs = _got[0].get("secs") if _got else None
+    _s, _e = _mark("test_live_a.py", "start"), _mark("test_live_a.py", "end")
+    _own = None if None in (_s, _e) else _e - _s
+    checks["the time logged for a live procedure starts once it holds the lock"] = (
+        _secs is not None and _own is not None and _own <= _secs < _waited)
+    if not checks["the time logged for a live procedure starts once it holds the lock"]:
+        print(f"      → logged {_secs}, ran {_own}, waited {_waited:.2f}")
 finally:
     verify.SCRIPTS = _saved
     verify.PROC_TIMEOUT = _saved_timeout

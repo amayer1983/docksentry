@@ -2,9 +2,13 @@
 
 `verify.py` ran 255 procedures one after the other, and so did the
 ratchet with its 1300 mutations: 40 minutes for a full run on a
-four-core machine on 27.11.2026, of which the ratchet alone was 36. Most
-procedures share nothing but the interpreter, so both now run them on a
-pool as wide as the machine.
+four-core machine on 27.11.2026, of which the ratchet alone was 36. Both
+now run them on a pool as wide as the machine, and the same procedure
+can run twice at once: in the tree and in a ratchet copy, or in two
+copies. So a procedure keeps what it writes in a directory of its own
+(`tempfile.mkdtemp`), never at a fixed path: two did, under /tmp, and
+with two runs side by side one deleted the other's file in 8 of 100
+pairs (test_backup_channels) and 38 of 100 (test_selfrestart_decoupled).
 
 The exception is a procedure that drives the real container runtime
 through `livefixture`. Those keep to themselves: they start containers,
@@ -24,6 +28,8 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 #: What marks a procedure that drives the runtime: it imports the live
@@ -74,12 +80,26 @@ def alone(path):
         os.close(fd)                      # closing releases the flock
 
 
+_ran = threading.local()
+
+
 def run(path, argv, **kw):
     """`subprocess.run(argv, **kw)` for the procedure at `path`, alone if
     it is live. A timeout starts once the lock is held, so waiting for
-    another live procedure does not count against it."""
+    another live procedure does not count against it, and neither does
+    the time `ran_for` reports."""
     with alone(path):
-        return subprocess.run(argv, **kw)
+        t0 = time.monotonic()
+        try:
+            return subprocess.run(argv, **kw)
+        finally:
+            _ran.secs = time.monotonic() - t0
+
+
+def ran_for():
+    """How long the last `run` in this thread took, from the moment it
+    held the lock: the procedure's own time, not the wait for another."""
+    return getattr(_ran, "secs", 0.0)
 
 
 def each(fn, items, *, workers=None, first=(), lane=None):

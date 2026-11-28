@@ -9213,6 +9213,16 @@ GUARDED = [
      "        for t in trees:\n            _drop(t)\n",
      "        _drop(trees[0])\n",
      "test_ratchet_copy.py"),
+    ("the time a procedure took starts once it holds the live lock",
+     "scripts/suitepool.py",
+     "    with alone(path):\n        t0 = time.monotonic()\n",
+     "    t0 = time.monotonic()\n    with alone(path):\n",
+     "test_suite_runner.py"),
+    ("…and that is the time verify.py logs for it",
+     "scripts/verify.py",
+     "        secs = suitepool.ran_for()\n",
+     "        secs = 0.0\n",
+     "test_suite_runner.py"),
 
 ]
 
