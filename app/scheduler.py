@@ -695,11 +695,18 @@ class Scheduler:
                   "and every container runs cleanly")
 
     def _deliver_auto_cleanup(self, outcome):
-        """What the queued automatic cleanup came to (C1)."""
+        """What the queued automatic cleanup came to (C1).
+
+        Told like a cleanup that ran: what it freed, and also what the
+        queue says instead of running — a failed gate with the
+        containers that are not clean, a host left out, the entry
+        dropped. My decision of 28.11. names the scheduled cleanup among
+        the paths that get that message. A prune that itself failed
+        (text, not ok) stays in the log, as before C1.
+        """
         for r in outcome.replies:
             text = r.text or self.bot.t(r.key, **(r.params or {}))
-            self._report_auto_cleanup(True if r.text and r.ok else False,
-                                      text)
+            self._report_auto_cleanup(bool(r.ok) if r.text else True, text)
 
     def _report_auto_cleanup(self, ok, msg):
         print(f"Auto cleanup: {msg}")

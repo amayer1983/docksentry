@@ -346,7 +346,10 @@ def _poll(entry, tracks, trust, now, stable):
 
 def kick(engine):
     """Start the gate when a cleanup waits and nothing goes before it.
-    Called at the end of every release. Never raises."""
+    Called at the end of `release_update`, by `queue` itself, by
+    `selfupdate.start`'s hand-back, when the update queue is emptied
+    without a release (`drop_queued_updates`), and by both sweeps
+    (`sweep_queue`). Never raises."""
     try:
         with _lock(engine):
             entry = getattr(engine, "_queued_cleanup", None)

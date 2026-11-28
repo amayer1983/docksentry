@@ -264,11 +264,18 @@ def _kick_queue(ctx):
     still there. Not after a swap under way: the lock stays held then,
     and the queue was named and dropped once the helper had started
     (`swap`). Never raises — this runs in `start`'s `finally`.
+
+    A cleanup queued during it is kicked here too (C1, second review:
+    a /cleanup during a direct /selfupdate that found nothing new
+    answered "queued", and its gate never started).
     """
     try:
         engine = ctx.engine
         if engine is not None:
             engine.kick_drain()
+            kick_cleanup = getattr(engine, "kick_cleanup", None)
+            if kick_cleanup is not None:
+                kick_cleanup()
     except Exception as e:                                  # noqa: BLE001
         print(f"Queue drain after the self-update could not start: {e}")
 

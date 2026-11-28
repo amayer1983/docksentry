@@ -10421,12 +10421,16 @@ GUARDED = [
      'test_cleanup_queue.py'),
     ('…and reports what it freed when it ran',
      'app/scheduler.py',
-     '            self._report_auto_cleanup(True if r.text and r.ok else False,\n',
-     '            self._report_auto_cleanup(False,\n',
+     '            self._report_auto_cleanup(bool(r.ok) if r.text else True,'
+     ' text)\n',
+     '            self._report_auto_cleanup(False if r.text else True,'
+     ' text)\n',
      'test_cleanup_queue.py'),
     ("every release starts a waiting cleanup's gate",
      'app/update_engine.py',
+     '            # still goes first.\n'
      '            _kick_waiting_cleanup(self)\n',
+     '            # still goes first.\n'
      '            pass\n',
      'test_cleanup_queue.py'),
     ('a cleanup queued with nothing running starts by itself',
@@ -10626,6 +10630,39 @@ GUARDED = [
      'app/cleanup_queue.py',
      '            if not bad and err is not None:\n',
      '            if False:\n',
+     'test_cleanup_queue.py'),
+    # C1, second review: lock releases that go around release_update, and
+    # the scheduled cleanup's message when it does not run. Each red on
+    # c97e3b5 in sections 14-15 of test_cleanup_queue.py, each mutation
+    # applied by hand in a copy, red without a traceback (scratchpad
+    # c1rev2/runmut.py).
+    ("a direct self-update's hand-back starts a cleanup queued during it",
+     'app/selfupdate.py',
+     '            if kick_cleanup is not None:\n'
+     '                kick_cleanup()\n',
+     '            if kick_cleanup is not None:\n'
+     '                pass\n',
+     'test_cleanup_queue.py'),
+    ('a queue emptied without a release starts the waiting cleanup',
+     'app/update_engine.py',
+     '        if taken and not keep:\n'
+     '            _kick_waiting_cleanup(self)\n',
+     '        if taken and not keep:\n'
+     '            pass\n',
+     'test_cleanup_queue.py'),
+    ('a sweep starts a waiting cleanup no release kicked',
+     'app/update_engine.py',
+     '        """\n        _kick_waiting_cleanup(self)\n'
+     '        try:\n            if not self.has_queued_updates():\n',
+     '        """\n        pass\n'
+     '        try:\n            if not self.has_queued_updates():\n',
+     'test_cleanup_queue.py'),
+    ('the queued automatic cleanup tells when its gate fails',
+     'app/scheduler.py',
+     '            self._report_auto_cleanup(bool(r.ok) if r.text else True,'
+     ' text)\n',
+     '            self._report_auto_cleanup(bool(r.ok) if r.text else False,'
+     ' text)\n',
      'test_cleanup_queue.py'),
 ]
 

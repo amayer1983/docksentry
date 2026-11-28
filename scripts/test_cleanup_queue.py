@@ -260,10 +260,23 @@ def settle(eng, got, n=1, timeout=10.0):
     if not hasattr(eng, "queue_cleanup"):
         return False                # the old code: nothing will come
     end = time.monotonic() + timeout
+    idle_since = None
     while time.monotonic() < end:
         t = getattr(eng, "_cleanup_thread", None)
-        if len(got) >= n and (t is None or not t.is_alive()):
+        idle = t is None or not t.is_alive()
+        if len(got) >= n and idle:
             return True
+        # Nothing waits and no gate runs: nothing is coming. Given up
+        # after a short grace instead of the full timeout, so a mutation
+        # that keeps the cleanup from queueing turns this red in seconds
+        # and not after one timeout per check (the ratchet has 240 s).
+        if idle and getattr(eng, "_queued_cleanup", None) is None:
+            if idle_since is None:
+                idle_since = time.monotonic()
+            elif time.monotonic() - idle_since > 0.5:
+                return False
+        else:
+            idle_since = None
         time.sleep(0.005)
     return False
 
@@ -926,6 +939,110 @@ checks["a gate whose every look fails prunes nothing and says what "
     done13 and w.pruned == [] and len(_r13) == 1
     and _r13[0].key == "cleanup_error"
     and "inspect output unreadable" in str(_r13[0].params.get("error")))
+
+# ═════ 14. lock releases that go around release_update ═════════════════
+# Second review of C1: two ways the lock comes free without
+# `release_update`, and so without its kick. The entry stayed, and every
+# later cleanup answered busy with nothing running at all.
+
+# A direct /selfupdate hands its lock back by hand. One that finds
+# nothing new leaves a /cleanup asked for meanwhile to that hand-back.
+eng, w, reg, cfg, clk = build()
+got = []
+ctx = selfupdate.Context(eng, cfg, say=lambda text, skip=(): None)
+eng.selfupdate_ctx = ctx
+_mid14 = {}
+
+
+def _uptodate_run(ctx_, target=None, reply_to=None):
+    _mid14["out"] = attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+
+
+selfupdate.run = _uptodate_run
+try:
+    quiet(selfupdate.start, ctx)
+    done14 = settle(eng, got)
+finally:
+    selfupdate.run = _real_run
+_ok14, _o14 = _mid14.get("out", (False, None))
+checks["a cleanup asked for during a self-update that finds nothing new "
+       "runs once that self-update gives the lock back"] = (
+    _ok14 and keys_of(_o14) == ["cleanup_queued"] and done14
+    and sorted(w.pruned) == ["local", "nas"]
+    and getattr(eng, "_queued_cleanup", "missing") is None)
+
+# The drainer drops a failed head's group-mates and returns without a
+# release of its own: the last release came while they were still queued.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+quiet(eng.claim_or_queue, "web")
+quiet(eng.claim_or_queue, "db")             # queued behind `web`
+attempt(quiet, ask, eng, reg, ["local"], got)
+snapped(eng)
+_said14 = []
+quiet(eng.release_update, kick=False, keys=["web"])
+time.sleep(0.05)
+_early14 = bool(w.pruned)
+quiet(eng.drain_queue, lambda k: None, group_of=lambda k: "grp",
+      say=lambda k, p=None: _said14.append(k), last_group="grp",
+      host="local")
+done14b = settle(eng, got)
+checks["a cleanup queued behind a group the drain drops after a failure "
+       "runs once the queue is empty"] = (
+    not _early14 and _said14 == ["update_queue_skipped_group"]
+    and done14b and w.pruned == ["local"]
+    and getattr(eng, "_queued_cleanup", "missing") is None)
+
+# Whatever else strands it: the sweeps (poll loop, scheduler tick) pick
+# a waiting cleanup up as they pick up a stranded update.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+snapped(eng)
+eng._update_lock.release_hosts(["local"])   # around release_update
+time.sleep(0.05)
+_early14c = bool(w.pruned)
+quiet(eng.sweep_queue, eng.kick_drain)
+done14c = settle(eng, got)
+checks["a sweep starts a waiting cleanup that no release kicked"] = (
+    not _early14c and done14c and w.pruned == ["local"])
+
+# ═════ 15. the scheduled cleanup tells when it does not run ════════════
+# My decision of 28.11. names the scheduled cleanup among the paths and
+# wants a message naming what is not clean. Telegram and the plugins
+# heard only what it freed; a failed gate went to the log.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+reg.get("local").checker.backend.add("web", health="unhealthy")
+_told15, _plug15 = [], []
+_bot15 = types.SimpleNamespace(
+    engine=eng, enabled=True, broadcast=None,
+    notifier=types.SimpleNamespace(has_channels=lambda: True,
+                                   send_message=_plug15.append),
+    t=lambda k, **kw: en(k, **kw),
+    send_message=lambda text, **kw: _told15.append(text),
+    cleanup_guarded=lambda c: (lambda r: (r[0], en(r[1]) if r[0] is None
+                                          else r[1]))(
+        eng.cleanup_guarded(c)))
+_s15 = object.__new__(_sched.Scheduler)
+_s15.bot = _bot15
+_s15.checker = reg.get("local").checker
+_s15.config = cfg
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, getattr(_s15, "_auto_cleanup", None))
+quiet(eng.release_update, keys=["web"])
+_end = time.monotonic() + 10
+while time.monotonic() < _end and not _told15:
+    time.sleep(0.005)
+gone(eng)
+checks["the queued automatic cleanup whose gate fails tells Telegram "
+       "which container is not clean"] = (
+    w.pruned == [] and len(_told15) == 1 and "`web`" in _told15[0]
+    and _told15[0].startswith(en("cleanup_gate_failed", containers="")[:12]))
+checks["…and the plugins, with the automatic run's prefix"] = (
+    len(_plug15) == 1 and "`web`" in _plug15[0]
+    and _plug15[0] == en("cleanup_auto_prefix", message=_told15[0]
+                         if _told15 else ""))
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

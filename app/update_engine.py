@@ -793,7 +793,15 @@ class UpdateEngine:
             return taken.pop(key, None)
 
     def drop_queued_updates(self, predicate=None):
-        """Remove and return queued keys matching `predicate` (all if None)."""
+        """Remove and return queued keys matching `predicate` (all if None).
+
+        A queue this empties came empty without a release: the drain
+        dropping a failed head's group-mates, a pin taking its key off.
+        The last release saw them still queued and left a waiting
+        cleanup (C1) to the next one, which may never come — so this
+        kicks it, once the queue's lock is given back (`kick` reads the
+        queue). C1, second review, measured.
+        """
         with self._update_queue_lock:
             keep, taken = [], []
             for k in self._update_queue:
@@ -801,7 +809,9 @@ class UpdateEngine:
             self._update_queue = keep
             for k in taken:
                 self._queued_at.pop(k, None)
-            return taken
+        if taken and not keep:
+            _kick_waiting_cleanup(self)
+        return taken
 
     def queued_updates(self):
         """A snapshot of the queue as [(key, waiting_seconds), …], in order.
@@ -2104,7 +2114,13 @@ class UpdateEngine:
 
         Never raises — this runs inside the listener loop, and taking
         that down to retry a queued update would be a far worse trade.
+
+        A waiting cleanup (C1) is picked up here the same way: its gate
+        starts when nothing goes before it (`cleanup_queue.kick`), so a
+        release that went around `release_update` leaves it at most one
+        sweep.
         """
+        _kick_waiting_cleanup(self)
         try:
             if not self.has_queued_updates():
                 return
