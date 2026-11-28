@@ -6752,6 +6752,24 @@ GUARDED = [
      '                nxt = quote(target, safe="/?=&")\n',
      'test_web_login.py'),
 
+    ('a Web import that leaves the instance locked says so in its answer',
+     'app/web_ui.py',
+     '                _locked_now = locked_without_password(config)\n',
+     '                _locked_now = False\n',
+     'test_wizard_no_password.py'),
+
+    ('…and one that leaves it open carries no such notice',
+     'app/web_ui.py',
+     '                        "web_import_locked") if _locked_now else ""),\n',
+     '                        "web_import_locked") if True else ""),\n',
+     'test_wizard_no_password.py'),
+
+    ('…and the page shows that notice in a box that waits for the reader',
+     'app/static/app.js',
+     '                    alert(data.notice);\n',
+     '                    dsToast(data.notice, \'warning\');\n',
+     'test_wizard_no_password.py'),
+
     ('WEB_PASSWORD that cannot clear the open choice from a read-only '
      'disk says so at start',
      'app/config.py',

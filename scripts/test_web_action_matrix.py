@@ -7106,7 +7106,8 @@ EXPECTED = {
     ('multi', 'backup_import: a backup'): {'steps': [{'do': "POST /api/backup_import <308 bytes> ctype='multipart/form-data; "
                       "boundary=matrixboundary'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "ok": true, "restored": '
+                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
+                        '"ok": true, "restored": '
                         '["pinned", "notes"], "schema_version": 1}'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '
@@ -7118,7 +7119,8 @@ EXPECTED = {
     ('one', 'backup_import: a backup'): {'steps': [{'do': "POST /api/backup_import <308 bytes> ctype='multipart/form-data; "
                       "boundary=matrixboundary'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "ok": true, "restored": '
+                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
+                        '"ok": true, "restored": '
                         '["pinned", "notes"], "schema_version": 1}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '
@@ -7130,7 +7132,8 @@ EXPECTED = {
     ('headless', 'backup_import: a backup'): {'steps': [{'do': "POST /api/backup_import <308 bytes> ctype='multipart/form-data; "
                       "boundary=matrixboundary'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "ok": true, "restored": '
+                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
+                        '"ok": true, "restored": '
                         '["pinned", "notes"], "schema_version": 1}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '
@@ -7141,7 +7144,8 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'backup_import: plain JSON body'): {'steps': [{'do': "POST /api/backup_import <154 bytes> ctype='application/json'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "ok": true, "restored": '
+                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
+                        '"ok": true, "restored": '
                         '["pinned", "notes"], "schema_version": 1}'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '
@@ -7152,7 +7156,8 @@ EXPECTED = {
                'backups': 1}},
     ('one', 'backup_import: plain JSON body'): {'steps': [{'do': "POST /api/backup_import <154 bytes> ctype='application/json'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "ok": true, "restored": '
+                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
+                        '"ok": true, "restored": '
                         '["pinned", "notes"], "schema_version": 1}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '
@@ -7163,7 +7168,8 @@ EXPECTED = {
                'backups': 1}},
     ('headless', 'backup_import: plain JSON body'): {'steps': [{'do': "POST /api/backup_import <154 bytes> ctype='application/json'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "ok": true, "restored": '
+                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
+                        '"ok": true, "restored": '
                         '["pinned", "notes"], "schema_version": 1}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '

@@ -802,6 +802,7 @@
   "web_save_failed_title": "Ayarlar kaydedilmedi",
   "web_save_failed_text": "settings.json yazılamadı (nedeni günlükte). Değiştirdikleriniz yalnızca bir sonraki yeniden başlatmaya kadar geçerli.",
   "web_save_failed_password": "Bu yeni parola için de geçerli: yeniden başlatmadan sonra web arayüzü eski hâline döner.",
+  "web_import_locked": "Geri yüklendi ve web arayüzü artık kilitli: yedekte web arayüzü parolası da, kurulum sihirbazındaki \"parolasız\" seçimi de yok (2.19.3 / 2.20.0-beta.3'ten önceki yedekler bu seçimi taşımaz). Girmek için kapsayıcının ortamında WEB_PASSWORD ayarlayın, kapsayıcıyı yeniden başlatın ve bu parolayla oturum açın.",
   "web_logout": "Oturumu kapat",
   "web_username": "Kullanıcı adı",
   "web_username_help": "İsteğe bağlı. Boş bırakılırsa her kullanıcı adı kabul edilir; Docksentry hiç kullanıcı adı yokken de böyle davranıyordu. Ayarlanırsa yalnızca o ad kabul edilir.",

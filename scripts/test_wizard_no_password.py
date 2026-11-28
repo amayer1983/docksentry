@@ -46,7 +46,10 @@ edges of that as well:
   in a box on the page, and the browser still gets to see it after the
   login a new password asks for. A password set that way on an instance
   open by choice held only until the next start, which came back open.
-  The box speaks the page's language, it was fixed English.
+  The box speaks the page's language, it was fixed English;
+* a Web import that leaves a fresh instance locked (a backup without
+  the choice, exported before 2.19.3) says so in its answer, and how
+  to get in, instead of a plain "ok" before the lock.
 
 Driven against the real handler with a real `Config` on temporary data
 directories; restarts are a fresh `Config.from_env()` on the same one.
@@ -394,7 +397,7 @@ checks["the export of an instance open by choice carries the choice"] = (
     ex_st == 200 and exported.get("settings", {}).get(FLAG) is True)
 mv_dir = _data_dir()
 mv = _boot(mv_dir)
-im_st, _h, _t = _import(mv, exported)
+im_st, _h, mv_text = _import(mv, exported)
 checks["its Web import onto a fresh instance keeps it open (no lock)"] = (
     im_st == 200 and _open(mv) and _settings_file(mv_dir).get(FLAG) is True)
 checks["…after a restart too"] = _open(_boot(mv_dir))
@@ -413,6 +416,57 @@ im_st, _h, _t = _import(lc, exported)
 checks["…and a locked instance refuses the import (401), still locked"] = (
     im_st == 401 and _locked(_boot(locked_dir))
     and FLAG not in _settings_file(locked_dir))
+
+
+# A backup without the choice onto a fresh instance: one exported before
+# 2.19.3 from an instance that ran open, where nothing carried it. The
+# import answered {"ok": true} with the list of what it restored, the
+# page said "Restored: settings, …" and reloaded, and the reload was the
+# lock (measured on 145c0ef). Locking is right, the backup proves no
+# choice. But the answer has to say so, and how to get in.
+def _answer(text):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return {}
+
+
+_LOCKED_NOTE = _lang("en").get("web_import_locked")
+# Built from the export above, so an export that failed leaves no
+# settings and the checks below go red instead of the procedure dying.
+old_bundle = dict(exported)
+old_bundle["settings"] = {k: v for k, v in
+                          exported.get("settings", {}).items() if k != FLAG}
+ob_dir = _data_dir()
+ob = _boot(ob_dir)
+ob_st, _h, ob_text = _import(ob, old_bundle)
+ob_ans = _answer(ob_text)
+checks["a backup without the choice, imported onto a fresh instance, "
+       "locks it, as before"] = (
+    ob_st == 200 and ob_ans.get("ok") is True and _locked(ob))
+checks["…and the import's answer says it is locked now"] = (
+    ob_ans.get("locked") is True)
+checks["…and how to get in: WEB_PASSWORD and a restart, in its own "
+       "sentence from the language files"] = (
+    bool(_LOCKED_NOTE) and ob_ans.get("notice") == _LOCKED_NOTE
+    and "WEB_PASSWORD" in _LOCKED_NOTE and "restart" in _LOCKED_NOTE)
+mv_ans = _answer(mv_text)
+checks["…an import that leaves it open says nothing of the kind"] = (
+    mv_ans.get("ok") is True and mv_ans.get("locked") is False
+    and not mv_ans.get("notice"))
+# The page is what shows it. No JS engine here, so this reads the
+# import's code with the comments taken out: when the answer says
+# locked, the notice goes up in a box that waits for the reader, before
+# the reload lands on the lock page. A toast is gone before it is read.
+_js = open(os.path.join(os.path.dirname(__file__), "..", "app", "static",
+                        "app.js"), encoding="utf-8").read()
+_m = re.search(r"function dsBackupImport\(input\) \{.*?\n\}\n", _js, re.S)
+_imp_js = re.sub(r"//[^\n]*", "", _m.group(0)) if _m else ""
+checks["…and the page shows that notice in a box that waits, before it "
+       "reloads"] = bool(re.search(
+           r"if \(data\.locked && data\.notice\) \{\s*"
+           r"alert\(data\.notice\);\s*location\.reload\(\);\s*return;",
+           _imp_js))
 # Why the restore at boot stays shut: the copy next to the data is
 # written before a request changes anything, so right after a password
 # is set under Settings the newest copy is still the open one. Carried

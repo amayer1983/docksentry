@@ -802,6 +802,7 @@
   "web_save_failed_title": "Ustawienia nie zostały zapisane",
   "web_save_failed_text": "Nie udało się zapisać settings.json (dlaczego, widać w logu). To, co zmieniono, obowiązuje tylko do następnego restartu.",
   "web_save_failed_password": "Dotyczy to także nowego hasła: po restarcie interfejs WWW wraca do stanu sprzed zmiany.",
+  "web_import_locked": "Przywrócono, a interfejs WWW jest teraz zablokowany: kopia zapasowa nie ma hasła do interfejsu WWW ani wyboru „bez hasła” z kreatora konfiguracji (kopie sprzed 2.19.3 / 2.20.0-beta.3 nie zawierają tego wyboru). Aby wejść, ustaw WEB_PASSWORD w środowisku kontenera, uruchom kontener ponownie i zaloguj się tym hasłem.",
   "web_logout": "Wyloguj się",
   "web_username": "Nazwa użytkownika",
   "web_username_help": "Opcjonalne. Puste pole akceptuje dowolną nazwę, tak jak Docksentry działał, zanim nazwa w ogóle istniała. Ustawione — akceptowana jest tylko ta nazwa.",
