@@ -21,10 +21,17 @@ settings.json, and the lock leaves an instance alone that carries it.
 Everything else about the lock is unchanged, and this file checks the
 edges of that as well:
 
-* only the tick sets it. A backup cannot carry it in (Web, Telegram and
-  Discord restores and the restore at boot all go through the
-  PERSISTENT_KEYS allow-list, and it is not on it), so a chat user
-  restoring a file on a locked instance does not open the Web UI;
+* only the tick sets it. The Telegram and Discord restores and the
+  restore at boot can't carry it in (they go through the PERSISTENT_KEYS
+  allow-list, and it is not on it), so a chat user restoring a file on a
+  locked instance does not open the Web UI. The restore at boot stays
+  shut for a measured reason: the copy next to the data is written
+  before a request changes anything, so right after a password is set
+  the newest copy is still the open one;
+* the Web import brings it along, but only onto an instance that is
+  open right now (fresh, or open by choice), where whoever posts the
+  import could tick the box just as well. Moving an open instance used
+  to lock it on arrival;
 * a locked instance cannot reach the wizard to tick it;
 * a password ends it, from any side: the wizard, the Settings page, and
   WEB_PASSWORD in the environment, which also takes it off the disk, so
@@ -52,6 +59,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
 import backup  # noqa: E402
 import config as _config_mod  # noqa: E402
+import container_store  # noqa: E402
 import web_ui  # noqa: E402
 import webauth  # noqa: E402
 
@@ -87,12 +95,12 @@ def _boot(work, password=None):
                 os.environ[k] = v
 
 
-def _request(cfg, method, path, headers=None, body=b""):
+def _request(cfg, method, path, headers=None, body=b"", store=None):
     """(status, headers, body text) for one request to the real handler."""
     cls = web_ui.create_handler(cfg, checker=None,
                                 bot=types.SimpleNamespace(t=None,
                                                           enabled=False),
-                                store=None,
+                                store=store,
                                 restart_discord=lambda *_a, **_k: None)
     h = cls.__new__(cls)
     h.path = path
@@ -297,6 +305,73 @@ with contextlib.redirect_stdout(io.StringIO()):
     bc.restore_settings_from(bpath)
 checks["the restore at boot does not carry it either"] = (
     FLAG not in _settings_file(boot_dir) and _locked(_boot(boot_dir)))
+
+# The Web import is the one restore that may bring it along, and only
+# onto an instance that is open right now (fresh, or open by choice).
+# Whoever can post the import there could tick the box in the wizard
+# just as well; moving an open instance used to lock it on arrival.
+def _export(cfg, headers=None):
+    st, _h, text = _request(cfg, "GET", "/api/backup_export", headers,
+                            store=container_store.ContainerStore(cfg))
+    try:
+        return st, json.loads(text)
+    except ValueError:
+        return st, {}
+
+
+def _import(cfg, bundle, headers=None):
+    return _request(cfg, "POST", "/api/backup_import",
+                    dict({"Origin": "http://x",
+                          "Content-Type": "application/json"},
+                         **(headers or {})),
+                    json.dumps(bundle).encode(),
+                    store=container_store.ContainerStore(cfg))
+
+
+src_dir = _data_dir()
+src, _r = _wizard_ticked(src_dir)
+ex_st, exported = _export(src)
+checks["the export of an instance open by choice carries the choice"] = (
+    ex_st == 200 and exported.get("settings", {}).get(FLAG) is True)
+mv_dir = _data_dir()
+mv = _boot(mv_dir)
+im_st, _h, _t = _import(mv, exported)
+checks["its Web import onto a fresh instance keeps it open (no lock)"] = (
+    im_st == 200 and _open(mv) and _settings_file(mv_dir).get(FLAG) is True)
+checks["…after a restart too"] = _open(_boot(mv_dir))
+pw_dir = _data_dir()
+pc = _boot(pw_dir)
+pc.web_password = webauth.hash_password("hunter2")
+pc.save_persistent()
+pc = _boot(pw_dir)
+im_st, _h, _t = _import(pc, exported, _basic("x", "hunter2"))
+pc = _boot(pw_dir)
+checks["…onto an instance with a password it keeps the password"] = (
+    im_st == 200 and FLAG not in _settings_file(pw_dir)
+    and _request(pc, "GET", "/history")[0] == 401
+    and _request(pc, "GET", "/history", _basic("x", "hunter2"))[0] == 200)
+im_st, _h, _t = _import(lc, exported)
+checks["…and a locked instance refuses the import (401), still locked"] = (
+    im_st == 401 and _locked(_boot(locked_dir))
+    and FLAG not in _settings_file(locked_dir))
+# Why the restore at boot stays shut: the copy next to the data is
+# written before a request changes anything, so right after a password
+# is set under Settings the newest copy is still the open one. Carried
+# along, a lost settings.json would reopen an instance its owner closed.
+ono = getattr(web_ui, "open_right_now", None)
+_fresh = types.SimpleNamespace(web_password="", settings_quarantined=False,
+                               settings_ever_saved=lambda: False)
+_shut = types.SimpleNamespace(web_password="", settings_quarantined=False,
+                              settings_ever_saved=lambda: True)
+_pwd = types.SimpleNamespace(web_password="x", settings_quarantined=False,
+                             settings_ever_saved=lambda: True, **{FLAG: True})
+_choice = types.SimpleNamespace(web_password="", settings_quarantined=False,
+                                settings_ever_saved=lambda: True,
+                                **{FLAG: True})
+checks["open_right_now: a fresh instance and one open by choice, yes"] = (
+    callable(ono) and ono(_fresh) is True and ono(_choice) is True)
+checks["…a locked instance, no"] = callable(ono) and ono(_shut) is False
+checks["…one with a password, no"] = callable(ono) and ono(_pwd) is False
 
 # ── a password ends it, from every side ──────────────────────────────
 # The Settings page.

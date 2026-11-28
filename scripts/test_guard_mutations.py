@@ -6640,6 +6640,38 @@ GUARDED = [
      '                              {}, indent=2)\n',
      'test_wizard_no_password.py'),
 
+    ('moving an instance open by choice through the Web import keeps it open',
+     'app/backup.py',
+     '            if open_choice and bundle["settings"].get(\n',
+     '            if False and bundle["settings"].get(\n',
+     'test_wizard_no_password.py'),
+
+    ('…the Web import is the one that asks for it',
+     'app/web_ui.py',
+     '                    open_choice=open_right_now(config))\n',
+     '                    open_choice=False)\n',
+     'test_wizard_no_password.py'),
+
+    ('…the chats\' /restore do not bring it along',
+     'app/backup.py',
+     'def restore(bundle, config, store, persistent_keys, open_choice=False):\n',
+     'def restore(bundle, config, store, persistent_keys, open_choice=True):\n',
+     'test_wizard_no_password.py'),
+
+    ('…only onto an instance that is open right now, not a locked one',
+     'app/web_ui.py',
+     '            and not locked_without_password(config))\n',
+     '            )\n',
+     'test_wizard_no_password.py'),
+
+    ('…and not onto one with a password',
+     'app/web_ui.py',
+     '    return (not (getattr(config, "web_password", "") or "")\n'
+     '            and not locked_without_password(config))\n',
+     '    return (True\n'
+     '            and not locked_without_password(config))\n',
+     'test_wizard_no_password.py'),
+
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

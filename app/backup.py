@@ -315,7 +315,7 @@ def bundle_hosts(bundle):
     return hosts
 
 
-def restore(bundle, config, store, persistent_keys):
+def restore(bundle, config, store, persistent_keys, open_choice=False):
     """Apply a backup bundle. Returns (restored, errors, dropped_links).
 
     Lifted verbatim out of the Web UI's import endpoint when Telegram
@@ -331,6 +331,13 @@ def restore(bundle, config, store, persistent_keys):
     about "the user picked it" says the user wrote it. Rejects are
     counted rather than swallowed, because a restore that reports
     success while quietly losing entries is worse than one that fails.
+
+    `open_choice` lets the bundle's "no password" choice from the setup
+    wizard (`web_auth_disabled`) come along. It is not on the allow-list
+    and only the Web import passes it, and only on an instance that is
+    open right now (`web_ui.open_right_now`). The chats stay without it:
+    a chat user is not behind the Web UI's lock and must not be able to
+    open it with a file.
     """
     restored = []
     errors = []
@@ -371,6 +378,11 @@ def restore(bundle, config, store, persistent_keys):
             for key, value in bundle["settings"].items():
                 if key in persistent_keys:
                     setattr(config, key, value)
+            if open_choice and bundle["settings"].get(
+                    "web_auth_disabled") is True:
+                # A password in the bundle still wins: save_persistent
+                # drops the choice as soon as one is in force.
+                config.web_auth_disabled = True
             config.save_persistent()
             restored.append("settings")
         except Exception as e:

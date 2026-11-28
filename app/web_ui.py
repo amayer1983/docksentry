@@ -434,13 +434,14 @@ def open_by_choice(config):
     then 401 for everything, after a restart too.
 
     So the tick is stored as its own state (`web_auth_disabled` in
-    settings.json). Only the wizard sets it, no backup can carry it in
-    (it is not on PERSISTENT_KEYS), and any password ends it — see
-    `Config.save_persistent` and `Config._load_open_choice`. An instance
-    without it keeps the lock as it was: what the 2.19.x wizard wrote
-    after the tick is byte for byte what it writes when the password
-    comes from WEB_PASSWORD, so an old file proves no choice and stays
-    shut.
+    settings.json). Only the wizard sets it, and the Web import onto an
+    instance that is open anyway (`open_right_now`); no other restore
+    can carry it in (it is not on PERSISTENT_KEYS). Any password ends
+    it — see `Config.save_persistent` and `Config._load_open_choice`.
+    An instance without it keeps the lock as it was: what the 2.19.x
+    wizard wrote after the tick is byte for byte what it writes when the
+    password comes from WEB_PASSWORD, so an old file proves no choice
+    and stays shut.
     """
     return (not (getattr(config, "web_password", "") or "")
             and getattr(config, "web_auth_disabled", False) is True)
@@ -470,6 +471,20 @@ def locked_without_password(config):
     configured_before = bool(ever()) if callable(ever) else False
     return bool(getattr(config, "settings_quarantined", False)
                 or configured_before)
+
+
+def open_right_now(config):
+    """True when anyone who reaches the Web UI gets in without a password.
+
+    That is a fresh instance nobody has set up yet, or one open by
+    choice. The Web import asks this before it lets a backup bring the
+    "no password" choice along: on such an instance the person posting
+    the import could tick the box in the wizard just as well, and
+    without it moving an open instance to a new volume locked it on
+    arrival. A locked instance or one with a password says no here.
+    """
+    return (not (getattr(config, "web_password", "") or "")
+            and not locked_without_password(config))
 
 
 def create_handler(config, checker, bot, store, password=None, backend=None,
@@ -3361,7 +3376,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # a file dropped into the chat and needs exactly this.
                 import backup as _backup
                 restored, errors, dropped_links = _backup.restore(
-                    bundle, config, store, PERSISTENT_KEYS)
+                    bundle, config, store, PERSISTENT_KEYS,
+                    open_choice=open_right_now(config))
                 payload = json.dumps({
                     "ok": True,
                     "restored": restored,

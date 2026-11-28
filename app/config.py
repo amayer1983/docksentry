@@ -794,8 +794,9 @@ class Config:
         # Ticked "no password" in the setup wizard: the Web UI runs open
         # because somebody chose that, not because a password got lost.
         # Kept in settings.json but deliberately NOT in PERSISTENT_KEYS,
-        # so no backup restore (Web, Telegram, Discord, the one at boot)
-        # can carry it in. See `web_ui.open_by_choice`.
+        # so the Telegram and Discord /restore and the restore at boot
+        # can't carry it in. Only the Web import may, onto an instance
+        # that is open anyway. See `web_ui.open_by_choice`.
         self.web_auth_disabled = False
         # UI mode: "simple" hides advanced fields/cards; "advanced" shows
         # everything. New installs default simple via the wizard;
