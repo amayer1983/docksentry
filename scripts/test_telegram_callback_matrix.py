@@ -1778,26 +1778,32 @@ EXPECTED = {
                         '· `web` @nas',
                         '<edit> ⏳ Updating · 1/2\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '· `web` @nas',
                         '<edit> ⏳ Updating · 1/2\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '⏳ [web](https://github.com/example/web/releases/latest) @nas',
                         '<edit> ⏳ Updating · 2/2\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)',
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
                         '<edit> *Update Result:*\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)',
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
                         '*Update Result:* 2 updated'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
                                    '--format, inspect --format t=10',
@@ -1850,21 +1856,21 @@ EXPECTED = {
                {'do': 'tap update_all:<tok>',
                 'out': ['<unbutton>',
                         '<toast> Updates are starting...',
-                        '⏳ Updating · 0/1\n'
+                        '⏳ Updating · 0/1 · `local`\n'
                         '\n'
                         '· [web](https://github.com/example/web/releases/latest)',
-                        '<edit> ⏳ Updating · 0/1\n'
+                        '<edit> ⏳ Updating · 0/1 · `local`\n'
                         '\n'
                         '⏳ [web](https://github.com/example/web/releases/latest)',
-                        '<edit> ⏳ Updating · 1/1\n'
+                        '<edit> ⏳ Updating · 1/1 · `local`\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<edit> *Update Result:*\n'
+                        '<edit> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '*Update Result:* 1 updated'],
+                        '*Update Result* · `local`: 1 updated'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
                                    '--format, inspect --format t=10'},
                 'events': ['update_container@local:web'],
@@ -1941,26 +1947,32 @@ EXPECTED = {
                         '· [web](https://github.com/example/web/releases/latest) @nas',
                         '<edit> ⏳ Updating · 1/2\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '· [web](https://github.com/example/web/releases/latest) @nas',
                         '<edit> ⏳ Updating · 1/2\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '⏳ [web](https://github.com/example/web/releases/latest) @nas',
                         '<edit> ⏳ Updating · 2/2\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)',
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
                         '<edit> *Update Result:*\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)',
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
                         '*Update Result:* 2 updated'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
                                    '--format, inspect --format t=10',
@@ -2045,28 +2057,34 @@ EXPECTED = {
                         '· [web](https://github.com/example/web/releases/latest)',
                         '<edit> ⏳ Updating · 1/2\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
                         '🔁 `web` dependents restarted: `media`\n'
                         '· [web](https://github.com/example/web/releases/latest)',
                         '<edit> ⏳ Updating · 1/2\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
                         '🔁 `web` dependents restarted: `media`\n'
                         '⏳ [web](https://github.com/example/web/releases/latest)',
                         '<edit> ⏳ Updating · 2/2\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
                         '🔁 `web` dependents restarted: `media`\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '<edit> *Update Result:*\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
                         '🔁 `web` dependents restarted: `media`\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '*Update Result:* 2 updated'],
@@ -2172,43 +2190,53 @@ EXPECTED = {
                         '· [web](https://hub.docker.com/_/nginx) @dead',
                         '<edit> ⏳ Updating · 1/3\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '· [web](https://github.com/example/web/releases/latest) @nas\n'
                         '· [web](https://hub.docker.com/_/nginx) @dead',
                         '<edit> ⏳ Updating · 1/3\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '⏳ [web](https://github.com/example/web/releases/latest) @nas\n'
                         '· [web](https://hub.docker.com/_/nginx) @dead',
                         '<edit> ⏳ Updating · 2/3\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
                         '· [web](https://hub.docker.com/_/nginx) @dead',
                         '<edit> ⏳ Updating · 3/3\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
-                        '❌ [web](https://hub.docker.com/_/nginx) @dead: Command '
-                        "'['docker', '-H', 'ssh://dead', 'inspect', '--format', "
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '🖥 `dead`\n'
+                        "❌ [web](https://hub.docker.com/_/nginx): Command '['docker', "
+                        "'-H', 'ssh://dead', 'inspect', '--format', "
                         "'{{.HostConfig.NetworkMode}}', 'web']' timed out after 30 seconds",
                         '❌ [web](https://hub.docker.com/_/nginx) @dead: Command '
                         "'['docker', '-H', 'ssh://dead', 'inspect', '--format', "
                         "'{{.HostConfig.NetworkMode}}', 'web']' timed out after 30 seconds",
                         '<edit> *Update Result:*\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
-                        '❌ [web](https://hub.docker.com/_/nginx) @dead: Command '
-                        "'['docker', '-H', 'ssh://dead', 'inspect', '--format', "
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '🖥 `dead`\n'
+                        "❌ [web](https://hub.docker.com/_/nginx): Command '['docker', "
+                        "'-H', 'ssh://dead', 'inspect', '--format', "
                         "'{{.HostConfig.NetworkMode}}', 'web']' timed out after 30 seconds",
                         '*Update Result:* 2 updated · 1 failed'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
@@ -2329,44 +2357,54 @@ EXPECTED = {
                         '· [web](https://github.com/example/web/releases/latest) @gone',
                         '<edit> ⏳ Updating · 1/3\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '· [web](https://github.com/example/web/releases/latest) @nas\n'
                         '· [web](https://github.com/example/web/releases/latest) @gone',
                         '<edit> ⏳ Updating · 1/3\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '⏳ [web](https://github.com/example/web/releases/latest) @nas\n'
                         '· [web](https://github.com/example/web/releases/latest) @gone',
                         '<edit> ⏳ Updating · 2/3\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
                         '· [web](https://github.com/example/web/releases/latest) @gone',
                         '<edit> ⏳ Updating · 3/3\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
-                        '❌ [web](https://github.com/example/web/releases/latest) @gone: '
-                        'host `gone` is not managed any more — skipped rather than acting '
-                        'on the wrong machine',
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '🖥 `gone`\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): host '
+                        '`gone` is not managed any more — skipped rather than acting on '
+                        'the wrong machine',
                         '❌ [web](https://github.com/example/web/releases/latest) @gone: '
                         'host `gone` is not managed any more — skipped rather than acting '
                         'on the wrong machine',
                         '<edit> *Update Result:*\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
-                        '❌ [web](https://github.com/example/web/releases/latest) @gone: '
-                        'host `gone` is not managed any more — skipped rather than acting '
-                        'on the wrong machine',
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '🖥 `gone`\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): host '
+                        '`gone` is not managed any more — skipped rather than acting on '
+                        'the wrong machine',
                         '*Update Result:* 2 updated · 1 failed'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
                                    '--format, inspect --format t=10 ×2, inspect --format '
@@ -2561,27 +2599,27 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'release',
-                'out': ['⏳ Updating · 0/1\n\n⏳ `web`',
-                        '<edit> ⏳ Updating · 1/1\n'
+                'out': ['⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
+                        '<edit> ⏳ Updating · 1/1 · `local`\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<edit> *Update Result:*\n'
+                        '<edit> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '*Update Result:* 1 updated',
-                        '⏳ Updating · 0/1\n\n⏳ `web` @nas',
-                        '<edit> ⏳ Updating · 1/1\n'
+                        '*Update Result* · `local`: 1 updated',
+                        '⏳ Updating · 0/1 · `nas`\n\n⏳ `web`',
+                        '<edit> ⏳ Updating · 1/1 · `nas`\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)',
-                        '<edit> *Update Result:*\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<edit> *Update Result* · `nas`:\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
                         '✅ All updates completed.',
-                        '*Update Result:* 1 updated\n✅ All updates completed.'],
+                        '*Update Result* · `nas`: 1 updated\n✅ All updates completed.'],
                 'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5, '
                                    'inspect --format, inspect --format t=10',
                           'nas': 'inspect --format t=10 ×2, inspect --format t=5, inspect '
@@ -3191,26 +3229,32 @@ EXPECTED = {
                         '· [web](https://github.com/example/web/releases/latest) @nas',
                         '<edit> ⏳ Updating · 1/2\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '· [web](https://github.com/example/web/releases/latest) @nas',
                         '<edit> ⏳ Updating · 1/2\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '⏳ [web](https://github.com/example/web/releases/latest) @nas',
                         '<edit> ⏳ Updating · 2/2\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)',
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
                         '<edit> *Update Result:*\n'
                         '\n'
+                        '🖥 `local`\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)',
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
                         '*Update Result:* 2 updated'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
                                    '--format, inspect --format t=10',
@@ -3355,14 +3399,14 @@ EXPECTED = {
                         '⏳ Updating `web @nas`...',
                         '✅ [web](https://github.com/example/web/releases/latest) @nas: '
                         'updated (stand-in)',
-                        '⏳ Updating · 0/1\n\n⏳ `db`',
-                        '<edit> ⏳ Updating · 1/1\n'
+                        '⏳ Updating · 0/1 · `local`\n\n⏳ `db`',
+                        '<edit> ⏳ Updating · 1/1 · `local`\n'
                         '\n'
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
-                        '<edit> *Update Result:*\n'
+                        '<edit> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
-                        '*Update Result:* 1 updated'],
+                        '*Update Result* · `local`: 1 updated'],
                 'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5 ×2, '
                                    'inspect --format, inspect --format t=10',
                           'nas': 'inspect --format t=10, inspect --format t=5, inspect '
@@ -3430,16 +3474,16 @@ EXPECTED = {
                         '<api> editMessageReplyMarkup  []',
                         '⏳ Updating `db`...',
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
-                        '⏳ Updating · 0/1\n\n⏳ `web` @nas',
-                        '<edit> ⏳ Updating · 1/1\n'
+                        '⏳ Updating · 0/1 · `nas`\n\n⏳ `web`',
+                        '<edit> ⏳ Updating · 1/1 · `nas`\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)',
-                        '<edit> *Update Result:*\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<edit> *Update Result* · `nas`:\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)',
-                        '*Update Result:* 1 updated'],
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '*Update Result* · `nas`: 1 updated'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5 ×2, '
                                    'inspect --format, inspect --format t=10',
                           'nas': 'inspect --format t=10 ×2, inspect --format t=5, inspect '
@@ -3565,14 +3609,14 @@ EXPECTED = {
                         '⏳ Updating `web`...',
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '⏳ Updating · 0/1\n\n⏳ `db`',
-                        '<edit> ⏳ Updating · 1/1\n'
+                        '⏳ Updating · 0/1 · `local`\n\n⏳ `db`',
+                        '<edit> ⏳ Updating · 1/1 · `local`\n'
                         '\n'
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
-                        '<edit> *Update Result:*\n'
+                        '<edit> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
-                        '*Update Result:* 1 updated'],
+                        '*Update Result* · `local`: 1 updated'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
                                    '--format, inspect --format t=10 ×3, inspect --format '
                                    't=5 ×2, inspect --format, inspect --format t=10'},
@@ -3729,14 +3773,14 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '🔁 `web` dependents restarted: `db`',
-                        '⏳ Updating · 0/1\n\n⏳ `db`',
-                        '<edit> ⏳ Updating · 1/1\n'
+                        '⏳ Updating · 0/1 · `local`\n\n⏳ `db`',
+                        '<edit> ⏳ Updating · 1/1 · `local`\n'
                         '\n'
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
-                        '<edit> *Update Result:*\n'
+                        '<edit> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
-                        '*Update Result:* 1 updated'],
+                        '*Update Result* · `local`: 1 updated'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
                                    '--format, inspect --format t=10 ×2, restart t=30, '
                                    'inspect --format t=10 ×2, inspect --format t=5 ×2, '
@@ -4168,16 +4212,16 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'release',
-                'out': ['⏳ Updating · 0/1\n\n⏳ `web`',
-                        '<edit> ⏳ Updating · 1/1\n'
+                'out': ['⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
+                        '<edit> ⏳ Updating · 1/1 · `local`\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<edit> *Update Result:*\n'
+                        '<edit> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '*Update Result:* 1 updated'],
+                        '*Update Result* · `local`: 1 updated'],
                 'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5, '
                                    'inspect --format, inspect --format t=10'},
                 'events': ['update_container@local:web'],
@@ -4347,27 +4391,27 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'release',
-                'out': ['⏳ Updating · 0/1\n\n⏳ `web`',
-                        '<edit> ⏳ Updating · 1/1\n'
+                'out': ['⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
+                        '<edit> ⏳ Updating · 1/1 · `local`\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<edit> *Update Result:*\n'
+                        '<edit> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '*Update Result:* 1 updated',
-                        '⏳ Updating · 0/1\n\n⏳ `web` @nas',
-                        '<edit> ⏳ Updating · 1/1\n'
+                        '*Update Result* · `local`: 1 updated',
+                        '⏳ Updating · 0/1 · `nas`\n\n⏳ `web`',
+                        '<edit> ⏳ Updating · 1/1 · `nas`\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)',
-                        '<edit> *Update Result:*\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<edit> *Update Result* · `nas`:\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
                         '✅ All updates completed.',
-                        '*Update Result:* 1 updated\n✅ All updates completed.'],
+                        '*Update Result* · `nas`: 1 updated\n✅ All updates completed.'],
                 'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5, '
                                    'inspect --format, inspect --format t=10',
                           'nas': 'inspect --format t=10 ×2, inspect --format t=5, inspect '

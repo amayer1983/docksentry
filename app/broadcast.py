@@ -33,7 +33,8 @@ class Broadcast:
         self.notifier = notifier
         self.log = log
 
-    def announce(self, text, reply_markup=None, detail=""):
+    def announce(self, text, reply_markup=None, detail="", others=None,
+                 telegram=True):
         """Send `text` to every channel that is switched on.
 
         `reply_markup` is Telegram's alone; the other channels get the
@@ -60,16 +61,23 @@ class Broadcast:
 
         Returns what the Telegram send answered (None without Telegram):
         the scheduled batch edits the message it opened with (UX1).
+
+        `others` is the text for every channel but Telegram when it
+        differs (as `tell` has it), False for none of them; `telegram`
+        False leaves Telegram out. A scheduled pass over several hosts
+        is one status message in Telegram, and the other channels keep
+        their lines per host (UX6).
         """
         tg = self.telegram
         sent = None
-        if tg is not None and getattr(tg, "enabled", False):
+        if telegram and tg is not None and getattr(tg, "enabled", False):
             sent = tg.send_message(text + detail, reply_markup=reply_markup,
                                    auto=True)
         notifier = self.notifier
         try:
-            if notifier is not None and notifier.has_channels():
-                notifier.send_message(text)
+            if (others is not False and notifier is not None
+                    and notifier.has_channels()):
+                notifier.send_message(text if others is None else others)
         except Exception as e:
             self.log(f"Could not fan out an announcement: {e}")
         return sent

@@ -354,6 +354,8 @@ class Scheduler:
                 engine = getattr(self, "engine", None)
                 if engine is not None:
                     engine.hold_drain()
+                # One status message over the hosts (UX6).
+                auto_pass = self._auto_pass_begin()
                 try:
                     for host_checker, host_name in self._checkers():
                         try:
@@ -365,6 +367,7 @@ class Scheduler:
                             where = f" on {host_name}" if host_name else ""
                             print(f"Deferred check error{where}: {e}")
                 finally:
+                    self._auto_pass_end(auto_pass)
                     if engine is not None:
                         engine.let_drain_go()
             except Exception as e:
@@ -488,6 +491,9 @@ class Scheduler:
                             print(f"Auto selfupdate error: {e}")
 
                     auto_updated = 0
+                    # One status message in Telegram over every host
+                    # (UX6); closed below, after the last host.
+                    auto_pass = self._auto_pass_begin()
                     for host_checker, host_name in self._checkers():
                         try:
                             updates = host_checker.check_all()
@@ -503,6 +509,7 @@ class Scheduler:
                             where = f" on {host_name}" if host_name else ""
                             print(f"Scheduled check error{where}: {e}")
                             self._host_failed(host_name, e)
+                    self._auto_pass_end(auto_pass)
 
                     # Auto cleanup after successful auto-updates. The grace-hours
                     # filter (default 24h) in cleanup_images() prevents removing
@@ -578,6 +585,34 @@ class Scheduler:
                 time.sleep(30)
         finally:
             self._let_queue_go()
+
+    def _auto_pass_begin(self):
+        """Start one Telegram status message for a pass over several
+        hosts (UX6), or None: one host, or a bot without passes.
+
+        `handle_autoupdates` runs once per host, and each run opened a
+        status message and closed it with a line that notifies — nine
+        containers on two hosts were four notifications, two of them
+        closing lines. My decision after the live test of 22.11.2026:
+        one status message, two notifications for nine containers on two
+        hosts; its lines grouped by host. A pass over one host stays as
+        it was. Never raises."""
+        begin = getattr(self.bot, "auto_pass_begin", None)
+        try:
+            if callable(begin) and len(self._checkers()) > 1:
+                return begin()
+        except Exception as e:                              # noqa: BLE001
+            print(f"Auto-update status could not be opened: {e}")
+        return None
+
+    def _auto_pass_end(self, auto_pass):
+        """Close what `_auto_pass_begin` opened. Never raises."""
+        if auto_pass is None:
+            return
+        try:
+            self.bot.auto_pass_end(auto_pass)
+        except Exception as e:                              # noqa: BLE001
+            print(f"Auto-update status could not be closed: {e}")
 
     def _after_tick(self):
         """The end of a pass of `_run`, right before its sleep.

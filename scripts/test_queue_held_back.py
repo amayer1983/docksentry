@@ -724,8 +724,10 @@ def telegram_free_checks():
                     f"not updated, said, still pending",
                     _ran(st[-1]) == ([] if one
                                      else ["update_container@local:web"])
-                    and _said(st[-1], HELD_PIN.format(
-                        "`web @nas`" if one else NWEB))
+                    # A run over both hosts says it under nas's line,
+                    # without the @nas (UX6).
+                    and _said(st[-1], HELD_PIN.format("`web @nas`") if one
+                              else "🖥 `nas`\n" + HELD_PIN.format(LWEB))
                     and _pending(rec) == (["web@local", "web@nas"] if one
                                           else ["web@nas"]) and not esc,
                     f"out {st[-1]['out']!r}, events {st[-1]['events']!r}, "

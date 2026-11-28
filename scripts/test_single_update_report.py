@@ -138,11 +138,18 @@ def _results(said, label):
     ` @nas` after the name remotely. `label` is `web` or `web @nas`."""
     out = []
     # Line by line: since UX1 a drained entry's result is a line of the
-    # drain's status message, not a message of its own.
-    for s in (line for m in said for line in str(m).split("\n")):
-        mt = _LINE.match(s)
-        if mt and (mt.group(1) or mt.group(2)) + (mt.group(3) or "") == label:
-            out.append(s)
+    # drain's status message, not a message of its own. Since UX6 a
+    # message whose heading names a remote host (`· `nas``) leaves the
+    # ` @nas` off its lines: they are that host's.
+    for m in said:
+        head = str(m).split("\n", 1)[0]
+        hm = re.search(r" · `([\w-]+)`", head)
+        tag = "" if not hm or hm.group(1) == "local" else " @" + hm.group(1)
+        for s in str(m).split("\n"):
+            mt = _LINE.match(s)
+            if mt and ((mt.group(1) or mt.group(2))
+                       + (mt.group(3) or tag)) == label:
+                out.append(s)
     return out
 
 
@@ -205,7 +212,7 @@ checks["…and Telegram says each of them once"] = (
 # message that closing line belongs to holds it as its last line (UX1).
 checks["…and 'all done' is said once, after the last of them"] = (
     [s for s in said if _all_done in s] == said[-2:]
-    and said[-2].startswith("*Update Result:*\n\n")
+    and re.match(r"\*Update Result\* · `[\w-]+`:\n\n", said[-2])
     and said[-2].endswith(said[-1].split("\n")[-1]))
 # The tapped db first; then local's and nas's queued entries, each host
 # on its own drainer since P1, so between the two hosts in no set order.

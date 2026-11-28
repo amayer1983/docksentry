@@ -7665,12 +7665,12 @@ EXPECTED = {
                         '🕒 `web` is queued — position 1. It runs when its turn comes.\n'
                         'The result is posted in <#chan-1>, not here.  []']},
                {'do': 'release',
-                'out': ['<telegram> ⏳ Updating · 0/1\n\n⏳ `web`',
+                'out': ['<telegram> ⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
                         '[rest] <channel chan-1>   embeds=[{"title": "✅ Update OK: web", '
                         '"description": '
                         '"[**web**](https://github.com/example/web/releases/latest) '
                         '(`nginx:1.25`)\\nupdated (stand-in)"}]',
-                        '<telegram> *Update Result:*\n'
+                        '<telegram> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
@@ -7771,24 +7771,24 @@ EXPECTED = {
                         '⚠️ No pending updates found. @refused\n'
                         '⚠️ No pending updates found. @flaky  []']},
                {'do': 'release',
-                'out': ['<telegram> ⏳ Updating · 0/1\n\n⏳ `web`',
+                'out': ['<telegram> ⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
                         '[rest] <channel chan-1>   embeds=[{"title": "✅ Update OK: web", '
                         '"description": '
                         '"[**web**](https://github.com/example/web/releases/latest) '
                         '(`nginx:1.25`)\\nupdated (stand-in)"}]',
-                        '<telegram> *Update Result:*\n'
+                        '<telegram> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<telegram> ⏳ Updating · 0/1\n\n⏳ `web` @nas',
+                        '<telegram> ⏳ Updating · 0/1 · `nas`\n\n⏳ `web`',
                         '[rest] <channel chan-1>   embeds=[{"title": "✅ Update OK: web", '
                         '"description": '
                         '"[**web**](https://github.com/example/web/releases/latest) '
                         '(`nginx:1.25`)\\nupdated (stand-in)"}]',
-                        '<telegram> *Update Result:*\n'
+                        '<telegram> *Update Result* · `nas`:\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
                         '✅ All updates completed.'],
                 'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5, '
                                    'inspect --format, inspect --format t=10',
@@ -9161,12 +9161,12 @@ EXPECTED = {
                         '🕒 `web` is queued — position 1. It runs when its turn comes.\n'
                         'The result is posted in <#chan-1>, not here.  []']},
                {'do': 'release',
-                'out': ['<telegram> ⏳ Updating · 0/1\n\n⏳ `web`',
+                'out': ['<telegram> ⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
                         '[rest] <channel chan-1>   embeds=[{"title": "✅ Update OK: web", '
                         '"description": '
                         '"[**web**](https://github.com/example/web/releases/latest) '
                         '(`nginx:1.25`)\\nupdated (stand-in)"}]',
-                        '<telegram> *Update Result:*\n'
+                        '<telegram> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
@@ -9237,24 +9237,24 @@ EXPECTED = {
                         'comes.\n'
                         'The result is posted in <#chan-1>, not here.  []']},
                {'do': 'release',
-                'out': ['<telegram> ⏳ Updating · 0/1\n\n⏳ `web`',
+                'out': ['<telegram> ⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
                         '[rest] <channel chan-1>   embeds=[{"title": "✅ Update OK: web", '
                         '"description": '
                         '"[**web**](https://github.com/example/web/releases/latest) '
                         '(`nginx:1.25`)\\nupdated (stand-in)"}]',
-                        '<telegram> *Update Result:*\n'
+                        '<telegram> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<telegram> ⏳ Updating · 0/1\n\n⏳ `web` @nas',
+                        '<telegram> ⏳ Updating · 0/1 · `nas`\n\n⏳ `web`',
                         '[rest] <channel chan-1>   embeds=[{"title": "✅ Update OK: web", '
                         '"description": '
                         '"[**web**](https://github.com/example/web/releases/latest) '
                         '(`nginx:1.25`)\\nupdated (stand-in)"}]',
-                        '<telegram> *Update Result:*\n'
+                        '<telegram> *Update Result* · `nas`:\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
                         '✅ All updates completed.'],
                 'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5, '
                                    'inspect --format, inspect --format t=10',
@@ -9327,12 +9327,12 @@ EXPECTED = {
                         '🕒 `web` is queued — position 1. It runs when its turn comes.\n'
                         'The result is posted in <#chan-1>, not here.  []']},
                {'do': 'release',
-                'out': ['<telegram> ⏳ Updating · 0/1\n\n⏳ `web`',
+                'out': ['<telegram> ⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
                         '[rest] <channel chan-1>   embeds=[{"title": "✅ Update OK: web", '
                         '"description": '
                         '"[**web**](https://github.com/example/web/releases/latest) '
                         '(`nginx:1.25`)\\nupdated (stand-in)"}]',
-                        '<telegram> *Update Result:*\n'
+                        '<telegram> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],

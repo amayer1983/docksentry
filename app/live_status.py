@@ -35,6 +35,55 @@ LIMIT = 3900
 RUNNING = "⏳"
 WAITING = "·"
 
+#: The line a result names a host by, above that host's lines, when one
+#: message covers several hosts (UX6).
+HOST_LINE = "🖥 `{host}`"
+
+
+def where(host):
+    """The heading's ` · `host`` for a message about one host (UX2's
+    form), or "" for none."""
+    return f" · `{host}`" if host else ""
+
+
+def strip_host(line, host):
+    """`line` without the ` @host` that `_display_name` puts after a
+    container's name: under a heading that names the host it is said
+    twice. Only that marker — a ` @host` followed by the end, a space or
+    punctuation — and only for `host`; local lines carry none."""
+    if not host:
+        return str(line)
+    import re
+    return re.sub(r" @" + re.escape(host) + r"(?=$|[\s:,.;)])", "",
+                  str(line))
+
+
+def shape(lines):
+    """What a status shows for `lines`, and what it reports failures
+    from: `(shown, raw)`.
+
+    `lines` is a list of result lines, or a list of `(host, lines)`
+    sections (UX6). One section: its lines without its `@host` (the
+    heading names it). Several: each section that has lines, under a
+    line naming its host, the lines without the marker. `raw` is every
+    line as it came, marker and all: a failure said in a message of its
+    own has no heading to name the host."""
+    lines = list(lines or ())
+    if not lines or not all(isinstance(x, tuple) and len(x) == 2
+                            for x in lines):
+        return [str(x) for x in lines], [str(x) for x in lines]
+    raw = [str(x) for _h, ls in lines for x in ls]
+    if len(lines) == 1:
+        host, ls = lines[0]
+        return [strip_host(x, host) for x in ls], raw
+    shown = []
+    for host, ls in lines:
+        if not ls:
+            continue
+        shown.append(HOST_LINE.format(host=host))
+        shown.extend(strip_host(x, host) for x in ls)
+    return shown, raw
+
 
 def message_id_of(result):
     """The message id in a `sendMessage` answer, or None.
@@ -168,7 +217,7 @@ class BatchStatus:
     """
 
     def __init__(self, sender, *, t, say, progress_key="update_progress",
-                 auto=False, log=print):
+                 auto=False, log=print, host=None):
         self.sender = sender
         self.t = t
         self.say = say
@@ -176,6 +225,9 @@ class BatchStatus:
         self.auto = auto
         self.log = log
         self.live = None
+        #: The one host this status is about, named in its running
+        #: headline (UX6); None for several or for a single-host install.
+        self.host = host
 
     def opened(self, text, result):
         """The caller sent the opening `text` itself; `result` is what
@@ -184,18 +236,20 @@ class BatchStatus:
 
     def step(self, lines, running, waiting, done, total):
         """Show the batch as it stands: `lines` finished (every result
-        line so far, in order), `running` the name of the container being
-        updated or None, `waiting` the names after it. A failure line not
-        seen before is said at once, in a message that notifies, while
-        the status is live (`alert`)."""
+        line so far, in order, or `(host, lines)` sections: `shape`),
+        `running` the name of the container being updated or None,
+        `waiting` the names after it. A failure line not seen before is
+        said at once, in a message that notifies, while the status is
+        live (`alert`), with its `@host`: that message has no heading."""
         try:
-            text = render(self.t(self.progress_key, done=done, total=total),
-                          lines, running, waiting)
+            shown, raw = shape(lines)
+            text = render(self.t(self.progress_key, done=done, total=total)
+                          + where(self.host), shown, running, waiting)
             if self.live is None:
                 self.opened(text, self.say(text))
             else:
                 self.live.show(text)
-            for line in self.live.new_failures(lines):
+            for line in self.live.new_failures(raw):
                 self.alert(line)
         except Exception as e:                              # noqa: BLE001
             self.log(f"Update status could not be shown: {e}")
@@ -214,13 +268,14 @@ class BatchStatus:
 
     def settle(self, head, lines):
         """The last edit, with the whole result: `head`, a blank line,
-        `lines`. True when the status message holds that now. False when
+        `lines` (as `step` takes them). True when the status message holds that now. False when
         it cannot (none was opened, it could not be edited or sent
         again, the result is too long): the caller sends the result
         itself. Too long, the status message still gets the end of it
         (`render`), so it does not stay at "running"."""
-        text = head + "\n\n" + "\n".join(str(x) for x in lines)
         try:
+            lines = shape(lines)[0]
+            text = head + "\n\n" + "\n".join(lines)
             if self.live is None:
                 return False
             if len(text) <= LIMIT:
@@ -239,4 +294,4 @@ class BatchStatus:
         if self.settle(head, lines):
             self.say(summary)
         else:
-            self.say(head + "\n\n" + "\n".join(str(x) for x in lines))
+            self.say(head + "\n\n" + "\n".join(shape(lines)[0]))

@@ -51,28 +51,70 @@ TELEGRAM_MAX = 4096
 # methods, so that what drives `run_updates` or `handle_autoupdates` on
 # a stand-in needs nothing beyond `t`, `send_message` and `_display_name`.
 
-def batch_status(bot, *, auto=False, progress_key="update_progress"):
+def batch_status(bot, *, auto=False, progress_key="update_progress",
+                 host=None):
     """A `BatchStatus` that speaks in `bot`'s chat. `auto` marks every
     message of it unattended, so quiet hours hold them as they held the
-    batch's messages before."""
+    batch's messages before. `host` is the one host it is about, named
+    in its headings (UX6); None for several or a single-host install."""
     from live_status import BatchStatus
     return BatchStatus(
-        bot, t=bot.t, progress_key=progress_key, auto=auto,
+        bot, t=bot.t, progress_key=progress_key, auto=auto, host=host,
         say=lambda text: bot.send_message(text, auto=auto))
 
 
 def batch_step(bot, status, lines, current, waiting, total):
-    """Show a batch's progress: `lines` the result lines so far,
-    `current` the pending entry being updated (or None), `waiting` the
-    entries after it, `total` how many the batch has."""
+    """Show a batch's progress: `lines` the result lines so far (or
+    `(host, lines)` sections, `live_status.shape`), `current` the
+    pending entry being updated (or None), `waiting` the entries after
+    it, `total` how many the batch has. Under a heading that names the
+    host, the names carry no `@host`."""
     try:
+        from live_status import strip_host
+        host = getattr(status, "host", None)
+
+        def name(u):
+            return strip_host(bot._display_name(u), host)
         done = total - len(waiting) - (0 if current is None else 1)
-        status.step(lines,
-                    None if current is None else bot._display_name(current),
-                    [bot._display_name(u) for u in waiting], done, total)
+        status.step(lines, None if current is None else name(current),
+                    [name(u) for u in waiting], done, total)
     except Exception as e:                                  # noqa: BLE001
         # A status that cannot be shown is no reason to stop the update.
         print(f"Update status could not be shown: {clip(e)}")
+
+
+#: Per thread: the scheduled pass running on it (`auto_pass_begin`,
+#: UX6), keyed by bot like the engine's `_DRAIN`.
+_AUTO_PASS = threading.local()
+
+#: One scheduled pass over several hosts: its one status message, the
+#: result lines of each host so far, how many containers they had.
+_AutoPass = collections.namedtuple("_AutoPass", ("sections", "box"))
+
+
+def _bot_multi(bot):
+    """`TelegramBot._multi` for whatever drives the batch: the tests'
+    stand-in bots borrow `run_updates` and `handle_autoupdates`."""
+    hosts = getattr(bot, "hosts", None)
+    return hosts is not None and bool(getattr(hosts, "is_multi", False))
+
+
+def _job_line(bot, host):
+    """"⏳ Running now · `local`: `web`, 1/6, then 5 more." for what a
+    batch updates on `host` right now, or None (UX6). A function, for
+    the stand-in bots that borrow the answers."""
+    words = getattr(getattr(bot, "engine", None), "job_words", None)
+    try:
+        text = words(host, bot.t) if callable(words) else None
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not say what runs on {host}: {clip(e)}")
+        text = None
+    return f"⏳ {text}" if text else None
+
+
+def _auto_pass_of(bot):
+    """The scheduled pass `bot` runs on this thread, or None."""
+    return (getattr(_AUTO_PASS, "by_bot", None) or {}).get(id(bot))
 
 
 def split_for_telegram(text, limit=TELEGRAM_LIMIT):
@@ -1740,20 +1782,63 @@ class TelegramBot:
     #: this one a self-update that did not happen told nobody.
     tell = announce_urgent
 
-    def announce(self, text, reply_markup=None, detail=""):
+    def announce(self, text, reply_markup=None, detail="", others=None,
+                 telegram=True):
         """One unattended message, to every channel that is switched on.
 
         The seam itself lives in `broadcast.py` now (#63) — it was never
         Telegram's: it hands one text to every channel, and the Discord
         bot had to reach into this instance to be heard at all. This is
         the adapter; the history of why the seam exists is in that module.
+        `others` and `telegram` as there (UX6).
         """
         seam = getattr(self, "broadcast", None)
         if seam is None:
             # No main.py to wire one up (tests, and anything that builds a
             # bot on its own). Same two senders, same behaviour.
             seam = Broadcast(telegram=self, notifier=self.notifier)
-        return seam.announce(text, reply_markup=reply_markup, detail=detail)
+        if others is None and telegram:
+            return seam.announce(text, reply_markup=reply_markup,
+                                 detail=detail)
+        return seam.announce(text, reply_markup=reply_markup, detail=detail,
+                             others=others, telegram=telegram)
+
+    def auto_pass_begin(self):
+        """A scheduled pass over several hosts starts on this thread
+        (UX6): `handle_autoupdates` puts every host's batch of it in one
+        status message, and `auto_pass_end` closes it. Returns the pass."""
+        p = _AutoPass([], {})
+        by = getattr(_AUTO_PASS, "by_bot", None)
+        if by is None:
+            by = _AUTO_PASS.by_bot = {}
+        by[id(self)] = p
+        return p
+
+    def auto_pass_end(self, p):
+        """The pass `p` is over: its status message gets the result of
+        every host, grouped by host, and one closing line goes to
+        Telegram — the other channels had theirs per host. Nothing when
+        no host of it auto-updated anything."""
+        by = getattr(_AUTO_PASS, "by_bot", None) or {}
+        if by.get(id(self)) is p:
+            by.pop(id(self), None)
+        status = p.box.get("status")
+        if status is None:
+            return
+        from live_status import shape
+        from update_engine import UpdateEngine as _UE
+        raw = [x for _h, ls in p.sections for x in ls]
+        if len(p.sections) == 1:
+            _head = self.t("autoupdate_done_on", host=p.sections[0][0])
+        else:
+            _head = self.t("autoupdate_done")
+        # The count in the heading, as each host's batch has it (#56).
+        _head = _UE.summarize(self.t, _head, raw)
+        if status.settle(_head, p.sections):
+            self.announce(_head, others=False)
+        else:
+            self.announce(_head, detail="\n\n" + "\n".join(
+                shape(p.sections)[0]), others=False)
 
     def send_document(self, filename, data, caption=""):
         """Upload a file to the configured chat. True when it landed.
@@ -2115,7 +2200,17 @@ class TelegramBot:
         if "since_seconds" in kw:
             from notify_retry import _ago
             kw["since"] = _ago(kw.pop("since_seconds"))
-        return self.t(key, name=self._key_label(container_key), **kw)
+        name = self._key_label(container_key)
+        if key in ("update_queued", "update_already_queued"):
+            # What it waits behind, first (UX6): "position 1" read as
+            # "next" while five more of a running batch came before it.
+            from container_store import split_host_key
+            job = _job_line(self, split_host_key(container_key)[0])
+            if job:
+                return job + "\n" + self.t(
+                    "update_queued_after" if key == "update_queued"
+                    else key, name=name, **kw)
+        return self.t(key, name=name, **kw)
 
     def _queued_answer(self, outcomes):
         """The message for a batch the engine queued instead of claiming:
@@ -2152,12 +2247,20 @@ class TelegramBot:
         running = [self._key_label(k) for k in self.engine.updating]
         waits = any(a in ("update_queued", "update_already_queued")
                     for _k, a, _p in outcomes)
+        # What they wait behind, per host they wait on (UX6): the batch
+        # running there, how far it is and what is left of it.
+        from container_store import split_host_key
+        jobs = [j for j in (_job_line(self, h) for h in dict.fromkeys(
+            split_host_key(k)[0] for k, a, _p in outcomes
+            if a in ("update_queued", "update_already_queued"))) if j]
         # The heading says "these wait in the queue"; with nothing
         # waiting (pinned, excluded or the one running) the lines say it
         # on their own.
-        lines = [] if not waits else [
-            self.t("update_batch_queued_behind", name="`, `".join(running))
-            if running else self.t("update_batch_queued")]
+        lines = [] if not waits else (
+            jobs + [self.t("update_batch_queued_after")] if jobs else [
+                self.t("update_batch_queued_behind",
+                       name="`, `".join(running))
+                if running else self.t("update_batch_queued")])
         for key, answer, params in outcomes:
             name = self._key_label(key)
             if answer == "update_not_queued_pinned":
@@ -2479,9 +2582,38 @@ class TelegramBot:
                 # container and that line, as before.
                 _opening = self.t("autoupdate_running_named",
                                   count=len(auto_updates), names=_list)
-                status = batch_status(
-                    self, auto=True, progress_key="autoupdate_progress")
-                status.opened(_opening, self.announce(_opening))
+                # A scheduled pass over several hosts is one status
+                # message in Telegram (UX6): the first host's
+                # announcement opens it, a later host's goes to the other
+                # channels alone and its lines join the same message, and
+                # the end of the pass closes it (`auto_pass_end`). One
+                # host of several names it in the headings, as UX2's do.
+                _here = (next(iter(batch_hosts)) if len(batch_hosts) == 1
+                         else None)
+                _pass = _auto_pass_of(self) if _here is not None else None
+                _one = (_here if _pass is None and _bot_multi(self)
+                        else None)
+                if _pass is not None and _pass.box.get("status"):
+                    status = _pass.box["status"]
+                    self.announce(_opening, telegram=False)
+                else:
+                    status = batch_status(
+                        self, auto=True, progress_key="autoupdate_progress",
+                        host=_one)
+                    status.opened(_opening, self.announce(_opening))
+                    if _pass is not None:
+                        _pass.box["status"] = status
+                _prior = list(_pass.sections) if _pass is not None else []
+                _before = _pass.box.get("total", 0) if _pass else 0
+
+                def _shown(lines):
+                    """The lines so far, as the status shows them."""
+                    if _pass is not None:
+                        secs = _prior + [(_here, list(lines))]
+                        status.host = (secs[0][0] if len(secs) == 1
+                                       else None)
+                        return secs
+                    return [(_one, list(lines))] if _one else list(lines)
                 # The scheduler leaves a trail too. The Connections page
                 # says the log covers "the Web UI, Telegram, Discord and
                 # the scheduler" and `audit.record` documents the source
@@ -2506,7 +2638,8 @@ class TelegramBot:
                 results, success_count, major_pending_now = self._process_update_batch(
                     auto_updates, checker, auto=True,
                     progress=lambda lines, cur, rest: batch_step(
-                        self, status, lines, cur, rest, _total))
+                        self, status, _shown(lines), cur, rest,
+                        _before + _total))
                 # Outcome in the first line. The lines below name every
                 # container already, but a long report is split across
                 # several messages — and then "how did it go?" is spread
@@ -2521,7 +2654,23 @@ class TelegramBot:
                 # the status message's last edit, and the closing line
                 # is the count; a status message that cannot hold it
                 # (never opened, too long) gets the list here, as before.
-                if status.settle(_head, results):
+                if _pass is not None:
+                    # Telegram's closing line comes with the end of the
+                    # pass; the other channels get theirs now, as before.
+                    _pass.sections.append((_here, list(results)))
+                    _pass.box["total"] = _before + _total
+                    self.announce(_head, telegram=False)
+                elif _one:
+                    from live_status import shape
+                    _tg = _UE.summarize(
+                        self.t, self.t("autoupdate_done_on", host=_one),
+                        results)
+                    if status.settle(_tg, _shown(results)):
+                        self.announce(_tg, others=_head)
+                    else:
+                        self.announce(_tg, detail="\n\n" + "\n".join(
+                            shape(_shown(results))[0]), others=_head)
+                elif status.settle(_head, results):
                     self.announce(_head)
                 else:
                     self.announce(_head, detail="\n\n" + "\n".join(results))
@@ -3269,6 +3418,8 @@ class TelegramBot:
             else:
                 self.send_message(answer)
             return
+        # The closing words, while a drain may still take them (UX6).
+        closing = hosts_in_order = None
         try:
             if not from_snapshot:
                 # A missing file and one nothing can read both come back
@@ -3334,20 +3485,36 @@ class TelegramBot:
             # container waiting, is edited as each one starts and ends,
             # and the closing line notifies. It used to be a "Starting
             # update for N containers" and the result at the end.
-            status = batch_status(self)
+            # With several hosts managed (UX6): a run on one host names
+            # it in its headings and its lines carry no `@host`; a run
+            # over several groups its lines under each host. A
+            # single-host install reads as before.
+            multi = _bot_multi(self)
+            one = (next(iter(by_host)) if multi and len(by_host) == 1
+                   else None)
+            status = batch_status(self, host=one)
             total = len(updates)
-            batch_step(self, status, [], None, updates, total)
+            hosts_in_order = list(by_host)
+            done_on = {}
+
+            def so_far(host_now=None, now=()):
+                if not multi:
+                    return results + list(now)
+                return [(h, done_on.get(h, [])
+                         + (list(now) if h == host_now else []))
+                        for h in hosts_in_order]
             # What the batch held back right before its update (Q16g):
             # pinned or excluded since the list was written. Those stay
             # in the pending file.
             results, cleaned, held = [], False, {}
-            hosts_in_order = list(by_host)
+            batch_step(self, status, so_far(), None, updates, total)
             for i, (host_name, entries) in enumerate(by_host.items()):
                 later = [u for h in hosts_in_order[i + 1:]
                          for u in by_host[h]]
 
-                def progress(lines, current, rest, later=later):
-                    batch_step(self, status, results + lines,
+                def progress(lines, current, rest, later=later,
+                             host_name=host_name):
+                    batch_step(self, status, so_far(host_name, lines),
                                current, rest + later, total)
                 host_checker = updater
                 if host_name != LOCAL_HOST:
@@ -3360,6 +3527,7 @@ class TelegramBot:
                     proactive_cleanup=not cleaned, snapshot_fails_entry=True,
                     held=held, progress=progress)
                 results.extend(lines)
+                done_on[host_name] = list(lines)
                 cleaned = cleaned or bool(
                     getattr(self.engine, "_batch_cleaned", False))
 
@@ -3373,14 +3541,30 @@ class TelegramBot:
                                        if pending_key(u) not in held])
 
             from update_engine import UpdateEngine as _UE
-            status.close(self.t("update_result"), results,
-                         _UE.summarize(self.t, self.t("update_result"),
-                                       results))
+            head = (self.t("update_result_on", host=one) if one
+                    else self.t("update_result"))
+            closing = (head, so_far(),
+                       _UE.summarize(self.t, head, results))
+            # Entries queued behind this run on its one host go on in
+            # this status message when the drain works them off (UX6),
+            # and the drain closes it: a tap behind "Update all" was
+            # four messages that notify and is two. Offered before the
+            # release, taken by the drainer the release starts.
+            offer = getattr(self.engine, "offer_status", None)
+            if not (len(by_host) == 1 and callable(offer) and offer(
+                    hosts_in_order[0], status=status, lines=results,
+                    done=total)):
+                status.close(*closing)
+                closing = None
         finally:
             # The hosts it claimed (P1); none named is the whole lock,
             # as the claim was.
             self.engine.release_update(after=self._run_queued_selfupdate,
                                        keys=keys)
+        if closing is not None and self.engine.take_status_back(
+                hosts_in_order[0]):
+            # No drainer took it (a stop, a pass holding the drain).
+            status.close(*closing)
 
     # ── pending_updates.json, keyed by (host, container) ───────────────
     # The file holds EVERY managed host's pending updates in one flat list
@@ -5331,14 +5515,17 @@ class TelegramBot:
                              args=(host_checker,),
                              kwargs={"updates": updates}).start()
         else:
-            # Several hosts: one after the other, in registry order.
-            # run_updates takes the single update mutex for the length
-            # of each batch, so they cannot overlap anyway — doing it
-            # in one thread just makes that explicit.
-            def _run_batches(batches=batches):
-                for host_checker, updates in batches:
-                    self.run_updates(host_checker, updates=updates)
-            threading.Thread(target=_run_batches).start()
+            # Several hosts: one run over all of them (UX6), as "Update
+            # all" is, so it is one status message with its lines under
+            # each host. It used to be one `run_updates` per host, one
+            # after the other: a status message and a closing line each.
+            # The run takes each host's checker from the registry, the
+            # local one from here; it claims every host at once (P1), so
+            # one busy host queues the whole request, and the entries of
+            # the free ones start at once on their own drainers.
+            merged = [u for _hc, updates in batches for u in updates]
+            threading.Thread(target=self.run_updates, args=(checker,),
+                             kwargs={"updates": merged}).start()
 
     def _cmd_check(self, text, checker, scheduler, user_id, *, aim):
         # Don't run a check while a manual update is in progress —

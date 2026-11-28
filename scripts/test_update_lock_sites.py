@@ -455,13 +455,27 @@ BUSY_MESSAGES = {
      "update_batch_queued_behind"): (1, "queue: the heading, with what is "
                                         "being updated"),
     ("telegram_bot.py", "TelegramBot._queued_answer",
-     "update_queued"): (2, "queue: queued; does something wait (the "
-                           "heading, Q16f)"),
+     "update_queued"): (3, "queue: queued; does something wait (the "
+                           "heading, Q16f); on which host (UX6)"),
     ("telegram_bot.py", "TelegramBot._queued_answer",
      "update_batch_line_queued"): (1, "queue: queued, with its place"),
     ("telegram_bot.py", "TelegramBot._queued_answer",
-     "update_already_queued"): (2, "queue: already waiting; does something "
-                                   "wait (the heading, Q16f)"),
+     "update_already_queued"): (3, "queue: already waiting; does something "
+                                   "wait (the heading, Q16f); on which "
+                                   "host (UX6)"),
+    # What they wait behind is named, then this heading (UX6).
+    ("telegram_bot.py", "TelegramBot._queued_answer",
+     "update_batch_queued_after"): (1, "queue: the heading under what "
+                                       "runs"),
+    # A tap's answer: what it waits behind first, then its place after
+    # that (UX6).
+    ("telegram_bot.py", "TelegramBot._claim_answer",
+     "update_queued"): (2, "queue: queued, with what runs first"),
+    ("telegram_bot.py", "TelegramBot._claim_answer",
+     "update_already_queued"): (1, "queue: already waiting, with what "
+                                   "runs first"),
+    ("telegram_bot.py", "TelegramBot._claim_answer",
+     "update_queued_after"): (1, "queue: queued after what runs"),
     # Pinned or excluded, kept off the queue (Q16f).
     ("telegram_bot.py", "TelegramBot._queued_answer",
      "update_not_queued_pinned"): (1, "queue: pinned, not queued"),
@@ -512,11 +526,15 @@ BUSY_MESSAGES = {
     ("discord_bot.py", "DiscordBot._queued_lines",
      "chan_update_queue_full"): (1, "queue: the request did not fit"),
     ("discord_bot.py", "DiscordBot._queued_lines",
-     "update_queued"): (1, "queue: queued"),
+     "update_queued"): (2, "queue: queued; on which host it waits (UX6)"),
     ("discord_bot.py", "DiscordBot._queued_lines",
      "chan_update_queued"): (1, "queue: queued, with its place"),
     ("discord_bot.py", "DiscordBot._queued_lines",
-     "update_already_queued"): (1, "queue: already waiting"),
+     "update_already_queued"): (2, "queue: already waiting; on which host "
+                                   "it waits (UX6)"),
+    ("discord_bot.py", "DiscordBot._queued_lines",
+     "chan_update_queued_after"): (1, "queue: queued after what runs "
+                                      "(UX6)"),
     ("discord_bot.py", "DiscordBot._queued_lines",
      "chan_update_already_queued"): (1, "queue: already waiting, since"),
     ("discord_bot.py", "DiscordBot._queued_lines",
@@ -532,8 +550,9 @@ BUSY_MESSAGES = {
     # The page's banners for a click that was queued (Q14): the kinds it
     # knows, which of them are calm, and the sentences with numbers.
     ("web_ui.py", "create_handler.WebHandler._page_status",
-     "already_queued"): (4, "render: the banners the page knows, and "
-                            "which of them carry a held-back count (Q16f)"),
+     "already_queued"): (5, "render: the banners the page knows, which of "
+                            "them carry a held-back count (Q16f), and "
+                            "which name what runs (UX6)"),
     ("web_ui.py", "create_handler.WebHandler._page_status",
      "same_running"): (3, "render: the banners the page knows, and the "
                           "one beside a held-back count (Q16g)"),
@@ -541,6 +560,12 @@ BUSY_MESSAGES = {
      "web_update_queued"): (1, "render: queued, with its place"),
     ("web_ui.py", "create_handler.WebHandler._page_status",
      "web_update_queued_many"): (1, "render: several of a selection queued"),
+    # …after what runs, named first (UX6).
+    ("web_ui.py", "create_handler.WebHandler._page_status",
+     "web_update_queued_after"): (1, "render: queued after what runs"),
+    ("web_ui.py", "create_handler.WebHandler._page_status",
+     "web_update_queued_many_after"): (1, "render: several queued after "
+                                          "what runs"),
     ("web_ui.py", "create_handler.WebHandler._page_status",
      "web_update_already_queued"): (1, "render: already waiting, since"),
     ("web_ui.py", "create_handler.WebHandler._page_status",

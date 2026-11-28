@@ -175,8 +175,13 @@ def make_bot(hosts=None):
     bot.markups = []
     bot.send_message = lambda text, reply_markup=None, auto=False: (
         bot.sent.append(text), bot.markups.append(reply_markup))[0]
-    bot.run_updates = lambda updater, updates=None: bot.sent.append(
-        "RUN_UPDATES@%s:%s" % (updater.name, ",".join(u["name"] for u in (updates or []))))
+    bot.ran = []
+
+    def _run_updates(updater, updates=None):
+        bot.ran.append([(u.get("host"), u["name"]) for u in (updates or [])])
+        bot.sent.append("RUN_UPDATES@%s:%s" % (
+            updater.name, ",".join(u["name"] for u in (updates or []))))
+    bot.run_updates = _run_updates
     bot._enrich_with_source_url = lambda ups: None
     bot._check_auth = lambda *a, **k: True
     return bot, local_checker, cfg
@@ -381,8 +386,12 @@ out = drive(bot, "/update web @all", checker)
 checks["@all: every host checked"] = (
     hosts.hosts[0].checker.check_calls == [["web"]]
     and hosts.hosts[1].checker.check_calls == [["web"]])
-checks["@all: every host updated"] = (
-    "RUN_UPDATES@local:web" in out and "RUN_UPDATES@nas:web" in out)
+# One run over both hosts since UX6 (one status message); it takes each
+# host's checker from the registry, the local one from the caller.
+checks["@all: every host updated, in one run"] = (
+    [t for t in out if t.startswith("RUN_UPDATES")]
+    == ["RUN_UPDATES@local:web,web"]
+    and [sorted(r) for r in bot.ran] == [[("local", "web"), ("nas", "web")]])
 checks["@all: no local-only hint"] = not any("Local host only" in t for t in out)
 
 # ── 6. unknown host → error, nothing executed ─────────────────────────

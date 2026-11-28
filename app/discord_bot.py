@@ -2348,6 +2348,22 @@ class DiscordBot:
         if full is not None:
             return [self.t("chan_update_queue_full", max=full.get("max", 0))]
         lines, waits = [], False
+        # What they wait behind, per host they wait on (UX6): the batch
+        # running there, how far it is and what is left of it — and
+        # their place then comes after that.
+        from container_store import split_host_key
+        jobs = {}
+        words = getattr(getattr(self, "engine", None), "job_words", None)
+        for key, answer, _p in outcomes:
+            host = split_host_key(key)[0]
+            if (answer in ("update_queued", "update_already_queued")
+                    and host not in jobs and callable(words)):
+                try:
+                    jobs[host] = words(host, self.t)
+                except Exception as e:                      # noqa: BLE001
+                    print(f"Could not say what runs on {host}: {e}")
+                    jobs[host] = None
+        lines.extend(f"⏳ {j}" for j in jobs.values() if j)
         for key, answer, params in outcomes:
             name = labels.get(key, key)
             if answer in ("update_not_queued_pinned",
@@ -2355,8 +2371,11 @@ class DiscordBot:
                 lines.append(self.t(answer, name=name))
             elif answer == "update_queued":
                 waits = True
-                lines.append(self.t("chan_update_queued", name=name,
-                                    pos=params.get("pos", 0)))
+                lines.append(self.t(
+                    "chan_update_queued_after"
+                    if jobs.get(split_host_key(key)[0])
+                    else "chan_update_queued", name=name,
+                    pos=params.get("pos", 0)))
             elif answer == "update_already_queued":
                 from notify_retry import _ago
                 waits = True

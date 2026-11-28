@@ -21,6 +21,12 @@ HTTP API (`api_call` records what it is asked and answers like
 Telegram, or refuses as a scenario says), a checker per host whose
 `update_container` records which status text the chat showed at that
 moment, and the notifier plugins (a recorder).
+
+Since UX6 a status about one host of several names it in its headings
+and leaves `@host` off its lines, and one over several groups its lines
+under each host; the registry here is always "several hosts", so the
+expectations below have that shape (scripts/test_queue_progress.py
+drives the rest of UX6).
 """
 
 import contextlib
@@ -343,12 +349,27 @@ def run_all(bot, reg):
     return attempt(quiet, bot.run_updates, reg.local.checker)
 
 
+def grouped(pairs, line):
+    """The result lines a status shows for `pairs` over several hosts
+    (UX6): a line naming each host, its lines below without `@host`.
+    `line(name)` is one container's line."""
+    out, cur = [], None
+    for h, n in pairs:
+        if h != cur:
+            out.append(f"🖥 `{h}`")
+            cur = h
+        out.append(line(n))
+    return out
+
+
 # ═════ 1. "Update all", nine containers on two hosts ═══════════════════
 bot, eng, w, tg, pl, reg, cfg = build(NINE)
 ok, err = run_all(bot, reg)
 loud = tg.loud()
 results = [f"✅ {label_of(h, n)}: updated" for h, n in NINE]
-full = "*Update Result:*\n\n" + "\n".join(results)
+# Two hosts: the lines grouped under each, without @host (UX6).
+shown = grouped(NINE, lambda n: f"✅ `{n}`: updated")
+full = "*Update Result:*\n\n" + "\n".join(shown)
 checks["'Update all' over nine containers on two hosts notifies twice: "
        "the opening and the closing line"] = ok and len(loud) == 2
 checks["…the opening lists every container as waiting, 0 of 9 done"] = (
@@ -358,7 +379,8 @@ checks["…while a container is updated the chat shows it running, with "
        "the ones before it done"] = len(w.seen) == 9 and all(
     f"⏳ {label_of(h, n)}" in w.seen[(h, n)]
     and f"Updating · {i}/9" in w.seen[(h, n)]
-    and all(r in w.seen[(h, n)] for r in results[:i])
+    and "\n".join(grouped(NINE[:i], lambda n: f"✅ `{n}`: updated"))
+    in w.seen[(h, n)]
     for i, (h, n) in enumerate(NINE))
 _edits = tg.edit_calls()
 _first_id = tg.next_id - 1 if len(tg.sends()) == 2 else None
@@ -587,7 +609,8 @@ for _how, _waits in (("429", [5.0, 5.0]), ("down", [2, 4])):
            f"result's own retries"] = _slept == _waits
     checks[f"…({_how}) and only the result is held, with the three "
            f"failures in it"] = (
-        len(_held) == 1 and _held[0].startswith("*Update Result:*\n\n")
+        len(_held) == 1
+        and _held[0].startswith("*Update Result* · `local`:\n\n")
         and all(f"❌ `{n}`: pull failed" in _held[0] for n in _FAIL3)
         and len(w.order) == 3)
 
@@ -626,7 +649,7 @@ checks["an opening Telegram answered without a message id is never "
        "edited; the closing message is the whole result"] = (
     ok and tg.edit_calls() == [] and len(loud) == 2
     and loud[1] == "*Update Result:*\n\n" + "\n".join(
-        f"✅ {label_of(h, n)}: updated" for h, n in NINE))
+        grouped(NINE, lambda n: f"✅ `{n}`: updated")))
 
 # The same with a failure: no status to show it in, so the failure is
 # not said on its own either; the closing result lists it, as the
@@ -647,7 +670,8 @@ for _h, n in NINE:
 ok, err = run_all(bot, reg)
 _edits = tg.edit_calls()
 loud = tg.loud()
-_lines = [f"✅ {label_of(h, n)}: " + w.msg[n] for h, n in NINE]
+# As the status shows them: under their host, without @host (UX6).
+_lines = [f"✅ `{n}`: " + w.msg[n] for h, n in NINE]
 checks["every text a long batch sends or edits stays within Telegram's "
        "4096 characters"] = ok and all(
     len(d.get("text", "")) <= 4096 for d, _kw in tg.sends() + _edits)
@@ -814,11 +838,11 @@ checks["…each entry is shown running when its update starts"] = all(
 _edits = tg.edit_calls()
 checks["…the last edit holds the three results and 'all done'"] = (
     bool(_edits) and _edits[-1][0].get("text") ==
-    "*Update Result:*\n\n" + "\n".join(_res)
+    "*Update Result* · `local`:\n\n" + "\n".join(_res)
     + "\n✅ All updates completed.")
 checks["…the closing line counts them and says all is done"] = (
     len(loud) == 2 and loud[1] ==
-    "*Update Result:* 3 updated\n✅ All updates completed.")
+    "*Update Result* · `local`: 3 updated\n✅ All updates completed.")
 checks["…the other channels get a card per entry and no line of the "
        "status"] = sorted(pl.cards) == sorted(
     (n, True) for _h, n in _DRAIN) and pl.texts == []
@@ -891,7 +915,8 @@ _real_line = eng.broadcast.update_line
 
 
 def _closing_raises(text):
-    if text.startswith("*Update Result:*"):
+    # "*Update Result:*", or "*Update Result* · `local`:" since UX6.
+    if text.startswith("*Update Result"):
         raise RuntimeError("closing line broke")
     return _real_line(text)
 
@@ -923,7 +948,8 @@ loud = tg.loud()
 checks["an entry drained on its own gets a status message of its own, "
        "opened and closed"] = (
     ok and len(loud) == 2 and loud[0].startswith("⏳ Updating · 0/1")
-    and loud[1] == "*Update Result:* 1 updated\n✅ All updates completed.")
+    and loud[1] == ("*Update Result* · `local`: 1 updated\n✅ All updates "
+                    "completed."))
 
 # ═════ 9. the scheduled batch ══════════════════════════════════════════
 _AUTO = [("local", "web"), ("local", "db"), ("local", "cache")]
@@ -938,7 +964,7 @@ _opening = ("⚡ Auto-updating 3 container(s): `web`, `db`, `cache`")
 checks["the scheduled batch notifies twice in Telegram: its announcement "
        "and the closing line"] = (
     ok and len(loud) == 2 and loud[0] == _opening
-    and loud[1] == "⚡ Auto-update complete: 3 updated")
+    and loud[1] == "⚡ Auto-update complete · `local`: 3 updated")
 _edits = tg.edit_calls()
 checks["…in between it edits the announcement as each container runs"] = (
     len(_edits) >= 3 and all(d.get("message_id") == 101
@@ -949,7 +975,7 @@ checks["…in between it edits the announcement as each container runs"] = (
             for h, n in _AUTO))
 checks["…its last edit holds the whole result"] = (
     bool(_edits) and _edits[-1][0].get("text") ==
-    "⚡ Auto-update complete: 3 updated\n\n" + "\n".join(
+    "⚡ Auto-update complete · `local`: 3 updated\n\n" + "\n".join(
         f"✅ {label_of(h, n)}: updated" for h, n in _AUTO))
 checks["…the other channels get the announcement, a card each and the "
        "closing line, without the list"] = (

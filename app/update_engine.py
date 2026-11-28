@@ -23,6 +23,7 @@ run side by side, one host never runs two, and the self-update and a
 cleanup still take every host at once.
 """
 
+import collections
 import contextlib
 import os
 import threading
@@ -327,6 +328,50 @@ _BATCH = threading.local()
 _DRAIN = threading.local()
 
 
+def _engine_multi(engine):
+    """True once `engine` manages more than the local host."""
+    return bool(getattr(getattr(engine, "hosts", None), "is_multi", False))
+
+
+#: A batch's open status, handed to the drain of its host (UX6): the
+#: status, the batch's result lines, how many containers it had.
+_Offer = collections.namedtuple("_Offer", ("status", "lines", "done"))
+
+
+def _note_job(engine, key, num, total):
+    """The batch on `key`'s host is at its `num`-th of `total`
+    containers, `key` (UX6). Never raises: it is said, not decided on.
+    A module function, like `_kick_free_hosts`: the tests' stand-in
+    engines borrow the batch, and a borrowed method finds it."""
+    lock = getattr(engine, "_update_queue_lock", None)
+    if lock is None:
+        return
+    try:
+        with lock:
+            jobs = getattr(engine, "_jobs", None)
+            if jobs is None:
+                jobs = engine._jobs = {}
+            jobs[_host_of_key(key)] = (key, num, total)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not note the running update: {clip(e)}")
+
+
+def _forget_jobs(engine, hosts=None):
+    """Nothing runs on `hosts` any more (None: on any). The end of a
+    batch says it, and every release of the lock says it again, so a
+    batch that raised out leaves no stale job behind. Never raises."""
+    lock = getattr(engine, "_update_queue_lock", None)
+    if lock is None:
+        return
+    try:
+        with lock:
+            jobs = getattr(engine, "_jobs", None) or {}
+            for h in (list(jobs) if hosts is None else hosts):
+                jobs.pop(h, None)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not forget the running update: {clip(e)}")
+
+
 class _DrainStatus:
     """One drain run's status message in Telegram (UX1).
 
@@ -341,10 +386,19 @@ class _DrainStatus:
     still go to every channel.
 
     `host` is the drainer's (None: the head of the queue on each turn);
-    the entries still queued for it are shown as waiting.
+    the entries still queued for it are shown as waiting. With several
+    hosts managed, its headings name that host and its lines carry no
+    `@host` (UX6).
+
+    `offer` is the open status of the batch these entries were queued
+    behind (`UpdateEngine.offer_status`, UX6): this run goes on in that
+    message, after the batch's lines, and closes it with one line over
+    both, instead of a message of its own. A tap behind "Update all" was
+    four messages that notify — the batch's opening and closing, the
+    drain's opening and closing — and is two now.
     """
 
-    def __init__(self, engine, host):
+    def __init__(self, engine, host, offer=None):
         self.engine = engine
         self.host = host
         self.lines = []
@@ -352,16 +406,34 @@ class _DrainStatus:
         self.all_done = False
         self.status = None
         self.running = None
+        #: The batch's lines and count this run carries on (`offer`).
+        self.prior = []
+        self.prior_done = 0
+        #: The host its headings name: one of several (UX6).
+        self.one = host if (host and _engine_multi(engine)) else None
+        if offer is not None:
+            self.status = offer.status
+            self.prior = list(offer.lines)
+            self.prior_done = offer.done
+
+    def _name(self, key):
+        from live_status import strip_host
+        return strip_host(self.engine._key_display(key), self.one)
 
     def _waiting(self):
-        return [self.engine._key_display(k)
+        return [self._name(k)
                 for k, _s in self.engine.queued_updates()
                 if self.host is None or _host_of_key(k) == self.host]
 
+    def _lines(self, extra=()):
+        raw = self.prior + self.lines + list(extra)
+        return [(self.one, raw)] if self.one else raw
+
     def _show(self, running=None):
         waiting = self._waiting()
-        total = self.done + (0 if running is None else 1) + len(waiting)
-        self.status.step(self.lines, running, waiting, self.done, total)
+        done = self.prior_done + self.done
+        total = done + (0 if running is None else 1) + len(waiting)
+        self.status.step(self._lines(), running, waiting, done, total)
 
     def starting(self, key):
         if self.status is None:
@@ -371,9 +443,9 @@ class _DrainStatus:
             if tg is not None and not getattr(tg, "enabled", False):
                 tg = None
             self.status = BatchStatus(tg, t=self.engine._t,
-                                      say=seam.update_line)
+                                      say=seam.update_line, host=self.one)
         self.running = key
-        self._show(self.engine._key_display(key))
+        self._show(self._name(key))
 
     def result(self, line):
         self.running = None
@@ -403,13 +475,16 @@ class _DrainStatus:
             return
         try:
             t = self.engine._t
-            head = t("update_result")
-            summary = self.engine.summarize(t, head, self.lines)
-            lines = list(self.lines)
+            head = (t("update_result_on", host=self.one) if self.one
+                    else t("update_result"))
+            summary = self.engine.summarize(t, head,
+                                            self.prior + self.lines)
+            extra = []
             if self.all_done:
-                lines.append(t("update_all_done"))
-                summary += "\n" + lines[-1]
-            if not self.done:
+                extra.append(t("update_all_done"))
+                summary += "\n" + extra[-1]
+            lines = self._lines(extra)
+            if not self.done and not self.prior_done:
                 # Nothing of it ran (held at the batch's own check): the
                 # sentence that said so was the message that notified.
                 self.status.settle(head, lines)
@@ -736,6 +811,86 @@ class UpdateEngine:
         with self._update_queue_lock:
             return dict(self._updating)
 
+    # ── What runs where, for an answer that queues (UX6) ──────────────
+    def job_on(self, host):
+        """`(key, num, total)` of the batch updating on `host` right now
+        — the container it is at, its place in the batch and the batch's
+        size — or None when no batch runs there (a cleanup, the scheduled
+        self-update, a host claimed whose batch has not begun)."""
+        lock = getattr(self, "_update_queue_lock", None)
+        if lock is None:
+            return None
+        with lock:
+            return (getattr(self, "_jobs", None) or {}).get(host)
+
+    def job_words(self, host, t):
+        """What is being updated on `host` right now, in `t`'s words, or
+        None (UX6): "Running now · `local`: `web`, 1/6, then 5 more."
+
+        The answer a request gets when it queues used to name the
+        container being updated and a place: "position 1" behind the
+        first of six read as "next" (my live test, 22.11.2026). This is
+        the batch's progress and what is left of it, so the place can
+        say it comes after that. A drained entry runs as a batch of one,
+        so the drain's job is the entry it runs; what waits after it is
+        on the queue and counted in the place. The host is named once
+        more than one is managed, in the form UX2's headings use."""
+        job = self.job_on(host)
+        if not job:
+            return None
+        from container_store import split_host_key
+        from live_status import where
+        key, num, total = job
+        h, name = split_host_key(key)
+        kw = {"where": where(h) if _engine_multi(self) else "",
+              "name": f"`{name}`"}
+        if total <= 1:
+            return t("queue_job_one", **kw)
+        if num >= total:
+            return t("queue_job_last", num=num, total=total, **kw)
+        return t("queue_job", num=num, total=total, rest=total - num, **kw)
+
+    def offer_status(self, host, *, status, lines, done):
+        """Hand a batch's open status message to the drain of `host`
+        (UX6), when entries wait on `host`'s queue. True when it was
+        offered: the batch then leaves its closing line to whoever takes
+        it — the drainer `kick_drain` starts for `host` with it, or the
+        batch itself (`take_status_back`) when none started. Nothing
+        waiting, it is not offered and the batch closes before it gives
+        the lock back, as it did: what the release hands on (a queued
+        self-update says it starts) comes after the result.
+
+        `lines` are the batch's result lines, `done` how many containers
+        it had. Never raises."""
+        lock = getattr(self, "_update_queue_lock", None)
+        if lock is None:
+            return False
+        try:
+            with lock:
+                if not any(_host_of_key(k) == host
+                           for k in (getattr(self, "_update_queue", None)
+                                     or ())):
+                    return False
+                offers = getattr(self, "_status_offers", None)
+                if offers is None:
+                    offers = self._status_offers = {}
+                offers[host] = _Offer(status, list(lines), done)
+            return True
+        except Exception as e:                              # noqa: BLE001
+            print(f"Could not hand the update status on: {clip(e)}")
+            return False
+
+    def take_status_back(self, host):
+        """True when the status offered for `host` is still there: no
+        drainer took it (the release kicked none — a stop, a pass holding
+        the drain, the host busy again), and the caller closes it."""
+        lock = getattr(self, "_update_queue_lock", None)
+        if lock is None:
+            return True
+        with lock:
+            return (getattr(self, "_status_offers", None) or {}).pop(
+                host, None) is not None
+
     def _store_for(self, host):
         """Container state scoped to `host` (a `ManagedHost`, a host name,
         or None for the local one). See `host_store` for why single-host
@@ -863,6 +1018,8 @@ class UpdateEngine:
             swap = bool(getattr(self, "_swap_in_flight", False))
         except Exception:
             swap = False
+        # What the claim ran there is over (UX6).
+        _forget_jobs(self, _claim_host_names(keys, hosts))
         if _being_stopped():
             if not swap:
                 print("release_update: this process is being stopped — "
@@ -1489,8 +1646,14 @@ class UpdateEngine:
                         # the drainer is the one that names what will not
                         # run (`_drop_for_selfupdate`).
                         continue
+                    # A batch's status waiting for this host's drain
+                    # goes along (UX6), taken here under the lock, so
+                    # the batch knows after its release whether to close
+                    # it itself (`take_status_back`).
+                    offer = (getattr(self, "_status_offers", None)
+                             or {}).pop(h, None)
                     t = threading.Thread(target=self._drain_on_thread,
-                                         args=(after, h),
+                                         args=(after, h, offer),
                                          name="update-queue-drain",
                                          daemon=True)
                     # Started under the lock and only then put in the
@@ -1558,9 +1721,10 @@ class UpdateEngine:
             return None
         return self.kick_drain(after=kept[0])
 
-    def _drain_on_thread(self, after, host=None):
+    def _drain_on_thread(self, after, host=None, offer=None):
         """The drainer's body: `drain_queue` with the engine's own hooks,
-        for `host`'s entries (None: whichever stands at the head).
+        for `host`'s entries (None: whichever stands at the head), in the
+        status message a batch handed on (`offer`, UX6) or one of its own.
 
         On its way out it gives the slot back and sweeps once. A drain
         that lost its claim to somebody else leaves the entry for that
@@ -1573,7 +1737,7 @@ class UpdateEngine:
         sessions = getattr(_DRAIN, "by_engine", None)
         if sessions is None:
             sessions = _DRAIN.by_engine = {}
-        session = sessions[id(self)] = _DrainStatus(self, host)
+        session = sessions[id(self)] = _DrainStatus(self, host, offer)
         try:
             self.drain_queue(self._drain_one, group_of=self._group_of_key,
                              say=self._say_drain,
@@ -2835,6 +2999,8 @@ class UpdateEngine:
                 # "updating…" after a rollback would be the same wrong
                 # answer in the other direction.
                 _u_key = host_key(_host_of(u), u["name"])
+                # What a request queued now is told runs (UX6).
+                _note_job(self, _u_key, idx + 1, len(updates))
                 _tick(u, updates[idx + 1:])
                 if marks:
                     self.mark_updating(_u_key, u.get("new_version") or "")
@@ -2962,6 +3128,7 @@ class UpdateEngine:
                                  host=u_host)
 
         _tick(None, [])
+        _forget_jobs(self, {_host_of(u) for u in updates})
         return results, success_count, major_pending
 
     #: Leading glyph → what that line means. Every results-line this class

@@ -2379,20 +2379,20 @@ EXPECTED = {
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=queued&pos=1'},
                {'do': 'release',
-                'out': ['<telegram> ⏳ Updating · 0/1\n\n⏳ `web`',
+                'out': ['<telegram> ⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
                         '<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}',
-                        '<telegram> <edit> ⏳ Updating · 1/1\n'
+                        '<telegram> <edit> ⏳ Updating · 1/1 · `local`\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<telegram> <edit> *Update Result:*\n'
+                        '<telegram> <edit> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<telegram> *Update Result:* 1 updated'],
+                        '<telegram> *Update Result* · `local`: 1 updated'],
                 'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5, '
                                    'inspect --format, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
@@ -3077,20 +3077,20 @@ EXPECTED = {
                {'do': 'POST /api/bulk action=update&names=web,db',
                 'http': '303 | Location: /?update=queued&pos=1'},
                {'do': 'release',
-                'out': ['<telegram> ⏳ Updating · 0/1\n\n⏳ `web`',
+                'out': ['<telegram> ⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
                         '<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}',
-                        '<telegram> <edit> ⏳ Updating · 1/1\n'
+                        '<telegram> <edit> ⏳ Updating · 1/1 · `local`\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<telegram> <edit> *Update Result:*\n'
+                        '<telegram> <edit> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<telegram> *Update Result:* 1 updated'],
+                        '<telegram> *Update Result* · `local`: 1 updated'],
                 'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5, '
                                    'inspect --format, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
@@ -3233,35 +3233,36 @@ EXPECTED = {
                {'do': 'POST /api/bulk action=update&names=web,nas/web',
                 'http': '303 | Location: /?update=queued&n=2'},
                {'do': 'release',
-                'out': ['<telegram> ⏳ Updating · 0/1\n\n⏳ `web`',
+                'out': ['<telegram> ⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
                         '<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}',
-                        '<telegram> <edit> ⏳ Updating · 1/1\n'
+                        '<telegram> <edit> ⏳ Updating · 1/1 · `local`\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<telegram> <edit> *Update Result:*\n'
+                        '<telegram> <edit> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
-                        '<telegram> *Update Result:* 1 updated',
-                        '<telegram> ⏳ Updating · 0/1\n\n⏳ `web` @nas',
+                        '<telegram> *Update Result* · `local`: 1 updated',
+                        '<telegram> ⏳ Updating · 0/1 · `nas`\n\n⏳ `web`',
                         '<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}',
-                        '<telegram> <edit> ⏳ Updating · 1/1\n'
+                        '<telegram> <edit> ⏳ Updating · 1/1 · `nas`\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)',
-                        '<telegram> <edit> *Update Result:*\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<telegram> <edit> *Update Result* · `nas`:\n'
                         '\n'
-                        '✅ [web](https://github.com/example/web/releases/latest) @nas: '
-                        'updated (stand-in)\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
                         '✅ All updates completed.',
-                        '<telegram> *Update Result:* 1 updated\n✅ All updates completed.'],
+                        '<telegram> *Update Result* · `nas`: 1 updated\n'
+                        '✅ All updates completed.'],
                 'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5, '
                                    'inspect --format, inspect --format t=10',
                           'nas': 'inspect --format t=10 ×2, inspect --format t=5, inspect '
@@ -3445,17 +3446,17 @@ EXPECTED = {
                {'do': 'POST /api/bulk action=update&names=db,web',
                 'http': '303 | Location: /?update=queued&n=2'},
                {'do': 'release',
-                'out': ['<telegram> ⏳ Updating · 0/2\n\n⏳ `web`\n· `db`',
+                'out': ['<telegram> ⏳ Updating · 0/2 · `local`\n\n⏳ `web`\n· `db`',
                         '<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}',
-                        '<telegram> <edit> ⏳ Updating · 1/2\n'
+                        '<telegram> <edit> ⏳ Updating · 1/2 · `local`\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '· `db`',
-                        '<telegram> <edit> ⏳ Updating · 1/2\n'
+                        '<telegram> <edit> ⏳ Updating · 1/2 · `local`\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
@@ -3463,17 +3464,17 @@ EXPECTED = {
                         '<webhook ok> {"container": "db", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "postgres:16", "source_url": '
                         '"https://hub.docker.com/_/postgres", "success": true}',
-                        '<telegram> <edit> ⏳ Updating · 2/2\n'
+                        '<telegram> <edit> ⏳ Updating · 2/2 · `local`\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
-                        '<telegram> <edit> *Update Result:*\n'
+                        '<telegram> <edit> *Update Result* · `local`:\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
-                        '<telegram> *Update Result:* 2 updated'],
+                        '<telegram> *Update Result* · `local`: 2 updated'],
                 'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5, '
                                    'inspect --format, inspect --format t=10 ×3, inspect '
                                    '--format t=5 ×2, inspect --format, inspect --format '

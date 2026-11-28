@@ -661,9 +661,11 @@ checks["…and every card the other channels get"] = (
     [(n, s) for n, s, _on in rec.results] == [("web", True), ("web", True)]
     and all(on for _n, _s, on in rec.results))
 # Since UX1 each host's drain opens one status message and edits it; the
-# result line is in its last edit, not a message of its own.
+# result line is in its last edit, not a message of its own. Since UX6
+# its heading names the drain's host.
 _finals = [b for k, b, _kb in row.log
-           if k == "edit" and b.startswith("*Update Result:*\n\n")]
+           if k == "edit" and b.startswith(("*Update Result* · `local`:\n\n",
+                                            "*Update Result* · `nas`:\n\n"))]
 checks["…Telegram opens one status message per drain, and its last edit "
        "holds the container's result line"] = (
     sum(1 for t in _texts if t.startswith("⏳ Updating · ")) == 2

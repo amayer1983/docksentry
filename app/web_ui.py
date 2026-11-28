@@ -4531,14 +4531,37 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     _icon = _ICONS["queued"]
                 else:
                     _icon = _ICONS["alert"]
+                # What the queue waits behind (UX6): the batch running
+                # on each host something waits on, how far it is and
+                # what is left of it. Read now, from the engine: the URL
+                # carries numbers only. With none running, the banner
+                # says what it said.
+                _jobs = []
+                if _upd in ("queued", "already_queued"):
+                    _eng = getattr(bot, "engine", None)
+                    try:
+                        for _h in (_eng.queued_hosts() if hasattr(
+                                _eng, "queued_hosts") else ()):
+                            _w = _eng.job_words(_h, t)
+                            if _w:
+                                _jobs.append(_e(_w))
+                    except Exception as _je:                # noqa: BLE001
+                        print(f"Web UI: could not say what runs: {_je}")
+                        _jobs = []
                 if _upd == "queued" and _unum("n") > 1:
-                    _text = t("web_update_queued_many", count=_unum("n"))
+                    _text = (" ".join(_jobs + [t(
+                        "web_update_queued_many_after", count=_unum("n"))])
+                        if _jobs else
+                        t("web_update_queued_many", count=_unum("n")))
                 elif _upd == "queued":
-                    _text = t("web_update_queued", pos=_unum("pos"))
+                    _text = (" ".join(_jobs + [t(
+                        "web_update_queued_after", pos=_unum("pos"))])
+                        if _jobs else t("web_update_queued", pos=_unum("pos")))
                 elif _upd == "already_queued":
                     from notify_retry import _ago
-                    _text = t("web_update_already_queued",
-                              since=_ago(_unum("since")))
+                    _text = " ".join(_jobs + [t(
+                        "web_update_already_queued",
+                        since=_ago(_unum("since")))])
                 elif _upd == "queue_full":
                     _text = t("web_update_queue_full", max=_unum("max"))
                 elif _upd in ("held", "pinned"):
