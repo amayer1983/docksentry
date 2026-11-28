@@ -930,6 +930,16 @@ GUARDED = [
      "        raise",
      "test_store_concurrency.py"),
 
+    # Still unique per writer, so only the mode changes: a temp file
+    # opened 0644 under umask 022, the way a plain open() makes it.
+    ("a state file is owner-only from the moment it is written",
+     "app/container_store.py",
+     '    fd, tmp = tempfile.mkstemp(dir=d, prefix=os.path.basename(path) + ".",\n'
+     '                               suffix=".tmp")',
+     '    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"\n'
+     "    fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_EXCL, 0o644)",
+     "test_state_file_modes.py"),
+
     ("an unreadable pin list means protected, not unprotected",
      "app/container_store.py",
      "        readable, pinned = self._load_checked(self.pinned_file)\n"
