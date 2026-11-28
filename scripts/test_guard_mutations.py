@@ -3560,6 +3560,121 @@ GUARDED = [
      '  <header class="v2-bar">',
      "test_v2_endpoints.py"),
 
+    # WB3: the Web cleanup button handed the local checker alone to
+    # cleanup_guarded and answered 'Settings saved.' whatever happened.
+    # Measured by hand, each in a copy, none with a traceback: every
+    # mutation below turns its procedure red (1 to 14 checks of
+    # test_web_cleanup_hosts, 3 to 5 rows of the Web matrix).
+    ('the Web cleanup prunes the hosts it was given, not the local one alone',
+     'app/web_ui.py',
+     '                    list(targets),\n'
+     '                    checker_for=lambda h: (checker if (h is None\n',
+     '                    [None],\n'
+     '                    checker_for=lambda h: (checker if (h is None\n',
+     'test_web_cleanup_hosts.py'),
+
+    ('…on several hosts with none posted it asks and prunes nothing',
+     'app/web_ui.py',
+     '            if not names:\n'
+     '                return [], "confirm"\n',
+     '            if not names:\n'
+     '                return list(multi), None\n',
+     'test_web_cleanup_hosts.py'),
+
+    ('…a host it does not manage prunes nothing, not even the local one',
+     'app/web_ui.py',
+     '                if h is None:\n'
+     '                    return [], "host_unknown"\n',
+     '                if h is None:\n'
+     '                    continue\n',
+     'test_web_cleanup_hosts.py'),
+
+    ("…the button's form posts every host its question names",
+     'app/web_ui.py',
+     '                     f\'value="{_e(",".join(names))}">\')\n',
+     '                     f\'value="local">\')\n',
+     'test_web_cleanup_hosts.py'),
+
+    ('…and the question names them',
+     'app/web_ui.py',
+     '            question = t("web_confirm_cleanup_many", count=len(names),\n',
+     '            question = t("web_confirm_cleanup", count=len(names),\n',
+     'test_web_cleanup_hosts.py'),
+
+    ('…with one host managed the question is the one it was',
+     'app/web_ui.py',
+     '            _cl_confirm = _asked[0] if _asked else t("web_confirm_cleanup")\n',
+     '            _cl_confirm = _asked[0] if _asked else ""\n',
+     'test_web_cleanup_hosts.py'),
+
+    ('…the page it asks on has a form posting the hosts it names',
+     'app/web_ui.py',
+     '                        f\'{field}<button type="submit" class="btn btn-blue \'\n',
+     '                        f\'<button type="submit" class="btn btn-blue \'\n',
+     'test_web_cleanup_hosts.py'),
+
+    ("…a press lands on the cleanup banner, not 'Settings saved.'",
+     'app/web_ui.py',
+     '                    self._send_redirect("/settings?cleanup=started")\n',
+     '                    self._send_redirect("/settings?saved=1")\n',
+     'test_web_cleanup_hosts.py'),
+
+    ('…the Settings page shows that banner',
+     'app/web_ui.py',
+     '            content = f"""{self._cleanup_banner(t)}\n',
+     '            content = f"""\n',
+     'test_web_cleanup_hosts.py'),
+
+    ('…which shows the result once the run is done',
+     'app/web_ui.py',
+     '                        run["lines"] = lines\n'
+     '                        run["done"] = True\n',
+     '                        run["lines"] = lines\n',
+     'test_web_cleanup_hosts.py'),
+
+    ('…names the hosts while it still runs',
+     'app/web_ui.py',
+     '                        if run["hosts"] else t("web_cleanup_running"))\n',
+     '                        if False else t("web_cleanup_running"))\n',
+     'test_web_cleanup_hosts.py'),
+
+    ("…puts each host's name on its line",
+     'app/web_ui.py',
+     '                if run["hosts"] and ln["host"]:\n',
+     '                if False:\n',
+     'test_web_cleanup_hosts.py'),
+
+    ('…turns into a warning when a host failed or was skipped',
+     'app/web_ui.py',
+     '            bad = any(not ln["ok"] or ln["skipped"] for ln in run["lines"])\n',
+     '            bad = False\n',
+     'test_web_cleanup_hosts.py'),
+
+    ("…and escapes docker's words",
+     'app/web_ui.py',
+     '                text = _e(ln["text"]).replace("\\n", "<br>")\n',
+     '                text = ln["text"].replace("\\n", "<br>")\n',
+     'test_web_cleanup_hosts.py'),
+
+    ("the Web cleanup tags each host's answer as /cleanup does",
+     'app/web_ui.py',
+     '                    msg = body + bot._host_tag(r.host)\n',
+     '                    msg = body\n',
+     'test_web_action_matrix.py'),
+
+    ('…and a host skipped for a running update stays out of the plugins',
+     'app/web_ui.py',
+     '                        print(f"Cleanup skipped: {msg}")\n'
+     '                        continue\n',
+     '                        print(f"Cleanup skipped: {msg}")\n',
+     'test_web_action_matrix.py'),
+
+    ('the core cleanup marks a host skipped for a running update',
+     'app/container_flags.py',
+     '                             values={"skipped": True} if ok is None\n',
+     '                             values=None if ok is None\n',
+     'test_web_action_matrix.py'),
+
     # Follow-up to T5: a self-update queued behind the lock is handed
     # over by the Web worker once it releases. Dropping the hand-over or
     # running it before the release both turn the two "hands over" rows

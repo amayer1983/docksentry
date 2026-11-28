@@ -525,6 +525,14 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
     #: against — built once, since neither ever changes for a handler.
     _scope = _StoreScope(store, hosts)
 
+    #: The last cleanup the Maintenance card started (WB3), for the banner
+    #: the button lands on: `None` until one ran in this process, then
+    #: `{"hosts": [names] or None, "done": bool, "lines": [...]}`. Held
+    #: in memory only — after a restart the page has nothing to report,
+    #: and says nothing rather than guess.
+    _cleanup_last = {"run": None}
+    _cleanup_lock = threading.Lock()
+
     def _store_for(host_name):
         """Container state scoped to one host — see `update_engine.host_store`
         for why a single-host install deliberately gets the RAW store back
@@ -2889,8 +2897,25 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 threading.Thread(target=self._api_check).start()
                 self._send_redirect("/")
             elif path == "/api/cleanup":
-                threading.Thread(target=self._api_cleanup).start()
-                self._send_redirect("/settings?saved=1")
+                # WB3: the hosts /cleanup covers, and the page says what
+                # came of it instead of "Settings saved.". On several
+                # hosts the button posts the ones its question named;
+                # without them nothing runs and the page asks.
+                length = int(self.headers.get("Content-Length", 0) or 0)
+                params = parse_qs(self.rfile.read(length).decode()
+                                  if length else "")
+                targets, answer = self._cleanup_targets(params)
+                if answer:
+                    self._send_redirect(f"/settings?cleanup={answer}")
+                else:
+                    run = {"hosts": ([h.name for h in targets]
+                                     if targets != [None] else None),
+                           "done": False, "lines": []}
+                    with _cleanup_lock:
+                        _cleanup_last["run"] = run
+                    threading.Thread(target=self._api_cleanup,
+                                     args=(targets, run)).start()
+                    self._send_redirect("/settings?cleanup=started")
             elif path == "/api/selfupdate":
                 threading.Thread(target=self._api_selfupdate).start()
                 self._send_redirect("/settings?saved=1")
@@ -4314,6 +4339,84 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
   <div class="tile-actions">{actions}</div>
 </div>"""
             return row, tile
+
+        def _cleanup_question(self, t):
+            """`(question, hidden field)` for the cleanup button on a
+            multi-host install, `None` with one host managed.
+
+            The question names every host the button will prune, and the
+            field posts exactly those names, so what was asked is what
+            runs (WB3; the chats' /cleanup asks the same on core/catchup
+            f294056).
+            """
+            multi = _multi_hosts()
+            if multi is None:
+                return None
+            names = list(multi.names)
+            question = t("web_confirm_cleanup_many", count=len(names),
+                         hosts=", ".join(names))
+            field = (f'<input type="hidden" name="hosts" '
+                     f'value="{_e(",".join(names))}">')
+            return question, field
+
+        def _cleanup_banner(self, t):
+            """The card the cleanup button lands on, read from this
+            request's query; "" when there is nothing to say.
+
+            `started` shows the run this process remembers: still
+            running, or what each host answered. Docker's own words ride
+            in those answers (image names, errors), so they are escaped.
+            """
+            # Render tests build a handler without a request line.
+            _q = parse_qs(urlparse(getattr(self, "path", "") or "").query)
+            what = (_q.get("cleanup") or [""])[0]
+            title = t("web_maintenance_cleanup")
+            if what == "host_unknown":
+                return (f'<div class="card card-warn">'
+                        f'<h2>{_ICONS["alert"]} '
+                        f'{t("web_update_host_unknown_title")}</h2>'
+                        f'<p class="card-intro">'
+                        f'{t("web_cleanup_host_unknown")}</p></div>')
+            if what == "confirm":
+                asked = self._cleanup_question(t)
+                if asked is None:
+                    return ""
+                question, field = asked
+                return (f'<div class="card card-warn">'
+                        f'<h2>{_ICONS["broom"]} {title}</h2>'
+                        f'<p class="card-intro">{_e(question)}</p>'
+                        f'<form method="POST" action="/api/cleanup">'
+                        f'{field}<button type="submit" class="btn btn-blue '
+                        f'btn-icon-text">{_ICONS["broom"]}<span>'
+                        f'{t("web_confirm_cleanup_btn")}</span></button>'
+                        f'</form></div>')
+            if what != "started":
+                return ""
+            with _cleanup_lock:
+                run = _cleanup_last["run"]
+                run = None if run is None else {
+                    "hosts": run["hosts"], "done": run["done"],
+                    "lines": list(run["lines"])}
+            if run is None:
+                return ""
+            if not run["done"]:
+                text = (t("web_cleanup_running_hosts",
+                          hosts=", ".join(run["hosts"]))
+                        if run["hosts"] else t("web_cleanup_running"))
+                return (f'<div class="card">'
+                        f'<h2>{_ICONS["broom"]} {title}</h2>'
+                        f'<p class="card-intro">{_e(text)}</p></div>')
+            bad = any(not ln["ok"] or ln["skipped"] for ln in run["lines"])
+            rows = []
+            for ln in run["lines"]:
+                text = _e(ln["text"]).replace("\n", "<br>")
+                if run["hosts"] and ln["host"]:
+                    text = f'<strong>{_e(ln["host"])}</strong>: {text}'
+                rows.append(f'<li>{text}</li>')
+            return (f'<div class="card{" card-warn" if bad else ""}">'
+                    f'<h2>{_ICONS["broom"]} {title}</h2>'
+                    f'<ul class="card-intro" style="list-style:none;'
+                    f'padding-left:0">{"".join(rows)}</ul></div>')
 
         def _update_banner(self, t):
             """The card that says what came of the last click on Update,
@@ -6289,7 +6392,14 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             help_ = self._help
             env_ = lambda key: self._env_mark(key, t)
 
-            content = f"""
+            # The cleanup button's question (WB3): with several hosts it
+            # names them and the form posts them; with one, the page is
+            # what it was.
+            _asked = self._cleanup_question(t)
+            _cl_confirm = _asked[0] if _asked else t("web_confirm_cleanup")
+            _cl_field = _asked[1] if _asked else ""
+
+            content = f"""{self._cleanup_banner(t)}
 <div class="card">
 <h2>{t("web_settings")}</h2>
 <p class="card-intro">{t("web_settings_intro")}</p>
@@ -6440,9 +6550,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <h2>{t("web_maintenance_title")}</h2>
 <p class="card-intro">{t("web_maintenance_intro")}</p>
 <form method="POST" action="/api/cleanup" style="display:inline;margin-right:8px"
-      data-confirm="{_e(t('web_confirm_cleanup'))}"
+      data-confirm="{_e(_cl_confirm)}"
       data-confirm-title="{_e(t('web_maintenance_cleanup'))}"
-      data-confirm-label="{_e(t('web_confirm_cleanup_btn'))}">
+      data-confirm-label="{_e(t('web_confirm_cleanup_btn'))}">{_cl_field}
 <button type="submit" class="btn btn-blue btn-icon-text">{_ICONS["broom"]}<span>{t("web_maintenance_cleanup")}</span></button>
 </form>
 <form method="POST" action="/api/selfupdate" style="display:inline"
@@ -7661,30 +7771,87 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 result["debug"] = list(getattr(hchecker, "debug_log", ()) or ())
             return result
 
-        def _api_cleanup(self):
-            """Run `docker image prune` to free disk space (manual trigger)."""
+        def _cleanup_targets(self, params):
+            """`(targets, answer)` for a press of the cleanup button.
+
+            One host managed: `[None]`, the pseudo-host, whatever was
+            posted — what `container_flags.targets_for` hands /cleanup.
+            Several: the hosts the form posts in `hosts`, which are the
+            ones its question named (WB3, my decision of 18.11.: a
+            cleanup on hosts nobody named asks first). Nothing posted →
+            `"confirm"`, nothing runs, and the page asks; a host we do
+            not manage (any more) → `"host_unknown"`, and nothing runs
+            on the others either, like `/cleanup @zzz`. A host added
+            after the page was drawn is not in the list, so it is not
+            pruned without having been shown.
+            """
+            multi = _multi_hosts()
+            if multi is None:
+                return [None], None
+            raw = ",".join(params.get("hosts", []))
+            names = [n.strip().lower() for n in raw.split(",") if n.strip()]
+            if not names:
+                return [], "confirm"
+            targets = []
+            for n in dict.fromkeys(names):
+                h = multi.get(n)
+                if h is None:
+                    return [], "host_unknown"
+                targets.append(h)
+            return targets, None
+
+        def _api_cleanup(self, targets=(None,), run=None):
+            """Run `docker image prune` on `targets` (manual trigger).
+
+            The same walk as /cleanup (`container_flags.cleanup`, under
+            the engine's lock through `bot.cleanup_guarded`): one dead
+            host is reported and the rest still run. Each host's answer
+            goes out as /cleanup words it, with the host tag, and into
+            `run` for the banner on /settings.
+            """
+            import container_flags
+            lines = []
             try:
-                ok, msg = bot.cleanup_guarded(checker)
-                if ok is None:
-                    bot.send_message(msg)
-                    print(f"Cleanup skipped: {msg}")
-                    return
-                if bot.enabled:
-                    # No icon added here: `cleanup_images` returns a
-                    # message that already starts with ✅ or ❌, and this
-                    # used to put a second one in front of it.
-                    bot.send_message(msg)
-                # Not the seam, on purpose: the plugins get the text
-                # under `cleanup_manual_prefix` while Telegram gets it
-                # bare, and the seam carries one text to everybody. The
-                # prefix is what tells a webhook reader this run was not
-                # the automatic one.
-                if bot.notifier and bot.notifier.has_channels():
-                    bot.notifier.send_message(
-                        bot.t("cleanup_manual_prefix", message=msg))
-                print(f"Cleanup: {msg}")
+                outcome = container_flags.cleanup(
+                    list(targets),
+                    checker_for=lambda h: (checker if (h is None
+                                                       or h.is_local)
+                                           else h.checker),
+                    guarded_run=bot.cleanup_guarded)
+                for r in outcome.replies:
+                    body = r.text or bot.t(r.key, **r.params)
+                    msg = body + bot._host_tag(r.host)
+                    skipped = bool((r.values or {}).get("skipped"))
+                    lines.append({"host": getattr(r.host, "name", None),
+                                  "text": body, "ok": r.ok,
+                                  "skipped": skipped})
+                    if bot.enabled:
+                        # No icon added here: `cleanup_images` returns a
+                        # message that already starts with ✅ or ❌, and
+                        # this used to put a second one in front of it.
+                        bot.send_message(msg)
+                    if skipped:
+                        print(f"Cleanup skipped: {msg}")
+                        continue
+                    # Not the seam, on purpose: the plugins get the text
+                    # under `cleanup_manual_prefix` while Telegram gets it
+                    # bare, and the seam carries one text to everybody.
+                    # The prefix is what tells a webhook reader this run
+                    # was not the automatic one.
+                    if bot.notifier and bot.notifier.has_channels():
+                        bot.notifier.send_message(
+                            bot.t("cleanup_manual_prefix", message=msg))
+                    print(f"Cleanup: {msg}")
             except Exception as e:
                 print(f"Web UI cleanup error: {e}")
+                lines.append({"host": None, "ok": False, "skipped": False,
+                              "text": bot.t("cleanup_error",
+                                            error=str(e)[:200])})
+            finally:
+                if run is not None:
+                    with _cleanup_lock:
+                        run["lines"] = lines
+                        run["done"] = True
 
         def _api_selfupdate(self):
             """Trigger a self-update of the Docksentry container."""

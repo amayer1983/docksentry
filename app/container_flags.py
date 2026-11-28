@@ -949,9 +949,12 @@ def cleanup(targets, *, checker_for, guarded_run, defaulted_to_local=False):
             continue
         # `ok is None` means "skipped, an update holds the lock" — not a
         # failure, and it must not be dressed as one. The message is
-        # already the translated `cleanup_busy`.
+        # already the translated `cleanup_busy`. `values` says so for a
+        # caller that has to tell the two apart (the Web button, WB3).
         replies.append(Reply("", host=host, host_is_local=local,
-                             ok=ok is not False, text=str(msg)))
+                             ok=ok is not False, text=str(msg),
+                             values={"skipped": True} if ok is None
+                             else None))
         changed = changed or bool(ok)
     return Outcome(tuple(replies), None, defaulted_to_local, changed)
 

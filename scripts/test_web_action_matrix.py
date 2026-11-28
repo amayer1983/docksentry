@@ -954,6 +954,14 @@ def _rows():
     # ── /api/cleanup, /api/selfupdate ──
     add("cleanup", P("/api/cleanup"))
     add("cleanup: lock held", ("lock",), P("/api/cleanup"), ("unlock",))
+    # What the Maintenance card's button posts on a multi-host install
+    # since WB3: the hosts its question named.
+    add("cleanup: hosts=local,nas,dead,refused,flaky",
+        P("/api/cleanup", ("hosts", "local,nas,dead,refused,flaky")))
+    add("cleanup: hosts=nas", P("/api/cleanup", ("hosts", "nas")))
+    add("cleanup: hosts=local,zzz", P("/api/cleanup", ("hosts", "local,zzz")))
+    add("cleanup: hosts=local,nas, lock held", ("lock",),
+        P("/api/cleanup", ("hosts", "local,nas")), ("unlock",))
     add("selfupdate", P("/api/selfupdate"))
     add("selfupdate: lock held", ("lock",), P("/api/selfupdate"),
         ("unlock",))
@@ -1134,9 +1142,6 @@ def _mark(table, rows, why, setups=SETUPS):
             table[(_s, _r)] = why
 
 
-_mark(KNOWN_DEFECTS, ["cleanup", "cleanup: lock held"],
-      "WB3: the page says 'Settings saved.', and on several hosts only "
-      "the local one is pruned")
 _mark(KNOWN_DEFECTS, ["lifecycle: stop refused/web"],
       "no slice yet: the refused host answers 'not found', in the log only",
       ("multi",))
@@ -1261,7 +1266,15 @@ BRANCH_NOTES = {
                  "goes back to the Referer path.",
     "cleanup": ":2825 → `_api_cleanup` (:7384): `bot.cleanup_guarded` "
                "(telegram_bot.py:2776) with the local checker; Telegram "
-               "only when enabled, the plugins under cleanup_manual_prefix.",
+               "only when enabled, the plugins under cleanup_manual_prefix. "
+               "Since WB3 `_cleanup_targets` first: one host managed → "
+               "the pseudo-host, as before; several → the hosts the form "
+               "posts in `hosts` (the ones its question named), none → "
+               "?cleanup=confirm and nothing runs, a host we don't manage "
+               "→ ?cleanup=host_unknown and nothing runs. The worker walks "
+               "them through `container_flags.cleanup` like /cleanup, each "
+               "host's answer with its tag, and the page lands on "
+               "?cleanup=started (not ?saved=1).",
     "selfupdate": ":2828 → `_api_selfupdate` (:7409): `_handle_selfupdate` "
                   "with Telegram, `check_selfupdate_auto` without.",
     "major": ":3495. confirm → a thread on `bot._confirm_major_update` "
@@ -1435,6 +1448,7 @@ def main():
 # ── the 8 lock-release rows from core-split after UX1 (the drain's ──
 # ── Telegram status message, `<edit>` lines with their text) ────────
 # ── the 6 /api/check rows after UX2 (count in the heading) ──────────
+# ── the 18 cleanup rows from core-split after WB3 ───────────────────
 EXPECTED = {
     # ── gate ────────────────────────────────────────────────────────
     # do_POST :2257 — /login first, then `_check_auth` (:938, Basic or
@@ -5675,19 +5689,21 @@ EXPECTED = {
     # ── cleanup ─────────────────────────────────────────────────────
     # :2825 → `_api_cleanup` (:7384): `bot.cleanup_guarded`
     # (telegram_bot.py:2776) with the local checker; Telegram only when
-    # enabled, the plugins under cleanup_manual_prefix.
+    # enabled, the plugins under cleanup_manual_prefix. Since WB3
+    # `_cleanup_targets` first: one host managed → the pseudo-host, as
+    # before; several → the hosts the form posts in `hosts` (the ones its
+    # question named), none → ?cleanup=confirm and nothing runs, a host we
+    # don't manage → ?cleanup=host_unknown and nothing runs. The worker
+    # walks them through `container_flags.cleanup` like /cleanup, each
+    # host's answer with its tag, and the page lands on ?cleanup=started
+    # (not ?saved=1).
     ('multi', 'cleanup'): {'steps': [{'do': 'POST /api/cleanup',
-                'http': '303 | Location: /settings?saved=1',
-                'out': ['<telegram> ✅ Total reclaimed space: 0 B',
-                        '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
-                        'reclaimed space: 0 B"}',
-                        '<log> Cleanup: ✅ Total reclaimed space: 0 B'],
-                'hosts': {'local': 'image prune -a --force --filter t=180'}}],
+                'http': '303 | Location: /settings?cleanup=confirm'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/cleanup", "actor": "admin", "source": "web"}'],
                'backups': 1}},
     ('one', 'cleanup'): {'steps': [{'do': 'POST /api/cleanup',
-                'http': '303 | Location: /settings?saved=1',
+                'http': '303 | Location: /settings?cleanup=started',
                 'out': ['<telegram> ✅ Total reclaimed space: 0 B',
                         '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
                         'reclaimed space: 0 B"}',
@@ -5697,7 +5713,7 @@ EXPECTED = {
                'audit': ['{"action": "/api/cleanup", "actor": "admin", "source": "web"}'],
                'backups': 1}},
     ('headless', 'cleanup'): {'steps': [{'do': 'POST /api/cleanup',
-                'http': '303 | Location: /settings?saved=1',
+                'http': '303 | Location: /settings?cleanup=started',
                 'out': ['<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
                         'reclaimed space: 0 B"}',
                         '<log> Cleanup: ✅ Total reclaimed space: 0 B'],
@@ -5707,19 +5723,14 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'cleanup: lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/cleanup',
-                'http': '303 | Location: /settings?saved=1',
-                'out': ["<telegram> ⏳ Updates in progress — cleanup skipped so it can't "
-                        'delete a freshly pulled image. Try again once they finish.',
-                        '<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
-                        "it can't delete a freshly pulled image. Try again once they "
-                        'finish.']},
+                'http': '303 | Location: /settings?cleanup=confirm'},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/cleanup", "actor": "admin", "source": "web"}'],
                'backups': 1}},
     ('one', 'cleanup: lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/cleanup',
-                'http': '303 | Location: /settings?saved=1',
+                'http': '303 | Location: /settings?cleanup=started',
                 'out': ["<telegram> ⏳ Updates in progress — cleanup skipped so it can't "
                         'delete a freshly pulled image. Try again once they finish.',
                         '<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
@@ -5731,13 +5742,175 @@ EXPECTED = {
                'backups': 1}},
     ('headless', 'cleanup: lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/cleanup',
-                'http': '303 | Location: /settings?saved=1',
+                'http': '303 | Location: /settings?cleanup=started',
                 'out': ['<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
                         "it can't delete a freshly pulled image. Try again once they "
                         'finish.']},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/cleanup", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
+    ('multi', 'cleanup: hosts=local,nas,dead,refused,flaky'): {'steps': [{'do': 'POST /api/cleanup hosts=local,nas,dead,refused,flaky',
+                'http': '303 | Location: /settings?cleanup=started',
+                'out': ['<telegram> ✅ Total reclaimed space: 0 B',
+                        '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
+                        'reclaimed space: 0 B"}',
+                        '<log> Cleanup: ✅ Total reclaimed space: 0 B',
+                        '<telegram> ✅ Total reclaimed space: 0 B @nas',
+                        '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
+                        'reclaimed space: 0 B @nas"}',
+                        '<log> Cleanup: ✅ Total reclaimed space: 0 B @nas',
+                        "<telegram> ❌ Cleanup error: Command '['docker', '-H', "
+                        "'ssh://dead', 'image', 'prune', '-a', '--force', '--filter', "
+                        "'until=24h']' timed out after 180 seconds @dead",
+                        '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ❌ Cleanup '
+                        "error: Command '['docker', '-H', 'ssh://dead', 'image', 'prune', "
+                        "'-a', '--force', '--filter', 'until=24h']' timed out after 180 "
+                        'seconds @dead"}',
+                        "<log> Cleanup: ❌ Cleanup error: Command '['docker', '-H', "
+                        "'ssh://dead', 'image', 'prune', '-a', '--force', '--filter', "
+                        "'until=24h']' timed out after 180 seconds @dead",
+                        '<telegram> ❌ Cleanup failed: ssh: connect to host 192.0.2.30 port '
+                        '22: Connection refused @refused',
+                        '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ❌ Cleanup '
+                        'failed: ssh: connect to host 192.0.2.30 port 22: Connection '
+                        'refused @refused"}',
+                        '<log> Cleanup: ❌ Cleanup failed: ssh: connect to host 192.0.2.30 '
+                        'port 22: Connection refused @refused',
+                        '<telegram> ✅ Total reclaimed space: 0 B @flaky',
+                        '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
+                        'reclaimed space: 0 B @flaky"}',
+                        '<log> Cleanup: ✅ Total reclaimed space: 0 B @flaky'],
+                'hosts': {'local': 'image prune -a --force --filter t=180',
+                          'nas': 'image prune -a --force --filter t=180',
+                          'dead': 'image prune -a --force --filter t=180',
+                          'refused': 'image prune -a --force --filter t=180',
+                          'flaky': 'image prune -a --force --filter t=180'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"local,nas,dead,refused,flaky"}, "source": "web"}'],
+               'backups': 1}},
+    ('one', 'cleanup: hosts=local,nas,dead,refused,flaky'): {'steps': [{'do': 'POST /api/cleanup hosts=local,nas,dead,refused,flaky',
+                'http': '303 | Location: /settings?cleanup=started',
+                'out': ['<telegram> ✅ Total reclaimed space: 0 B',
+                        '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
+                        'reclaimed space: 0 B"}',
+                        '<log> Cleanup: ✅ Total reclaimed space: 0 B'],
+                'hosts': {'local': 'image prune -a --force --filter t=180'}}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"local,nas,dead,refused,flaky"}, "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'cleanup: hosts=local,nas,dead,refused,flaky'): {'steps': [{'do': 'POST /api/cleanup hosts=local,nas,dead,refused,flaky',
+                'http': '303 | Location: /settings?cleanup=started',
+                'out': ['<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
+                        'reclaimed space: 0 B"}',
+                        '<log> Cleanup: ✅ Total reclaimed space: 0 B'],
+                'hosts': {'local': 'image prune -a --force --filter t=180'}}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"local,nas,dead,refused,flaky"}, "source": "web"}'],
+               'backups': 1}},
+    ('multi', 'cleanup: hosts=nas'): {'steps': [{'do': 'POST /api/cleanup hosts=nas',
+                'http': '303 | Location: /settings?cleanup=started',
+                'out': ['<telegram> ✅ Total reclaimed space: 0 B @nas',
+                        '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
+                        'reclaimed space: 0 B @nas"}',
+                        '<log> Cleanup: ✅ Total reclaimed space: 0 B @nas'],
+                'hosts': {'nas': 'image prune -a --force --filter t=180'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"nas"}, "source": "web"}'],
+               'backups': 1}},
+    ('one', 'cleanup: hosts=nas'): {'steps': [{'do': 'POST /api/cleanup hosts=nas',
+                'http': '303 | Location: /settings?cleanup=started',
+                'out': ['<telegram> ✅ Total reclaimed space: 0 B',
+                        '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
+                        'reclaimed space: 0 B"}',
+                        '<log> Cleanup: ✅ Total reclaimed space: 0 B'],
+                'hosts': {'local': 'image prune -a --force --filter t=180'}}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"nas"}, "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'cleanup: hosts=nas'): {'steps': [{'do': 'POST /api/cleanup hosts=nas',
+                'http': '303 | Location: /settings?cleanup=started',
+                'out': ['<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
+                        'reclaimed space: 0 B"}',
+                        '<log> Cleanup: ✅ Total reclaimed space: 0 B'],
+                'hosts': {'local': 'image prune -a --force --filter t=180'}}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"nas"}, "source": "web"}'],
+               'backups': 1}},
+    ('multi', 'cleanup: hosts=local,zzz'): {'steps': [{'do': 'POST /api/cleanup hosts=local,zzz',
+                'http': '303 | Location: /settings?cleanup=host_unknown'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"local,zzz"}, "source": "web"}'],
+               'backups': 1}},
+    ('one', 'cleanup: hosts=local,zzz'): {'steps': [{'do': 'POST /api/cleanup hosts=local,zzz',
+                'http': '303 | Location: /settings?cleanup=started',
+                'out': ['<telegram> ✅ Total reclaimed space: 0 B',
+                        '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
+                        'reclaimed space: 0 B"}',
+                        '<log> Cleanup: ✅ Total reclaimed space: 0 B'],
+                'hosts': {'local': 'image prune -a --force --filter t=180'}}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"local,zzz"}, "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'cleanup: hosts=local,zzz'): {'steps': [{'do': 'POST /api/cleanup hosts=local,zzz',
+                'http': '303 | Location: /settings?cleanup=started',
+                'out': ['<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
+                        'reclaimed space: 0 B"}',
+                        '<log> Cleanup: ✅ Total reclaimed space: 0 B'],
+                'hosts': {'local': 'image prune -a --force --filter t=180'}}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"local,zzz"}, "source": "web"}'],
+               'backups': 1}},
+    ('multi', 'cleanup: hosts=local,nas, lock held'): {'steps': [{'do': 'lock'},
+               {'do': 'POST /api/cleanup hosts=local,nas',
+                'http': '303 | Location: /settings?cleanup=started',
+                'out': ["<telegram> ⏳ Updates in progress — cleanup skipped so it can't "
+                        'delete a freshly pulled image. Try again once they finish.',
+                        '<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
+                        "it can't delete a freshly pulled image. Try again once they "
+                        'finish.',
+                        "<telegram> ⏳ Updates in progress — cleanup skipped so it can't "
+                        'delete a freshly pulled image. Try again once they finish. @nas',
+                        '<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
+                        "it can't delete a freshly pulled image. Try again once they "
+                        'finish. @nas']},
+               {'do': 'unlock'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"local,nas"}, "source": "web"}'],
+               'backups': 1}},
+    ('one', 'cleanup: hosts=local,nas, lock held'): {'steps': [{'do': 'lock'},
+               {'do': 'POST /api/cleanup hosts=local,nas',
+                'http': '303 | Location: /settings?cleanup=started',
+                'out': ["<telegram> ⏳ Updates in progress — cleanup skipped so it can't "
+                        'delete a freshly pulled image. Try again once they finish.',
+                        '<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
+                        "it can't delete a freshly pulled image. Try again once they "
+                        'finish.']},
+               {'do': 'unlock'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"local,nas"}, "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'cleanup: hosts=local,nas, lock held'): {'steps': [{'do': 'lock'},
+               {'do': 'POST /api/cleanup hosts=local,nas',
+                'http': '303 | Location: /settings?cleanup=started',
+                'out': ['<log> Cleanup skipped: ⏳ Updates in progress — cleanup skipped so '
+                        "it can't delete a freshly pulled image. Try again once they "
+                        'finish.']},
+               {'do': 'unlock'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/cleanup", "actor": "admin", "detail": {"hosts": '
+                         '"local,nas"}, "source": "web"}'],
                'backups': 1}},
     # ── selfupdate ──────────────────────────────────────────────────
     # :2828 → `_api_selfupdate` (:7409): `_handle_selfupdate` with Telegram,
