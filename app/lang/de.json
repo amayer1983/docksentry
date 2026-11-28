@@ -48,6 +48,7 @@
   "cleanup_gate_starting": "{name} startet noch",
   "cleanup_gate_restarted": "{name} ist neu gestartet",
   "cleanup_gate_host_skipped": "⚠️ Host `{host}` hat nicht geantwortet und wurde deshalb nicht aufgeräumt.",
+  "cleanup_gate_unread": "⚠️ Der eingereihte Cleanup lief nicht: der Zustand der Container auf {hosts} ließ sich nicht lesen, deshalb wurde nichts aufgeräumt. Die Rollback-Images bleiben erhalten.",
   "cleanup_queue_dropped_selfupdate": "⚠️ Docksentry aktualisiert sich selbst und startet jetzt neu, deshalb lief der eingereihte Cleanup nicht. Starte /cleanup erneut, sobald Docksentry wieder da ist.",
   "cleanup_queue_dropped_stopping": "⚠️ Docksentry wird gerade gestoppt, deshalb lief der eingereihte Cleanup nicht. Starte /cleanup erneut, sobald Docksentry wieder läuft.",
   "monitor_unhealthy": "🩺 {name} ist UNHEALTHY geworden (vorher: {prev}).",

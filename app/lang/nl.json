@@ -46,6 +46,7 @@
   "cleanup_gate_starting": "{name} start nog",
   "cleanup_gate_restarted": "{name} is herstart",
   "cleanup_gate_host_skipped": "⚠️ Host `{host}` antwoordde niet en is daarom niet opgeschoond.",
+  "cleanup_gate_unread": "⚠️ De opschoning in de wachtrij is niet uitgevoerd: de status van de containers op {hosts} kon niet worden gelezen, daarom is er niets opgeschoond. De rollback-images blijven bewaard.",
   "cleanup_queue_dropped_selfupdate": "⚠️ Docksentry werkt zichzelf bij en herstart nu, daarom is de opschoning in de wachtrij niet uitgevoerd. Voer /cleanup opnieuw uit zodra Docksentry terug is.",
   "cleanup_queue_dropped_stopping": "⚠️ Docksentry wordt gestopt, daarom is de opschoning in de wachtrij niet uitgevoerd. Voer /cleanup opnieuw uit zodra het weer draait.",
   "monitor_unhealthy": "🩺 {name} werd UNHEALTHY (health was: {prev}).",

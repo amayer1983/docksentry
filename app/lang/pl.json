@@ -46,6 +46,7 @@
   "cleanup_gate_starting": "{name} wciąż się uruchamia",
   "cleanup_gate_restarted": "{name} uruchomił się ponownie",
   "cleanup_gate_host_skipped": "⚠️ Host `{host}` nie odpowiedział, więc nie został wyczyszczony.",
+  "cleanup_gate_unread": "⚠️ Czyszczenie z kolejki nie zostało uruchomione: nie udało się odczytać stanu kontenerów na {hosts}, więc nic nie zostało wyczyszczone. Obrazy do rollbacku zostają.",
   "cleanup_queue_dropped_selfupdate": "⚠️ Docksentry aktualizuje się i teraz uruchamia ponownie, więc czyszczenie z kolejki nie zostało uruchomione. Uruchom /cleanup ponownie, gdy Docksentry wróci.",
   "cleanup_queue_dropped_stopping": "⚠️ Docksentry jest zatrzymywany, więc czyszczenie z kolejki nie zostało uruchomione. Uruchom /cleanup ponownie, gdy znów będzie działać.",
   "monitor_unhealthy": "🩺 {name} przeszedł w stan UNHEALTHY (zdrowie było: {prev}).",

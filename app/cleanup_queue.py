@@ -11,15 +11,17 @@ Container alle sauber laufen und sicher auf healthy stehen"):
   (`cleanup_queued`). A second wish while one waits joins it: one prune
   per host, and every asker hears about the hosts it asked for — a
   channel that asked twice once.
-* It is its turn when no host updates, nothing is queued before it and
-  no self-update waits. Then the gate: every container that ran before
+* It is its turn when no host updates, nothing is queued before it, no
+  scheduled pass is under way (it holds the drainer between two hosts'
+  batches, `hold_drain`) and no self-update waits. Then the gate: every container that ran before
   the updates runs again — stable, i.e. no restart inside the window an
   update itself watches for (`UpdateChecker.CRASHLOOP_STABLE_SECONDS`),
   and with a healthcheck `healthy` through that window. Only then does it
   prune,
   holding every host, as before (P1).
 * Not green within the gate's time, and no cleanup runs: the message
-  names what is not clean, with its host, and the rollback images stay.
+  names what is not clean, with its host — or the host whose state could
+  not be read — and the rollback images stay.
 * An update asked for while it waits goes first. The gate then ends, and
   the next release starts it again from the beginning — also when that
   update came and went while the gate was looking: the lock's claim
@@ -130,13 +132,22 @@ class Entry:
 
 def blocked(engine):
     """Whether anything goes before a waiting cleanup: a host held, an
-    update queued, a self-update waiting or under way."""
+    update queued, a scheduled pass under way, a self-update waiting or
+    under way."""
     try:
         lock = engine._update_lock
         if lock.locked():
             return True
         has = getattr(engine, "has_queued_updates", None)
         if has is not None and has():
+            return True
+        # A scheduled pass holds the drainer (`hold_drain`) because the
+        # lock is free between two hosts' batches and the pass is not
+        # done. The gate counts that hold like a queued update; measured
+        # on e447323 (C1 review 3): without it the gate pruned in that
+        # gap and the next host's batch was "Auto-update skipped". The
+        # pass's end (`let_drain_go`, `_after_tick`'s sweep) kicks it.
+        if getattr(engine, "_drain_holds", 0):
             return True
         if getattr(engine, "_queued_selfupdate", None):
             return True
@@ -303,8 +314,8 @@ class Track:
 
 def _poll(entry, tracks, trust, now, stable):
     """One look at every host. Returns (not clean: [key], no answer:
-    {host name})."""
-    bad, down = [], set()
+    {host name}, look broke: {host name})."""
+    bad, down, unread = [], set(), set()
     for n in list(entry.hosts):
         try:
             checker = entry.checker_for[n](entry.hosts[n])
@@ -312,36 +323,54 @@ def _poll(entry, tracks, trust, now, stable):
         except Exception:                                   # noqa: BLE001
             down.add(n)
             continue
-        names = entry.seen.get(n)
+        try:
+            _look(entry, n, checker, backend, tracks, trust, now, stable,
+                  bad, down)
+        except Exception as e:                              # noqa: BLE001
+            # The host answered, but what it said could not be read. Not
+            # "did not answer": nothing says its containers are fine, so
+            # the cleanup waits, and in the end names the host (C1
+            # Nachtrag: not an empty list of containers).
+            print(f"Queued cleanup: could not read the state on {n}: {e}")
+            unread.add(n)
+            for k in [k for k in tracks if split_host_key(k)[0] == n]:
+                tracks.pop(k, None)
+    return bad, down, unread
+
+
+def _look(entry, n, checker, backend, tracks, trust, now, stable, bad,
+          down):
+    """`_poll` for host `n`: what is not clean goes into `bad`, a host
+    that does not answer into `down`."""
+    names = entry.seen.get(n)
+    if names is None:
+        names = _running(backend)
         if names is None:
-            names = _running(backend)
-            if names is None:
-                down.add(n)
-                continue
-            entry.seen[n] = names
-        names = set(names) | {split_host_key(k)[1] for k in entry.touched
-                              if split_host_key(k)[0] == n}
-        if not names:
-            continue
-        rows = _inspect(backend, names)
-        if rows is None:
             down.add(n)
-            # What it showed before the gap is not evidence for after it.
-            for nm in names:
-                tracks.pop(host_key(n, nm), None)
-            continue
-        for nm in sorted(names):
-            key = host_key(n, nm)
-            if key not in trust:
-                try:
-                    trust[key] = bool(checker._is_trust_running(nm))
-                except Exception:                           # noqa: BLE001
-                    trust[key] = False
-            tr = tracks.setdefault(key, Track())
-            tr.see(rows.get(nm), now, trust[key])
-            if not tr.clean(now, stable):
-                bad.append(key)
-    return bad, down
+            return
+        entry.seen[n] = names
+    names = set(names) | {split_host_key(k)[1] for k in entry.touched
+                          if split_host_key(k)[0] == n}
+    if not names:
+        return
+    rows = _inspect(backend, names)
+    if rows is None:
+        down.add(n)
+        # What it showed before the gap is not evidence for after it.
+        for nm in names:
+            tracks.pop(host_key(n, nm), None)
+        return
+    for nm in sorted(names):
+        key = host_key(n, nm)
+        if key not in trust:
+            try:
+                trust[key] = bool(checker._is_trust_running(nm))
+            except Exception:                               # noqa: BLE001
+                trust[key] = False
+        tr = tracks.setdefault(key, Track())
+        tr.see(rows.get(nm), now, trust[key])
+        if not tr.clean(now, stable):
+            bad.append(key)
 
 
 def kick(engine):
@@ -482,7 +511,6 @@ def _gate(engine, entry):
     tracks, trust = {}, {}
     start = clock()
     me = threading.current_thread()
-    err = None
     while True:
         if _being_stopped():
             drop(engine, "cleanup_queue_dropped_stopping")
@@ -500,11 +528,13 @@ def _gate(engine, entry):
                 return
         now = clock()
         try:
-            bad, down = _poll(entry, tracks, trust, now, stable)
+            bad, down, unread = _poll(entry, tracks, trust, now, stable)
         except Exception as e:                              # noqa: BLE001
+            # Nothing of this look can be read, on any host.
             print(f"Queued cleanup: gate check failed: {e}")
-            bad, down, err = ["?"], set(), e
-        if not bad and now - start >= stable:
+            bad, down, unread = [], set(), set(entry.hosts)
+            tracks.clear()
+        if not bad and not unread and now - start >= stable:
             if engine.claim_update():
                 if gen is not None and _claims(engine) > gen + 1:
                     # Something held the lock while this look ran — an
@@ -539,23 +569,28 @@ def _gate(engine, entry):
                 return
             # Somebody claimed first: the next turn sees it and steps
             # aside, or tries again after the sleep.
-        if now - start >= limit:
+        bad = [k for k in bad if k in tracks]
+        # Clean and still here means somebody claimed first: the next
+        # turn sees it and steps aside, or tries again. Never a message
+        # that names nothing.
+        if now - start >= limit and (bad or unread):
             if not _take(engine, entry):
                 return
-            bad = [k for k in bad if k in tracks]
-            if not bad and err is not None:
-                # Not one look got through: there is no container to
-                # name, only what broke.
-                print(f"Queued cleanup did not run: the gate could not "
-                      f"look for {int(now - start)} s: {err}")
-                _deliver(entry, (Reply("cleanup_error",
-                                       {"error": str(err)[:200]},
-                                       host=None, ok=False),),
-                         everyone=True)
-                return
             print(f"Queued cleanup did not run: not clean after "
-                  f"{int(now - start)} s: {', '.join(bad)}")
-            _deliver(entry, (_failed_reply(engine, entry, bad, tracks),),
-                     everyone=True)
+                  f"{int(now - start)} s: {', '.join(bad)}"
+                  + (f"; state unreadable on {', '.join(sorted(unread))}"
+                     if unread else ""))
+            out = []
+            if bad:
+                out.append(_failed_reply(engine, entry, bad, tracks))
+            if unread:
+                # The containers' state could not be read on these hosts
+                # (C1 Nachtrag): the host, not an empty list.
+                out.append(Reply(
+                    "cleanup_gate_unread",
+                    {"hosts": ", ".join(f"`{n}`" for n in entry.hosts
+                                        if n in unread)},
+                    host=None, ok=False))
+            _deliver(entry, tuple(out), everyone=True)
             return
         sleep(POLL_SECONDS)

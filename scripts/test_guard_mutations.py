@@ -6490,8 +6490,8 @@ GUARDED = [
 
     ("…and letting the hold go starts the drainer it kept",
      "app/update_engine.py",
-     "        return self.kick_drain(after=kept[0])\n",
-     "        return None  # MUTATION\n",
+     "            started = self.kick_drain(after=kept[0])\n",
+     "            started = None  # MUTATION\n",
      "test_scheduler_pass_queue.py"),
 
     # Every way out of `_run` lets the pass's hold go, in one `finally`:
@@ -10416,15 +10416,19 @@ GUARDED = [
      'test_web_cleanup_hosts.py'),
     ('the cleanup after automatic updates queues behind a running update',
      'app/scheduler.py',
-     '        if engine is not None and hasattr(engine, "queue_cleanup"):\n',
-     '        if False:\n',
+     '        if engine is not None and hasattr(engine, "queue_cleanup"):\n'
+     '            queued = engine.queue_cleanup(\n'
+     '                [None], checker_for=lambda h: self.checker,\n'
+     '                deliver=self._deliver_auto_cleanup,',
+     '        if False:\n'
+     '            queued = engine.queue_cleanup(\n'
+     '                [None], checker_for=lambda h: self.checker,\n'
+     '                deliver=self._deliver_auto_cleanup,',
      'test_cleanup_queue.py'),
     ('…and reports what it freed when it ran',
      'app/scheduler.py',
-     '            self._report_auto_cleanup(bool(r.ok) if r.text else True,'
-     ' text)\n',
-     '            self._report_auto_cleanup(False if r.text else True,'
-     ' text)\n',
+     '    if r.text:\n        return bool(r.ok)\n',
+     '    if r.text:\n        return False\n',
      'test_cleanup_queue.py'),
     ("every release starts a waiting cleanup's gate",
      'app/update_engine.py',
@@ -10530,8 +10534,8 @@ GUARDED = [
      'test_cleanup_queue.py'),
     ('the gate gives up only after its time',
      'app/cleanup_queue.py',
-     '        if now - start >= limit:\n',
-     '        if now - start >= 0:\n',
+     '        if now - start >= limit and (bad or unread):\n',
+     '        if now - start >= 0 and (bad or unread):\n',
      'test_cleanup_queue.py'),
     ('the gate steps aside for an update asked for while it waits',
      'app/cleanup_queue.py',
@@ -10579,9 +10583,9 @@ GUARDED = [
      'test_cleanup_queue.py'),
     ('…and the gate looks at them',
      'app/cleanup_queue.py',
-     '        names = set(names) | {split_host_key(k)[1] for k in entry.touched\n'
-     '                              if split_host_key(k)[0] == n}\n',
-     '        names = set(names)\n',
+     '    names = set(names) | {split_host_key(k)[1] for k in entry.touched\n'
+     '                          if split_host_key(k)[0] == n}\n',
+     '    names = set(names)\n',
      'test_cleanup_queue.py'),
     ('what ran when the cleanup was queued is what the gate watches',
      'app/cleanup_queue.py',
@@ -10626,10 +10630,11 @@ GUARDED = [
      '            self.claims += 1\n',
      '            self._hosts |= names\n',
      'test_cleanup_queue.py'),
-    ('a gate whose every look failed says what failed, not an empty list',
+    ('a gate whose every look failed says the state could not be read, '
+     'not an empty list',
      'app/cleanup_queue.py',
-     '            if not bad and err is not None:\n',
-     '            if False:\n',
+     '            bad, down, unread = [], set(), set(entry.hosts)\n',
+     '            bad, down, unread = [], set(), set()\n',
      'test_cleanup_queue.py'),
     # C1, second review: lock releases that go around release_update, and
     # the scheduled cleanup's message when it does not run. Each red on
@@ -10659,10 +10664,68 @@ GUARDED = [
      'test_cleanup_queue.py'),
     ('the queued automatic cleanup tells when its gate fails',
      'app/scheduler.py',
-     '            self._report_auto_cleanup(bool(r.ok) if r.text else True,'
-     ' text)\n',
-     '            self._report_auto_cleanup(bool(r.ok) if r.text else False,'
-     ' text)\n',
+     '    return r.key != "cleanup_error"\n',
+     '    return False\n',
+     'test_cleanup_queue.py'),
+    # C1 Nachtrag (followup, 28.11.): the third review's must-fix and my
+    # decisions on the rest. Each red on e447323 in sections 13, 16, 17
+    # and 19 of test_cleanup_queue.py, each mutation applied by hand in
+    # a copy, red without a traceback (scratchpad followup/runmut.py).
+    ("a scheduled pass's hold keeps a waiting cleanup's gate back",
+     'app/cleanup_queue.py',
+     '        if getattr(engine, "_drain_holds", 0):\n'
+     '            return True\n',
+     '        if False:\n'
+     '            return True\n',
+     'test_cleanup_queue.py'),
+    ('…and the end of the hold starts it',
+     'app/update_engine.py',
+     '        # loop early do too, and neither sweeps.\n'
+     '        _kick_waiting_cleanup(self)\n',
+     '        # loop early do too, and neither sweeps.\n'
+     '        pass\n',
+     'test_cleanup_queue.py'),
+    ("a host whose look breaks is not clean, it is unreadable",
+     'app/cleanup_queue.py',
+     '            unread.add(n)\n',
+     '            pass\n',
+     'test_cleanup_queue.py'),
+    ('…and keeps the gate from pruning',
+     'app/cleanup_queue.py',
+     '        if not bad and not unread and now - start >= stable:\n',
+     '        if not bad and now - start >= stable:\n',
+     'test_cleanup_queue.py'),
+    ('…and is named, with its host, when the time is up',
+     'app/cleanup_queue.py',
+     '            if unread:\n'
+     '                # The containers\' state could not be read',
+     '            if False:\n'
+     '                # The containers\' state could not be read',
+     'test_cleanup_queue.py'),
+    ('a gate clean at its end that loses the claim names nothing',
+     'app/cleanup_queue.py',
+     '        if now - start >= limit and (bad or unread):\n',
+     '        if now - start >= limit:\n',
+     'test_cleanup_queue.py'),
+    ('a queued automatic cleanup whose prune breaks stays in the log',
+     'app/scheduler.py',
+     '    return r.key != "cleanup_error"\n',
+     '    return True\n',
+     'test_cleanup_queue.py'),
+    ('the disk-warning cleanup met by an update is queued',
+     'app/scheduler.py',
+     '                self._queue_disk_cleanup(cmsg)\n',
+     '                print(f"Disk auto cleanup skipped: {cmsg}")\n',
+     'test_cleanup_queue.py'),
+    ('…and announces what it came to',
+     'app/scheduler.py',
+     '            self._announce_disk_cleanup(text)\n',
+     '            pass\n',
+     'test_cleanup_queue.py'),
+    ('…except a prune that broke, which stays in the log',
+     'app/scheduler.py',
+     '            if not r.text and r.key == "cleanup_error":\n',
+     '            if False:\n',
      'test_cleanup_queue.py'),
 ]
 

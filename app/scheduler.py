@@ -129,6 +129,17 @@ def cron_next_ticks(expr, count=3, after=None, max_minutes=60 * 24 * 366):
     return out
 
 
+def _told_ok(r):
+    """Whether one reply of a queued scheduled cleanup goes out to the
+    channels (C1): the prune's own text when it worked, and what the
+    queue says instead of pruning (gate failed, host left out, dropped).
+    Not a prune that broke (`cleanup_error`): that stays in the log, as
+    in 2.x."""
+    if r.text:
+        return bool(r.ok)
+    return r.key != "cleanup_error"
+
+
 class Scheduler:
     def __init__(self, config, checker, bot, hosts=None, engine=None):
         self.config = config
@@ -702,11 +713,14 @@ class Scheduler:
         containers that are not clean, a host left out, the entry
         dropped. My decision of 28.11. names the scheduled cleanup among
         the paths that get that message. A prune that itself failed
-        (text, not ok) stays in the log, as before C1.
+        stays in the log, as in 2.x: a text that is not ok, and a
+        `cleanup_error` — the prune raising on a host, or the gate's
+        own walk raising. 2.x printed a prune that raised as "Auto
+        cleanup error", to the log only.
         """
         for r in outcome.replies:
             text = r.text or self.bot.t(r.key, **(r.params or {}))
-            self._report_auto_cleanup(bool(r.ok) if r.text else True, text)
+            self._report_auto_cleanup(_told_ok(r), text)
 
     def _report_auto_cleanup(self, ok, msg):
         print(f"Auto cleanup: {msg}")
@@ -768,22 +782,60 @@ class Scheduler:
         if self.config.disk_warn_auto_cleanup:
             print("Disk warning + auto-cleanup enabled — running cleanup")
             # Guarded: if an update is mid-flight, pruning now could delete
-            # the image it just pulled. Skip — the disk monitor re-fires on
-            # its own cadence, so a genuinely full disk retries in minutes.
+            # the image it just pulled. It used to skip, on the reading
+            # that the disk monitor re-fires within minutes. It does not:
+            # this warning, and the cleanup behind it, are held back for
+            # 23 hours (`_disk_warned_at` above, the state file in
+            # `check_disk_usage`). So since C1 it waits in the cleanup
+            # queue like the others, gate and all.
             ok, cmsg = self.bot.cleanup_guarded(self.checker)
             if ok is None:
-                print(f"Disk auto cleanup skipped: {cmsg}")
+                self._queue_disk_cleanup(cmsg)
                 return
-            full = self.bot.t("cleanup_disk_prefix", message=cmsg)
-            # Same text on both legs again, so the seam. It also removes
-            # a `notifier` local that the block above no longer defines
-            # on every path — the kind of coupling a hand-written pair
-            # grows without anyone deciding to.
-            if seam is not None:
-                seam.announce(full)
-            else:
-                notifier = getattr(self.bot, "notifier", None)
-                if notifier and notifier.has_channels():
-                    notifier.send_message(full)
-                if self.bot.enabled:
-                    self.bot.send_message(full, auto=True)
+            self._announce_disk_cleanup(cmsg)
+
+    def _announce_disk_cleanup(self, cmsg):
+        """What the disk-warning cleanup came to, on both legs."""
+        full = self.bot.t("cleanup_disk_prefix", message=cmsg)
+        # Same text on both legs again, so the seam — a hand-written
+        # pair is where a second half goes missing.
+        seam = getattr(self.bot, "broadcast", None)
+        if seam is not None:
+            seam.announce(full)
+        else:
+            notifier = getattr(self.bot, "notifier", None)
+            if notifier and notifier.has_channels():
+                notifier.send_message(full)
+            if self.bot.enabled:
+                self.bot.send_message(full, auto=True)
+
+    def _queue_disk_cleanup(self, msg):
+        """The disk-warning cleanup met by an update: queued, or skipped
+        when nothing may be queued (a stop, a swap)."""
+        engine = getattr(self.bot, "engine", None)
+        queued = None
+        if engine is not None and hasattr(engine, "queue_cleanup"):
+            queued = engine.queue_cleanup(
+                [None], checker_for=lambda h: self.checker,
+                deliver=self._deliver_disk_cleanup, channel="disk")
+        if queued is None:
+            print(f"Disk auto cleanup skipped: {msg}")
+        else:
+            print("Disk auto cleanup queued: it runs once the updates are "
+                  "done and every container runs cleanly")
+
+    def _deliver_disk_cleanup(self, outcome):
+        """What the queued disk-warning cleanup came to (C1 Nachtrag).
+
+        Announced like the one that ran at once — which announces its
+        text whether it worked or not — and so is what the queue says
+        instead of pruning. A `cleanup_error` stays in the log: in 2.x
+        a prune that raised here went to the scheduler's log and nowhere
+        else.
+        """
+        for r in outcome.replies:
+            text = r.text or self.bot.t(r.key, **(r.params or {}))
+            if not r.text and r.key == "cleanup_error":
+                print(f"Disk auto cleanup error: {text}")
+                continue
+            self._announce_disk_cleanup(text)

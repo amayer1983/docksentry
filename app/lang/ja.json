@@ -46,6 +46,7 @@
   "cleanup_gate_starting": "{name} はまだ起動中です",
   "cleanup_gate_restarted": "{name} が再起動しました",
   "cleanup_gate_host_skipped": "⚠️ ホスト `{host}` が応答しなかったため、クリーンアップしませんでした。",
+  "cleanup_gate_unread": "⚠️ 待機中のクリーンアップは実行されませんでした: {hosts} のコンテナの状態を読み取れなかったため、何もクリーンアップしていません。ロールバック用のイメージは残してあります。",
   "cleanup_queue_dropped_selfupdate": "⚠️ Docksentry が自身を更新して今から再起動するため、待機中のクリーンアップは実行されませんでした。Docksentry が戻ったら、もう一度 /cleanup を実行してください。",
   "cleanup_queue_dropped_stopping": "⚠️ Docksentry が停止中のため、待機中のクリーンアップは実行されませんでした。再び動作したら、もう一度 /cleanup を実行してください。",
   "monitor_unhealthy": "🩺 {name} が UNHEALTHY になりました（直前のヘルス: {prev}）。",

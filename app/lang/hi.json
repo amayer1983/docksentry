@@ -46,6 +46,7 @@
   "cleanup_gate_starting": "{name} अभी शुरू हो रहा है",
   "cleanup_gate_restarted": "{name} फिर से शुरू हुआ",
   "cleanup_gate_host_skipped": "⚠️ होस्ट `{host}` ने जवाब नहीं दिया, इसलिए उसे साफ़ नहीं किया गया।",
+  "cleanup_gate_unread": "⚠️ कतार वाला क्लीनअप नहीं चला: {hosts} पर कंटेनरों की स्थिति पढ़ी नहीं जा सकी, इसलिए कुछ भी साफ़ नहीं किया गया। रोलबैक इमेज रखी गई हैं।",
   "cleanup_queue_dropped_selfupdate": "⚠️ Docksentry खुद को अपडेट कर रहा है और अभी रीस्टार्ट होगा, इसलिए कतार वाला क्लीनअप नहीं चला। Docksentry वापस आने पर /cleanup दोबारा चलाएँ।",
   "cleanup_queue_dropped_stopping": "⚠️ Docksentry रोका जा रहा है, इसलिए कतार वाला क्लीनअप नहीं चला। फिर से चलने पर /cleanup दोबारा चलाएँ।",
   "monitor_unhealthy": "🩺 {name} UNHEALTHY हो गया (हेल्थ था: {prev})।",

@@ -46,6 +46,7 @@
   "cleanup_gate_starting": "{name} ainda está iniciando",
   "cleanup_gate_restarted": "{name} reiniciou",
   "cleanup_gate_host_skipped": "⚠️ O host `{host}` não respondeu, por isso não foi limpo.",
+  "cleanup_gate_unread": "⚠️ A limpeza na fila não rodou: não foi possível ler o estado dos contêineres em {hosts}, por isso nada foi limpo. As imagens de rollback são mantidas.",
   "cleanup_queue_dropped_selfupdate": "⚠️ O Docksentry está se atualizando e reinicia agora, por isso a limpeza na fila não rodou. Execute /cleanup novamente quando o Docksentry voltar.",
   "cleanup_queue_dropped_stopping": "⚠️ O Docksentry está sendo parado, por isso a limpeza na fila não rodou. Execute /cleanup novamente quando ele estiver rodando.",
   "monitor_unhealthy": "🩺 {name} passou a NÃO SAUDÁVEL (a saúde era: {prev}).",

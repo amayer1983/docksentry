@@ -46,6 +46,7 @@
   "cleanup_gate_starting": "{name} ما زال يبدأ",
   "cleanup_gate_restarted": "{name} أُعيد تشغيله",
   "cleanup_gate_host_skipped": "⚠️ المضيف `{host}` لم يستجب، لذلك لم يتم تنظيفه.",
+  "cleanup_gate_unread": "⚠️ لم يعمل التنظيف المنتظر: تعذّرت قراءة حالة الحاويات على {hosts}، لذلك لم يتم تنظيف أي شيء. صور التراجع (rollback) باقية.",
   "cleanup_queue_dropped_selfupdate": "⚠️ يقوم Docksentry بتحديث نفسه ويُعاد تشغيله الآن، لذلك لم يعمل التنظيف المنتظر. شغّل /cleanup مرة أخرى عند عودة Docksentry.",
   "cleanup_queue_dropped_stopping": "⚠️ يتم إيقاف Docksentry، لذلك لم يعمل التنظيف المنتظر. شغّل /cleanup مرة أخرى عندما يعمل من جديد.",
   "monitor_unhealthy": "🩺 أصبحت {name} غير سليمة (كانت الصحة: {prev}).",

@@ -46,6 +46,7 @@
   "cleanup_gate_starting": "{name} démarre encore",
   "cleanup_gate_restarted": "{name} a redémarré",
   "cleanup_gate_host_skipped": "⚠️ L'hôte `{host}` n'a pas répondu, il n'a donc pas été nettoyé.",
+  "cleanup_gate_unread": "⚠️ Le nettoyage en attente ne s'est pas exécuté : l'état des conteneurs sur {hosts} n'a pas pu être lu, rien n'a donc été nettoyé. Les images de rollback sont conservées.",
   "cleanup_queue_dropped_selfupdate": "⚠️ Docksentry se met à jour et redémarre maintenant, le nettoyage en attente ne s'est donc pas exécuté. Relancez /cleanup une fois Docksentry revenu.",
   "cleanup_queue_dropped_stopping": "⚠️ Docksentry est en cours d'arrêt, le nettoyage en attente ne s'est donc pas exécuté. Relancez /cleanup une fois qu'il tourne de nouveau.",
   "monitor_unhealthy": "🩺 {name} est passé en UNHEALTHY (santé précédente : {prev}).",

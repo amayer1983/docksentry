@@ -1793,13 +1793,21 @@ class UpdateEngine:
                 # this check `kick_drain` would keep it again (it looks at
                 # the count itself), so no mutation of this line alone
                 # shows; it saves the round trip.
-                if self._drain_holds or kept is None:
+                if self._drain_holds:
                     return None
                 self._held_kick = None
         except Exception as e:                              # noqa: BLE001
             print(f"Queue drain hold failed: {e}")
             return None
-        return self.kick_drain(after=kept[0])
+        started = None
+        if kept is not None:
+            started = self.kick_drain(after=kept[0])
+        # The hold kept a waiting cleanup's gate back as well
+        # (`cleanup_queue.blocked`). Not only `_after_tick` ends a hold:
+        # the deferred check after a restart and a pass that leaves its
+        # loop early do too, and neither sweeps.
+        _kick_waiting_cleanup(self)
+        return started
 
     def _drain_on_thread(self, after, host=None, offer=None):
         """The drainer's body: `drain_queue` with the engine's own hooks,

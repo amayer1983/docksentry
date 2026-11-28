@@ -46,6 +46,7 @@
   "cleanup_gate_starting": "{name} ещё запускается",
   "cleanup_gate_restarted": "{name} перезапустился",
   "cleanup_gate_host_skipped": "⚠️ Хост `{host}` не ответил, поэтому он не был очищен.",
+  "cleanup_gate_unread": "⚠️ Очистка из очереди не запустилась: не удалось прочитать состояние контейнеров на {hosts}, поэтому ничего не очищено. Образы для отката сохранены.",
   "cleanup_queue_dropped_selfupdate": "⚠️ Docksentry обновляет себя и сейчас перезапускается, поэтому очистка из очереди не запустилась. Снова запустите /cleanup, когда Docksentry вернётся.",
   "cleanup_queue_dropped_stopping": "⚠️ Docksentry останавливается, поэтому очистка из очереди не запустилась. Снова запустите /cleanup, когда он снова заработает.",
   "monitor_unhealthy": "🩺 {name} стал UNHEALTHY (health был: {prev}).",

@@ -46,6 +46,7 @@
   "cleanup_gate_starting": "{name} hâlâ başlıyor",
   "cleanup_gate_restarted": "{name} yeniden başladı",
   "cleanup_gate_host_skipped": "⚠️ `{host}` sunucusu yanıt vermedi, bu yüzden temizlenmedi.",
+  "cleanup_gate_unread": "⚠️ Sıradaki temizlik çalışmadı: {hosts} üzerindeki konteynerlerin durumu okunamadı, bu yüzden hiçbir şey temizlenmedi. Geri alma imajları korunuyor.",
   "cleanup_queue_dropped_selfupdate": "⚠️ Docksentry kendini güncelliyor ve şimdi yeniden başlıyor, bu yüzden sıradaki temizlik çalışmadı. Docksentry geri geldiğinde /cleanup komutunu yeniden çalıştırın.",
   "cleanup_queue_dropped_stopping": "⚠️ Docksentry durduruluyor, bu yüzden sıradaki temizlik çalışmadı. Yeniden çalıştığında /cleanup komutunu tekrar çalıştırın.",
   "monitor_unhealthy": "🩺 {name} UNHEALTHY duruma geçti (önceki sağlık: {prev}).",

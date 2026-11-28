@@ -266,11 +266,13 @@ def settle(eng, got, n=1, timeout=10.0):
         idle = t is None or not t.is_alive()
         if len(got) >= n and idle:
             return True
-        # Nothing waits and no gate runs: nothing is coming. Given up
-        # after a short grace instead of the full timeout, so a mutation
-        # that keeps the cleanup from queueing turns this red in seconds
-        # and not after one timeout per check (the ratchet has 240 s).
-        if idle and getattr(eng, "_queued_cleanup", None) is None:
+        # Nothing waits and no gate runs, or a cleanup waits that nothing
+        # goes before and no gate runs for: nothing is coming either
+        # way. Given up after a short grace instead of the full timeout,
+        # so a mutation that keeps the cleanup from queueing, or one that
+        # drops a kick, turns this red in seconds and not after one
+        # timeout per check (the ratchet has 240 s).
+        if idle and _stranded(eng):
             if idle_since is None:
                 idle_since = time.monotonic()
             elif time.monotonic() - idle_since > 0.5:
@@ -279,6 +281,36 @@ def settle(eng, got, n=1, timeout=10.0):
             idle_since = None
         time.sleep(0.005)
     return False
+
+
+def _stranded(eng):
+    """No cleanup waits, or one waits with nothing before it — with no
+    gate thread alive, nothing will start one in these rows."""
+    if getattr(eng, "_queued_cleanup", None) is None:
+        return True
+    try:
+        import cleanup_queue
+        return not cleanup_queue.blocked(eng)
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
+def wait_for(eng, flag, timeout=10.0):
+    """Until `flag()` holds, or nothing is coming any more (`settle`'s
+    rule); then until no gate thread runs."""
+    end = time.monotonic() + timeout
+    idle_since = None
+    while time.monotonic() < end and not flag():
+        t = getattr(eng, "_cleanup_thread", None)
+        if (t is None or not t.is_alive()) and _stranded(eng):
+            if idle_since is None:
+                idle_since = time.monotonic()
+            elif time.monotonic() - idle_since > 0.5:
+                break
+        else:
+            idle_since = None
+        time.sleep(0.005)
+    gone(eng)
 
 
 def gone(eng, timeout=5.0):
@@ -775,10 +807,7 @@ checks["the cleanup after automatic updates, met by a running update, "
     ok9 and w.pruned == [] and getattr(eng, "_queued_cleanup", None)
     is not None)
 quiet(eng.release_update, keys=["web"])
-_end = time.monotonic() + 10
-while time.monotonic() < _end and not w.pruned:
-    time.sleep(0.005)
-gone(eng)
+wait_for(eng, lambda: w.pruned)
 checks["…and runs after it, telling Telegram what it freed"] = (
     ok9 and w.pruned == ["local"] and _told == ["pruned local"])
 
@@ -934,11 +963,69 @@ finally:
     if _okcq:
         _cq._poll = _real_poll
 _r13 = [r for o in got for r in getattr(o, "replies", ())]
-checks["a gate whose every look fails prunes nothing and says what "
-       "failed, instead of naming no container"] = (
+# My decision of 28.11. (C1 Nachtrag): not the bare error, but that the
+# containers' state could not be read, and on which host.
+checks["a gate whose every look fails prunes nothing and says the state "
+       "could not be read, with the host, instead of naming no "
+       "container"] = (
     done13 and w.pruned == [] and len(_r13) == 1
-    and _r13[0].key == "cleanup_error"
-    and "inspect output unreadable" in str(_r13[0].params.get("error")))
+    and _r13[0].key == "cleanup_gate_unread"
+    and _r13[0].params.get("hosts") == "`local`"
+    and "could not be read" in en(_r13[0].key, **_r13[0].params))
+
+# One host whose look breaks, the other clean: the broken one is named,
+# and nothing is pruned — a look that broke is not "did not answer".
+eng, w, reg, cfg, clk = build()
+got = []
+_nas13 = reg.get("nas").checker.backend
+_inspect13 = _nas13.inspect
+_nas13.inspect = lambda refs, **kw: types.SimpleNamespace(
+    returncode=0, stdout=123, stderr="")     # output no line split reads
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+with contextlib.redirect_stdout(io.StringIO()):
+    eng.release_update(keys=["web"])
+    done13b = settle(eng, got)
+_nas13.inspect = _inspect13
+_r13b = [r for o in got for r in getattr(o, "replies", ())]
+checks["a host whose look breaks keeps the queued cleanup from running "
+       "and is the host the message names"] = (
+    done13b and w.pruned == [] and len(_r13b) == 1
+    and _r13b[0].key == "cleanup_gate_unread"
+    and _r13b[0].params.get("hosts") == "`nas`")
+
+# Clean right at the end of its time, but an update claims first: that
+# is not a failed gate. It used to say "not every container runs
+# cleanly — ." with nothing named; now the update goes first and the
+# gate starts again after it.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+_b13c = reg.get("local").checker.backend
+_b13c.add("web", health="starting")
+_took13c = []
+
+
+def _late_healthy(b):
+    if clk.clock() >= 570:
+        b.ctr["web"]["health"] = "healthy"
+    if clk.clock() >= 600 and not _took13c:
+        _took13c.append(quiet(eng.claim_update))
+
+
+_b13c.on_inspect = _late_healthy
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+quiet(eng.release_update, keys=["web"])
+gone(eng)
+_said13c = list(got)
+_still13c = getattr(eng, "_queued_cleanup", None) is not None
+if _took13c and _took13c[0]:
+    quiet(eng.release_update)
+done13c = settle(eng, got)
+checks["a gate that is clean at its very end but loses the claim to an "
+       "update says nothing, and runs after that update"] = (
+    _took13c == [True] and _said13c == [] and _still13c and done13c
+    and w.pruned == ["local"])
 
 # ═════ 14. lock releases that go around release_update ═════════════════
 # Second review of C1: two ways the lock comes free without
@@ -1031,10 +1118,7 @@ _s15.config = cfg
 quiet(eng.claim_or_queue, "web")
 attempt(quiet, getattr(_s15, "_auto_cleanup", None))
 quiet(eng.release_update, keys=["web"])
-_end = time.monotonic() + 10
-while time.monotonic() < _end and not _told15:
-    time.sleep(0.005)
-gone(eng)
+wait_for(eng, lambda: _told15)
 checks["the queued automatic cleanup whose gate fails tells Telegram "
        "which container is not clean"] = (
     w.pruned == [] and len(_told15) == 1 and "`web`" in _told15[0]
@@ -1043,6 +1127,245 @@ checks["…and the plugins, with the automatic run's prefix"] = (
     len(_plug15) == 1 and "`web`" in _plug15[0]
     and _plug15[0] == en("cleanup_auto_prefix", message=_told15[0]
                          if _told15 else ""))
+
+# ═════ 16. a scheduled pass is not cut in two by a queued cleanup ══════
+# Third review of C1, measured with its probe on e447323: a /cleanup
+# asked for during the first host's batch of a scheduled pass was
+# queued, the batch's release started the gate, the gate pruned in the
+# gap before the next host's batch, and that batch failed its claim —
+# "Auto-update skipped" until the next cron match. The pass holds the
+# drainer for exactly that gap (`hold_drain`); the cleanup waits for
+# the hold as well.
+eng, w, reg, cfg, clk = build()
+got = []
+eng.hold_drain()                            # the pass (`_hold_queue`)
+quiet(eng.claim_update)                     # host local's batch
+_o16 = attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+snapped(eng)
+quiet(eng.release_update)                   # host local's batch done
+gone(eng)
+_mid16 = list(w.pruned)
+_claim16 = quiet(eng.claim_update)          # host nas's batch
+if _claim16:
+    quiet(eng.release_update)
+gone(eng)
+_mid16b = list(w.pruned)
+checks["a cleanup queued during a scheduled pass does not prune between "
+       "two hosts' batches"] = (
+    _o16[0] and keys_of(_o16[1]) == ["cleanup_queued"]
+    and _mid16 == [] and _mid16b == [])
+checks["…so the next host's batch gets its claim"] = _claim16 is True
+quiet(eng.let_drain_go)                     # the pass ends
+done16 = settle(eng, got)
+checks["…and the end of the pass starts it"] = (
+    done16 and sorted(w.pruned) == ["local", "nas"]
+    and getattr(eng, "_queued_cleanup", "missing") is None)
+
+# The scheduler's own end of a pass: `_after_tick` lets the hold go and
+# sweeps; the cleanup runs from there.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+_s16 = object.__new__(_sched.Scheduler)
+_s16.engine = eng
+_s16.bot = types.SimpleNamespace(engine=eng)
+_s16.config = cfg
+quiet(_s16._hold_queue)
+quiet(eng.claim_update)
+attempt(quiet, ask, eng, reg, ["local"], got)
+snapped(eng)
+quiet(eng.release_update)
+gone(eng)
+_mid16c = list(w.pruned)
+quiet(_s16._after_tick)
+done16c = settle(eng, got)
+checks["a cleanup queued during a scheduled pass runs once _after_tick "
+       "ends the pass"] = (
+    _mid16c == [] and done16c and w.pruned == ["local"])
+
+# ═════ 17. a prune that itself fails stays in the log, as in 2.x ═══════
+# My decision of 28.11.: the scheduled cleanup reports a gate that
+# fails or an entry dropped, but a prune that breaks goes to the log
+# only, as the automatic cleanup's error always did ("Auto cleanup
+# error").
+
+
+def _sched_bot(eng):
+    told, plug = [], []
+    bot = types.SimpleNamespace(
+        engine=eng, enabled=True,
+        notifier=types.SimpleNamespace(has_channels=lambda: True,
+                                       send_message=plug.append),
+        t=lambda k, **kw: en(k, **kw),
+        send_message=lambda text, **kw: told.append(text),
+        cleanup_guarded=lambda c: (lambda r: (r[0], en(r[1])
+                                              if r[0] is None
+                                              else r[1]))(
+            eng.cleanup_guarded(c)))
+    bot.broadcast = None
+    s = object.__new__(_sched.Scheduler)
+    s.bot = bot
+    s.checker = reg.get("local").checker
+    s.config = cfg
+    return s, told, plug
+
+
+def _wait_gone(eng, flag):
+    wait_for(eng, flag)
+
+
+eng, w, reg, cfg, clk = build(hosts=("local",))
+_s17, _told17, _plug17 = _sched_bot(eng)
+
+
+def _prune_breaks():
+    with w.lock:
+        w.pruned.append("broke")
+    raise RuntimeError("no space left on device")
+
+
+reg.get("local").checker.cleanup_images = _prune_breaks
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, getattr(_s17, "_auto_cleanup", None))
+_log17 = io.StringIO()
+with contextlib.redirect_stdout(_log17):
+    eng.release_update(keys=["web"])
+    _wait_gone(eng, lambda: w.pruned)
+    time.sleep(0.05)
+checks["the queued automatic cleanup whose prune breaks tells neither "
+       "Telegram nor the plugins"] = (
+    w.pruned == ["broke"] and _told17 == [] and _plug17 == [])
+checks["…and says it in the log"] = (
+    "no space left on device" in _log17.getvalue()
+    and "Auto cleanup" in _log17.getvalue())
+
+# The same for the walk itself breaking inside the gate (`cleanup_error`
+# from the gate, no host).
+eng, w, reg, cfg, clk = build(hosts=("local",))
+_s17b, _told17b, _plug17b = _sched_bot(eng)
+import container_flags as _cf  # noqa: E402
+_real_cf_cleanup = _cf.cleanup
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, getattr(_s17b, "_auto_cleanup", None))
+_hit17b = []
+
+
+def _walk_breaks(*a, **kw):
+    _hit17b.append(1)
+    raise RuntimeError("walk broke")
+
+
+_cf.cleanup = _walk_breaks
+_log17b = io.StringIO()
+try:
+    with contextlib.redirect_stdout(_log17b):
+        eng.release_update(keys=["web"])
+        _wait_gone(eng, lambda: _hit17b)
+        time.sleep(0.05)
+finally:
+    _cf.cleanup = _real_cf_cleanup
+checks["…nor when the gate's own prune walk breaks"] = (
+    _hit17b == [1] and _told17b == [] and _plug17b == []
+    and "walk broke" in _log17b.getvalue())
+
+# ═════ 18. the scheduled cleanup reports a dropped entry ═══════════════
+eng, w, reg, cfg, clk = build(hosts=("local",))
+_s18, _told18, _plug18 = _sched_bot(eng)
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, getattr(_s18, "_auto_cleanup", None))
+selfupdate.stopping.set()
+try:
+    quiet(eng.release_update, keys=["web"])
+    _wait_gone(eng, lambda: _told18)
+finally:
+    selfupdate.stopping.clear()
+checks["the queued automatic cleanup dropped by a stop tells Telegram "
+       "and the plugins"] = (
+    w.pruned == []
+    and _told18 == [en("cleanup_queue_dropped_stopping")]
+    and _plug18 == [en("cleanup_auto_prefix",
+                       message=en("cleanup_queue_dropped_stopping"))])
+
+# ═════ 19. the disk-warning cleanup queues as well ═════════════════════
+# C1 left it skipping, on the reading that the disk check fires again a
+# few minutes later. It does not: the warning, and the cleanup behind
+# it, are held back for 23 hours (`_disk_warned_at` and the state file),
+# so a skipped one waited a day. Measured here on the old code: skipped,
+# and a second check right after neither warns nor cleans.
+
+
+class _Announce:
+    def __init__(self):
+        self.said = []
+
+    def announce(self, text, **kw):
+        self.said.append(text)
+
+
+def _disk_sched(eng, ck):
+    s, told, plug = _sched_bot(eng)
+    s.bot.broadcast = _Announce()
+    s.checker = ck
+    s._disk_warned_at = None
+    s.config = types.SimpleNamespace(disk_warn_auto_cleanup=True,
+                                     healthcheck_max_starting=0)
+    ck.check_disk_usage = lambda: ("warn", 93, 1.5)
+    ck.reclaimable_bytes = lambda: 0
+    return s
+
+
+eng, w, reg, cfg, clk = build(hosts=("local",))
+_ck19 = reg.get("local").checker
+_s19 = _disk_sched(eng, _ck19)
+quiet(eng.claim_or_queue, "web")
+_ok19 = attempt(quiet, _s19._check_disk_space)
+_early19 = list(w.pruned)
+quiet(eng.release_update, keys=["web"])
+_wait_gone(eng, lambda: w.pruned)
+quiet(_s19._check_disk_space)               # the next disk check
+gone(eng)
+_said19 = _s19.bot.broadcast.said
+checks["the disk-warning cleanup met by a running update is queued and "
+       "runs after it"] = (
+    _ok19[0] and _early19 == [] and w.pruned == ["local"])
+checks["…and announces what it freed with the low-disk prefix"] = (
+    en("cleanup_disk_prefix", message="pruned local") in _said19)
+
+eng, w, reg, cfg, clk = build(hosts=("local",))
+_ck19b = reg.get("local").checker
+_ck19b.backend.add("web", health="unhealthy")
+_s19b = _disk_sched(eng, _ck19b)
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, _s19b._check_disk_space)
+quiet(eng.release_update, keys=["web"])
+_wait_gone(eng, lambda: len(_s19b.bot.broadcast.said) > 1)
+_said19b = _s19b.bot.broadcast.said
+checks["…and a gate that fails is announced with the container"] = (
+    w.pruned == [] and len(_said19b) == 2
+    and "`web`" in _said19b[1]
+    and _said19b[1].startswith(en("cleanup_disk_prefix", message="")))
+
+eng, w, reg, cfg, clk = build(hosts=("local",))
+_ck19c = reg.get("local").checker
+_s19c = _disk_sched(eng, _ck19c)
+
+
+def _disk_prune_breaks():
+    with w.lock:
+        w.pruned.append("broke")
+    raise RuntimeError("read-only file system")
+
+
+_ck19c.cleanup_images = _disk_prune_breaks
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, _s19c._check_disk_space)
+_log19c = io.StringIO()
+with contextlib.redirect_stdout(_log19c):
+    eng.release_update(keys=["web"])
+    _wait_gone(eng, lambda: w.pruned)
+    time.sleep(0.05)
+checks["…and one whose prune breaks stays in the log, as in 2.x"] = (
+    w.pruned == ["broke"] and len(_s19c.bot.broadcast.said) == 1
+    and "read-only file system" in _log19c.getvalue())
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

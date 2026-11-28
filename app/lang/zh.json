@@ -46,6 +46,7 @@
   "cleanup_gate_starting": "{name} 仍在启动",
   "cleanup_gate_restarted": "{name} 已重启",
   "cleanup_gate_host_skipped": "⚠️ 主机 `{host}` 没有响应，因此未被清理。",
+  "cleanup_gate_unread": "⚠️ 排队的清理没有执行：无法读取 {hosts} 上容器的状态，因此没有清理任何内容。回滚镜像已保留。",
   "cleanup_queue_dropped_selfupdate": "⚠️ Docksentry 正在自我更新并即将重启，因此排队的清理没有执行。Docksentry 恢复后请重新运行 /cleanup。",
   "cleanup_queue_dropped_stopping": "⚠️ Docksentry 正在停止，因此排队的清理没有执行。重新运行后请再次执行 /cleanup。",
   "monitor_unhealthy": "🩺 {name} 变为不健康（此前健康状态：{prev}）。",
