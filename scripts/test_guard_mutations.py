@@ -6547,6 +6547,99 @@ GUARDED = [
      '        return False\n',
      'test_web_locked_hint.py'),
 
+    ('the wizard\'s "no password" tick opens the Web UI instead of locking it',
+     'app/web_ui.py',
+     '                    config.web_auth_disabled = True\n',
+     '                    pass\n',
+     'test_wizard_no_password.py'),
+
+    ('…the lock stays out of the way of that choice',
+     'app/web_ui.py',
+     '    if open_by_choice(config):\n'
+     '        return False\n',
+     '    if False:\n'
+     '        return False\n',
+     'test_wizard_no_password.py'),
+
+    ('…only a stored true counts as the choice',
+     'app/web_ui.py',
+     '            and getattr(config, "web_auth_disabled", False) is True)\n',
+     '            and bool(getattr(config, "web_auth_disabled", False)))\n',
+     'test_wizard_no_password.py'),
+
+    ('…and a password beats it',
+     'app/web_ui.py',
+     '    return (not (getattr(config, "web_password", "") or "")\n'
+     '            and getattr(config, "web_auth_disabled", False)',
+     '    return (True\n'
+     '            and getattr(config, "web_auth_disabled", False)',
+     'test_wizard_no_password.py'),
+
+    ('…the tick is written to settings.json',
+     'app/config.py',
+     '        if getattr(self, "web_auth_disabled", False) is True:\n'
+     '            data["web_auth_disabled"] = True\n',
+     '        if False:\n'
+     '            data["web_auth_disabled"] = True\n',
+     'test_wizard_no_password.py'),
+
+    ('…and read back after a restart',
+     'app/config.py',
+     '        self.web_auth_disabled = saved.get("web_auth_disabled") is True\n',
+     '        self.web_auth_disabled = False\n',
+     'test_wizard_no_password.py'),
+
+    ('…the start says once that the Web UI is open without a password',
+     'app/web_ui.py',
+     '        elif open_by_choice(self.config):\n'
+     '            print("Web UI is open without a password, as chosen in the "\n',
+     '        elif False:\n'
+     '            print("Web UI is open without a password, as chosen in the "\n',
+     'test_wizard_no_password.py'),
+
+    ('no backup restore can carry the open state in',
+     'app/config.py',
+     '    "web_setup_done", "ui_mode", "status_view",\n',
+     '    "web_setup_done", "web_auth_disabled", "ui_mode", "status_view",\n',
+     'test_wizard_no_password.py'),
+
+    ('a password set in the wizard or under Settings ends the open state',
+     'app/config.py',
+     '        if getattr(self, "web_password", "") or "":\n'
+     '            self.web_auth_disabled = False\n'
+     '        base = getattr(self, "_boot_state", None)\n',
+     '        if False:\n'
+     '            self.web_auth_disabled = False\n'
+     '        base = getattr(self, "_boot_state", None)\n',
+     'test_wizard_no_password.py'),
+
+    ('…and WEB_PASSWORD in the environment ends it too',
+     'app/config.py',
+     '        if not (getattr(self, "web_password", "") or ""):\n'
+     '            return\n'
+     '        self.web_auth_disabled = False\n'
+     '        from container_store import atomic_write_json\n',
+     '        if True:\n'
+     '            return\n'
+     '        self.web_auth_disabled = False\n'
+     '        from container_store import atomic_write_json\n',
+     'test_wizard_no_password.py'),
+
+    ('…on the disk as well, so removing the variable later locks',
+     'app/config.py',
+     '            atomic_write_json(self.settings_file,\n'
+     '                              {k: v for k, v in saved.items()\n'
+     '                               if k != "web_auth_disabled"}, indent=2)\n',
+     '            pass\n',
+     'test_wizard_no_password.py'),
+
+    ('…leaving the rest of settings.json as it was',
+     'app/config.py',
+     '                              {k: v for k, v in saved.items()\n'
+     '                               if k != "web_auth_disabled"}, indent=2)\n',
+     '                              {}, indent=2)\n',
+     'test_wizard_no_password.py'),
+
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
