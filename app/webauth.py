@@ -231,7 +231,10 @@ class SignInGuard:
         self.limit = int(limit)
         #: {key: [failures, last failure, paused until]}
         self._seen = {}
+        #: {key: tries reserved by `begin` and not yet decided}
+        self._busy = {}
         self._lock = threading.Lock()
+        self._turn = threading.Condition(self._lock)
 
     def _now(self):
         return time.monotonic()
@@ -249,11 +252,67 @@ class SignInGuard:
             left = entry[2] - now
         return max(0, math.ceil(left))
 
+    def begin(self, key, patience=10.0):
+        """Reserve one try for `key` before its password is checked.
+
+        Returns the whole seconds `key` still has to wait, or 0 with a
+        try reserved. A reserved try ends in exactly one of `failed`,
+        `succeeded` or `release`.
+
+        `wait()` before the check and `failed()` after it are not enough
+        on a threaded server, where requests run side by side: a try in
+        flight has to count against the free ones already. After a pause
+        only one try at a time is open, since its failure starts the
+        next pause.
+
+        A request beyond that is not refused; it waits until the tries
+        ahead of it are decided — a browser fires several requests at
+        once with the same right password, and those must get in. If
+        that takes longer than `patience` seconds (real ones, not the
+        guard's clock), it is answered like a one-second pause.
+        """
+        deadline = time.monotonic() + patience
+        with self._turn:
+            while True:
+                now = self._now()
+                entry = self._seen.get(key)
+                if entry is not None and now - entry[1] > self.forget:
+                    self._seen.pop(key, None)
+                    entry = None
+                if entry is not None and entry[2] > now:
+                    return max(1, math.ceil(entry[2] - now))
+                failures = entry[0] if entry is not None else 0
+                busy = self._busy.get(key, 0)
+                if busy < max(1, self.free - failures):
+                    self._busy[key] = busy + 1
+                    return 0
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return 1
+                self._turn.wait(left)
+
+    def _settle_locked(self, key):
+        """One reserved try of `key` is decided. Caller holds the lock."""
+        busy = self._busy.get(key, 0)
+        if busy > 1:
+            self._busy[key] = busy - 1
+        elif busy:
+            self._busy.pop(key, None)
+        self._turn.notify_all()
+
+    def release(self, key):
+        """A reserved try that neither failed nor should forget the
+        failures before it: a right Basic Auth request, or a check that
+        raised."""
+        with self._lock:
+            self._settle_locked(key)
+
     def failed(self, key):
         """Count one failure for `key`. Returns the pause it started, in
         seconds, or 0 while the free tries last."""
         now = self._now()
         with self._lock:
+            self._settle_locked(key)
             entry = self._seen.get(key)
             if entry is None or now - entry[1] > self.forget:
                 entry = [0, now, 0.0]
@@ -273,6 +332,7 @@ class SignInGuard:
         """A sign-in that worked: forget this key's failures."""
         with self._lock:
             self._seen.pop(key, None)
+            self._settle_locked(key)
 
     def _trim_locked(self, now):
         """Back under the limit. Caller holds the lock."""

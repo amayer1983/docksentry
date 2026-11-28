@@ -1062,6 +1062,17 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                       f"sign-in from there is paused for {pause} s")
             time.sleep(FAILED_SIGNIN_DELAY)
 
+        def _password_ok(self, key, check):
+            """Run `check()` for the try `key` has reserved with
+            `signin_guard.begin`. If it raises, the try goes back before
+            the error does — a try left reserved would hold every later
+            request from that address until the patience runs out."""
+            try:
+                return bool(check())
+            except BaseException:
+                self.signin_guard.release(key)
+                raise
+
         def _paused_text(self, wait):
             t = _web_translator(config.language)
             return t("web_login_paused", minutes=max(1, -(-int(wait) // 60)))
@@ -1145,7 +1156,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             # wrong password is a failure like on the form, with the same
             # delay.
             key = self._client_key()
-            wait = self.signin_guard.wait(key)
+            wait = self.signin_guard.begin(key)
             if wait:
                 self._auth_paused = wait
                 return False
@@ -1155,8 +1166,11 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             except Exception:
                 user, pw = "", None
             want_user = getattr(config, "web_username", "") or ""
-            if (pw is not None and webauth.username_matches(user, want_user)
-                    and webauth.verify(pw, current)):
+            if self._password_ok(key, lambda: (
+                    pw is not None
+                    and webauth.username_matches(user, want_user)
+                    and webauth.verify(pw, current))):
+                self.signin_guard.release(key)
                 # Not `succeeded()`: a script signs in like this on every
                 # request, and behind a reverse proxy its successes would
                 # wipe everybody's count. An hour without a failure does.
@@ -1875,8 +1889,15 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             # nothing to log in to.
             if self._check_auth():
                 return self._redirect(nxt)
-            body = self._login_html(t, "", nxt).encode()
-            self.send_response(200)
+            # An address that has to wait is told so on the page already,
+            # not only after the password has been typed once more — with
+            # or without Basic Auth on the request.
+            wait = self.signin_guard.wait(self._client_key())
+            body = self._login_html(
+                t, self._paused_text(wait) if wait else "", nxt).encode()
+            self.send_response(429 if wait else 200)
+            if wait:
+                self.send_header("Retry-After", str(int(wait)))
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             # A login page must never be cached: the next person on this
@@ -1940,11 +1961,12 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             # the password is not even looked at — the right one included,
             # or the pause would still answer the guess.
             key = self._client_key()
-            wait = self.signin_guard.wait(key)
+            wait = self.signin_guard.begin(key)
             if wait:
                 return _answer(429, self._paused_text(wait), wait)
-            ok = (webauth.username_matches(user, getattr(config, "web_username", ""))
-                  and webauth.verify(pw, current))
+            ok = self._password_ok(key, lambda: (
+                webauth.username_matches(user, getattr(config, "web_username", ""))
+                and webauth.verify(pw, current)))
             audit = getattr(getattr(self, "server", None), "audit", None)
             if not ok:
                 # Deliberately one message for a wrong name and a wrong
@@ -2381,10 +2403,14 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             if not (new_pw or renames):
                 return ""
             key = self._client_key()
-            wait = self.signin_guard.wait(key)
+            # Only a try that will be checked takes a slot; an empty one
+            # is not a sign-in and is not counted.
+            wait = (self.signin_guard.begin(key) if given
+                    else self.signin_guard.wait(key))
             if wait:
                 return self._paused_text(wait)
-            if given and webauth.verify(given, stored):
+            if given and self._password_ok(
+                    key, lambda: webauth.verify(given, stored)):
                 self.signin_guard.succeeded(key)
                 return ""
             if given:

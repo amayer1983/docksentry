@@ -134,7 +134,8 @@ checks["after five wrong current passwords, the right one waits too"] = (
     pw_is(inst, "hunter2") and error_of(r).startswith(
         PAUSED.split("{", 1)[0].strip() or "\0"))
 r = inst.login("admin", "hunter2", addr="10.2.0.1")
-checks["…and so does signing in from there"] = r.status == 429
+checks["…and so does signing in from there"] = (
+    r.status == 429 and r.headers.get("retry-after") == "60")
 
 # ── the configured language ──────────────────────────────────────────
 inst = fresh(language="de")
