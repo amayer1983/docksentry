@@ -2879,6 +2879,15 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 ref = self.headers.get("Referer", "/")
                 ref_path = urlparse(ref).path or "/"
                 self._send_redirect(ref_path)
+            elif path == "/api/check":
+                # The V2 list view's "Check" button posts here (v2.js,
+                # `post('/api/check', {})`). Only do_GET had this path, so
+                # the click went through auth and CSRF and then got the
+                # 404 at the end of this method — the button re-enabled
+                # itself and nothing was checked. Same worker as the GET
+                # (the V1 page's link, which stays), same redirect.
+                threading.Thread(target=self._api_check).start()
+                self._send_redirect("/")
             elif path == "/api/cleanup":
                 threading.Thread(target=self._api_cleanup).start()
                 self._send_redirect("/settings?saved=1")

@@ -711,6 +711,8 @@ def _rows():
         P("/api/pin", ("name", "web"), origin=None, referer=None))
     add("gate: unknown POST path", P("/api/nosuch", ("name", "web")))
     add("POST /api/check", P("/api/check"))
+    add("POST /api/check: cross-origin", P("/api/check",
+                                           origin="http://evil.example"))
     add("gate: GET /api/check, no credentials", G("/api/check", auth=None))
     # ── /login, /logout ──
     add("login: ok", P("/login", *LOGIN, ("next", "/settings"), auth=None))
@@ -1124,8 +1126,6 @@ def _mark(table, rows, why, setups=SETUPS):
             table[(_s, _r)] = why
 
 
-_mark(KNOWN_DEFECTS, ["POST /api/check"],
-      "WB1: the V2 Check button posts here and gets a 404")
 _mark(KNOWN_DEFECTS, ["cleanup", "cleanup: lock held"],
       "WB3: the page says 'Settings saved.', and on several hosts only "
       "the local one is pruned")
@@ -1161,7 +1161,8 @@ _mark(KNOWN_DEFECTS, ["selfupdate", "selfupdate: lock held"],
       "no slice yet: the page says 'Settings saved.' whatever happened")
 
 _mark(PINNED_FOR, ["GET /api/check: cross-origin"],
-      "WB1: the POST it adds goes behind the CSRF check; this GET stays")
+      "WB1: the POST it added is behind the CSRF check; this GET stays "
+      "for the V1 page's link")
 _mark(PINNED_FOR, ["update: name=web", "bulk: update web,nas/web"],
       "Q3/Q14: one claim of the update lock runs the whole batch")
 _mark(PINNED_FOR, ["major: confirm web, lock held"],
@@ -1184,7 +1185,11 @@ BRANCH_NOTES = {
             "then `_check_csrf` (:1010, Origin or Referer host == Host), "
             "then the audit (:2214) and backup seams, then the path. GETs "
             "get `_check_auth` only. An unknown path is the 404 at :3537.",
-    "POST /api/check": "no POST branch: the 404 at :3537 (the GET is :2172).",
+    "POST /api/check": "no POST branch on main: the 404 at :3537 (the GET "
+                       "is :2172). Since WB1 a branch next to /api/cleanup "
+                       "starts the same `_api_check` thread as the GET and "
+                       "redirects to /, behind auth and CSRF; the V2 Check "
+                       "button posts here.",
     "login": ":2261 → `_do_login` (:1756): CSRF-checked, no auth; a "
              "failure sleeps 0.5 s and answers 401; `next` must be local.",
     "logout": ":1867 → `_do_logout` (:1809), before the auth gate.",
@@ -1535,25 +1540,97 @@ EXPECTED = {
                          '"web"}, "source": "web", "target": "web"}'],
                'backups': 1}},
     # ── POST /api/check ─────────────────────────────────────────────
-    # no POST branch: the 404 at :3537 (the GET is :2172).
+    # no POST branch on main: the 404 at :3537 (the GET is :2172). Since WB1
+    # a branch next to /api/cleanup starts the same `_api_check` thread as
+    # the GET and redirects to /, behind auth and CSRF; the V2 Check button
+    # posts here.
     ('multi', 'POST /api/check'): {'steps': [{'do': 'POST /api/check',
-                'http': '404 | Content-Type: text/html; charset=utf-8 | body: '
-                        '<h1>404</h1>'}],
+                'http': '303 | Location: /',
+                'out': ["<log> Web UI check error on dead: Command '['docker', '-H', "
+                        "'ssh://dead', 'ps', '--format', '{{.Names}}|{{.Image}}']' timed "
+                        'out after 30 seconds',
+                        '<log> Web UI check error on refused: could not list containers '
+                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Connection '
+                        'refused',
+                        '<log> Web UI check error on flaky: registry did not answer in 15s',
+                        '<telegram> 🔄 *2 updates*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01\n'
+                        '• [web](https://github.com/example/web/releases/latest) @nas '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [4 buttons]',
+                        '<webhook ok> {"containers": [{"compose": false, "created": '
+                        '"2026-01-01", "image": "nginx:1.25", "name": "web", '
+                        '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
+                        'MB", "source_url": '
+                        '"https://github.com/example/web/releases/latest"}, {"compose": '
+                        'false, "created": "2026-01-01", "image": "nginx:1.25", '
+                        '"na…#56a7491d0c'],
+                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                                   'inspect --format ×2, inspect --format t=5, inspect '
+                                   '--format t=10, inspect --format t=5',
+                          'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                                 'inspect --format ×2, inspect --format t=10, inspect '
+                                 '--format t=5',
+                          'dead': 'ps --format',
+                          'refused': 'ps --format'},
+                'events': ['check_all@local',
+                           'check_all@nas',
+                           'check_all@dead',
+                           'check_all@refused',
+                           'check_all@flaky']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
                'backups': 1}},
     ('one', 'POST /api/check'): {'steps': [{'do': 'POST /api/check',
-                'http': '404 | Content-Type: text/html; charset=utf-8 | body: '
-                        '<h1>404</h1>'}],
+                'http': '303 | Location: /',
+                'out': ['<telegram> 🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
+                        '<webhook ok> {"containers": [{"compose": false, "created": '
+                        '"2026-01-01", "image": "nginx:1.25", "name": "web", '
+                        '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
+                        'MB", "source_url": '
+                        '"https://github.com/example/web/releases/latest"}], "count": 1, '
+                        '"event": "updates_available"}'],
+                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                                   'inspect --format ×2, inspect --format t=10, inspect '
+                                   '--format t=5'},
+                'events': ['check_all@local']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
                'backups': 1}},
     ('headless', 'POST /api/check'): {'steps': [{'do': 'POST /api/check',
-                'http': '404 | Content-Type: text/html; charset=utf-8 | body: '
-                        '<h1>404</h1>'}],
+                'http': '303 | Location: /',
+                'out': ['<webhook ok> {"containers": [{"compose": false, "created": '
+                        '"2026-01-01", "image": "nginx:1.25", "name": "web", '
+                        '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
+                        'MB", "source_url": '
+                        '"https://github.com/example/web/releases/latest"}], "count": 1, '
+                        '"event": "updates_available"}'],
+                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                                   'inspect --format ×2, inspect --format t=10, inspect '
+                                   '--format t=5'},
+                'events': ['check_all@local']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
                'backups': 1}},
+    ('multi', 'POST /api/check: cross-origin'): {'steps': [{'do': "POST /api/check origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'}],
+     'state': {'pending': ['web@local', 'web@nas']}},
+    ('one', 'POST /api/check: cross-origin'): {'steps': [{'do': "POST /api/check origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'}],
+     'state': {'pending': ['web@local']}},
+    ('headless', 'POST /api/check: cross-origin'): {'steps': [{'do': "POST /api/check origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'}],
+     'state': {'pending': ['web@local']}},
     ('multi', 'gate: GET /api/check, no credentials'): {'steps': [{'do': 'GET /api/check auth=None',
                 'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
                         'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],

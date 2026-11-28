@@ -3481,6 +3481,41 @@ GUARDED = [
      "                pass",
      "test_web_action_matrix.py"),
 
+    # WB1: the V2 list view's Check button posts /api/check, which only
+    # do_GET answered (404). Measured by hand: dropping the thread start
+    # turns the three T5 POST rows red; renaming the POST path, or the
+    # path v2.js posts, turns test_v2_endpoints red (6 FAIL each);
+    # exempting the path from the CSRF check turns the three T5
+    # cross-origin POST rows red. None with a traceback.
+    ("the V2 list view's Check button starts a check on the server",
+     "app/web_ui.py",
+     "                # (the V1 page's link, which stays), same redirect.\n"
+     "                threading.Thread(target=self._api_check).start()\n",
+     "                # (the V1 page's link, which stays), same redirect.\n",
+     "test_web_action_matrix.py"),
+
+    ("…do_POST answers the path the V2 Check button posts",
+     "app/web_ui.py",
+     '            elif path == "/api/check":\n                # The V2 list view\'s',
+     '            elif path == "/api/check-gone":\n                # The V2 list view\'s',
+     "test_v2_endpoints.py"),
+
+    ("…and the button posts the path do_POST answers",
+     "app/static/v2.js",
+     "            post('/api/check', {}).then(function () {\n",
+     "            post('/api/check_all', {}).then(function () {\n",
+     "test_v2_endpoints.py"),
+
+    ("…and a POST /api/check from another site is refused",
+     "app/web_ui.py",
+     '            if not self._check_csrf():\n'
+     '                return self._send_forbidden("CSRF check failed")\n'
+     '            path = self._get_path()\n',
+     '            if not self._check_csrf() and self._get_path() != "/api/check":\n'
+     '                return self._send_forbidden("CSRF check failed")\n'
+     '            path = self._get_path()\n',
+     "test_web_action_matrix.py"),
+
     # Follow-up to T5: a self-update queued behind the lock is handed
     # over by the Web worker once it releases. Dropping the hand-over or
     # running it before the release both turn the two "hands over" rows
