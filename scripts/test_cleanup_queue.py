@@ -1027,6 +1027,43 @@ checks["a gate that is clean at its very end but loses the claim to an "
     _took13c == [True] and _said13c == [] and _still13c and done13c
     and w.pruned == ["local"])
 
+# The same, but the update is quick: it recreates `web` and gives the
+# lock back before the gate's next look. Its release found the gate
+# alive and left it, and the gate, at its end, failed with "`web`
+# restarted" — the update's own restart (C1 review 4, on 77fe105). A
+# claim between two looks starts the gate over, a full window.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+_b13d = reg.get("local").checker.backend
+_b13d.add("web", health="starting")
+_took13d = []
+
+
+def _late_healthy_d(b):
+    if clk.clock() >= 570:
+        b.ctr["web"]["health"] = "healthy"
+    if clk.clock() >= 600 and not _took13d:
+        _took13d.append(quiet(eng.claim_update, keys=["web"]))
+
+
+def _quick_update(c):
+    if _took13d == [True]:
+        _b13d.ctr["web"]["started"] = "2026-11-28T10:20:00Z"
+        quiet(eng.release_update, keys=["web"])
+        _took13d.append("released")
+
+
+_b13d.on_inspect = _late_healthy_d
+clk.on_sleep = _quick_update
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+quiet(eng.release_update, keys=["web"])
+done13d = settle(eng, got)
+checks["a quick update at the gate's very end, done before its next "
+       "look, starts the gate over instead of failing it"] = (
+    _took13d == [True, "released"] and done13d and w.pruned == ["local"]
+    and [k for k, _h in flat(got)] == ["pruned local"])
+
 # ═════ 14. lock releases that go around release_update ═════════════════
 # Second review of C1: two ways the lock comes free without
 # `release_update`, and so without its kick. The entry stayed, and every
@@ -1138,6 +1175,21 @@ checks["…and the plugins, with the automatic run's prefix"] = (
 # the hold as well.
 eng, w, reg, cfg, clk = build()
 got = []
+_gap16 = []
+_ci16 = reg.get("local").checker.cleanup_images
+
+
+def _batch_mid_prune():
+    # Host nas's batch, coming while a prune holds the lock in the gap.
+    if getattr(eng, "_drain_holds", 0):
+        ok = quiet(eng.claim_update)
+        _gap16.append(ok)
+        if ok:
+            quiet(eng.release_update)
+    return _ci16()
+
+
+reg.get("local").checker.cleanup_images = _batch_mid_prune
 eng.hold_drain()                            # the pass (`_hold_queue`)
 quiet(eng.claim_update)                     # host local's batch
 _o16 = attempt(quiet, ask, eng, reg, ["local", "nas"], got)
@@ -1154,7 +1206,8 @@ checks["a cleanup queued during a scheduled pass does not prune between "
        "two hosts' batches"] = (
     _o16[0] and keys_of(_o16[1]) == ["cleanup_queued"]
     and _mid16 == [] and _mid16b == [])
-checks["…so the next host's batch gets its claim"] = _claim16 is True
+checks["…so the next host's batch gets its claim"] = (
+    _claim16 is True and all(_gap16))
 quiet(eng.let_drain_go)                     # the pass ends
 done16 = settle(eng, got)
 checks["…and the end of the pass starts it"] = (
@@ -1181,6 +1234,63 @@ done16c = settle(eng, got)
 checks["a cleanup queued during a scheduled pass runs once _after_tick "
        "ends the pass"] = (
     _mid16c == [] and done16c and w.pruned == ["local"])
+
+# The pass begins during the gate's last look, clean and at the end of
+# its window: `blocked` at the top of that turn saw no hold yet. The gate
+# claimed and pruned in the middle of the pass (C1 review 4, measured on
+# 77fe105: pruned with one hold, and the batch's claim refused).
+eng, w, reg, cfg, clk = build()
+got = []
+_held16e = []
+
+
+def _pass_begins(b):
+    if clk.clock() >= 30 and not _held16e:
+        eng.hold_drain()
+        _held16e.append(clk.clock())
+
+
+reg.get("local").checker.backend.on_inspect = _pass_begins
+_ci16e = reg.get("local").checker.cleanup_images
+_during16e = []
+
+
+def _prune16e():
+    _during16e.append(getattr(eng, "_drain_holds", 0))
+    return _ci16e()
+
+
+reg.get("local").checker.cleanup_images = _prune16e
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+quiet(eng.release_update, keys=["web"])
+wait_for(eng, lambda: bool(w.pruned) or bool(_held16e))
+gone(eng)
+_mid16e = list(w.pruned)
+_still16e = getattr(eng, "_queued_cleanup", None) is not None
+quiet(eng.let_drain_go)
+done16e = settle(eng, got)
+checks["a pass that begins during the gate's last look keeps the gate "
+       "from pruning, and its end runs it"] = (
+    _held16e == [30.0] and _mid16e == [] and _still16e and done16e
+    and sorted(w.pruned) == ["local", "nas"] and _during16e == [0])
+
+# A /cleanup asked for directly in that gap, with nothing queued, prunes
+# at once — as in 2.x, and the next batch can lose its claim to it. The
+# hold lets it through because the pass's own cleanups go the same way
+# (`cleanup_guarded`). Pinned as measured; whether the hold should hold
+# it too is open (C1 review 4).
+eng, w, reg, cfg, clk = build()
+got = []
+eng.hold_drain()
+quiet(eng.claim_update)
+quiet(eng.release_update)                   # host local's batch done
+_o16f = attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+quiet(eng.let_drain_go)
+checks["a cleanup asked for directly between two hosts' batches still "
+       "prunes at once, as in 2.x"] = (
+    _o16f[0] and keys_of(_o16f[1]) == ["pruned local", "pruned nas"]
+    and sorted(w.pruned) == ["local", "nas"])
 
 # ═════ 17. a prune that itself fails stays in the log, as in 2.x ═══════
 # My decision of 28.11.: the scheduled cleanup reports a gate that

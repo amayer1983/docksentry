@@ -256,9 +256,13 @@ LOCK_OPS = {
     # self-update hand-on, as `cleanup_guarded` does; the bare release is
     # for the claim that finds its entry gone (dropped meanwhile). The
     # second hand-on release gives back a claim that found the lock was
-    # taken while the gate looked (C1 review): it starts over.
+    # taken while the gate looked (C1 review): it starts over. The third
+    # gives back a claim made after a scheduled pass began during the
+    # last look (C1 review 4): the pass's end starts the gate again.
     ("cleanup_queue.py", "_gate"):
         ("CLAIM", ["claim_update()", "release_update()",
+                   "release_update(after=getattr(engine, "
+                   "'_hand_on_selfupdate', None))",
                    "release_update(after=getattr(engine, "
                    "'_hand_on_selfupdate', None))",
                    "release_update(after=getattr(engine, "
@@ -675,7 +679,7 @@ BUSY_MESSAGES = {
     # The cleanup queue (C1): met by an update, a cleanup waits for it.
     ("cleanup_queue.py", "queue", "cleanup_queued"):
         (1, "queue: a cleanup waits behind the updates, said once"),
-    ("cleanup_queue.py", "blocked", "has_queued_updates"):
+    ("cleanup_queue.py", "_ahead", "has_queued_updates"):
         (1, "not a sentence: the engine method a waiting cleanup asks"),
     ("cleanup_queue.py", "_gate", "cleanup_queue_dropped_stopping"):
         (1, "queue: the waiting cleanup dropped in a stop, said by its gate"),

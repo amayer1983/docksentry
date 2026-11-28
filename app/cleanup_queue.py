@@ -24,8 +24,9 @@ Container alle sauber laufen und sicher auf healthy stehen"):
   not be read — and the rollback images stay.
 * An update asked for while it waits goes first. The gate then ends, and
   the next release starts it again from the beginning — also when that
-  update came and went while the gate was looking: the lock's claim
-  count tells.
+  update came and went while the gate was looking or between two of its
+  looks: the lock's claim count tells. A scheduled pass that begins
+  during the gate's last look holds it back the same way.
 * A stop or a self-update while it waits: it does not run, and the asker
   is told — the queue lives in memory and goes with the process.
 
@@ -135,9 +136,17 @@ def blocked(engine):
     update queued, a scheduled pass under way, a self-update waiting or
     under way."""
     try:
-        lock = engine._update_lock
-        if lock.locked():
+        if engine._update_lock.locked():
             return True
+    except Exception:                                       # noqa: BLE001
+        return True
+    return _ahead(engine)
+
+
+def _ahead(engine):
+    """`blocked` without the lock test: what goes first even once the
+    gate holds the lock itself."""
+    try:
         has = getattr(engine, "has_queued_updates", None)
         if has is not None and has():
             return True
@@ -511,6 +520,7 @@ def _gate(engine, entry):
     tracks, trust = {}, {}
     start = clock()
     me = threading.current_thread()
+    last = None
     while True:
         if _being_stopped():
             drop(engine, "cleanup_queue_dropped_stopping")
@@ -526,6 +536,16 @@ def _gate(engine, entry):
                 if getattr(engine, "_cleanup_thread", None) is me:
                     engine._cleanup_thread = None
                 return
+        if gen is not None and last is not None and gen != last:
+            # Something claimed and gave the lock back between two looks;
+            # its release found this gate alive and left it. What that
+            # update recreated is no crash: start over, a full window
+            # (C1 review 4: a quick update at the very end failed the
+            # gate with "`web` restarted").
+            tracks.clear()
+            trust.clear()
+            start = clock()
+        last = gen
         now = clock()
         try:
             bad, down, unread = _poll(entry, tracks, trust, now, stable)
@@ -541,6 +561,16 @@ def _gate(engine, entry):
                     # update on a host looked at before a slow one can
                     # start and end inside it. What it recreated was not
                     # seen: start over, a full window.
+                    engine.release_update(
+                        after=getattr(engine, "_hand_on_selfupdate", None))
+                    return
+                if _ahead(engine):
+                    # A scheduled pass began during this look: its hold
+                    # (`hold_drain`) needs no lock, so `blocked` at the
+                    # top of the turn could not see it, and its first
+                    # batch would have found this prune holding the
+                    # lock (C1 review 4, measured on 77fe105). Its end
+                    # (`let_drain_go`) kicks this again.
                     engine.release_update(
                         after=getattr(engine, "_hand_on_selfupdate", None))
                     return

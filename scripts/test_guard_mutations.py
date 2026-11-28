@@ -10727,6 +10727,20 @@ GUARDED = [
      '            if not r.text and r.key == "cleanup_error":\n',
      '            if False:\n',
      'test_cleanup_queue.py'),
+    # C1, fourth review (28.11.): both red on 77fe105 in sections 13 and
+    # 16 of test_cleanup_queue.py; each mutation applied by hand in a
+    # copy, red without a traceback.
+    ("a pass that begins during the gate's last look keeps it from "
+     "pruning",
+     'app/cleanup_queue.py',
+     '                if _ahead(engine):\n',
+     '                if False:\n',
+     'test_cleanup_queue.py'),
+    ("a claim between two of the gate's looks starts it over",
+     'app/cleanup_queue.py',
+     '        if gen is not None and last is not None and gen != last:\n',
+     '        if False:\n',
+     'test_cleanup_queue.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
