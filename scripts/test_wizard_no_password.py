@@ -432,9 +432,11 @@ def _answer(text):
 
 
 _LOCKED_NOTE = _lang("en").get("web_import_locked")
+# Built from the export above, so an export that failed leaves no
+# settings and the checks below go red instead of the procedure dying.
 old_bundle = dict(exported)
-old_bundle["settings"] = {k: v for k, v in exported["settings"].items()
-                          if k != FLAG}
+old_bundle["settings"] = {k: v for k, v in
+                          exported.get("settings", {}).items() if k != FLAG}
 ob_dir = _data_dir()
 ob = _boot(ob_dir)
 ob_st, _h, ob_text = _import(ob, old_bundle)
