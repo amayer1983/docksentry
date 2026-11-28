@@ -367,62 +367,124 @@ try:
         and "nicht erreichbar" in line(de, "dead", "timeout", 60))
 
     # ── the scheduled check's alert ──────────────────────────────────
+    # A real Broadcast, so both legs are seen: Telegram, and the notifier
+    # that carries e-mail, ntfy, Gotify, Matrix, webhook, Apprise and the
+    # Discord channel. The short sentence is Telegram's (UX1-UX5 are its
+    # look); the others have no /hosts check to look the reason up with,
+    # so they keep the old alert with the reason in it (#2).
     import scheduler as sched
+    from broadcast import Broadcast
     from update_checker import ContainerListUnavailable
 
     _printed = []
 
-    def _alert(err, endpoint="ssh://nas"):
+    class _Rec:
+        enabled = True
+
+        def __init__(self):
+            self.got = []
+
+        def has_channels(self):
+            return True
+
+        def send_message(self, text, **_kw):
+            self.got.append(text)
+
+    def _alert(err, endpoint="ssh://nas", seam=True):
         s = sched.Scheduler.__new__(sched.Scheduler)
-        told = []
-        s.bot = types.SimpleNamespace(
-            t=en, broadcast=types.SimpleNamespace(tell=told.append))
+        tg, others = _Rec(), _Rec()
+        if seam:
+            s.bot = types.SimpleNamespace(
+                t=en, broadcast=Broadcast(telegram=tg, notifier=others))
+        else:
+            s.bot = types.SimpleNamespace(
+                t=en, broadcast=None, enabled=True,
+                send_message=tg.send_message, notifier=others)
         s.hosts = [types.SimpleNamespace(name="nas", endpoint=endpoint,
                                          is_local=False)]
         sink = io.StringIO()
         with contextlib.redirect_stdout(sink):
             s._host_failed("nas", err)
         _printed.append(sink.getvalue())
-        return told
+        return tg.got, others.got
 
-    told = _alert(ContainerListUnavailable(
-        "could not list containers (rc=255): " + REFUSED))
+    _refused_err = ("could not list containers (rc=255): " + REFUSED)
+    told, others = _alert(ContainerListUnavailable(_refused_err))
     checks["scheduler: a refused host's alert is the sentence"] = (
         told == [line(en, "nas", "refused")])
-    told = _alert(subprocess.TimeoutExpired(["docker", "ps"], 30))
+    checks["…the other channels keep the reason (no /hosts check there)"] = (
+        others == [en("host_check_failed", host="nas", error=_refused_err)])
+    told, others = _alert(subprocess.TimeoutExpired(["docker", "ps"], 30))
     checks["…a dead one's says Docker is not answering"] = (
         told == [line(en, "nas", "timeout")])
+    checks["…and the other channels how long it waited"] = (
+        others == [en("host_check_failed", host="nas",
+                      error=en("error_timed_out", seconds=30))])
+    _other_err = ("could not list containers (rc=255): "
+                  "kex_exchange_identification: read: Connection reset "
+                  "by peer")
+    told, others = _alert(ContainerListUnavailable(_other_err))
+    checks["…'other' sends Telegram to /hosts check, nobody else"] = (
+        told == [line(en, "nas", "other")]
+        and others == [en("host_check_failed", host="nas",
+                          error=_other_err)]
+        and "/hosts" not in "".join(others))
+    told, others = _alert(ContainerListUnavailable(_refused_err),
+                          seam=False)
+    checks["…the same two texts without the seam wired in"] = (
+        told == [line(en, "nas", "refused")]
+        and others == [en("host_check_failed", host="nas",
+                          error=_refused_err)])
     checks["…and logs nothing twice: _run printed the words already"] = (
         "unreachable" not in "".join(_printed))
     hostdiag._home_ssh = lambda: NO_SSH_DIR
+    _denied = ("could not list containers (rc=255): user@nas: Permission "
+               "denied (publickey).")
     try:
-        told = _alert(ContainerListUnavailable(
-            "could not list containers (rc=255): user@nas: Permission "
-            "denied (publickey)."))
+        told, others = _alert(ContainerListUnavailable(_denied))
     finally:
         hostdiag._home_ssh = _real_home
     checks["…an SSH refusal keeps its hint underneath"] = (
         told == [line(en, "nas", "ssh_login") + "\n\n" + hint])
-    told = _alert(RuntimeError("registry did not answer in 15s"))
+    checks["…on every channel"] = (
+        others == [en("host_check_failed", host="nas",
+                      error=_denied + "\n\n" + hint)])
+    told, others = _alert(RuntimeError("registry did not answer in 15s"))
     checks["…a check that failed otherwise keeps its words"] = (
-        told == [en("host_check_failed", host="nas",
-                    error="registry did not answer in 15s")])
+        told == others == [en("host_check_failed", host="nas",
+                              error="registry did not answer in 15s")])
 
     # ── every language carries every word ────────────────────────────
     _kinds_all = ("timeout", "refused", "ssh_login", "ssh_hostkey",
                   "ssh_config", "dns", "no_route", "docker_down",
                   "docker_access", "no_docker", "other", "other_local")
+    # Each sentence has English's placeholders, no more and no fewer
+    # (a translation that drops {seconds} or {host} still renders, and
+    # says less), none is left unfilled, and its backticks pair up.
+    import json
+    import re
+    _ph = re.compile(r"\{(\w+)\}")
+    _lang_dir = os.path.join(os.path.dirname(os.path.abspath(
+        hostslib.__file__)), "lang")
+    with open(os.path.join(_lang_dir, "en.json"), encoding="utf-8") as f:
+        _en_raw = json.load(f)
     _missing = []
     for lang in "ar de en es fr hi it ja ko nl pl pt ru tr uk zh".split():
         t = get_translator(lang)
+        with open(os.path.join(_lang_dir, f"{lang}.json"),
+                  encoding="utf-8") as f:
+            raw = json.load(f)
         for k in [f"host_dead_{x}" for x in _kinds_all] + [
                 "host_dead", "host_dead_retry", "status_host_dead",
                 "status_host_dead_retry"]:
-            v = t(k, host="h", why="w", seconds=1)
-            if v == k or not v:
+            v = t(k, host="HOSTX", why="WHYX", seconds=987)
+            if v == k or not v or k not in raw:
                 _missing.append(f"{lang}:{k}")
-        if "{" in t("host_dead_retry", host="h", why="w", seconds=1):
-            _missing.append(f"{lang}: placeholder left")
+                continue
+            if sorted(_ph.findall(raw[k])) != sorted(_ph.findall(_en_raw[k])):
+                _missing.append(f"{lang}:{k}: placeholders")
+            if "{" in v or v.count("`") % 2:
+                _missing.append(f"{lang}:{k}: placeholder left or odd `")
     checks["every language has every sentence and every kind"] = (
         not _missing)
     if _missing:

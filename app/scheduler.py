@@ -194,11 +194,15 @@ class Scheduler:
                 detail += "\n\n" + extra
         except Exception:
             extra = ""
-        # A host that did not answer at all is one sentence, like in the
-        # chats (UX5); the raw words are in the log line `_run` printed.
-        # No next try: the scheduler keeps no dead-host memory, its next
-        # try is the next scheduled check. A host that answered and
-        # failed otherwise keeps its words.
+        full = self.bot.t("host_check_failed", host=host_name or "local",
+                          error=detail)
+        # A host that did not answer at all is one sentence in Telegram,
+        # like in the chats (UX5); the raw words are in the log line `_run`
+        # printed, and `/hosts check` shows them. No next try: the
+        # scheduler keeps no dead-host memory, its next try is the next
+        # scheduled check. The other channels have no `/hosts check`, so
+        # they keep the full alert with the reason. A host that answered
+        # and failed otherwise keeps its words everywhere.
         import container_flags
         if container_flags.host_lost(err):
             import hosts as hostslib
@@ -206,10 +210,9 @@ class Scheduler:
             who = host if host is not None else types.SimpleNamespace(
                 name=host_name or "local", is_local=not host_name)
             self._tell(hostslib.dead_words(who, err, self.bot.t, log=False)
-                       + ("\n\n" + extra if extra else ""))
+                       + ("\n\n" + extra if extra else ""), others=full)
             return
-        self._tell(self.bot.t("host_check_failed", host=host_name or "local",
-                              error=detail))
+        self._tell(full)
 
     def _host_recovered(self, host_name):
         state = getattr(self, "_host_failures", None) or {}
@@ -219,9 +222,10 @@ class Scheduler:
         self._tell(self.bot.t("host_check_recovered",
                               host=host_name or "local"))
 
-    def _tell(self, text):
+    def _tell(self, text, others=None):
         """Every channel, not just Telegram — a host dropping out is not
-        a Telegram-only fact."""
+        a Telegram-only fact. `others` is what the channels other than
+        Telegram get instead of `text` (`Broadcast.tell`)."""
         # `Broadcast.tell`, which is exactly what the two calls that
         # used to stand here were: Telegram without `auto` (so past the
         # quiet gate) and the plugins marked urgent (so past theirs).
@@ -232,7 +236,10 @@ class Scheduler:
         try:
             seam = getattr(self.bot, "broadcast", None)
             if seam is not None:
-                seam.tell(text)
+                if others is None:
+                    seam.tell(text)
+                else:
+                    seam.tell(text, others=others)
             else:
                 # No seam wired in — only outside `main.py`, but then the
                 # fallback has to do BOTH legs, or it quietly becomes the
@@ -241,6 +248,8 @@ class Scheduler:
                     self.bot.send_message(text)
                 notifier = getattr(self.bot, "notifier", None)
                 if notifier is not None and notifier.has_channels():
+                    if others is not None:
+                        text = others
                     notifier.send_message(text, urgent=True)
         except Exception as e:
             print(f"Could not report the host state change: {e}")

@@ -304,10 +304,12 @@ class Unreachable(namedtuple("Unreachable", "host error hint")):
 
     `error` is meant for a person (a timeout says how long we waited);
     `hint` is hostdiag's sentence for an SSH host, or "". `reply()` is
-    the `host_unreachable_short` one-liner Discord builds by hand.
-    Telegram's `/status`, `/check` and `/update <name>` rendered it too
-    from W3 on; since UX5 they say `hosts.dead_words` instead, the hint
-    underneath.
+    the `host_unreachable_short` one-liner, and nothing in app/ calls it
+    any more: Discord builds that line by hand, and Telegram's `/status`,
+    `/check` and `/update <name>`, which rendered it from W3 on, say
+    `hosts.dead_words` since UX5, the hint underneath. It stays only
+    because test_find_on_hosts reads the walk's entries through it (the
+    host's name, "local", the local flag).
 
     `raw` is the CLI's words (or the remembered ones, for a host that
     was skipped), for a chat that says it short (UX5, `hosts.dead_words`);

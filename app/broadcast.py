@@ -119,7 +119,7 @@ class Broadcast:
             return tg.send_message(text)
         return None
 
-    def tell(self, text, skip=()):
+    def tell(self, text, skip=(), others=None):
         """Every channel, and not silenced by quiet hours.
 
         `skip` names channels this one message must not reach. It exists
@@ -140,6 +140,14 @@ class Broadcast:
         parameter on `announce`: which of the two a message is, is a
         property of the message, and a caller that has to pass a boolean
         gets it wrong eventually.
+
+        `others`, when given, is what the channels other than Telegram
+        get instead of `text`. For one case so far: a host the scheduled
+        check could not reach is one short sentence in Telegram, which
+        points at `/hosts check` for the reason (UX5). E-mail, ntfy or a
+        webhook have no `/hosts check`, so they keep the reason in the
+        message itself, or they would be back to a reason sitting in a
+        log nobody opens (#2).
         """
         tg = self.telegram
         if tg is not None and getattr(tg, "enabled", False):
@@ -147,6 +155,7 @@ class Broadcast:
         notifier = self.notifier
         try:
             if notifier is not None and notifier.has_channels():
-                notifier.send_message(text, skip=skip, urgent=True)
+                notifier.send_message(text if others is None else others,
+                                      skip=skip, urgent=True)
         except Exception as e:
             self.log(f"Could not fan out a report: {e}")

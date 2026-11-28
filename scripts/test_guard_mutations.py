@@ -6557,13 +6557,13 @@ GUARDED = [
      "        if tg is not None and getattr(tg, \"enabled\", False):\n"
      "            return tg.send_message(text)\n"
      "        return None\n\n"
-     "    def tell(self, text, skip=()):",
+     "    def tell(self, text, skip=(), others=None):",
      "        if self.notifier is not None:\n"
      "            self.notifier.send_message(text)\n"
      "        if tg is not None and getattr(tg, \"enabled\", False):\n"
      "            return tg.send_message(text)\n"
      "        return None\n\n"
-     "    def tell(self, text, skip=()):",
+     "    def tell(self, text, skip=(), others=None):",
      "test_update_queue_sweep.py"),
 
     ("…and the drain's notices go to every channel",
@@ -9416,8 +9416,35 @@ GUARDED = [
      "test_dead_host_line.py"),
     ("…its SSH hint underneath",
      "app/scheduler.py",
+     '                       + ("\\n\\n" + extra if extra else ""), others=full)\n',
+     '                       + "", others=full)\n',
+     "test_dead_host_line.py"),
+    ("…while the other channels keep the alert with the reason (#2)",
+     "app/scheduler.py",
+     '                       + ("\\n\\n" + extra if extra else ""), others=full)\n',
      '                       + ("\\n\\n" + extra if extra else ""))\n',
-     '                       + "")\n',
+     "test_dead_host_line.py"),
+    ("…handed on to the seam",
+     "app/scheduler.py",
+     "                    seam.tell(text, others=others)\n",
+     "                    seam.tell(text)\n",
+     "test_dead_host_line.py"),
+    ("…and by the fallback without one",
+     "app/scheduler.py",
+     "                    if others is not None:\n"
+     "                        text = others\n",
+     "                    if others is not None:\n"
+     "                        pass\n",
+     "test_dead_host_line.py"),
+    ("Broadcast.tell: `others` is what the channels besides Telegram get",
+     "app/broadcast.py",
+     "                notifier.send_message(text if others is None else others,\n",
+     "                notifier.send_message(text,\n",
+     "test_dead_host_line.py"),
+    ("every language keeps the dead-host sentence's placeholders",
+     "app/lang/de.json",
+     "oben nicht mitgezählt · nächster Versuch in {seconds} s\",\n",
+     "oben nicht mitgezählt · nächster Versuch in 60 s\",\n",
      "test_dead_host_line.py"),
     ("…and its words logged once, by _run",
      "app/scheduler.py",
