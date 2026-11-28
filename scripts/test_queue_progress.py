@@ -828,10 +828,10 @@ checks["the deferred check after a restart is one status message over "
 from i18n import get_translator as _gt                       # noqa: E402
 import update_engine as _ue                                  # noqa: E402
 x = build(SIX)
-_ue._note_job(x.eng, "web", 1, 6)
+_ok, _e = attempt(lambda: (_ue._note_job(x.eng, "web", 1, 6),
+                           x.eng.job_words("local", _gt("de")))[1])
 checks["the job's words are German in German"] = (
-    x.eng.job_words("local", _gt("de"))
-    == "Läuft gerade · `local`: `web`, 1/6, danach 5 weitere."
+    _ok and _e == "Läuft gerade · `local`: `web`, 1/6, danach 5 weitere."
     and _gt("de")("update_queued_after", name="db", pos=1).startswith(
         "🕒 `db` im Anschluss eingereiht — Platz 1."))
 
