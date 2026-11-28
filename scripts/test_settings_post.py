@@ -71,6 +71,11 @@ class FakeConfig(types.SimpleNamespace):
             channel_smtp_enabled=True, channel_ntfy_enabled=True,
             channel_gotify_enabled=True, channel_matrix_enabled=True,
             channel_apprise_enabled=True,
+            # Open by choice ("no password" ticked in the wizard): an
+            # instance that has been set up. Without it, no password
+            # means a first run, where the Discord bot's credentials ask
+            # for the setup code (test_setup_code.py covers that).
+            web_auth_disabled=True,
             saves=0,
         )
         base.update(kw)

@@ -3,8 +3,9 @@
 
 An instance nobody has set up yet has no password. Its start prints a
 setup code, and setting the first password (wizard or Settings),
-ticking "no password" or importing a backup that brings either one asks
-for it. The code is only in the container's log.
+ticking "no password", setting up who commands the Discord bot, or
+importing a backup that brings any of these asks for it. The code is
+only in the container's log.
 
 What holds:
 
@@ -19,12 +20,17 @@ What holds:
     and in the pause even the right code waits; an empty one is not
     counted;
   * Settings: a first password needs the code, any other save does not;
-  * the Web import needs it for a bundle that brings a password or the
-    "no password" choice, and not for one that brings neither;
+  * the Web import needs it for a bundle that brings a password, the
+    "no password" choice or the Discord bot's credentials, server or
+    allowed users, and not for one that brings none of them;
+  * Connections: changing the Discord bot's token, application, server
+    or allowed users needs it (the bot takes commands from Discord, and
+    a backup sent to it restores every setting), a save that leaves the
+    bot alone does not;
   * once a password is set, or the instance is open by choice, nothing
     asks for the code;
-  * the wizard and Settings show a field for the code while it is
-    needed, and never the code itself; the wizard's first step does not
+  * the wizard, Settings and Connections show a field for the code
+    while it is needed, and never the code itself; the wizard's first step does not
     let the person on with the field empty; the import in the browser
     sends the field along.
 
@@ -39,7 +45,7 @@ import os
 import re
 import sys
 import types
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -321,6 +327,99 @@ inst = unclaimed()
 r = import_(inst, bundle(language="de"))
 checks["import: a bundle with neither needs no code"] = (
     r.status == 200 and inst.cfg.language == "de")
+inst = unclaimed()
+r = import_(inst, bundle(discord_bot_token="OTHER.TOKEN",
+                         discord_allowed_users=["999"]))
+checks["import: a bundle with Discord bot credentials needs the code"] = (
+    r.status == 403 and not inst.cfg.discord_bot_token
+    and not inst.cfg.discord_allowed_users and not settings_file(inst.cfg))
+inst = unclaimed()
+r = import_(inst, bundle(discord_allowed_users=["999"]))
+checks["…and so does one with only who may command the bot"] = (
+    r.status == 403 and not inst.cfg.discord_allowed_users)
+inst = unclaimed()
+r = import_(inst, bundle(discord_guild_id="4242"))
+checks["…or only the server it answers in"] = (
+    r.status == 403 and not inst.cfg.discord_guild_id)
+r = import_(inst, bundle(discord_bot_token="OWNER.TOKEN",
+                         discord_allowed_users=["111"]),
+            code=code_of(inst.cfg))
+checks["…with the code the bundle brings them"] = (
+    r.status == 200 and inst.cfg.discord_bot_token == "OWNER.TOKEN"
+    and inst.cfg.discord_allowed_users == ["111"])
+
+
+# ── the Discord bot under Connections ────────────────────────────────
+# The bot takes commands from Discord, not from the Web UI, so whoever
+# gives it a token and a list of allowed users reaches the instance
+# past any password set later — a backup sent to the bot brings one.
+# On a first run that is a claim, and it asks for the code.
+def with_restarts(inst):
+    """`inst` with a Discord restart that records the token it saw."""
+    seen = []
+    inst.cls = web_ui.create_handler(
+        inst.cfg, checker=None,
+        bot=types.SimpleNamespace(t=None, enabled=False), store=None,
+        restart_discord=lambda *_a, **_k: (
+            seen.append(inst.cfg.discord_bot_token) or (True, "", "")))
+    inst.guard = getattr(inst.cls, "signin_guard", None)
+    if inst.guard is not None:
+        inst.guard._now = lambda: inst.clock[0]
+    return inst, seen
+
+
+BOT = [("conn_page", "1"), ("bot_label", "lab"),
+       ("discord_bot_token", "OTHER.TOKEN"), ("discord_app_id", "123"),
+       ("discord_guild_id", ""), ("discord_allowed_users", "999")]
+
+
+def conn_error(r):
+    loc = r.headers.get("location", "")
+    return (unquote(loc[len("/connections?error="):])
+            if loc.startswith("/connections?error=") else "")
+
+
+inst, seen = with_restarts(unclaimed())
+r = inst.post_form("/connections", BOT)
+checks["Connections: Discord bot credentials on a first run need the code"] = (
+    r.status == 303 and conn_error(r) == WRONG and not seen
+    and not inst.cfg.discord_bot_token and not inst.cfg.discord_allowed_users
+    and inst.cfg.bot_label != "lab" and not settings_file(inst.cfg)
+    and web_ui.needs_setup_code(inst.cfg))
+r = inst.post_form("/connections", BOT + [("setup_code", "ABCD-EFGH")])
+checks["…a wrong one is refused as well, and counted"] = (
+    r.status == 303 and conn_error(r) == WRONG and not seen
+    and not inst.cfg.discord_bot_token
+    and [e for e in inst.audit.entries
+         if e["action"] == "/login" and e["target"] == "failed"
+         and e["actor"] == "setup code"] != [])
+r = inst.post_form("/connections",
+                   [("discord_allowed_users", "999")])
+checks["…and so is only who may command the bot"] = (
+    conn_error(r) == WRONG and not inst.cfg.discord_allowed_users)
+r = inst.post_form("/connections", [("discord_guild_id", "4242")])
+checks["…or only the server it answers in, here too"] = (
+    conn_error(r) == WRONG and not inst.cfg.discord_guild_id)
+r = inst.post_form("/connections",
+                   BOT + [("setup_code", code_of(inst.cfg).lower())])
+checks["…with the code they are saved and the bot is started on them"] = (
+    r.status == 303
+    and r.headers.get("location", "").startswith("/connections?saved=1")
+    and seen == ["OTHER.TOKEN"] and inst.cfg.discord_allowed_users == ["999"]
+    and settings_file(inst.cfg).get("discord_bot_token") == "OTHER.TOKEN")
+inst, seen = with_restarts(unclaimed())
+r = inst.post_form("/connections", [
+    ("conn_page", "1"), ("bot_label", "lab"), ("discord_bot_token", ""),
+    ("discord_app_id", ""), ("discord_guild_id", ""),
+    ("discord_allowed_users", "")])
+checks["…a save there that leaves the bot alone needs no code"] = (
+    r.status == 303 and r.headers.get("location") == "/connections?saved=1"
+    and inst.cfg.bot_label == "lab" and not seen)
+inst, seen = with_restarts(w.Instance(w.real_config(password="hunter2")))
+r = inst.post_form("/connections", BOT, headers=w.basic("x", "hunter2"))
+checks["…and with a password set, nothing there asks for it"] = (
+    r.status == 303 and seen == ["OTHER.TOKEN"]
+    and "error" not in r.headers.get("location", ""))
 
 # ── the pages ────────────────────────────────────────────────────────
 def page_html(inst, method, path):
@@ -372,6 +471,17 @@ html = page_html(w.Instance(w.real_config(password="hunter2")),
                  "_page_settings", "/settings")
 checks["…and not once a password is set"] = (
     "<input" in html and FIELD not in html)
+inst = unclaimed()
+html = page_html(inst, "_page_connections", "/connections")
+_at = html.find(FIELD)
+checks["Connections has the field next to the Discord bot"] = (
+    _at > html.find('name="discord_allowed_users"') > 0
+    and 'form="conn-form"' in html[html.rfind("<input", 0, _at):][:300]
+    and code_of(inst.cfg) not in html)
+html = page_html(w.Instance(w.real_config(password="hunter2")),
+                 "_page_connections", "/connections")
+checks["…and not once a password is set, there either"] = (
+    'name="discord_allowed_users"' in html and FIELD not in html)
 html = page_html(w.Instance(w.real_config(password="hunter2",
                                           saved_once=False)),
                  "_page_setup", "/setup")

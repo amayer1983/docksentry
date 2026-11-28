@@ -11255,8 +11255,8 @@ GUARDED = [
      'test_setup_code.py'),
     ('…and of the "no password" choice',
      'app/web_ui.py',
-     '                        or _s.get("web_auth_disabled") is True):\n',
-     '                        or False):\n',
+     '                        or _s.get("web_auth_disabled") is True\n',
+     '                        or False\n',
      'test_setup_code.py'),
     ('the start prints the setup code',
      'app/web_ui.py',
@@ -11295,6 +11295,59 @@ GUARDED = [
      'app/static/app.js',
      "    if (code && code.value) opts.headers = { 'X-Setup-Code': code.value };\n",
      "    if (false) opts.headers = { 'X-Setup-Code': code.value };\n",
+     'test_setup_code.py'),
+    # S2 review: the Discord bot takes commands past the Web UI, and a
+    # backup sent to it restores the password too, so on a first run
+    # setting it up is a claim as well.
+    ('Connections: the Discord bot\'s credentials ask for the setup code',
+     'app/web_ui.py',
+     '                if _discord_changed:\n'
+     '                    claim = self._setup_code_refusal(\n',
+     '                if False:\n'
+     '                    claim = self._setup_code_refusal(\n',
+     'test_setup_code.py'),
+    ('…and a save that leaves the bot alone does not',
+     'app/web_ui.py',
+     '                if _discord_changed:\n'
+     '                    claim = self._setup_code_refusal(\n',
+     '                if True:\n'
+     '                    claim = self._setup_code_refusal(\n',
+     'test_setup_code.py'),
+    ('…and with the code the bot\'s credentials are saved',
+     'app/web_ui.py',
+     '                if _discord_changed:\n'
+     '                    (config.discord_bot_token, config.discord_app_id,\n',
+     '                if False:\n'
+     '                    (config.discord_bot_token, config.discord_app_id,\n',
+     'test_setup_code.py'),
+    ('…and only who may command the bot counts as setting it up',
+     'app/web_ui.py',
+     '                    _users)\n'
+     '                _discord_changed = _discord_before != _discord_after\n',
+     '                    list(config.discord_allowed_users or []))\n'
+     '                _discord_changed = _discord_before != _discord_after\n',
+     'test_setup_code.py'),
+    ('Connections has a field for the setup code',
+     'app/web_ui.py',
+     '            if needs_setup_code(config):\n'
+     '                discord_code_row = (\n',
+     '            if False:\n'
+     '                discord_code_row = (\n',
+     'test_setup_code.py'),
+    ('the Web import of Discord bot credentials asks for the setup code',
+     'app/web_ui.py',
+     '                        or any(_s.get(k) for k in DISCORD_ACCESS_KEYS)):\n',
+     '                        or False):\n',
+     'test_setup_code.py'),
+    ('…also for only who may command the bot',
+     'app/web_ui.py',
+     '                       "discord_guild_id", "discord_allowed_users")\n',
+     '                       "discord_guild_id")\n',
+     'test_setup_code.py'),
+    ('…or only the server it answers in',
+     'app/web_ui.py',
+     '                       "discord_guild_id", "discord_allowed_users")\n',
+     '                       "discord_allowed_users")\n',
      'test_setup_code.py'),
     ('the setup code\'s label is in every language',
      'app/lang/ja.json',

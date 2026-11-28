@@ -24,8 +24,9 @@ Without `WEB_PASSWORD`, the first visit opens the setup wizard. It asks for
 the setup code from the container's log (`docker logs docksentry`, a line
 starting with "Setup code for this start"); the code changes at every start
 and is needed until a password is set or "no password" is ticked. The same
-goes for a first password under Settings and for a backup import that brings
-a password along.
+goes for a first password under Settings, for setting up the Discord bot
+under Connections (it takes commands from Discord, past the Web UI), and for
+a backup import that brings a password or Discord bot credentials along.
 
 Every page carries the same small toolbar in the header: theme, sign out, and
 an arrow button that updates **Docksentry itself** — it pulls the latest image
@@ -142,7 +143,7 @@ the same values, so they cannot disagree about a container's state.
 - Password protection via Basic Auth (`WEB_PASSWORD`)
 - After five failed sign-ins from one address — the login form and Basic Auth count together — sign-in from there pauses for a minute, and each further failure doubles that, up to 15 minutes. A session that is already signed in keeps working. Behind a reverse proxy every visitor shares the proxy's address, so the pause applies to all of them at once
 - Changing the password or the username in Settings asks for the current password
-- The first password on a new instance asks for the setup code from the container's log, so only whoever can read that log sets it
+- On a new instance, the first password and the Discord bot's credentials ask for the setup code from the container's log. Telegram's token and chat come from the environment only
 - A password set here is hashed with **scrypt** before it is stored; one supplied as `WEB_PASSWORD` stays plain text, because an environment variable is
 - Sensitive values (Bot Token, Chat ID) are masked in the UI
 - For HTTPS, use a reverse proxy — see [Security](security.md)

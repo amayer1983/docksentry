@@ -539,6 +539,16 @@ def needs_setup_code(config):
     return open_right_now(config) and not open_by_choice(config)
 
 
+#: What decides who commands the Discord bot: its token, its application,
+#: the server it answers in, and who there may use it. The bot takes
+#: commands from Discord, not through the Web UI, and a backup sent to it
+#: is restored with every persistent key, the Web UI password included.
+#: So on a first run setting any of these claims the instance as much as
+#: a first password does, and asks for the same code.
+DISCORD_ACCESS_KEYS = ("discord_bot_token", "discord_app_id",
+                       "discord_guild_id", "discord_allowed_users")
+
+
 def setup_code_matches(config, given):
     """Is `given` this start's code? Case, spaces and the dash do not
     count. Compared as bytes, so a code outside ASCII is just wrong."""
@@ -2911,6 +2921,49 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         params["webhook_url"][0].strip(), kind="generic")
                     if not ok:
                         errors.append(f"Webhook URL: {err}")
+                # `_discord_changed` decides afterwards whether the bot
+                # has to be restarted, so saving anything else on this
+                # page never bounces a working bot. Worked out here,
+                # before anything is applied: on a first run a change to
+                # who commands the bot needs the setup code
+                # (DISCORD_ACCESS_KEYS says why).
+                _discord_before = (config.discord_bot_token,
+                                   config.discord_app_id,
+                                   config.discord_guild_id,
+                                   list(config.discord_allowed_users or []))
+                # The token behaves like web_password: empty means "leave
+                # it as it is", never "clear it", because the field is
+                # rendered blank on every page load. Clearing is an
+                # explicit act — the checkbox below.
+                _token = config.discord_bot_token
+                if "discord_bot_token" in params:
+                    new_token = params["discord_bot_token"][0].strip()
+                    if new_token:
+                        _token = new_token
+                if "discord_bot_token_clear" in params:
+                    _token = ""
+                _users = list(config.discord_allowed_users or [])
+                if "discord_allowed_users" in params:
+                    raw = params["discord_allowed_users"][0]
+                    _users = [
+                        u.strip() for u in raw.replace(";", ",").split(",")
+                        if u.strip()
+                    ]
+                _discord_after = (
+                    _token,
+                    (params["discord_app_id"][0].strip()
+                     if "discord_app_id" in params
+                     else config.discord_app_id),
+                    (params["discord_guild_id"][0].strip()
+                     if "discord_guild_id" in params
+                     else config.discord_guild_id),
+                    _users)
+                _discord_changed = _discord_before != _discord_after
+                if _discord_changed:
+                    claim = self._setup_code_refusal(
+                        (params.get("setup_code") or [""])[0])[0]
+                    if claim:
+                        errors.append(claim)
                 if errors:
                     self._send_redirect(
                         "/connections?error=" + quote(" | ".join(errors)))
@@ -3029,37 +3082,12 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         setattr(config, _key, "")
 
                 # ── Interactive Discord bot (#57, @NotRetarded) ──────
-                # `_discord_changed` decides afterwards whether the bot
-                # has to be restarted, so saving anything else on this
-                # page never bounces a working bot.
-                _discord_before = (config.discord_bot_token,
-                                   config.discord_app_id,
-                                   config.discord_guild_id,
-                                   list(config.discord_allowed_users or []))
-                # The token behaves like web_password: empty means "leave
-                # it as it is", never "clear it", because the field is
-                # rendered blank on every page load. Clearing is an
-                # explicit act — the checkbox below.
-                if "discord_bot_token" in params:
-                    new_token = params["discord_bot_token"][0].strip()
-                    if new_token:
-                        config.discord_bot_token = new_token
-                if "discord_bot_token_clear" in params:
-                    config.discord_bot_token = ""
-                if "discord_app_id" in params:
-                    config.discord_app_id = params["discord_app_id"][0].strip()
-                if "discord_guild_id" in params:
-                    config.discord_guild_id = params["discord_guild_id"][0].strip()
-                if "discord_allowed_users" in params:
-                    raw = params["discord_allowed_users"][0]
-                    config.discord_allowed_users = [
-                        u.strip() for u in raw.replace(";", ",").split(",")
-                        if u.strip()
-                    ]
-                _discord_changed = _discord_before != (
-                    config.discord_bot_token, config.discord_app_id,
-                    config.discord_guild_id,
-                    list(config.discord_allowed_users or []))
+                # Worked out with the validation above, so the setup code
+                # could be asked for before anything was applied.
+                if _discord_changed:
+                    (config.discord_bot_token, config.discord_app_id,
+                     config.discord_guild_id,
+                     config.discord_allowed_users) = _discord_after
 
                 config.save_persistent()
 
@@ -3715,15 +3743,16 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
                     return self.wfile.write(payload)
-                # A bundle that brings a password or the "no password"
-                # choice claims a first run just like the wizard does, so
-                # it asks for the same code. The browser sends the code
-                # field as a header: the multipart reader above takes
-                # only the first part.
+                # A bundle that brings a password, the "no password"
+                # choice or who commands the Discord bot claims a first
+                # run just like the wizard does, so it asks for the same
+                # code. The browser sends the code field as a header: the
+                # multipart reader above takes only the first part.
                 _s = bundle.get("settings")
                 if isinstance(_s, dict) and (
                         _s.get("web_password")
-                        or _s.get("web_auth_disabled") is True):
+                        or _s.get("web_auth_disabled") is True
+                        or any(_s.get(k) for k in DISCORD_ACCESS_KEYS)):
                     _claim, _w = self._setup_code_refusal(
                         self.headers.get("X-Setup-Code", ""))
                     if _claim:
@@ -7211,6 +7240,18 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 discord_bot_notice = (
                     f'<p style="font-size:13px;color:{_col};margin:0 0 8px">'
                     f'{_e(_msg)}{_extra}</p>')
+            # On a first run, setting up the bot claims the instance
+            # (DISCORD_ACCESS_KEYS): the field for the code from the
+            # start log, never the code itself.
+            discord_code_row = ""
+            if needs_setup_code(config):
+                discord_code_row = (
+                    f'<label>{t("web_setup_code_label")} '
+                    f'{help_(t("web_setup_code_help"))}</label>\n'
+                    f'  <input type="text" name="setup_code" id="setup-code" '
+                    f'value="" autocomplete="off" autocapitalize="characters" '
+                    f'spellcheck="false" placeholder="XXXX-XXXX" '
+                    f'form="conn-form">\n')
 
             # Clearing the token needs its own act. The field renders
             # blank on every load — a saved secret is never written back
@@ -7435,7 +7476,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
     <label>{t("web_discord_allowed_users")} {help_(t("web_discord_allowed_users_help"))}{env_("discord_allowed_users")}</label>
     <input type="text" name="discord_allowed_users" value="{_e(', '.join(str(u) for u in (config.discord_allowed_users or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
   </div>
-
+  {discord_code_row}
 <h3 style="font-size:14px;color:var(--accent);margin:22px 0 4px">{t("web_conn_discordbot")}</h3>
 <p class="card-intro" style="margin-top:0">{t("web_conn_discordbot_intro")}</p>
 {channel_head("discordbot")}
