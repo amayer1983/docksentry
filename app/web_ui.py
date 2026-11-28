@@ -245,6 +245,22 @@ def _icon_label(icon_key, label):
 #: cookie from another app behind the same reverse proxy path.
 SESSION_COOKIE = "ds_session"
 
+#: The largest request body a POST may carry, in bytes. A form here is a
+#: few kilobytes; a megabyte leaves room for every one of them and keeps
+#: a request from making the process hold whatever Content-Length claims.
+#: The backup import has its own, larger cap (`RESTORE_MAX_BYTES`).
+MAX_POST_BYTES = 1024 * 1024
+
+#: The same for /login, the one POST anybody may send. A username, a
+#: password and where to go next.
+MAX_LOGIN_BYTES = 16 * 1024
+
+#: Seconds a failed sign-in waits before it is answered — on the form,
+#: on Basic Auth and on the current-password field alike. The pause
+#: after repeated failures (`webauth.SignInGuard`) is the real limit;
+#: this only keeps a single wrong guess from being instant.
+FAILED_SIGNIN_DELAY = 0.5
+
 _LOGO_B64 = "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"
 
 
@@ -607,6 +623,11 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
         return [], "gone"
 
     class WebHandler(BaseHTTPRequestHandler):
+        #: Failed sign-ins per client address, and the pause they earn
+        #: (`webauth.SignInGuard`). On the class, so there is one per Web
+        #: UI and every request thread shares it, like the sessions.
+        signin_guard = webauth.SignInGuard()
+
         def log_message(self, format, *args):
             pass  # Suppress default logging
 
@@ -1000,6 +1021,64 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 return None
             return store.validate(self._cookie(SESSION_COOKIE))
 
+        def _client_key(self):
+            """Who failed a sign-in, for counting: the client's address.
+
+            An IPv6 address counts by its /64, because that is what one
+            machine is handed — counting single addresses would give it
+            eighteen quintillion fresh starts.
+            """
+            addr = str((getattr(self, "client_address", None) or ("",))[0])
+            try:
+                ip = ipaddress.ip_address(addr)
+            except ValueError:
+                return addr
+            if ip.version == 6:
+                if ip.ipv4_mapped is not None:
+                    return str(ip.ipv4_mapped)
+                return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+            return addr
+
+        def _signin_failed(self, key, user, quiet=False):
+            """Count one failed sign-in, wait the delay, and when it starts
+            a pause, say so once: a log line and an audit entry, with the
+            address. `quiet` leaves out the audit entry of the failure
+            itself — Basic Auth, which fails once per request a script
+            makes and would push everything else out of the log."""
+            pause = self.signin_guard.failed(key)
+            audit = getattr(getattr(self, "server", None), "audit", None)
+            if audit is not None:
+                try:
+                    if not quiet:
+                        audit.record("web", user or "?", "/login", "failed",
+                                     {"from": key})
+                    if pause:
+                        audit.record("web", user or "?", "/login", "paused",
+                                     {"from": key, "seconds": str(pause)})
+                except Exception:
+                    pass
+            if pause:
+                print(f"Web UI: repeated failed sign-ins from {key}; "
+                      f"sign-in from there is paused for {pause} s")
+            time.sleep(FAILED_SIGNIN_DELAY)
+
+        def _paused_text(self, wait):
+            t = _web_translator(config.language)
+            return t("web_login_paused", minutes=max(1, -(-int(wait) // 60)))
+
+        def _send_paused(self, wait):
+            """429 for a request whose address has to wait. No
+            `WWW-Authenticate`: a password box now would only invite the
+            next try."""
+            body = (f"<h1>429 - Too many failed sign-ins</h1>"
+                    f"<p>{_e(self._paused_text(wait))}</p>").encode()
+            self.send_response(429)
+            self.send_header("Retry-After", str(int(wait)))
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def _check_auth(self):
             """Is this request allowed? A session, or Basic Auth, or no
             password set at all.
@@ -1025,6 +1104,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             # production — but it keeps auth from 500-ing a request on a
             # config that somehow lacks the attribute, degrading to the
             # documented "no password set → open" instead of crashing.
+            self._auth_paused = 0
             current = getattr(config, "web_password", "") or ""
             if not current:
                 # "No password set → open" is the documented behaviour, and
@@ -1060,14 +1140,29 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             auth = self.headers.get("Authorization", "")
             if not auth.startswith("Basic "):
                 return False
+            # Basic Auth is a sign-in on every request, so it counts like
+            # one: an address that has to wait is not tried at all, and a
+            # wrong password is a failure like on the form, with the same
+            # delay.
+            key = self._client_key()
+            wait = self.signin_guard.wait(key)
+            if wait:
+                self._auth_paused = wait
+                return False
             try:
                 decoded = base64.b64decode(auth[6:]).decode()
                 user, pw = decoded.split(":", 1)
             except Exception:
-                return False
+                user, pw = "", None
             want_user = getattr(config, "web_username", "") or ""
-            return (webauth.username_matches(user, want_user)
-                    and webauth.verify(pw, current))
+            if (pw is not None and webauth.username_matches(user, want_user)
+                    and webauth.verify(pw, current)):
+                # Not `succeeded()`: a script signs in like this on every
+                # request, and behind a reverse proxy its successes would
+                # wipe everybody's count. An hour without a failure does.
+                return True
+            self._signin_failed(key, user, quiet=True)
+            return False
 
         def _check_csrf(self):
             """Origin/Referer-based CSRF check for state-changing requests.
@@ -1129,6 +1224,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             gets a plain 401 with no `WWW-Authenticate` — no dialog — and
             `app.js` turns that into a trip to the login page instead.
             """
+            wait = getattr(self, "_auth_paused", 0)
+            if wait:
+                return self._send_paused(wait)
             wants_html = "text/html" in (self.headers.get("Accept") or "")
             api = path.startswith(("/api/", "/metrics"))
             if wants_html and not api:
@@ -1826,31 +1924,36 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             pw = (params.get("password") or [""])[0]
             current = getattr(config, "web_password", "") or ""
             store = self._sessions()
+
+            def _answer(status, error, wait=0):
+                body = self._login_html(t, error, nxt).encode()
+                self.send_response(status)
+                if wait:
+                    self.send_header("Retry-After", str(int(wait)))
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return self.wfile.write(body)
+
+            # An address that failed too often waits, and while it waits
+            # the password is not even looked at — the right one included,
+            # or the pause would still answer the guess.
+            key = self._client_key()
+            wait = self.signin_guard.wait(key)
+            if wait:
+                return _answer(429, self._paused_text(wait), wait)
             ok = (webauth.username_matches(user, getattr(config, "web_username", ""))
                   and webauth.verify(pw, current))
             audit = getattr(getattr(self, "server", None), "audit", None)
             if not ok:
                 # Deliberately one message for a wrong name and a wrong
                 # password: saying which was wrong tells a stranger that
-                # the other one was right.
-                if audit is not None:
-                    try:
-                        audit.record("web", user or "?", "/login",
-                                     "failed", {})
-                    except Exception:
-                        pass
-                # A small, fixed delay. Not a rate limiter — it is one
-                # line and it turns "thousands of guesses a second" into
-                # "a few", which for a LAN dashboard is the difference
-                # that matters.
-                time.sleep(0.5)
-                body = self._login_html(t, t("web_login_failed"), nxt).encode()
-                self.send_response(401)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                return self.wfile.write(body)
+                # the other one was right. Counted, delayed and audited
+                # with the address in `_signin_failed`.
+                self._signin_failed(key, user)
+                return _answer(401, t("web_login_failed"))
+            self.signin_guard.succeeded(key)
             token = store.create(user) if store is not None else ""
             if audit is not None:
                 try:
@@ -2256,11 +2359,49 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             else:
                 self._send_html("<h1>404</h1>", 404)
 
+        def _credentials_refusal(self, params, given):
+            """Why this form may not change the Web UI password or
+            username, or "" when it may.
+
+            While a password is set, changing either needs the current
+            one on the same form (`web_password_current`, passed in as
+            `given`). Being signed in is not enough to change how one
+            signs in. A wrong current password is a failed sign-in and
+            counts towards the pause; an empty one is just forgotten and
+            does not. Without a password there is nothing to know, and
+            the first one is set as before.
+            """
+            stored = getattr(config, "web_password", "") or ""
+            if not stored:
+                return ""
+            new_pw = (params.get("web_password") or [""])[0]
+            name = params.get("web_username")
+            renames = (name is not None and name[0].strip()
+                       != (getattr(config, "web_username", "") or "").strip())
+            if not (new_pw or renames):
+                return ""
+            key = self._client_key()
+            wait = self.signin_guard.wait(key)
+            if wait:
+                return self._paused_text(wait)
+            if given and webauth.verify(given, stored):
+                self.signin_guard.succeeded(key)
+                return ""
+            if given:
+                self._signin_failed(key, self._audit_actor()[0])
+            return _web_translator(config.language)(
+                "web_password_current_wrong")
+
         def _audit_actor(self):
             """Who is making this request, as far as we can tell."""
             token = self._api_token_name()
             if token:
                 return f"token:{token}", "api"
+            # A signed-in browser: the name it signed in with. It was
+            # recorded as "web" before, as if nobody had signed in.
+            user = self._session_user()
+            if user:
+                return user, "web"
             hdr = self.headers.get("Authorization", "")
             if hdr.startswith("Basic "):
                 try:
@@ -2319,7 +2460,39 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     break
             audit.record(source, actor, path, target, params)
 
+        def _body_refused(self):
+            """Answer a POST whose body is too big, or whose length is not
+            a length, before a byte of it is read. True when it did.
+
+            Every handler below reads `Content-Length` bytes, so the
+            limit has to come first. The backup import is left to its own
+            cap, which is larger and answers in the user's language.
+            """
+            raw = (self.headers.get("Content-Length") or "0").strip()
+            path = self._get_path()
+            cap = (None if path == "/api/backup_import" else
+                   MAX_LOGIN_BYTES if path == "/login" else MAX_POST_BYTES)
+            if raw.isascii() and raw.isdigit():
+                if cap is None or int(raw) <= cap:
+                    return False
+                status, text = 413, "413 - Request body too large"
+            else:
+                status, text = 400, "400 - Bad Content-Length"
+            body = f"<h1>{text}</h1>".encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            # The body is still on the wire; the connection cannot be
+            # used for another request after it.
+            self.send_header("Connection", "close")
+            self.close_connection = True
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+
         def do_POST(self):
+            if self._body_refused():
+                return
             # Signing in is the one POST that cannot require being signed
             # in. It still goes through the CSRF check below, which is
             # what stops another site posting a login form at us.
@@ -2386,6 +2559,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     ok, err = _validate_cron(params["cron_schedule"][0].strip())
                     if not ok:
                         errors.append(f"Cron schedule: {err}")
+                refusal = self._credentials_refusal(
+                    params, (params.get("web_password_current") or [""])[0])
+                if refusal:
+                    errors.append(refusal)
                 if errors:
                     # `quote` comes from the module-level import. It used
                     # to be imported right here, which made it a local of
@@ -3174,6 +3351,22 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(length).decode()
                 params = parse_qs(body, keep_blank_values=True)
+
+                # Once the setup is done, password and username change in
+                # Settings, with the current password. Here they do not
+                # change at all, and nothing else of this form is applied
+                # either; the answer points to Settings.
+                if (getattr(config, "web_setup_done", False)
+                        and (getattr(config, "web_password", "") or "")):
+                    _name = params.get("web_username")
+                    if ((params.get("web_password") or [""])[0]
+                            or (_name is not None and _name[0].strip()
+                                != (getattr(config, "web_username", "")
+                                    or "").strip())):
+                        self._send_redirect("/settings?error=" + quote(
+                            _web_translator(config.language)(
+                                "web_password_current_wrong")))
+                        return
 
                 # Password — the first step, and the one thing the wizard
                 # will not let you skip past silently. Either a password
@@ -6396,6 +6589,18 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             help_ = self._help
             env_ = lambda key: self._env_mark(key, t)
 
+            # Changing the password or the username asks for the current
+            # password (`_credentials_refusal`). Without one set there is
+            # nothing to ask for, and no field.
+            _current_pw = ""
+            if getattr(config, "web_password", "") or "":
+                _current_pw = (
+                    f'<label>{t("web_password_current_label")} '
+                    f'{help_(t("web_password_current_help"))}</label>\n'
+                    f'  <input type="password" name="web_password_current" '
+                    f'value="" autocomplete="current-password" '
+                    f'form="settings-form">\n')
+
             # The cleanup button's question (WB3): with several hosts it
             # names them and the form posts them; with one, the page is
             # what it was.
@@ -6442,7 +6647,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
   <label>{t("web_password_label")} {help_(t("web_password_hint"))}{env_("web_password")}</label>
   <input type="password" name="web_password" value="" placeholder="{_e(t('web_password_placeholder'))}" autocomplete="new-password" form="settings-form">
   <p class="form-help">{t("web_password_hashed")}</p>
-
+  {_current_pw}
   <label>{t("web_username")} {help_(t("web_username_help"))}{env_("web_username")}</label>
   <input type="text" name="web_username" value="{_e(getattr(config, 'web_username', ''))}" autocomplete="username" form="settings-form">
 
@@ -8075,6 +8280,14 @@ class WebUI:
                   "instance was configured before, so it does not open to "
                   "whoever comes first. To get in, set WEB_PASSWORD in the "
                   "container's environment and restart the container.")
+        elif not (getattr(self.config, "web_password", "") or ""):
+            # The open case. It was the quiet one: "started on port N"
+            # and nothing about who may use it. One line, and not on top
+            # of the lock's own line above.
+            print(f"Web UI has no password: anyone who can reach it "
+                  f"(container port {self.port}) can use it, and through it "
+                  f"Docker on this host. Set one in the setup wizard or "
+                  f"under Settings › General.")
 
     def stop(self):
         if self.server:

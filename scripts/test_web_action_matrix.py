@@ -723,6 +723,9 @@ def _rows():
     add("login: next off-site", P("/login", *LOGIN,
                                   ("next", "https://evil.example/"),
                                   auth=None))
+    # S1: the body is looked at before anything else.
+    add("login: body over the cap", P("/login", *LOGIN, auth=None,
+                                      length=17 * 1024))
     add("login, cookie, logout, cookie",
         P("/login", *LOGIN, auth=None),
         P("/api/pin", ("name", "web"), auth="cookie"),
@@ -750,6 +753,20 @@ def _rows():
         P("/api/pin", ("name", "db"), auth="cookie"))
     add("settings: username set, then two names",
         P("/settings", ("web_username", "alice")),
+        P("/api/pin", ("name", "web")),
+        P("/api/pin", ("name", "web"), auth=("alice", PASSWORD)))
+    # S1: the two rows above, with the current password on the form.
+    add("settings: password change with the current one, then the old "
+        "and the new one",
+        P("/login", *LOGIN, auth=None),
+        P("/settings", ("web_password", "newpw"),
+          ("web_password_current", PASSWORD)),
+        P("/api/pin", ("name", "web")),
+        P("/api/pin", ("name", "web"), auth=("admin", "newpw")),
+        P("/api/pin", ("name", "db"), auth="cookie"))
+    add("settings: username set with the current password, then two names",
+        P("/settings", ("web_username", "alice"),
+          ("web_password_current", PASSWORD)),
         P("/api/pin", ("name", "web")),
         P("/api/pin", ("name", "web"), auth=("alice", PASSWORD)))
     # ── /connections ──
@@ -1157,9 +1174,6 @@ _mark(KNOWN_DEFECTS, ["check_one: name=nosuch"],
 _mark(KNOWN_DEFECTS, ["settings: cron minute 61"],
       "no slice yet: the cron check parses fields but not their range, "
       "so a schedule that never fires is saved")
-_mark(KNOWN_DEFECTS, ["login, cookie, logout, cookie"],
-      "no slice yet: a signed-in session is audited as 'web', not as the "
-      "user (`_audit_actor` reads Basic auth only)")
 _mark(KNOWN_DEFECTS, ["lifecycle: stop docksentry",
                       "lifecycle: restart docksentry",
                       "lifecycle: stop web, protected",
@@ -1197,20 +1211,29 @@ BRANCH_NOTES = {
             "or session; no password = open unless configured before), "
             "then `_check_csrf` (:1010, Origin or Referer host == Host), "
             "then the audit (:2214) and backup seams, then the path. GETs "
-            "get `_check_auth` only. An unknown path is the 404 at :3537.",
+            "get `_check_auth` only. An unknown path is the 404 at :3537. "
+            "Since S1 `_body_refused` comes before all of it: over 16 KB "
+            "on /login or 1 MB elsewhere is a 413, a Content-Length that "
+            "is not a number a 400, unread; Basic Auth counts failures "
+            "per address like the form.",
     "POST /api/check": "no POST branch on main: the 404 at :3537 (the GET "
                        "is :2172). Since WB1 a branch next to /api/cleanup "
                        "starts the same `_api_check` thread as the GET and "
                        "redirects to /, behind auth and CSRF; the V2 Check "
                        "button posts here.",
     "login": ":2261 → `_do_login` (:1756): CSRF-checked, no auth; a "
-             "failure sleeps 0.5 s and answers 401; `next` must be local.",
+             "failure sleeps 0.5 s and answers 401; `next` must be local. "
+             "Since S1 a failure is audited with the address and counts "
+             "towards its pause (five free, then 429 with Retry-After).",
     "logout": ":1867 → `_do_logout` (:1809), before the auth gate.",
     "settings": ":2297. Cron validated first (`_validate_cron`), then about "
                 "35 fields parsed and clamped inline, absent checkboxes "
                 "read as off, `bot.t` follows `language`, a new password "
                 "clears the sessions; save_persistent writes what differs "
-                "from the environment.",
+                "from the environment. Since S1, while a password is set, a "
+                "new password or another username needs "
+                "`web_password_current` (`_credentials_refusal`), or "
+                "nothing of the save is applied.",
     "connections": ":2504. Webhooks validated first; `conn_page` marks a "
                    "real form submission (switches and checkboxes); a "
                    "changed Discord credential calls `restart_discord`.",
@@ -1450,13 +1473,20 @@ def main():
 # ── the 6 /api/check rows after UX2 (count in the heading) ──────────
 # ── the 18 cleanup rows from core-split after WB3 ───────────────────
 # ── the 6 lock-held cleanup rows after C1 (queued, not skipped) ─────
+# ── after S1: the 12 sign-in and credential rows (failure audited ──
+# ── with the address, a session audited by name, a change without ───
+# ── the current password refused) and 9 new rows (the body cap, ─────
+# ── both changes with the current password) ────────────────────────
 EXPECTED = {
     # ── gate ────────────────────────────────────────────────────────
     # do_POST :2257 — /login first, then `_check_auth` (:938, Basic or
     # session; no password = open unless configured before), then
     # `_check_csrf` (:1010, Origin or Referer host == Host), then the audit
     # (:2214) and backup seams, then the path. GETs get `_check_auth` only.
-    # An unknown path is the 404 at :3537.
+    # An unknown path is the 404 at :3537. Since S1 `_body_refused` comes
+    # before all of it: over 16 KB on /login or 1 MB elsewhere is a 413, a
+    # Content-Length that is not a number a 400, unread; Basic Auth counts
+    # failures per address like the form.
     ('multi', 'gate: no credentials'): {'steps': [{'do': 'POST /api/pin name=web auth=None',
                 'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
                         'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
@@ -1671,7 +1701,9 @@ EXPECTED = {
      'state': {'pending': ['web@local']}},
     # ── login ───────────────────────────────────────────────────────
     # :2261 → `_do_login` (:1756): CSRF-checked, no auth; a failure sleeps
-    # 0.5 s and answers 401; `next` must be local.
+    # 0.5 s and answers 401; `next` must be local. Since S1 a failure is
+    # audited with the address and counts towards its pause (five free, then
+    # 429 with Retry-After).
     ('multi', 'login: ok'): {'steps': [{'do': 'POST /login username=admin&password=secret&next=/settings auth=None',
                 'http': '302 | Location: /settings | Set-Cookie: ds_session=<session1>; '
                         'Path=/; HttpOnly; SameSite=Lax; Max-Age=28800'}],
@@ -1707,8 +1739,8 @@ EXPECTED = {
                         '// login page carried a bare data-theme="auto", which '
                         '…#bd0883037a'}],
      'state': {'pending': ['web@local', 'web@nas'],
-               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
-                         '"target": "failed"}']}},
+               'audit': ['{"action": "/login", "actor": "admin", "detail": {"from": '
+                         '"192.0.2.9"}, "source": "web", "target": "failed"}']}},
     ('one', 'login: wrong password'): {'steps': [{'do': 'POST /login username=admin&password=nope auth=None',
                 'http': '401 | Content-Type: text/html; charset=utf-8 | Cache-Control: '
                         'no-store | body: <!DOCTYPE html>\n'
@@ -1723,8 +1755,8 @@ EXPECTED = {
                         '// login page carried a bare data-theme="auto", which '
                         '…#bd0883037a'}],
      'state': {'pending': ['web@local'],
-               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
-                         '"target": "failed"}']}},
+               'audit': ['{"action": "/login", "actor": "admin", "detail": {"from": '
+                         '"192.0.2.9"}, "source": "web", "target": "failed"}']}},
     ('headless', 'login: wrong password'): {'steps': [{'do': 'POST /login username=admin&password=nope auth=None',
                 'http': '401 | Content-Type: text/html; charset=utf-8 | Cache-Control: '
                         'no-store | body: <!DOCTYPE html>\n'
@@ -1739,8 +1771,8 @@ EXPECTED = {
                         '// login page carried a bare data-theme="auto", which '
                         '…#bd0883037a'}],
      'state': {'pending': ['web@local'],
-               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
-                         '"target": "failed"}']}},
+               'audit': ['{"action": "/login", "actor": "admin", "detail": {"from": '
+                         '"192.0.2.9"}, "source": "web", "target": "failed"}']}},
     ('multi', 'login: cross-origin'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None '
                       "origin='http://evil.example'",
                 'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
@@ -1780,6 +1812,18 @@ EXPECTED = {
                'sessions': 1,
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}']}},
+    ('multi', 'login: body over the cap'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None length=17408',
+                'http': '413 | Content-Type: text/html; charset=utf-8 | Connection: close '
+                        '| body: <h1>413 - Request body too large</h1>'}],
+     'state': {'pending': ['web@local', 'web@nas']}},
+    ('one', 'login: body over the cap'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None length=17408',
+                'http': '413 | Content-Type: text/html; charset=utf-8 | Connection: close '
+                        '| body: <h1>413 - Request body too large</h1>'}],
+     'state': {'pending': ['web@local']}},
+    ('headless', 'login: body over the cap'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None length=17408',
+                'http': '413 | Content-Type: text/html; charset=utf-8 | Connection: close '
+                        '| body: <h1>413 - Request body too large</h1>'}],
+     'state': {'pending': ['web@local']}},
     ('multi', 'login, cookie, logout, cookie'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
                 'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=28800'},
@@ -1793,7 +1837,7 @@ EXPECTED = {
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
-                         '{"action": "/api/pin", "actor": "web", "detail": {"name": '
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
                          '"web"}, "source": "web", "target": "web"}'],
                'files': {'pinned_containers.json': '["web"]'},
                'backups': 1}},
@@ -1810,7 +1854,7 @@ EXPECTED = {
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
-                         '{"action": "/api/pin", "actor": "web", "detail": {"name": '
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
                          '"web"}, "source": "web", "target": "web"}'],
                'files': {'pinned_containers.json': '["web"]'},
                'backups': 1}},
@@ -1827,7 +1871,7 @@ EXPECTED = {
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
-                         '{"action": "/api/pin", "actor": "web", "detail": {"name": '
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
                          '"web"}, "source": "web", "target": "web"}'],
                'files': {'pinned_containers.json': '["web"]'},
                'backups': 1}},
@@ -1849,7 +1893,10 @@ EXPECTED = {
     # :2297. Cron validated first (`_validate_cron`), then about 35 fields
     # parsed and clamped inline, absent checkboxes read as off, `bot.t`
     # follows `language`, a new password clears the sessions;
-    # save_persistent writes what differs from the environment.
+    # save_persistent writes what differs from the environment. Since S1,
+    # while a password is set, a new password or another username needs
+    # `web_password_current` (`_credentials_refusal`), or nothing of the
+    # save is applied.
     ('multi', 'settings: empty form'): {'steps': [{'do': 'POST /settings', 'http': '303 | Location: /settings?saved=1'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/settings", "actor": "admin", "source": "web"}'],
@@ -1983,54 +2030,145 @@ EXPECTED = {
                 'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=28800'},
                {'do': 'POST /settings web_password=newpw',
-                'http': '303 | Location: /settings?saved=1'},
-               {'do': 'POST /api/pin name=web',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20saved%3A%20changing%20the%20password%20or%20the%20username%20needs%20the%20current%20password.'},
+               {'do': 'POST /api/pin name=web', 'http': '303 | Location: /'},
+               {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
                 'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
                         'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
-               {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
-                'http': '303 | Location: /'},
-               {'do': "POST /api/pin name=db auth='cookie'",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+               {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local', 'web@nas'],
+               'sessions': 1,
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
                          '{"action": "/settings", "actor": "admin", "detail": '
                          '{"web_password": "<redacted:5>"}, "source": "web"}',
                          '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
-                         '"web"}, "source": "web", "target": "web"}'],
-               'files': {'pinned_containers.json': '["web"]',
-                         'settings.json': '{"monitor_enabled": false, "web_password": '
-                                          '"<scrypt>"}'},
+                         '"web"}, "source": "web", "target": "web"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"db"}, "source": "web", "target": "db"}'],
+               'files': {'pinned_containers.json': '["web", "db"]'},
                'backups': 1}},
     ('one', 'settings: password change, then the old and the new one'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
                 'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=28800'},
                {'do': 'POST /settings web_password=newpw',
-                'http': '303 | Location: /settings?saved=1'},
-               {'do': 'POST /api/pin name=web',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20saved%3A%20changing%20the%20password%20or%20the%20username%20needs%20the%20current%20password.'},
+               {'do': 'POST /api/pin name=web', 'http': '303 | Location: /'},
+               {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
                 'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
                         'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
-               {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
-                'http': '303 | Location: /'},
-               {'do': "POST /api/pin name=db auth='cookie'",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+               {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local'],
+               'sessions': 1,
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
                          '{"action": "/settings", "actor": "admin", "detail": '
                          '{"web_password": "<redacted:5>"}, "source": "web"}',
                          '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
-                         '"web"}, "source": "web", "target": "web"}'],
-               'files': {'pinned_containers.json': '["web"]',
-                         'settings.json': '{"monitor_enabled": false, "web_password": '
-                                          '"<scrypt>"}'},
+                         '"web"}, "source": "web", "target": "web"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"db"}, "source": "web", "target": "db"}'],
+               'files': {'pinned_containers.json': '["web", "db"]'},
                'backups': 1}},
     ('headless', 'settings: password change, then the old and the new one'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
                 'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=28800'},
                {'do': 'POST /settings web_password=newpw',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20saved%3A%20changing%20the%20password%20or%20the%20username%20needs%20the%20current%20password.'},
+               {'do': 'POST /api/pin name=web', 'http': '303 | Location: /'},
+               {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
+                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+               {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local'],
+               'sessions': 1,
+               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
+                         '"target": "ok"}',
+                         '{"action": "/settings", "actor": "admin", "detail": '
+                         '{"web_password": "<redacted:5>"}, "source": "web"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"db"}, "source": "web", "target": "db"}'],
+               'files': {'pinned_containers.json': '["web", "db"]'},
+               'backups': 1}},
+    ('multi', 'settings: username set, then two names'): {'steps': [{'do': 'POST /settings web_username=alice',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20saved%3A%20changing%20the%20password%20or%20the%20username%20needs%20the%20current%20password.'},
+               {'do': 'POST /api/pin name=web', 'http': '303 | Location: /'},
+               {'do': "POST /api/pin name=web auth=('alice', 'secret')",
+                'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/settings", "actor": "admin", "detail": '
+                         '{"web_username": "alice"}, "source": "web"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}',
+                         '{"action": "/api/pin", "actor": "alice", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}'],
+               'files': {'pinned_containers.json': '["web"]'},
+               'backups': 1}},
+    ('one', 'settings: username set, then two names'): {'steps': [{'do': 'POST /settings web_username=alice',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20saved%3A%20changing%20the%20password%20or%20the%20username%20needs%20the%20current%20password.'},
+               {'do': 'POST /api/pin name=web', 'http': '303 | Location: /'},
+               {'do': "POST /api/pin name=web auth=('alice', 'secret')",
+                'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/settings", "actor": "admin", "detail": '
+                         '{"web_username": "alice"}, "source": "web"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}',
+                         '{"action": "/api/pin", "actor": "alice", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}'],
+               'files': {'pinned_containers.json': '["web"]'},
+               'backups': 1}},
+    ('headless', 'settings: username set, then two names'): {'steps': [{'do': 'POST /settings web_username=alice',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20saved%3A%20changing%20the%20password%20or%20the%20username%20needs%20the%20current%20password.'},
+               {'do': 'POST /api/pin name=web', 'http': '303 | Location: /'},
+               {'do': "POST /api/pin name=web auth=('alice', 'secret')",
+                'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/settings", "actor": "admin", "detail": '
+                         '{"web_username": "alice"}, "source": "web"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}',
+                         '{"action": "/api/pin", "actor": "alice", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}'],
+               'files': {'pinned_containers.json': '["web"]'},
+               'backups': 1}},
+    ('multi', 'settings: password change with the current one, then the old and the new one'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
+                'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
+                        'HttpOnly; SameSite=Lax; Max-Age=28800'},
+               {'do': 'POST /settings web_password=newpw&web_password_current=secret',
+                'http': '303 | Location: /settings?saved=1'},
+               {'do': 'POST /api/pin name=web',
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
+                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+               {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
+                'http': '303 | Location: /'},
+               {'do': "POST /api/pin name=db auth='cookie'",
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
+                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
+                         '"target": "ok"}',
+                         '{"action": "/settings", "actor": "admin", "detail": '
+                         '{"web_password": "<redacted:5>", "web_password_current": '
+                         '"<redacted:6>"}, "source": "web"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}'],
+               'files': {'pinned_containers.json': '["web"]',
+                         'settings.json': '{"monitor_enabled": false, "web_password": '
+                                          '"<scrypt>"}'},
+               'backups': 1}},
+    ('one', 'settings: password change with the current one, then the old and the new one'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
+                'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
+                        'HttpOnly; SameSite=Lax; Max-Age=28800'},
+               {'do': 'POST /settings web_password=newpw&web_password_current=secret',
                 'http': '303 | Location: /settings?saved=1'},
                {'do': 'POST /api/pin name=web',
                 'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
@@ -2044,14 +2182,40 @@ EXPECTED = {
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
                          '{"action": "/settings", "actor": "admin", "detail": '
-                         '{"web_password": "<redacted:5>"}, "source": "web"}',
+                         '{"web_password": "<redacted:5>", "web_password_current": '
+                         '"<redacted:6>"}, "source": "web"}',
                          '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
                          '"web"}, "source": "web", "target": "web"}'],
                'files': {'pinned_containers.json': '["web"]',
                          'settings.json': '{"monitor_enabled": false, "web_password": '
                                           '"<scrypt>"}'},
                'backups': 1}},
-    ('multi', 'settings: username set, then two names'): {'steps': [{'do': 'POST /settings web_username=alice',
+    ('headless', 'settings: password change with the current one, then the old and the new one'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
+                'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
+                        'HttpOnly; SameSite=Lax; Max-Age=28800'},
+               {'do': 'POST /settings web_password=newpw&web_password_current=secret',
+                'http': '303 | Location: /settings?saved=1'},
+               {'do': 'POST /api/pin name=web',
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
+                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+               {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
+                'http': '303 | Location: /'},
+               {'do': "POST /api/pin name=db auth='cookie'",
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
+                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
+                         '"target": "ok"}',
+                         '{"action": "/settings", "actor": "admin", "detail": '
+                         '{"web_password": "<redacted:5>", "web_password_current": '
+                         '"<redacted:6>"}, "source": "web"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}'],
+               'files': {'pinned_containers.json': '["web"]',
+                         'settings.json': '{"monitor_enabled": false, "web_password": '
+                                          '"<scrypt>"}'},
+               'backups': 1}},
+    ('multi', 'settings: username set with the current password, then two names'): {'steps': [{'do': 'POST /settings web_username=alice&web_password_current=secret',
                 'http': '303 | Location: /settings?saved=1'},
                {'do': 'POST /api/pin name=web',
                 'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
@@ -2060,14 +2224,15 @@ EXPECTED = {
                 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/settings", "actor": "admin", "detail": '
-                         '{"web_username": "alice"}, "source": "web"}',
+                         '{"web_password_current": "<redacted:6>", "web_username": '
+                         '"alice"}, "source": "web"}',
                          '{"action": "/api/pin", "actor": "alice", "detail": {"name": '
                          '"web"}, "source": "web", "target": "web"}'],
                'files': {'pinned_containers.json': '["web"]',
                          'settings.json': '{"monitor_enabled": false, "web_username": '
                                           '"alice"}'},
                'backups': 1}},
-    ('one', 'settings: username set, then two names'): {'steps': [{'do': 'POST /settings web_username=alice',
+    ('one', 'settings: username set with the current password, then two names'): {'steps': [{'do': 'POST /settings web_username=alice&web_password_current=secret',
                 'http': '303 | Location: /settings?saved=1'},
                {'do': 'POST /api/pin name=web',
                 'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
@@ -2076,14 +2241,15 @@ EXPECTED = {
                 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/settings", "actor": "admin", "detail": '
-                         '{"web_username": "alice"}, "source": "web"}',
+                         '{"web_password_current": "<redacted:6>", "web_username": '
+                         '"alice"}, "source": "web"}',
                          '{"action": "/api/pin", "actor": "alice", "detail": {"name": '
                          '"web"}, "source": "web", "target": "web"}'],
                'files': {'pinned_containers.json': '["web"]',
                          'settings.json': '{"monitor_enabled": false, "web_username": '
                                           '"alice"}'},
                'backups': 1}},
-    ('headless', 'settings: username set, then two names'): {'steps': [{'do': 'POST /settings web_username=alice',
+    ('headless', 'settings: username set with the current password, then two names'): {'steps': [{'do': 'POST /settings web_username=alice&web_password_current=secret',
                 'http': '303 | Location: /settings?saved=1'},
                {'do': 'POST /api/pin name=web',
                 'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
@@ -2092,7 +2258,8 @@ EXPECTED = {
                 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/settings", "actor": "admin", "detail": '
-                         '{"web_username": "alice"}, "source": "web"}',
+                         '{"web_password_current": "<redacted:6>", "web_username": '
+                         '"alice"}, "source": "web"}',
                          '{"action": "/api/pin", "actor": "alice", "detail": {"name": '
                          '"web"}, "source": "web", "target": "web"}'],
                'files': {'pinned_containers.json': '["web"]',

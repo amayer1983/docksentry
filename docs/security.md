@@ -8,6 +8,7 @@
 - Docker credentials mounted read-only
 - Web UI password set in the interface is hashed with **scrypt** (n=16384, r=8, p=1, per-password salt) before it reaches `settings.json`
 - A password supplied as `WEB_PASSWORD` is **not** hashed — an environment variable is plain text by nature, and it is compared as such. Set it in the interface if you would rather it were not
+- Web UI sign-in pauses after repeated failures from one address, and the password or username only changes with the current password
 - Sensitive values (Bot Token, Chat ID) masked in Web UI
 
 ## Docker Socket Proxy (recommended)

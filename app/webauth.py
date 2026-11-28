@@ -36,6 +36,7 @@ on first start.
 import base64
 import hashlib
 import hmac
+import math
 import os
 import secrets
 import threading
@@ -198,3 +199,91 @@ class SessionStore:
     def __len__(self):
         with self._lock:
             return len(self._sessions)
+
+
+class SignInGuard:
+    """Failed sign-ins per client address, and the pause they earn.
+
+    Five failures in a row are free — people mistype. The fifth starts a
+    pause of `first_pause` seconds, and each failure after a pause
+    doubles it, up to `max_pause`. During a pause no password is tried
+    at all: refusing only the wrong guesses would still tell a guesser
+    which one was right. An hour without a failure forgets the address.
+
+    Keyed by whatever the caller passes, which is the client's address.
+    Behind a reverse proxy every visitor shares the proxy's address, so
+    a stranger's failures pause everybody's sign-in there — the signed-in
+    sessions keep working, and the pause ends on its own. That is the
+    price of a pause that needs no configuration; the alternative of
+    trusting X-Forwarded-For would let anyone pick their own address.
+
+    In memory, like the sessions: a restart forgets it. Bounded, so a
+    flood of addresses cannot grow it without limit; the entries whose
+    pause is over go first, then the oldest.
+    """
+
+    def __init__(self, free=5, first_pause=60, max_pause=15 * 60,
+                 forget=3600, limit=4096):
+        self.free = int(free)
+        self.first_pause = int(first_pause)
+        self.max_pause = int(max_pause)
+        self.forget = int(forget)
+        self.limit = int(limit)
+        #: {key: [failures, last failure, paused until]}
+        self._seen = {}
+        self._lock = threading.Lock()
+
+    def _now(self):
+        return time.monotonic()
+
+    def wait(self, key):
+        """Whole seconds `key` still has to wait; 0 when it may try."""
+        now = self._now()
+        with self._lock:
+            entry = self._seen.get(key)
+            if entry is None:
+                return 0
+            if now - entry[1] > self.forget:
+                self._seen.pop(key, None)
+                return 0
+            left = entry[2] - now
+        return max(0, math.ceil(left))
+
+    def failed(self, key):
+        """Count one failure for `key`. Returns the pause it started, in
+        seconds, or 0 while the free tries last."""
+        now = self._now()
+        with self._lock:
+            entry = self._seen.get(key)
+            if entry is None or now - entry[1] > self.forget:
+                entry = [0, now, 0.0]
+            entry[0] += 1
+            entry[1] = now
+            pause = 0
+            if entry[0] >= self.free:
+                over = min(entry[0] - self.free, 20)
+                pause = min(self.max_pause, self.first_pause * (2 ** over))
+                entry[2] = now + pause
+            self._seen[key] = entry
+            if len(self._seen) > self.limit:
+                self._trim_locked(now)
+            return pause
+
+    def succeeded(self, key):
+        """A sign-in that worked: forget this key's failures."""
+        with self._lock:
+            self._seen.pop(key, None)
+
+    def _trim_locked(self, now):
+        """Back under the limit. Caller holds the lock."""
+        for key, (_n, last, until) in list(self._seen.items()):
+            if until <= now or now - last > self.forget:
+                self._seen.pop(key, None)
+        if len(self._seen) > self.limit:
+            for key in sorted(self._seen, key=lambda k: self._seen[k][1])[
+                    :len(self._seen) - self.limit]:
+                self._seen.pop(key, None)
+
+    def __len__(self):
+        with self._lock:
+            return len(self._seen)

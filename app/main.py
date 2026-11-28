@@ -73,6 +73,31 @@ def _setup_docker_auth(config):
             print("Docker auth: continuing with anonymous pulls")
 
 
+def open_group_warning(config):
+    """The start's line for a group chat anyone in it may command, or "".
+
+    With CHAT_ID a group (a negative id) and TELEGRAM_ALLOWED_USERS
+    empty, `TelegramBot._check_auth` lets every member of that group
+    through. That
+    is documented and can be what somebody wants; it should not be
+    something they find out later. Said once at the start, in English
+    like the other start lines. Here rather than in telegram_bot.py,
+    whose own sentences all come from the translations.
+    """
+    if not (getattr(config, "bot_token", "") and getattr(config, "chat_id", "")):
+        return ""
+    if not getattr(config, "channel_telegram_enabled", True):
+        return ""
+    if not str(config.chat_id).strip().startswith("-"):
+        return ""
+    if getattr(config, "telegram_allowed_users", None):
+        return ""
+    return ("Telegram: CHAT_ID is a group and TELEGRAM_ALLOWED_USERS is "
+            "empty, so every member of that group can send the bot "
+            "commands. List the user IDs that may in "
+            "TELEGRAM_ALLOWED_USERS.")
+
+
 def main():
     config = Config.from_env()
     # Wire up Docker registry auth before any subprocess that calls
@@ -544,6 +569,9 @@ def main():
     if telegram_on and config.telegram_allowed_users:
         # Print count, not the IDs themselves — those are personal data.
         print(f"Telegram allowed-users whitelist: {len(config.telegram_allowed_users)} user(s)")
+    _tg_open = open_group_warning(config)
+    if _tg_open:
+        print(_tg_open)
     if config.bot_label:
         print(f"Bot label: {config.bot_label}")
     if config.web_ui:

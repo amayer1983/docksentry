@@ -133,6 +133,8 @@ the same values, so they cannot disagree about a container's state.
 ## Security
 
 - Password protection via Basic Auth (`WEB_PASSWORD`)
+- After five failed sign-ins from one address — the login form and Basic Auth count together — sign-in from there pauses for a minute, and each further failure doubles that, up to 15 minutes. A session that is already signed in keeps working. Behind a reverse proxy every visitor shares the proxy's address, so the pause applies to all of them at once
+- Changing the password or the username in Settings asks for the current password
 - A password set here is hashed with **scrypt** before it is stored; one supplied as `WEB_PASSWORD` stays plain text, because an environment variable is
 - Sensitive values (Bot Token, Chat ID) are masked in the UI
 - For HTTPS, use a reverse proxy — see [Security](security.md)

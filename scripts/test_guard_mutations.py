@@ -10751,6 +10751,257 @@ GUARDED = [
      '        if gen is not None and last is not None and gen != last:\n',
      '        if False:\n',
      'test_cleanup_queue.py'),
+    # S1: sign-in and credentials. Each mutation applied by hand in a
+    # copy of the tree; the named procedure goes red without a traceback.
+    ('a POST body over the cap is refused before it is read',
+     'app/web_ui.py',
+     '            if self._body_refused():\n'
+     '                return\n',
+     '            if False:\n'
+     '                return\n',
+     'test_web_body_cap.py'),
+    ('…and /login has a smaller cap of its own',
+     'app/web_ui.py',
+     '                   MAX_LOGIN_BYTES if path == "/login" else MAX_POST_BYTES)\n',
+     '                   MAX_POST_BYTES if path == "/login" else MAX_POST_BYTES)\n',
+     'test_web_body_cap.py'),
+    ('a Content-Length that is not a number is a 400, unread',
+     'app/web_ui.py',
+     '            if raw.isascii() and raw.isdigit():\n',
+     '            if raw.lstrip("-").isdigit():\n',
+     'test_web_body_cap.py'),
+    ('the backup import keeps its own, larger cap',
+     'app/web_ui.py',
+     '            cap = (None if path == "/api/backup_import" else\n',
+     '            cap = (None if path == "/api/backup_importx" else\n',
+     'test_web_body_cap.py'),
+    ('an address that failed too often waits on the login form',
+     'app/web_ui.py',
+     '            if wait:\n'
+     '                return _answer(429, self._paused_text(wait), wait)\n',
+     '            if False:\n'
+     '                return _answer(429, self._paused_text(wait), wait)\n',
+     'test_web_signin_guard.py'),
+    ('…and on Basic Auth',
+     'app/web_ui.py',
+     '            if wait:\n'
+     '                self._auth_paused = wait\n'
+     '                return False\n',
+     '            if False:\n'
+     '                self._auth_paused = wait\n'
+     '                return False\n',
+     'test_web_signin_guard.py'),
+    ('…answered 429 there, without summoning the password box',
+     'app/web_ui.py',
+     '            wait = getattr(self, "_auth_paused", 0)\n'
+     '            if wait:\n'
+     '                return self._send_paused(wait)\n',
+     '            wait = getattr(self, "_auth_paused", 0)\n'
+     '            if False:\n'
+     '                return self._send_paused(wait)\n',
+     'test_web_signin_guard.py'),
+    ('a wrong Basic Auth password counts as a failed sign-in',
+     'app/web_ui.py',
+     '            self._signin_failed(key, user, quiet=True)\n'
+     '            return False\n',
+     '            return False\n',
+     'test_web_signin_guard.py'),
+    ('…without an audit entry for every one of them',
+     'app/web_ui.py',
+     '            self._signin_failed(key, user, quiet=True)\n',
+     '            self._signin_failed(key, user, quiet=False)\n',
+     'test_web_signin_guard.py'),
+    ('a successful form sign-in forgets the failures before it',
+     'app/web_ui.py',
+     '            self.signin_guard.succeeded(key)\n'
+     '            token = store.create(user) if store is not None else ""\n',
+     '            token = store.create(user) if store is not None else ""\n',
+     'test_web_signin_guard.py'),
+    ('…a right Basic Auth request does not',
+     'app/web_ui.py',
+     "                # wipe everybody's count. An hour without a failure does.\n"
+     '                return True\n',
+     "                # wipe everybody's count. An hour without a failure does.\n"
+     '                self.signin_guard.succeeded(key)\n'
+     '                return True\n',
+     'test_web_signin_guard.py'),
+    ('every failure after a pause doubles it',
+     'app/webauth.py',
+     '                pause = min(self.max_pause, self.first_pause * (2 ** over))\n',
+     '                pause = min(self.max_pause, self.first_pause)\n',
+     'test_web_signin_guard.py'),
+    ('…up to 15 minutes',
+     'app/webauth.py',
+     '                pause = min(self.max_pause, self.first_pause * (2 ** over))\n',
+     '                pause = self.first_pause * (2 ** over)\n',
+     'test_web_signin_guard.py'),
+    ('an hour without a failure forgets an address',
+     'app/webauth.py',
+     '                 forget=3600, limit=4096):\n',
+     '                 forget=360000, limit=4096):\n',
+     'test_web_signin_guard.py'),
+    ('an IPv6 address counts by its /64',
+     'app/web_ui.py',
+     '                return str(ipaddress.ip_network(f"{addr}/64", strict=False))\n',
+     '                return addr\n',
+     'test_web_signin_guard.py'),
+    ('the record of failed sign-ins is bounded',
+     'app/webauth.py',
+     '            if len(self._seen) > self.limit:\n'
+     '                self._trim_locked(now)\n',
+     '            if False:\n'
+     '                self._trim_locked(now)\n',
+     'test_web_signin_guard.py'),
+    ('a failed sign-in waits before it is answered, Basic Auth too',
+     'app/web_ui.py',
+     '            time.sleep(FAILED_SIGNIN_DELAY)\n',
+     '            time.sleep(0)\n',
+     'test_web_signin_guard.py'),
+    ('the start of a sign-in pause is a line in the log',
+     'app/web_ui.py',
+     '            if pause:\n'
+     '                print(f"Web UI: repeated failed sign-ins from {key}; "\n',
+     '            if False:\n'
+     '                print(f"Web UI: repeated failed sign-ins from {key}; "\n',
+     'test_web_signin_guard.py'),
+    ('…and an audit entry with the address',
+     'app/web_ui.py',
+     '                    if pause:\n'
+     '                        audit.record("web", user or "?", "/login", "paused",\n',
+     '                    if False:\n'
+     '                        audit.record("web", user or "?", "/login", "paused",\n',
+     'test_web_signin_guard.py'),
+    ('a failed form sign-in is audited with its address',
+     'app/web_ui.py',
+     '                        audit.record("web", user or "?", "/login", "failed",\n'
+     '                                     {"from": key})\n',
+     '                        audit.record("web", user or "?", "/login", "failed",\n'
+     '                                     {})\n',
+     'test_web_signin_guard.py'),
+    ('the pause is explained in the configured language',
+     'app/web_ui.py',
+     '            t = _web_translator(config.language)\n'
+     '            return t("web_login_paused"',
+     '            t = _web_translator("en")\n'
+     '            return t("web_login_paused"',
+     'test_web_signin_guard.py'),
+    ('an action through a session is audited under its name',
+     'app/web_ui.py',
+     '            user = self._session_user()\n'
+     '            if user:\n'
+     '                return user, "web"\n',
+     '            user = self._session_user()\n'
+     '            if False:\n'
+     '                return user, "web"\n',
+     'test_web_signin_guard.py'),
+    ('…in the Web action matrix too',
+     'app/web_ui.py',
+     '            user = self._session_user()\n'
+     '            if user:\n'
+     '                return user, "web"\n',
+     '            user = self._session_user()\n'
+     '            if False:\n'
+     '                return user, "web"\n',
+     'test_web_action_matrix.py'),
+    ('a new password or username without the current password is refused',
+     'app/web_ui.py',
+     '                if refusal:\n'
+     '                    errors.append(refusal)\n',
+     '                if False:\n'
+     '                    errors.append(refusal)\n',
+     'test_web_credentials_change.py'),
+    ('…and in the Web action matrix',
+     'app/web_ui.py',
+     '                if refusal:\n'
+     '                    errors.append(refusal)\n',
+     '                if False:\n'
+     '                    errors.append(refusal)\n',
+     'test_web_action_matrix.py'),
+    ('…and the current password has to verify',
+     'app/web_ui.py',
+     '            if given and webauth.verify(given, stored):\n',
+     '            if given:\n',
+     'test_web_credentials_change.py'),
+    ('…for a different username too',
+     'app/web_ui.py',
+     '            renames = (name is not None and name[0].strip()\n',
+     '            renames = (False and name[0].strip()\n',
+     'test_web_credentials_change.py'),
+    ('a wrong current password counts as a failed sign-in',
+     'app/web_ui.py',
+     '            if given:\n'
+     '                self._signin_failed(key, self._audit_actor()[0])\n',
+     '            if False:\n'
+     '                self._signin_failed(key, self._audit_actor()[0])\n',
+     'test_web_credentials_change.py'),
+    ('…and a paused address is not asked at all',
+     'app/web_ui.py',
+     '            if wait:\n'
+     '                return self._paused_text(wait)\n',
+     '            if False:\n'
+     '                return self._paused_text(wait)\n',
+     'test_web_credentials_change.py'),
+    ('without a password set, the first one needs no old one',
+     'app/web_ui.py',
+     '            stored = getattr(config, "web_password", "") or ""\n'
+     '            if not stored:\n'
+     '                return ""\n',
+     '            stored = getattr(config, "web_password", "") or ""\n'
+     '            if False:\n'
+     '                return ""\n',
+     'test_web_credentials_change.py'),
+    ('after setup, the wizard does not change password or username',
+     'app/web_ui.py',
+     '                if (getattr(config, "web_setup_done", False)\n'
+     '                        and (getattr(config, "web_password", "") or "")):\n'
+     '                    _name = params.get("web_username")\n',
+     '                if (False\n'
+     '                        and (getattr(config, "web_password", "") or "")):\n'
+     '                    _name = params.get("web_username")\n',
+     'test_web_credentials_change.py'),
+    ('Settings shows the current-password field while a password is set',
+     'app/web_ui.py',
+     '            if getattr(config, "web_password", "") or "":\n'
+     '                _current_pw = (\n',
+     '            if False:\n'
+     '                _current_pw = (\n',
+     'test_web_credentials_change.py'),
+    ('the start says so when the Web UI has no password',
+     'app/web_ui.py',
+     '        elif not (getattr(self.config, "web_password", "") or ""):\n',
+     '        elif False:\n',
+     'test_open_access_warning.py'),
+    ('the start says so when a Telegram group may command the bot',
+     'app/main.py',
+     '    if not str(config.chat_id).strip().startswith("-"):\n'
+     '        return ""\n',
+     '    if False:\n'
+     '        return ""\n',
+     'test_open_access_warning.py'),
+    ('…not when TELEGRAM_ALLOWED_USERS names who may',
+     'app/main.py',
+     '    if getattr(config, "telegram_allowed_users", None):\n'
+     '        return ""\n',
+     '    if False:\n'
+     '        return ""\n',
+     'test_open_access_warning.py'),
+    ('…and main.py prints it',
+     'app/main.py',
+     '    if _tg_open:\n'
+     '        print(_tg_open)\n',
+     '    if _tg_open:\n'
+     '        pass\n',
+     'test_open_access_warning.py'),
+    ('the sign-in pause speaks every language',
+     'app/lang/ja.json',
+     '  "web_login_paused": ',
+     '  "web_login_pausedx": ',
+     'test_lang_parity.py'),
+    ('…and so does the current-password refusal',
+     'app/lang/ar.json',
+     '  "web_password_current_wrong": ',
+     '  "web_password_current_wrongx": ',
+     'test_lang_parity.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
