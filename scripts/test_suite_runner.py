@@ -15,24 +15,36 @@ that passes. The last two are the counter-direction — the note must
 come on top of what a procedure said, not instead of it, and a green
 procedure gets none.
 
-The second half is the sentence the runner writes at the top of
+Since T7 the runner works on a pool, and the middle part holds it to
+what that promises: procedures do run side by side, the results still
+come back in name order, the live ones never overlap, and both
+`verify.py` and the ratchet wait for the live lock when another runner
+holds it, while a procedure that is not live does not.
+
+The last part is the sentence the runner writes at the top of
 VERIFICATION.md. It said "The suite runs locally, not in CI" while
 ci.yml ran this very file; it is held against the workflow files here,
 so the two cannot drift apart again.
 """
 
 import contextlib
+import fcntl
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
+import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import verify  # noqa: E402
+import suitepool  # noqa: E402
+import test_guard_mutations as ratchet  # noqa: E402
 
 checks = {}
 
@@ -47,8 +59,10 @@ _PROCS = {
                      "time.sleep(60)\nprint('PASS')\n"),
 }
 # Low enough to drive the timeout here, high enough for a bare start-up.
+# 3, not 8: the procedure waited for it twice, 16 s a run, and the
+# ratchet runs it for every entry that names it.
 _saved_timeout = getattr(verify, "PROC_TIMEOUT", None)
-verify.PROC_TIMEOUT = 8
+verify.PROC_TIMEOUT = 3
 try:
     for _n, _src in _PROCS.items():
         with open(os.path.join(_d, _n), "w", encoding="utf-8") as _f:
@@ -83,7 +97,7 @@ try:
 
     st, ck, _sk, _dis, tail = _tail("test_slow.py")
     checks["one that runs past the timeout is FAIL, not a traceback"] = (
-        st == "fail" and "timed out after 8 s" in tail)
+        st == "fail" and "timed out after 3 s" in tail)
     checks["…and keeps what it said before it was killed"] = (
         "got this far" in tail and len(ck) == 1)
     if "timed out" not in tail:
@@ -112,13 +126,172 @@ try:
     _slow = next((i for i, l in enumerate(_log)
                   if " slow " in l and "FAIL" in l), None)
     checks["…and the timeout under one that ran too long"] = (
-        _slow is not None and any("| timed out after 8 s" in l
+        _slow is not None and any("| timed out after 3 s" in l
                                   for l in _log[_slow + 1:_slow + 4]))
     if "SIGKILL" not in _after("killed"):
         print(f"      → the log was: {_log}")
 finally:
     verify.PROC_TIMEOUT = _saved_timeout
     shutil.rmtree(_d, ignore_errors=True)
+
+# ── side by side, and the live ones alone (T7) ──────────────────────
+# Since T7 `collect` and the ratchet run procedures on a pool. Driven on
+# throwaway procedures again, with the pool five wide whatever the
+# machine has (my machine has four, so five can only come from the
+# variable). Two that only pass if they find each other running; two
+# "live" ones (they import a stand-in `livefixture`, which is what makes
+# a procedure live) that note when they ran; and the lock itself, held
+# from here, the way another runner on the machine would hold it.
+_p = tempfile.mkdtemp(prefix="ds-pool-")
+_marks = os.path.join(_p, "marks")
+os.makedirs(_marks)
+_STAMP = ("import os, sys, time\n"
+          "def stamp(what):\n"
+          "    with open(os.path.join(os.environ['DS_POOL_MARKS'],\n"
+          "              os.path.basename(sys.argv[0]) + '.' + what), 'w')"
+          " as f:\n"
+          "        f.write(repr(time.time()))\n")
+_MEET = (_STAMP + "stamp('in')\n"
+         "end = time.time() + 2.5\n"
+         "while time.time() < end and len([n for n in os.listdir("
+         "os.environ['DS_POOL_MARKS']) if n.startswith('test_meet_')"
+         " and n.endswith('.in')]) < 2:\n"
+         "    time.sleep(0.02)\n"
+         "met = len([n for n in os.listdir(os.environ['DS_POOL_MARKS'])"
+         " if n.startswith('test_meet_') and n.endswith('.in')]) == 2\n"
+         "print('  ' + ('✅' if met else '❌') + ' met the other one')\n"
+         "print('PASS' if met else 'FAIL')\n"
+         "sys.exit(0 if met else 1)\n")
+_LIVE = ("import livefixture  # noqa: F401\n" + _STAMP
+         + "stamp('start')\ntime.sleep(0.4)\nstamp('end')\n"
+         "print('  ✅ ran')\nprint('PASS')\n")
+_PLAIN = (_STAMP + "stamp('start')\nprint('  ✅ ran')\nprint('PASS')\n")
+_POOL = {"test_meet_a.py": _MEET, "test_meet_b.py": _MEET,
+         "test_live_a.py": _LIVE, "test_live_b.py": _LIVE,
+         "test_plain.py": _PLAIN, "livefixture.py": "\n"}
+
+
+def _mark(name, what):
+    try:
+        with open(os.path.join(_marks, f"{name}.{what}"),
+                  encoding="utf-8") as f:
+            return float(f.read())
+    except (OSError, ValueError):
+        return None
+
+
+def _clear_marks():
+    for n in os.listdir(_marks):
+        os.unlink(os.path.join(_marks, n))
+
+
+def _behind_the_lock(run, live, plain):
+    """Hold the live lock from here and run `live` and `plain` through
+    `run` meanwhile: (live start, plain start, release).
+
+    The lock goes once `plain` has started and a second more has passed,
+    not after a fixed second: on a loaded machine the start of a python
+    can take longer than that, and the plain one must be seen to start
+    while the lock is held. The second after it is the live one's chance
+    to start too, if nothing holds it back."""
+    _clear_marks()
+    fd = os.open(suitepool.LOCK, os.O_CREAT | os.O_RDWR, 0o666)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        ths = [threading.Thread(target=run, args=(x,))
+               for x in (live, plain)]
+        [t.start() for t in ths]
+        end = time.time() + 20
+        while (_mark(os.path.basename(plain), "start") is None
+               and time.time() < end):
+            time.sleep(0.02)
+        time.sleep(1.0)
+        released = time.time()
+    finally:
+        os.close(fd)
+    [t.join(30) for t in ths]
+    return (_mark(os.path.basename(live), "start"),
+            _mark(os.path.basename(plain), "start"), released)
+
+
+_saved_env = {k: os.environ.get(k) for k in ("SUITE_JOBS", "DS_POOL_MARKS")}
+os.environ["SUITE_JOBS"] = "5"
+# A lock file of its own for this run. With the machine's, the real live
+# procedures of `verify.py` and the ratchet take it in between and the
+# stand-ins here wait behind them: once in three full runs the ratchet
+# had this procedure "not green on an untouched copy" (28.11.2026), and
+# with a stand-in runner holding the machine's lock 25 s at a time it
+# took 103 s instead of 10. The lock is taken in this process, by the
+# runner, so pointing it elsewhere moves every taker here with it.
+_saved_lock = suitepool.LOCK
+suitepool.LOCK = os.path.join(_p, "live.lock")
+os.environ["DS_POOL_MARKS"] = _marks
+verify.PROC_TIMEOUT = 4
+_saved = verify.SCRIPTS
+try:
+    _pd = os.path.join(_p, "scripts")
+    os.makedirs(_pd)
+    for _n, _src in _POOL.items():
+        with open(os.path.join(_pd, _n), "w", encoding="utf-8") as _f:
+            _f.write(_src)
+
+    checks["SUITE_JOBS sets how wide the pool is"] = suitepool.jobs() == 5
+    verify.SCRIPTS = _pd
+    buf = io.StringIO()
+    _res = []
+    try:
+        with contextlib.redirect_stdout(buf):
+            _res = verify.collect()
+    except Exception as e:                                # noqa: BLE001
+        print(f"      → collect raised: {e!r}")
+    _st = {r["file"]: r["status"] for r in _res}
+    checks["procedures run side by side: two find each other running"] = (
+        _st.get("test_meet_a.py") == "pass"
+        and _st.get("test_meet_b.py") == "pass")
+    if _st.get("test_meet_a.py") != "pass":
+        print(f"      → statuses: {_st}")
+    _files = [r["file"] for r in _res]
+    checks["…and the results come back in name order, not finishing order"] = (
+        len(_files) == 5 and _files == sorted(_files))
+    _la = (_mark("test_live_a.py", "start"), _mark("test_live_a.py", "end"))
+    _lb = (_mark("test_live_b.py", "start"), _mark("test_live_b.py", "end"))
+    checks["two live procedures never run at the same time"] = (
+        None not in _la + _lb and (_la[1] <= _lb[0] or _lb[1] <= _la[0]))
+    _plain_line = next((l for l in buf.getvalue().splitlines()
+                        if " plain " in l), "")
+    checks["the run log says how long each procedure took"] = bool(
+        re.search(r"\d+\.\d s$", _plain_line))
+    if not checks["the run log says how long each procedure took"]:
+        print(f"      → the line was {_plain_line!r}")
+
+    # verify.py's own runner, against a lock somebody else holds.
+    _ls, _ps, _rel = _behind_the_lock(
+        verify.run_one, os.path.join(_pd, "test_live_a.py"),
+        os.path.join(_pd, "test_plain.py"))
+    checks["verify.py waits for the live lock another runner holds"] = (
+        _ls is not None and _ls >= _rel)
+    checks["…and a procedure that is not live does not wait for it"] = (
+        _ps is not None and _ps < _rel)
+    if _ls is None or _ls < _rel or _ps is None or _ps >= _rel:
+        print(f"      → live {_ls}, plain {_ps}, released {_rel}")
+
+    # The ratchet's runner, which runs its procedures in a copy.
+    _ls, _ps, _rel = _behind_the_lock(
+        lambda n: ratchet._red(_p, n), "test_live_a.py", "test_plain.py")
+    checks["the ratchet waits for the same lock"] = (
+        _ls is not None and _ls >= _rel)
+    checks["…and does not wait for it with one that is not live"] = (
+        _ps is not None and _ps < _rel)
+finally:
+    verify.SCRIPTS = _saved
+    verify.PROC_TIMEOUT = _saved_timeout
+    suitepool.LOCK = _saved_lock
+    for _k, _v in _saved_env.items():
+        if _v is None:
+            os.environ.pop(_k, None)
+        else:
+            os.environ[_k] = _v
+    shutil.rmtree(_p, ignore_errors=True)
 
 # ── the sentence at the top of VERIFICATION.md ───────────────────────
 _head = verify.render([])

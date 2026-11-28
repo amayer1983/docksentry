@@ -49,6 +49,16 @@ v2.18.0-beta.44 was published with `test_whatsnew.py` red. The CI run
 on 98344b5 (17.11.2026) reported 222 procedures ok and no SKIP line,
 read from its log.
 
+Since 28.11.2026 the procedures run side by side, on a pool as wide as
+the machine (`suitepool.py`; `SUITE_JOBS=1` is the old serial run). The
+eleven that import `livefixture` run one at a time on a lane of their
+own, under a lock file the ratchet takes as well, so a live procedure in
+its copy never overlaps one here. Measured on my four-core machine on
+ba23d72: 2407 s one after the other, 664 s on the pool, the same 255
+procedures and 15373 checks, and VERIFICATION.md byte for byte the
+same. Each log line says how long its procedure took, and the run ends
+with the twenty slowest.
+
 Deliberately no timestamp in the output: a generated date would make every
 run differ from the committed file and turn the freshness check into noise
 that gets ignored.
@@ -59,6 +69,11 @@ import re
 import signal
 import subprocess
 import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import suitepool  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "scripts")
@@ -153,6 +168,8 @@ def _ended(code, lines):
 #: run. A test sets it lower to drive the timeout.
 #: 60 minutes since 26.11.2026: with 1091 entries the ratchet ran 1800 s
 #: on its own and was killed at 1800 s inside a full run (core split, D6).
+#: On the pool (28.11.2026) it took 664 s inside a full run with 1303
+#: entries; the hour stays, for a machine with one CPU.
 PROC_TIMEOUT = 3600
 
 
@@ -178,8 +195,9 @@ def _timed_out(e):
 def run_one(path):
     """Run a procedure and return (status, checks, skipped)."""
     try:
-        r = subprocess.run([sys.executable, path], capture_output=True,
-                           text=True, cwd=ROOT, timeout=PROC_TIMEOUT)
+        r = suitepool.run(path, [sys.executable, path],
+                          capture_output=True, text=True, cwd=ROOT,
+                          timeout=PROC_TIMEOUT)
     except subprocess.TimeoutExpired as e:
         return _timed_out(e)
     out = r.stdout + r.stderr
@@ -227,37 +245,72 @@ def run_one(path):
     return status, checks, skipped, disagrees, tail
 
 
+#: Started before the rest: the ratchet runs hundreds of procedures and
+#: takes most of the wall time, so it must not be the last to begin.
+FIRST = ("test_guard_mutations.py",)
+
+#: Room for every name in the log line; the longest is 34 characters.
+_NAME_W = 26
+
+
 def collect(quiet=False):
+    """Run every procedure, side by side (`suitepool`), and return their
+    results in name order. The log prints each one as it finishes, with
+    how long it took, and the slowest at the end."""
     names = sorted(f for f in os.listdir(SCRIPTS)
                    if f.startswith("test_") and f.endswith(".py"))
-    results = []
-    for f in names:
-        status, checks, skipped, disagrees, tail = run_one(
-            os.path.join(SCRIPTS, f))
-        results.append({
+    printing = threading.Lock()
+
+    def one(path):
+        f = os.path.basename(path)
+        t0 = time.monotonic()
+        status, checks, skipped, disagrees, tail = run_one(path)
+        secs = time.monotonic() - t0
+        r = {
+            "secs": secs,
             "disagrees": disagrees,
             "file": f,
             "name": f[len("test_"):-len(".py")].replace("_", " "),
             "area": area_of(f),
-            "summary": summary_line(os.path.join(SCRIPTS, f)),
+            "summary": summary_line(path),
             "status": status,
             "checks": checks,
-        })
+        }
         if not quiet:
-            mark = {"pass": "ok  ", "skipped": "SKIP", "fail": "FAIL"}[status]
-            print(f"  {mark} {f[5:-3]:<26} {len(checks):>3} checks")
-            if status == "fail":
-                # Name the checks that went red. Without this the log
-                # says "FAIL monitor  31 checks" and the reader has to
-                # re-run it somewhere else to learn which one — which is
-                # not possible when "somewhere else" is a hosted runner.
-                for ok, label in checks:
-                    if not ok:
-                        print(f"       ✗ {label}")
-            if tail:
-                for line in tail.split("\n"):
-                    print(f"       | {line}")
-    return results
+            with printing:
+                _log(r, tail)
+        return r
+
+    paths = [os.path.join(SCRIPTS, f) for f in names]
+    first = tuple(os.path.join(SCRIPTS, f) for f in FIRST)
+    return suitepool.each(one, paths, first=first, lane=suitepool.live)
+
+
+def _log(r, tail):
+    """One procedure's lines in the run log, printed in one piece so a
+    neighbour finishing at the same moment cannot land between them."""
+    f, checks, status = r["file"], r["checks"], r["status"]
+    mark = {"pass": "ok  ", "skipped": "SKIP", "fail": "FAIL"}[status]
+    print(f"  {mark} {f[5:-3]:<{_NAME_W}} {len(checks):>3} checks"
+          f"  {r['secs']:7.1f} s")
+    if status == "fail":
+        # Name the checks that went red. Without this the log
+        # says "FAIL monitor  31 checks" and the reader has to
+        # re-run it somewhere else to learn which one — which is
+        # not possible when "somewhere else" is a hosted runner.
+        for ok, label in checks:
+            if not ok:
+                print(f"       ✗ {label}")
+    if tail:
+        for line in tail.split("\n"):
+            print(f"       | {line}")
+    sys.stdout.flush()
+
+
+def slowest(results, n=20):
+    """The `n` procedures that took longest, as log lines."""
+    top = sorted(results, key=lambda r: -r.get("secs", 0))[:n]
+    return [f"  {r['secs']:7.1f} s  {r['file'][5:-3]}" for r in top]
 
 
 def version():
@@ -408,7 +461,15 @@ def _scope(text):
 def main():
     check_mode = "--check" in sys.argv
     quiet = "--quiet" in sys.argv or check_mode
+    t0 = time.monotonic()
     results = collect(quiet=quiet)
+    wall = time.monotonic() - t0
+    if not quiet:
+        print()
+        print(f"  {len(results)} procedures in {wall:.0f} s on "
+              f"{suitepool.jobs()} workers; the slowest:")
+        for line in slowest(results):
+            print(line)
     text = render(results)
 
     failing = [r for r in results if r["status"] == "fail"]

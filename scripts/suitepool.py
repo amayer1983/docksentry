@@ -1,0 +1,117 @@
+"""How the suite runs procedures side by side, and which ones it may not.
+
+`verify.py` ran 255 procedures one after the other, and so did the
+ratchet with its 1300 mutations: 40 minutes for a full run on a
+four-core machine on 27.11.2026, of which the ratchet alone was 36. Most
+procedures share nothing but the interpreter, so both now run them on a
+pool as wide as the machine.
+
+The exception is a procedure that drives the real container runtime
+through `livefixture`. Those keep to themselves: they start containers,
+pull images and wait on the daemon, and two of them at once compete for
+the same daemon in ways no per-run name settles. They run one at a time,
+under a lock file that `verify.py` and the ratchet share, so a live
+procedure the ratchet runs in its copy never overlaps one that
+`verify.py` runs in the tree.
+
+Not a `test_*.py` file on purpose, so `verify.py` does not run it as a
+procedure.
+"""
+
+import contextlib
+import fcntl
+import os
+import re
+import subprocess
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+#: What marks a procedure that drives the runtime: it imports the live
+#: fixture at the top level. Read from the file, not kept as a list, so a
+#: new live procedure is serial the day it is written.
+_LIVE = re.compile(r"^import livefixture\b", re.M)
+
+#: One lock for every runner on this machine. Fixed at import: a caller
+#: that points `tempfile.tempdir` somewhere else for its own reasons
+#: (`test_ratchet_copy.py` does) must not end up holding a different lock.
+LOCK = os.path.join(tempfile.gettempdir(), "docksentry-suite-live.lock")
+
+
+def jobs():
+    """How many procedures run at once: the CPUs this process may use.
+
+    `SUITE_JOBS` overrides it; `SUITE_JOBS=1` is the old serial run.
+    """
+    want = os.environ.get("SUITE_JOBS", "").strip()
+    if want.isdigit() and int(want) > 0:
+        return int(want)
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def live(path):
+    """Does the procedure at `path` drive the real container runtime?"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return bool(_LIVE.search(f.read()))
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def alone(path):
+    """Hold the live lock around a live procedure; nothing for the rest."""
+    if not live(path):
+        yield
+        return
+    fd = os.open(LOCK, os.O_CREAT | os.O_RDWR, 0o666)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)                      # closing releases the flock
+
+
+def run(path, argv, **kw):
+    """`subprocess.run(argv, **kw)` for the procedure at `path`, alone if
+    it is live. A timeout starts once the lock is held, so waiting for
+    another live procedure does not count against it."""
+    with alone(path):
+        return subprocess.run(argv, **kw)
+
+
+def each(fn, items, *, workers=None, first=(), lane=None):
+    """`[fn(x) for x in items]`, run on a pool, results in item order.
+
+    Items for which `lane(item)` is true go on a lane of their own, one
+    after the other: `verify.py` puts the live procedures there, so they
+    wait for each other on it instead of each holding a pool slot while
+    it waits for the lock. `first` names items to start before the rest:
+    the longest one, so it is not the last to begin.
+    """
+    items = list(items)
+    workers = workers or jobs()
+    if workers <= 1 or len(items) <= 1:
+        return [fn(x) for x in items]
+    out = [None] * len(items)
+    laned = [i for i, x in enumerate(items) if lane is not None and lane(x)]
+    skip = set(laned)
+    rest = ([i for i, x in enumerate(items) if x in first and i not in skip]
+            + [i for i, x in enumerate(items)
+               if x not in first and i not in skip])
+
+    def one(i):
+        out[i] = fn(items[i])
+
+    def in_lane():
+        for i in laned:
+            one(i)
+
+    with ThreadPoolExecutor(max_workers=workers + (1 if laned else 0)) as ex:
+        futures = [ex.submit(in_lane)] if laned else []
+        futures += [ex.submit(one, i) for i in rest]
+        for f in futures:
+            f.result()
+    return out

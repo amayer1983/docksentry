@@ -28,11 +28,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import test_guard_mutations as g  # noqa: E402
+
+# Four copies at once, whatever this machine has, so the checks on the
+# pool below mean the same on a one-CPU runner.
+os.environ["SUITE_JOBS"] = "4"
 
 checks = {}
 
@@ -100,6 +105,7 @@ def _red_and_look(tree, procedure, timeout=240):
 
 
 _saved = (g.ROOT, g.GUARDED, g.UNGUARDED, g._red, tempfile.tempdir)
+_saved_root = g.ROOT
 g.ROOT, g.GUARDED, g.UNGUARDED, g._red = _root, [], [], _red_and_look
 tempfile.tempdir = _tmp
 _out = io.StringIO()
@@ -126,6 +132,64 @@ for rel in ("secret-compose.yml", "reports/r.txt", "my-notes.md",
 _left = sorted(os.listdir(_tmp))
 checks["nothing of the copy is left in the temp directory afterwards"] = (
     bool(_seen) and _left == [])
+if _left:
+    print(f"      → left behind: {_left}")
+
+# ── side by side (T7) ────────────────────────────────────────────────
+# The ratchet judges its entries on a pool, one copy per worker. Two
+# entries here, and a `_red` that stands in for running the procedure
+# (the procedure is not what is under test, the scheduling is): it
+# notes how many calls are in flight and waits up to two seconds for a
+# second one. A mutation is red, the untouched copy and the control
+# green, read from the copy itself, so the verdicts are real; only the
+# two mutated runs wait.
+_flight = {"now": 0, "most": 0}
+_cv = threading.Condition()
+
+
+def _red_side_by_side(tree, procedure, timeout=240):
+    with open(os.path.join(tree, "app", "hostcheck.py"),
+              encoding="utf-8") as f:
+        red = "# m" in f.read()
+    if not red:
+        return False                      # the baseline and the control
+    with _cv:
+        _flight["now"] += 1
+        _flight["most"] = max(_flight["most"], _flight["now"])
+        _cv.notify_all()
+        _cv.wait_for(lambda: _flight["now"] >= 2, timeout=2.0)
+        _flight["now"] -= 1
+    return True
+
+
+_two = [("one", "app/hostcheck.py", "def _gone(text):",
+         "def _gone(text):  # m1", "test_hostcheck.py"),
+        ("two", "app/hostcheck.py", "    return text\n",
+         "    return text  # m2\n", "test_hostcheck.py")]
+_saved = (g.GUARDED, g.UNGUARDED, g._red, tempfile.tempdir, dict(g._BASE))
+g.GUARDED, g.UNGUARDED, g._red = _two, [], _red_side_by_side
+g.ROOT, tempfile.tempdir = _root, _tmp
+g._BASE.clear()
+_out2 = io.StringIO()
+try:
+    with contextlib.redirect_stdout(_out2):
+        _rc2 = g.main()
+except Exception as e:                                    # noqa: BLE001
+    _rc2 = None
+    print(f"      → main() raised: {e!r}")
+finally:
+    g.GUARDED, g.UNGUARDED, g._red, tempfile.tempdir = _saved[:4]
+    g.ROOT = _saved_root
+    g._BASE.clear()
+    g._BASE.update(_saved[4])
+checks["two entries are judged side by side, each in a copy of its own"] = (
+    _rc2 == 0 and _flight["most"] >= 2)
+if _rc2 != 0 or _flight["most"] < 2:
+    print(f"      → rc {_rc2}, at most {_flight['most']} at once: "
+          + " | ".join(_out2.getvalue().splitlines()[-4:]))
+_left = sorted(os.listdir(_tmp))
+checks["…and every copy is gone afterwards, not only the first"] = (
+    _left == [])
 if _left:
     print(f"      → left behind: {_left}")
 

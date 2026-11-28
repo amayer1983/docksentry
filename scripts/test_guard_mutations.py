@@ -46,12 +46,15 @@ import ast
 import io
 import os
 import shutil
+import queue
 import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import suitepool  # noqa: E402
 
 #: (promise, file, anchor, replacement, procedure that must go red)
 #:
@@ -9145,6 +9148,72 @@ GUARDED = [
      "                _list = \", \".join(f\"`{n}`\" for n in _shown)\n",
      "test_live_status.py"),
 
+    # T7: the suite runs on a pool, and the procedures that drive the
+    # real runtime keep to themselves under one lock for every runner.
+    ("a live procedure waits for the lock another runner holds",
+     "scripts/suitepool.py",
+     "    if not live(path):\n        yield\n        return\n",
+     "    if True:\n        yield\n        return\n",
+     "test_suite_runner.py"),
+    ("…and a procedure counts as live when it imports the live fixture",
+     "scripts/suitepool.py",
+     '_LIVE = re.compile(r"^import livefixture\\b", re.M)',
+     '_LIVE = re.compile(r"^import no_such_fixture\\b", re.M)',
+     "test_suite_runner.py"),
+    ("verify.py runs a procedure through the lock",
+     "scripts/verify.py",
+     "        r = suitepool.run(path, [sys.executable, path],\n"
+     "                          capture_output=True, text=True, cwd=ROOT,\n"
+     "                          timeout=PROC_TIMEOUT)",
+     "        r = subprocess.run([sys.executable, path],\n"
+     "                           capture_output=True, text=True, cwd=ROOT,\n"
+     "                           timeout=PROC_TIMEOUT)",
+     "test_suite_runner.py"),
+    ("…and so does the ratchet in its copy",
+     "scripts/test_guard_mutations.py",
+     "        r = suitepool.run(p, [sys.executable, p], cwd=tree, timeout=timeout,\n"
+     "                          env=env, stdout=subprocess.PIPE,\n",
+     "        r = subprocess.run([sys.executable, p], cwd=tree, timeout=timeout,\n"
+     "                          env=env, stdout=subprocess.PIPE,\n",
+     "test_suite_runner.py"),
+    ("procedures run side by side",
+     "scripts/suitepool.py",
+     "    if workers <= 1 or len(items) <= 1:\n",
+     "    if True:\n",
+     "test_suite_runner.py"),
+    ("…and their results come back in name order",
+     "scripts/suitepool.py",
+     "        out[i] = fn(items[i])\n",
+     "        out[len(items) - 1 - i] = fn(items[i])\n",
+     "test_suite_runner.py"),
+    ("SUITE_JOBS sets the width of the pool",
+     "scripts/suitepool.py",
+     "    if want.isdigit() and int(want) > 0:\n",
+     "    if False:\n",
+     "test_suite_runner.py"),
+    ("the run log says how long each procedure took",
+     "scripts/verify.py",
+     "          f\"  {r['secs']:7.1f} s\")",
+     "          \"\")",
+     "test_suite_runner.py"),
+    ("the ratchet judges its entries side by side, a copy each",
+     "scripts/test_guard_mutations.py",
+     "        for _ in range(workers):\n            trees.append(_tree())\n",
+     "        for _ in range(1):\n            trees.append(_tree())\n",
+     "test_ratchet_copy.py"),
+    ("…on as many workers as the pool has",
+     "scripts/test_guard_mutations.py",
+     "                lambda e: _judge(e, borrow), GUARDED, workers=workers):\n"
+     "            for line in notes:\n",
+     "                lambda e: _judge(e, borrow), GUARDED, workers=1):\n"
+     "            for line in notes:\n",
+     "test_ratchet_copy.py"),
+    ("…and removes every copy afterwards",
+     "scripts/test_guard_mutations.py",
+     "        for t in trees:\n            _drop(t)\n",
+     "        _drop(trees[0])\n",
+     "test_ratchet_copy.py"),
+
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
@@ -9275,9 +9344,9 @@ def _red(tree, procedure, timeout=240):
         return None
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     try:
-        r = subprocess.run([sys.executable, p], cwd=tree, timeout=timeout,
-                           env=env, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT)
+        r = suitepool.run(p, [sys.executable, p], cwd=tree, timeout=timeout,
+                          env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT)
     except subprocess.TimeoutExpired:
         return None
     out = (r.stdout or b"").decode("utf-8", "replace")
@@ -9339,36 +9408,74 @@ def _mutation_still_parses(rel, anchor, repl):
     return True, ""
 
 
+def _judge(entry, borrow):
+    """One GUARDED entry: `(check name, verdict, notes to print)`.
+
+    `borrow(fn)` runs `fn(tree)` on a copy nobody else is using right
+    then, so entries can be judged side by side: each mutation is applied
+    to, run in and restored in a copy of its own.
+    """
+    promise, rel, anchor, repl, procedure = entry
+    if not _baseline(None, procedure):
+        return (f"[cannot run] {promise}", False,
+                [f"      → {procedure} is not green on an untouched "
+                 f"copy, so breaking things proves nothing"])
+    sane, why = _mutation_still_parses(rel, anchor, repl)
+    if not sane:
+        return f"[broken mutation] {promise}", False, [f"      → {why}"]
+
+    def mutated(tree):
+        ok, note = _mutate(tree, rel, anchor, repl)
+        if not ok:
+            return f"[stale] {promise}", False, [f"      → {note}"]
+        try:
+            red = _red(tree, procedure)
+        finally:
+            _restore(tree, rel)
+        if red is None:
+            return (f"[unrunnable] {promise}", False,
+                    [f"      → {procedure} did not finish"])
+        if not red:
+            return promise, red, [f"      → {rel}: the guard can go and "
+                                  f"{procedure} stays green"]
+        return promise, red, []
+    return borrow(mutated)
+
+
 def main():
     checks = {}
-    tree = _tree()
+    workers = suitepool.jobs()
+    trees = []
+    free = queue.Queue()
+
+    def borrow(fn):
+        t = free.get()
+        try:
+            return fn(t)
+        finally:
+            free.put(t)
+
     try:
-        for promise, rel, anchor, repl, procedure in GUARDED:
-            if not _baseline(tree, procedure):
-                checks[f"[cannot run] {promise}"] = False
-                print(f"      → {procedure} is not green on an untouched "
-                      f"copy, so breaking things proves nothing")
-                continue
-            sane, why = _mutation_still_parses(rel, anchor, repl)
-            if not sane:
-                checks[f"[broken mutation] {promise}"] = False
-                print(f"      → {why}")
-                continue
-            ok, note = _mutate(tree, rel, anchor, repl)
-            if not ok:
-                checks[f"[stale] {promise}"] = False
-                print(f"      → {note}")
-                continue
-            red = _red(tree, procedure)
-            _restore(tree, rel)
-            if red is None:
-                checks[f"[unrunnable] {promise}"] = False
-                print(f"      → {procedure} did not finish")
-                continue
-            checks[promise] = red
-            if not red:
-                print(f"      → {rel}: the guard can go and "
-                      f"{procedure} stays green")
+        for _ in range(workers):
+            trees.append(_tree())
+            free.put(trees[-1])
+        tree = trees[0]
+        # Every baseline first, side by side, so `_judge` only reads them.
+        # The same set the serial run asked one at a time: each procedure
+        # GUARDED names and each UNGUARDED watcher. A live one among them
+        # waits for the lock in `_red`.
+        wanted = sorted({e[4] for e in GUARDED}
+                        | {w for e in UNGUARDED for w in e[4]})
+        greens = suitepool.each(
+            lambda p: borrow(lambda t: _red(t, p) is False), wanted,
+            workers=workers)
+        _BASE.update(zip(wanted, greens))
+
+        for key, verdict, notes in suitepool.each(
+                lambda e: _judge(e, borrow), GUARDED, workers=workers):
+            for line in notes:
+                print(line)
+            checks[key] = verdict
 
         still_blind = []
         for promise, rel, anchor, repl, watchers in UNGUARDED:
@@ -9422,7 +9529,8 @@ def main():
             print(f"      → the control came back {_control!r}; every "
                   f"caught mutation above is in doubt")
     finally:
-        _drop(tree)
+        for t in trees:
+            _drop(t)
 
     bad = [k for k, v in checks.items() if not v]
     for k, v in checks.items():

@@ -172,8 +172,12 @@ f = hostcheck.preflight("unix:///var/run/docker.sock", _Backend(denied))
 checks["a socket that answers and refuses is not called unreachable"] = (
     kinds(f) == ["denied"])
 checks["…and a refused socket is not usable"] = hostcheck.usable(f) is False
+# The port is answered by a stand-in: the real `speaks_tls` looked `nas`
+# up in DNS here and waited 5 s for the resolver on my machine, on every
+# run, for an answer the check does not ask about.
 checks["…while a timeout stays unreachable"] = (
-    kinds(hostcheck.preflight("tcp://nas:2375", _Backend({}))) == ["unreachable"])
+    kinds(hostcheck.preflight("tcp://nas:2375", _Backend({}),
+                              probe_tls=lambda ep: False)) == ["unreachable"])
 
 # …and the three sentences that are NOT a refusal, however much the
 # wording looks like one. The docker cli prints "Cannot connect to the
