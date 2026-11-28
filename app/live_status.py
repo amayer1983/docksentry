@@ -12,6 +12,10 @@ end of the batch. A status that never got a message id, or was given
 up because Telegram limits or is gone, says no failure on its own: the
 closing message then is the whole result, as before UX1, and lists it.
 
+A check across several hosts is the same kind of message (UX9,
+`CheckStatus`): the opening lists the hosts, each one's line is edited
+in as it finishes, the last edit is the summary.
+
 The other channels are not touched by any of this: their plugins get a
 card per container and the closing line, as before.
 
@@ -295,3 +299,62 @@ class BatchStatus:
             self.say(summary)
         else:
             self.say(head + "\n\n" + "\n".join(shape(lines)[0]))
+
+
+class CheckStatus:
+    """A check across several hosts as one message that runs along (UX9).
+
+    `/check` on five hosts said "🔍 Checking for updates..." and then a
+    message per host: up to date, unreachable, failed — each one a
+    notification, and only the hosts with updates need a message of
+    their own (it carries the buttons). Now the opening lists every
+    host and is edited as each one finishes, with the counter and the
+    host being checked; the last edit is the summary, a line per host
+    under "Check complete".
+
+    `sender` is the Telegram bot, `hosts` the names in the order the
+    walk asks them, `t` the translator. `host(line)` is a finished
+    host's line, in that order; it answers True when the status shows
+    it, False when the caller has to say it itself: the opening got no
+    message id, the status was given up (`LiveStatus.show`), or showing
+    it raised. That is how a check talked before UX9, so nothing a host
+    says is lost when the status cannot be edited.
+    """
+
+    def __init__(self, sender, *, t, hosts, log=print):
+        self.sender = sender
+        self.t = t
+        self.hosts = [str(h) for h in hosts]
+        self.lines = []
+        self.log = log
+        self.live = None
+
+    def text(self):
+        """The status as it stands: the counter, the finished hosts'
+        lines, the next one running and the rest waiting; with every
+        host done, the summary."""
+        done, total = len(self.lines), len(self.hosts)
+        if done >= total:
+            return render(self.t("check_done"), self.lines)
+        rest = [f"`{h}`" for h in self.hosts[done:]]
+        return render(self.t("check_progress", done=done, total=total),
+                      self.lines, rest[0], rest[1:])
+
+    def begin(self):
+        """Send the opening. It notifies: it is the answer to /check."""
+        try:
+            text = self.text()
+            self.live = LiveStatus(self.sender,
+                                   self.sender.send_message(text), text)
+        except Exception as e:                              # noqa: BLE001
+            self.log(f"Check status could not be shown: {e}")
+
+    def host(self, line):
+        """The next host is done and `line` says how. True when the
+        status shows it now (see the class)."""
+        self.lines.append(str(line))
+        try:
+            return self.live is not None and self.live.show(self.text())
+        except Exception as e:                              # noqa: BLE001
+            self.log(f"Check status could not be shown: {e}")
+            return False

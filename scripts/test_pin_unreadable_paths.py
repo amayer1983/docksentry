@@ -283,8 +283,10 @@ def _typed(text, pin_bytes):
                "_dry_run"):
         setattr(stub, _m, types.MethodType(getattr(TelegramBot, _m), stub))
     # The hosts are picked by the dispatcher since D12 and handed on as
-    # an aim; a tree from before it has none of the three.
-    for _m in ("_word_aim", "_aim", "_local_hint"):
+    # an aim; a tree from before it has none of the three. The check's
+    # live status (UX9) is opened and fed through the last three.
+    for _m in ("_word_aim", "_aim", "_local_hint", "_check_status",
+               "_check_line", "_check_found"):
         if hasattr(TelegramBot, _m):
             setattr(stub, _m, types.MethodType(getattr(TelegramBot, _m),
                                                stub))

@@ -551,6 +551,13 @@ def row(setup, text, *, raw=False, refused=None):
             cf.check_on_hosts = real_walk
 
 
+def _summary_lines(out):
+    """The host lines of the last edit of /check's status (UX9): what
+    the check says per host on several hosts."""
+    last = [o for o in out if o.startswith("<edit> ")][-1:]
+    return last[0].split("\n\n", 1)[-1].split("\n") if last else []
+
+
 ALL = ["local", "nas", "dead", "refused", "flaky"]
 ANSWERED = ["local", "nas", "flaky"]       # dead/refused drop out at lookup
 SITES = [
@@ -596,12 +603,15 @@ try:
         rec, _e = row("multi", "/check", raw=True)
         # Since UX5 a host that did not answer is one sentence
         # ("… unreachable (…)"), one whose check failed otherwise keeps
-        # "could not be checked"; the hint goes under both.
-        failed = [o for o in rec["out"]
+        # "could not be checked"; the hint goes under both. On several
+        # hosts they are lines in the check's status (UX9): the hint is
+        # the line right under each, in the summary.
+        body = _summary_lines(rec["out"])
+        failed = [i for i, o in enumerate(body)
                   if "could not be checked" in o or " unreachable (" in o]
         checks["/check puts the hint under every host that failed its check"] = (
             len(failed) == 3
-            and all(o.endswith("\n\nHINT-MARKER") for o in failed))
+            and all(body[i + 1:i + 2] == ["HINT-MARKER"] for i in failed))
         for setup, text in (("multi", "/check --dry-run"),
                             ("multi", "/dryrun"), ("multi", "/check web"),
                             ("multi", "/check web*"),
@@ -623,12 +633,16 @@ try:
     finally:
         hostdiag._home_ssh = real_home
     hint_en = get_translator("en")("hostdiag_ssh_no_dir", dir=no_dir)
-    line = [o for o in rec["out"] if o.startswith("⚠️ `refused` unreachable (")]
+    body = _summary_lines(rec["out"])
+    at = [i for i, o in enumerate(body)
+          if o.startswith("⚠️ `refused` unreachable (")]
+    line = ["\n".join(body[i:i + 2]) for i in at]
     # UX5: ssh's words are in the log now; the sentence names the kind.
+    # UX9: a line in the check's status, the hint right under it.
     checks["/check: a refused SSH host's failure ends in hostdiag's hint"] = (
         len(line) == 1 and "SSH login refused" in line[0]
-        and denied not in line[0]
-        and line[0].endswith("\n\n" + hint_en) and not esc)
+        and denied not in "\n".join(rec["out"])
+        and line[0].endswith("\n" + hint_en) and not esc)
     if len(line) != 1 or not line[0].endswith(hint_en):
         print(f"      → {line!r}")
 

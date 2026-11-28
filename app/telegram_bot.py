@@ -988,39 +988,82 @@ class TelegramBot:
         """
         return "" if host is None else f" @{host.name}"
 
+    def _check_status(self, targets):
+        """Open a check's live status (UX9, `live_status.CheckStatus`)
+        over `targets`, in the order the walk asks them, and return it.
+
+        On a single-host install there is no host to count (`_aim`
+        gives it no targets): "🔍 Checking for updates..." goes out as it
+        always did, and the answer is None."""
+        if not targets:
+            self.send_message(self.t("checking_updates"))
+            return None
+        from live_status import CheckStatus
+        status = CheckStatus(
+            self, t=self.t,
+            hosts=[getattr(h, "name", "local") for h in targets])
+        status.begin()
+        return status
+
+    def _check_line(self, status, line, alone):
+        """A finished host's `line` in the check's status; when there is
+        none, or it cannot show it, `alone` as a message of its own, the
+        way a check said it before UX9. `alone` None: nothing of its own
+        (a host with updates has its own message anyway)."""
+        if status is not None and status.host(line):
+            return
+        if alone:
+            self.send_message(alone)
+
+    def _check_found(self, name, updates):
+        """A host's line in the check's status when it has updates."""
+        count = len(updates)
+        return self.t("check_host_one" if count == 1 else "check_host_many",
+                      host=name, count=count)
+
     def _run_full_check(self, checker, targets):
         """The arg-less `/check`: a full scan of every targeted host.
 
         `targets=None` (single host) walks exactly one checker — the one
         the caller passed — in exactly the original order, so a one-host
         install sends precisely the messages it always did. With several
-        hosts each one gets its own "Updates Available" notification,
-        and its heading names the host (UX2, see `notify_updates`).
+        hosts each one with updates gets its own "Updates Available"
+        notification, and its heading names the host (UX2, see
+        `notify_updates`); everything else a host says is a line in the
+        check's status (UX9, `_check_status`).
         """
         import container_flags
-        self.send_message(self.t("checking_updates"))
+        status = self._check_status(targets)
         found = False
         pins_said = False
 
         def _report(hc):
             nonlocal found, pins_said
             host, updates = hc.host, hc.updates
+            name = getattr(host, "name", "local")
             if hc.error is not None:
                 # One unreachable host must not stop the others from being
                 # reported — same rule the scheduler follows (#7). On a
                 # single-host install the walk raises instead, as before.
                 # A host that did not answer at all is one sentence (UX5);
                 # one that answered and failed otherwise keeps its words.
+                # In the status the hint goes right under the line; on its
+                # own, as before, after a blank one.
                 if container_flags.host_lost(hc.error):
-                    self.send_message(
-                        self._dead_line(host, hc.error)
-                        + ("\n\n" + hc.hint if hc.hint else ""))
+                    _dead = self._dead_line(host, hc.error)
+                    self._check_line(
+                        status, _dead + ("\n" + hc.hint if hc.hint else ""),
+                        _dead + ("\n\n" + hc.hint if hc.hint else ""))
                     return
                 _detail = human(hc.error, self.t)
-                if hc.hint:
-                    _detail += "\n\n" + hc.hint
-                self.send_message(self.t("host_check_failed",
-                                         host=host.name, error=_detail))
+                self._check_line(
+                    status,
+                    self.t("host_check_failed", host=host.name,
+                           error=_detail + ("\n" + hc.hint
+                                            if hc.hint else "")),
+                    self.t("host_check_failed", host=host.name,
+                           error=_detail + ("\n\n" + hc.hint
+                                            if hc.hint else "")))
                 return
             # Nothing was checked, so neither "up to date" below may be
             # said. Once: the pin list is one file for every host.
@@ -1028,9 +1071,13 @@ class TelegramBot:
                 if not pins_said:
                     self.send_message(self.t("check_pin_list_unreadable"))
                     pins_said = True
+                self._check_line(status,
+                                 self.t("check_host_pins", host=name), None)
                 return
             if updates:
                 found = True
+                self._check_line(status, self._check_found(name, updates),
+                                 None)
                 self.notify_updates(updates)
             elif self._multi():
                 # Say so NOW, per host, not at the end (#2, @famewolf):
@@ -1039,11 +1086,12 @@ class TelegramBot:
                 # moment it finishes; a host that is up to date was
                 # silent until the slowest machine's SSH round-trip was
                 # done — so the first feedback sat on the slowest
-                # machine's clock. One line per finished host is the
-                # progress indicator; a single-host install keeps its
-                # original single summary untouched.
-                self.send_message(self.t("host_check_uptodate",
-                                         host=getattr(host, "name", "local")))
+                # machine's clock. Its line in the status is the progress
+                # indicator now (UX9); a message of its own only when
+                # there is no status to edit. A single-host install keeps
+                # its original single summary untouched.
+                _fine = self.t("host_check_uptodate", host=name)
+                self._check_line(status, _fine, _fine)
 
         # The only one of the four walks that puts hostdiag's hint under
         # a failed host; /check <name>, /update <name> and the dry run
@@ -5301,8 +5349,10 @@ class TelegramBot:
         self._dry_run(checker, targets)
 
     def _dry_run(self, checker, targets):
-        """The dry run on `targets` (None: the single host)."""
-        self.send_message(self.t("checking_updates"))
+        """The dry run on `targets` (None: the single host). On several
+        hosts its "Checking…" is the check's live status, as for /check
+        (UX9): a host's dry run is a message, the rest a status line."""
+        status = self._check_status(targets)
         import container_flags
         found = False
         pins_said = False
@@ -5310,26 +5360,37 @@ class TelegramBot:
         def _dry(hc):
             nonlocal found, pins_said
             updates = hc.updates
+            name = getattr(hc.host, "name", "local")
             if hc.error is not None:
                 # One unreachable host must not stop the others being
                 # reported — same rule the scheduler follows (#7).
                 if container_flags.host_lost(hc.error):
-                    self.send_message(self._dead_line(hc.host, hc.error))
+                    _dead = self._dead_line(hc.host, hc.error)
+                    self._check_line(status, _dead, _dead)
                     return
-                self.send_message(self.t("host_check_failed",
-                                         host=hc.host.name,
-                                         error=human(hc.error, self.t)))
+                _failed = self.t("host_check_failed", host=hc.host.name,
+                                 error=human(hc.error, self.t))
+                self._check_line(status, _failed, _failed)
                 return
             if getattr(updates, "pin_list_unreadable", False):
                 if not pins_said:
                     self.send_message(
                         self.t("check_pin_list_unreadable"))
                     pins_said = True
+                self._check_line(status,
+                                 self.t("check_host_pins", host=name), None)
                 return
             if updates:
                 found = True
+                self._check_line(status, self._check_found(name, updates),
+                                 None)
                 self.send_message(self._build_dry_run(updates,
                                                       hc.checker))
+            else:
+                # Up to date: a line in the status; on its own nothing,
+                # as before (the closing "all up to date" says it).
+                self._check_line(
+                    status, self.t("host_check_uptodate", host=name), None)
         container_flags.check_on_hosts(
             targets, checker_for=lambda h: self._checker_for(h, checker),
             use_cache=True,
@@ -5379,7 +5440,10 @@ class TelegramBot:
             self.send_message(tail)
         if not selections:
             return
-        self.send_message(self.t("checking_updates"))
+        # On several hosts the check's live status (UX9), over the hosts
+        # that answered the lookup.
+        status = self._check_status(
+            [host for host, _ in selections] if targets else None)
         import container_flags
         matched = sum(len(n) for _, n in selections)
         found = False
@@ -5399,25 +5463,36 @@ class TelegramBot:
         def _scoped_check(hc):
             nonlocal found, pins_said
             updates = hc.updates
+            name = getattr(hc.host, "name", "local")
             if hc.error is not None:
                 # One unreachable host must not swallow the others'
                 # results — same rule the scheduler follows.
                 if container_flags.host_lost(hc.error):
-                    self.send_message(self._dead_line(hc.host, hc.error))
+                    _dead = self._dead_line(hc.host, hc.error)
+                    self._check_line(status, _dead, _dead)
                     return
-                self.send_message(self.t("host_check_failed",
-                                         host=hc.host.name,
-                                         error=human(hc.error, self.t)))
+                _failed = self.t("host_check_failed", host=hc.host.name,
+                                 error=human(hc.error, self.t))
+                self._check_line(status, _failed, _failed)
                 return
             if getattr(updates, "pin_list_unreadable", False):
                 if not pins_said:
                     self.send_message(
                         self.t("check_pin_list_unreadable"))
                     pins_said = True
+                self._check_line(status,
+                                 self.t("check_host_pins", host=name), None)
                 return
             if updates:
                 found = True
+                self._check_line(status, self._check_found(name, updates),
+                                 None)
                 self.notify_updates(updates)
+            else:
+                # Up to date: a line in the status; on its own nothing,
+                # as before (the closing line says it for the name).
+                self._check_line(
+                    status, self.t("host_check_uptodate", host=name), None)
         container_flags.check_on_hosts(
             [host for host, _ in selections],
             checker_for=lambda h: self._checker_for(h, checker),

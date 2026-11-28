@@ -2708,19 +2708,27 @@ GUARDED = [
      '                    self.send_message(\n'
      '                        self.t("check_pin_list_unreadable"))\n'
      '                    pins_said = True\n'
+     '                self._check_line(status,\n'
+     '                                 self.t("check_host_pins", host=name), None)\n'
      '                return\n'
      '            if updates:\n'
      '                found = True\n'
-     '                self.send_message(self._build_dry_run(updates,',
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
+     '                self.send_message(self._build_dry_run(updates,\n',
      '            if False:\n'
      '                if not pins_said:\n'
      '                    self.send_message(\n'
      '                        self.t("check_pin_list_unreadable"))\n'
      '                    pins_said = True\n'
+     '                self._check_line(status,\n'
+     '                                 self.t("check_host_pins", host=name), None)\n'
      '                return\n'
      '            if updates:\n'
      '                found = True\n'
-     '                self.send_message(self._build_dry_run(updates,',
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
+     '                self.send_message(self._build_dry_run(updates,\n',
      'test_pin_unreadable_paths.py'),
 
     ('…and /check <name>',
@@ -2730,21 +2738,29 @@ GUARDED = [
      '                    self.send_message(\n'
      '                        self.t("check_pin_list_unreadable"))\n'
      '                    pins_said = True\n'
+     '                self._check_line(status,\n'
+     '                                 self.t("check_host_pins", host=name), None)\n'
      '                return\n'
      '            if updates:\n'
      '                found = True\n'
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
      '                self.notify_updates(updates)\n'
-     '        container_flags.check_on_hosts(',
+     '            else:\n',
      '            if False:\n'
      '                if not pins_said:\n'
      '                    self.send_message(\n'
      '                        self.t("check_pin_list_unreadable"))\n'
      '                    pins_said = True\n'
+     '                self._check_line(status,\n'
+     '                                 self.t("check_host_pins", host=name), None)\n'
      '                return\n'
      '            if updates:\n'
      '                found = True\n'
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
      '                self.notify_updates(updates)\n'
-     '        container_flags.check_on_hosts(',
+     '            else:\n',
      'test_pin_unreadable_paths.py'),
 
     ('Discord /check says nothing was checked when the pin list is unreadable',
@@ -4636,10 +4652,10 @@ GUARDED = [
      '            debug_sink=self, hint=False, on_host=_report, t=self.t)\n',
      'test_check_on_hosts.py'),
 
-    ("…and puts it under the failure",
+    ('…and puts it under the failure',
      'app/telegram_bot.py',
-     '                if hc.hint:\n                    _detail += "\\n\\n" + hc.hint\n',
-     '                if False:\n                    _detail += "\\n\\n" + hc.hint\n',
+     '                           error=_detail + ("\\n" + hc.hint\n',
+     '                           error=_detail + ("\\n" + ""\n',
      'test_check_on_hosts.py'),
 
     ("…and sends the debug trace through the bot",
@@ -9354,18 +9370,18 @@ GUARDED = [
      "                                         retry_in=gone.retry_in)\n",
      "                                         retry_in=None)\n",
      "test_dead_host_line.py"),
-    ("Telegram /check: a host that did not answer is the sentence",
-     "app/telegram_bot.py",
-     "                if container_flags.host_lost(hc.error):\n"
-     "                    self.send_message(\n",
-     "                if False:\n"
-     "                    self.send_message(\n",
-     "test_dead_host_line.py"),
-    ("…with the hint after a blank line, as before",
-     "app/telegram_bot.py",
-     '                        + ("\\n\\n" + hc.hint if hc.hint else ""))\n',
-     '                        + "")\n',
-     "test_dead_host_line.py"),
+    ('Telegram /check: a host that did not answer is the sentence',
+     'app/telegram_bot.py',
+     '                if container_flags.host_lost(hc.error):\n'
+     '                    _dead = self._dead_line(host, hc.error)\n',
+     '                if False:\n'
+     '                    _dead = self._dead_line(host, hc.error)\n',
+     'test_dead_host_line.py'),
+    ('…with the hint right under it in the status',
+     'app/telegram_bot.py',
+     '                        status, _dead + ("\\n" + hc.hint if hc.hint else ""),\n',
+     '                        status, _dead + "",\n',
+     'test_dead_host_line.py'),
     ("Telegram dry run: the same sentence",
      "app/telegram_bot.py",
      "                # reported — same rule the scheduler follows (#7).\n"
@@ -9865,6 +9881,299 @@ GUARDED = [
      '    except ZeroDivisionError as e:\n',
      'test_held_tap_words.py'),
 
+    # UX9: /check on several hosts is one status message that runs
+    # along; only hosts with updates get a message of their own. Each
+    # applied by hand in a copy, red, no traceback.
+    ("/check on several hosts: the last edit of its status is the summary under 'Check complete'",
+     'app/live_status.py',
+     '            return render(self.t("check_done"), self.lines)\n',
+     '            return render(self.t("check_progress", done=done, total=total), self.lines)\n',
+     'test_check_status.py'),
+    ('…the host being checked runs, the rest wait',
+     'app/live_status.py',
+     '                      self.lines, rest[0], rest[1:])\n',
+     '                      self.lines, None, rest)\n',
+     'test_check_status.py'),
+    ('…the opening is the message the status edits',
+     'app/live_status.py',
+     '            self.live = LiveStatus(self.sender,\n'
+     '                                   self.sender.send_message(text), text)\n',
+     '            self.live = LiveStatus(self.sender,\n'
+     '                                   self.sender.send_message(text) and None, text)\n',
+     'test_check_status.py'),
+    ('…an opening that raises costs the status, not the check',
+     'app/live_status.py',
+     '                                   self.sender.send_message(text), text)\n'
+     '        except Exception as e:                              # noqa: BLE001\n',
+     '                                   self.sender.send_message(text), text)\n'
+     '        except ZeroDivisionError as e:\n',
+     'test_check_status.py'),
+    ('…an edit that raises costs the status, not the check',
+     'app/live_status.py',
+     '            return self.live is not None and self.live.show(self.text())\n'
+     '        except Exception as e:                              # noqa: BLE001\n',
+     '            return self.live is not None and self.live.show(self.text())\n'
+     '        except ZeroDivisionError as e:\n',
+     'test_check_status.py'),
+    ('…a line the status could not show is said on its own',
+     'app/live_status.py',
+     '            return self.live is not None and self.live.show(self.text())\n',
+     '            return self.live is not None and (self.live.show(self.text()) or True)\n',
+     'test_check_status.py'),
+    ("…a single-host install keeps 'Checking for updates...' and no status",
+     'app/telegram_bot.py',
+     '        if not targets:\n'
+     '            self.send_message(self.t("checking_updates"))\n'
+     '            return None\n',
+     '        if not targets:\n'
+     '            targets = [None]\n',
+     'test_check_status.py'),
+    ('…the status lists the hosts in the order the walk asks them',
+     'app/telegram_bot.py',
+     '            hosts=[getattr(h, "name", "local") for h in targets])\n',
+     '            hosts=[getattr(h, "name", "local") for h in reversed(targets)])\n',
+     'test_check_status.py'),
+    ('…the status is opened',
+     'app/telegram_bot.py',
+     '        status.begin()\n'
+     '        return status\n',
+     '        return status\n',
+     'test_check_status.py'),
+    ('…a line the status shows is not said again',
+     'app/telegram_bot.py',
+     '        if status is not None and status.host(line):\n'
+     '            return\n',
+     '        if status is not None and status.host(line):\n'
+     '            pass\n',
+     'test_check_status.py'),
+    ('…a host with updates has no line of its own besides its message',
+     'app/telegram_bot.py',
+     '        if alone:\n'
+     '            self.send_message(alone)\n',
+     '        if alone or line:\n'
+     '            self.send_message(alone or line)\n',
+     'test_check_status.py'),
+    ('…one update and several read differently',
+     'app/telegram_bot.py',
+     '        return self.t("check_host_one" if count == 1 else "check_host_many",\n',
+     '        return self.t("check_host_many",\n',
+     'test_check_status.py'),
+    ('/check: a dead host is a line in the status, not a message',
+     'app/telegram_bot.py',
+     '                    self._check_line(\n'
+     '                        status, _dead + ("\\n" + hc.hint if hc.hint else ""),\n',
+     '                    self._check_line(\n'
+     '                        None, _dead + ("\\n" + hc.hint if hc.hint else ""),\n',
+     'test_check_status.py'),
+    ('…its SSH hint right under its line',
+     'app/telegram_bot.py',
+     '                        status, _dead + ("\\n" + hc.hint if hc.hint else ""),\n',
+     '                        status, _dead + ("\\n\\n" + hc.hint if hc.hint else ""),\n',
+     'test_check_status.py'),
+    ('…a host whose check failed is a line in the status',
+     'app/telegram_bot.py',
+     '                self._check_line(\n'
+     '                    status,\n'
+     '                    self.t("host_check_failed", host=host.name,\n',
+     '                self._check_line(\n'
+     '                    None,\n'
+     '                    self.t("host_check_failed", host=host.name,\n',
+     'test_check_status.py'),
+    ("…a failed host's hint right under its line",
+     'app/telegram_bot.py',
+     '                           error=_detail + ("\\n" + hc.hint\n',
+     '                           error=_detail + ("\\n\\n" + hc.hint\n',
+     'test_check_on_hosts.py'),
+    ("…an unreadable pin list makes each host 'not checked' in the status",
+     'app/telegram_bot.py',
+     '                self._check_line(status,\n'
+     '                                 self.t("check_host_pins", host=name), None)\n'
+     '                return\n'
+     '            if updates:\n'
+     '                found = True\n'
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
+     '                self.notify_updates(updates)\n'
+     '            elif self._multi():\n',
+     '                return\n'
+     '            if updates:\n'
+     '                found = True\n'
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
+     '                self.notify_updates(updates)\n'
+     '            elif self._multi():\n',
+     'test_check_status.py'),
+    ('…a host with updates is a line in the status',
+     'app/telegram_bot.py',
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
+     '                self.notify_updates(updates)\n'
+     '            elif self._multi():\n',
+     '                self.notify_updates(updates)\n'
+     '            elif self._multi():\n',
+     'test_check_status.py'),
+    ('…an up-to-date host is a line in the status, not a message',
+     'app/telegram_bot.py',
+     '                self._check_line(status, _fine, _fine)\n',
+     '                self.send_message(_fine)\n',
+     'test_check_status.py'),
+    ("…its 'Checking…' is the status",
+     'app/telegram_bot.py',
+     '        status = self._check_status(targets)\n'
+     '        found = False\n',
+     '        self.send_message(self.t("checking_updates"))\n'
+     '        status = None\n'
+     '        found = False\n',
+     'test_check_status.py'),
+    ("/dryrun on several hosts: its 'Checking…' is the status",
+     'app/telegram_bot.py',
+     '        status = self._check_status(targets)\n'
+     '        import container_flags\n',
+     '        self.send_message(self.t("checking_updates"))\n'
+     '        status = None\n'
+     '        import container_flags\n',
+     'test_check_status.py'),
+    ('…a dead host is a line in the status (dry run)',
+     'app/telegram_bot.py',
+     '                # reported — same rule the scheduler follows (#7).\n'
+     '                if container_flags.host_lost(hc.error):\n'
+     '                    _dead = self._dead_line(hc.host, hc.error)\n'
+     '                    self._check_line(status, _dead, _dead)\n',
+     '                # reported — same rule the scheduler follows (#7).\n'
+     '                if container_flags.host_lost(hc.error):\n'
+     '                    _dead = self._dead_line(hc.host, hc.error)\n'
+     '                    self._check_line(None, _dead, _dead)\n',
+     'test_check_status.py'),
+    ('…a failed host is a line in the status (dry run)',
+     'app/telegram_bot.py',
+     '                # reported — same rule the scheduler follows (#7).\n'
+     '                if container_flags.host_lost(hc.error):\n'
+     '                    _dead = self._dead_line(hc.host, hc.error)\n'
+     '                    self._check_line(status, _dead, _dead)\n'
+     '                    return\n'
+     '                _failed = self.t("host_check_failed", host=hc.host.name,\n'
+     '                                 error=human(hc.error, self.t))\n'
+     '                self._check_line(status, _failed, _failed)\n',
+     '                # reported — same rule the scheduler follows (#7).\n'
+     '                if container_flags.host_lost(hc.error):\n'
+     '                    _dead = self._dead_line(hc.host, hc.error)\n'
+     '                    self._check_line(status, _dead, _dead)\n'
+     '                    return\n'
+     '                _failed = self.t("host_check_failed", host=hc.host.name,\n'
+     '                                 error=human(hc.error, self.t))\n'
+     '                self._check_line(None, _failed, _failed)\n',
+     'test_check_status.py'),
+    ("…'not checked' for an unreadable pin list (dry run)",
+     'app/telegram_bot.py',
+     '                self._check_line(status,\n'
+     '                                 self.t("check_host_pins", host=name), None)\n'
+     '                return\n'
+     '            if updates:\n'
+     '                found = True\n'
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
+     '                self.send_message(self._build_dry_run(updates,\n',
+     '                return\n'
+     '            if updates:\n'
+     '                found = True\n'
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
+     '                self.send_message(self._build_dry_run(updates,\n',
+     'test_check_status.py'),
+    ('…a host with a dry run is a line in the status (dry run)',
+     'app/telegram_bot.py',
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
+     '                self.send_message(self._build_dry_run(updates,\n',
+     '                self.send_message(self._build_dry_run(updates,\n',
+     'test_check_status.py'),
+    ('…an up-to-date host is a line in the status (dry run)',
+     'app/telegram_bot.py',
+     '                # as before (the closing "all up to date" says it).\n'
+     '                self._check_line(\n',
+     '                # as before (the closing "all up to date" says it).\n'
+     '                if False: self._check_line(\n',
+     'test_check_status.py'),
+    ('/check <name> on several hosts: one status over the hosts that answered',
+     'app/telegram_bot.py',
+     '            [host for host, _ in selections] if targets else None)\n',
+     '            None)\n',
+     'test_check_status.py'),
+    ('…a host lost inside its check is a line in the status (/check <name>)',
+     'app/telegram_bot.py',
+     '                # results — same rule the scheduler follows.\n'
+     '                if container_flags.host_lost(hc.error):\n'
+     '                    _dead = self._dead_line(hc.host, hc.error)\n'
+     '                    self._check_line(status, _dead, _dead)\n',
+     '                # results — same rule the scheduler follows.\n'
+     '                if container_flags.host_lost(hc.error):\n'
+     '                    _dead = self._dead_line(hc.host, hc.error)\n'
+     '                    self._check_line(None, _dead, _dead)\n',
+     'test_check_status.py'),
+    ('…a failed host is a line in the status (/check <name>)',
+     'app/telegram_bot.py',
+     '                # results — same rule the scheduler follows.\n'
+     '                if container_flags.host_lost(hc.error):\n'
+     '                    _dead = self._dead_line(hc.host, hc.error)\n'
+     '                    self._check_line(status, _dead, _dead)\n'
+     '                    return\n'
+     '                _failed = self.t("host_check_failed", host=hc.host.name,\n'
+     '                                 error=human(hc.error, self.t))\n'
+     '                self._check_line(status, _failed, _failed)\n',
+     '                # results — same rule the scheduler follows.\n'
+     '                if container_flags.host_lost(hc.error):\n'
+     '                    _dead = self._dead_line(hc.host, hc.error)\n'
+     '                    self._check_line(status, _dead, _dead)\n'
+     '                    return\n'
+     '                _failed = self.t("host_check_failed", host=hc.host.name,\n'
+     '                                 error=human(hc.error, self.t))\n'
+     '                self._check_line(None, _failed, _failed)\n',
+     'test_check_status.py'),
+    ("…'not checked' for an unreadable pin list (/check <name>)",
+     'app/telegram_bot.py',
+     '                self._check_line(status,\n'
+     '                                 self.t("check_host_pins", host=name), None)\n'
+     '                return\n'
+     '            if updates:\n'
+     '                found = True\n'
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
+     '                self.notify_updates(updates)\n'
+     '            else:\n',
+     '                return\n'
+     '            if updates:\n'
+     '                found = True\n'
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
+     '                self.notify_updates(updates)\n'
+     '            else:\n',
+     'test_check_status.py'),
+    ('…a host with updates is a line in the status (/check <name>)',
+     'app/telegram_bot.py',
+     '                self._check_line(status, self._check_found(name, updates),\n'
+     '                                 None)\n'
+     '                self.notify_updates(updates)\n'
+     '            else:\n',
+     '                self.notify_updates(updates)\n'
+     '            else:\n',
+     'test_check_status.py'),
+    ('…an up-to-date host is a line in the status (/check <name>)',
+     'app/telegram_bot.py',
+     '                # as before (the closing line says it for the name).\n'
+     '                self._check_line(\n',
+     '                # as before (the closing line says it for the name).\n'
+     '                if False: self._check_line(\n',
+     'test_check_status.py'),
+    ("the check's status in German",
+     'app/lang/de.json',
+     '  "check_progress": "🔍 Prüfe auf Updates · {done}/{total}",\n',
+     '  "check_progress": "🔍 Checking for updates · {done}/{total}",\n',
+     'test_check_status.py'),
+    ('…and with no status to edit, its own message keeps the hint after a blank line',
+     'app/telegram_bot.py',
+     '                        _dead + ("\\n\\n" + hc.hint if hc.hint else ""))\n',
+     '                        _dead)\n',
+     'test_check_status.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

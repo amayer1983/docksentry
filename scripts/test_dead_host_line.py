@@ -113,6 +113,13 @@ def line(t, host, kind, seconds=None, key="host_dead"):
     return t(key + "_retry", host=host, why=why, seconds=seconds)
 
 
+def said(msgs, text):
+    """`text` is whole lines of one of `msgs`: a message of its own, or
+    lines in /check's status message on several hosts (UX9)."""
+    return any(("\n" + str(x) + "\n").find("\n" + text + "\n") >= 0
+               for x in msgs)
+
+
 def raw_free(msgs):
     """No Python argv and no ssh line in what the reader got."""
     text = "\n".join(msgs)
@@ -220,11 +227,11 @@ try:
     # ── /check: the walk's line ──────────────────────────────────────
     (msgs, log), = drive("multi", ["/check"])
     checks["/check: dead and refused say the sentence, next try in 60 s"] = (
-        line(en, "dead", "timeout", 60) in msgs
-        and line(en, "refused", "refused", 60) in msgs)
+        said(msgs, line(en, "dead", "timeout", 60))
+        and said(msgs, line(en, "refused", "refused", 60)))
     checks["…a host whose check failed otherwise keeps its words"] = (
-        en("host_check_failed", host="flaky",
-           error="registry did not answer in 15s") in msgs)
+        said(msgs, en("host_check_failed", host="flaky",
+                      error="registry did not answer in 15s")))
     checks["…no raw text in the chat"] = raw_free(msgs)
     checks["…the raw text in the log"] = REFUSED in log
 
@@ -275,7 +282,8 @@ try:
                           ("/update web @all", None)):
         (msgs, log), = drive("multi", [_text], prep=_flaky_lost)
         checks[f"{_text}: a host lost in its check is the sentence"] = (
-            line(en, "flaky", "refused", _retry) in msgs and raw_free(msgs)
+            said(msgs, line(en, "flaky", "refused", _retry))
+            and raw_free(msgs)
             and REFUSED in log)
     # The /update batch walks without the memory, so it names no next try
     # even when the memory holds the host (here kept there by hand: a
@@ -321,8 +329,11 @@ try:
     hint = en("hostdiag_ssh_no_dir", dir=NO_SSH_DIR)
     checks["a lookup: SSH login refused, the hint underneath"] = (
         msgs == [line(en, "refused", "ssh_login", 60) + "\n" + hint])
-    checks["/check: the same, the hint after a blank line as before"] = (
-        line(en, "refused", "ssh_login", 60) + "\n\n" + hint in cmsgs)
+    # In /check's status on several hosts (UX9) the hint stands right
+    # under its line; it came after a blank line as a message of its own.
+    checks["/check: the same, the hint right under its line in the "
+           "status"] = (
+        said(cmsgs, line(en, "refused", "ssh_login", 60) + "\n" + hint))
 
     # ── an error nobody named: point at /hosts check ─────────────────
     odd = "kex_exchange_identification: read: Connection reset by peer"
@@ -362,7 +373,7 @@ try:
     # ── German ───────────────────────────────────────────────────────
     (msgs, _log), = drive("multi", ["/check"], lang="de")
     checks["German: /check says it in German"] = (
-        line(de, "dead", "timeout", 60) in msgs
+        said(msgs, line(de, "dead", "timeout", 60))
         and de("host_dead_timeout") != en("host_dead_timeout")
         and "nicht erreichbar" in line(de, "dead", "timeout", 60))
 

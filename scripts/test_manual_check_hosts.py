@@ -165,7 +165,12 @@ def main():
                 walks == [["local", "nas", "dead", "refused", "flaky"]])
             # A host that did not answer says "… unreachable (…)" since
             # UX5, one whose check failed otherwise "could not be checked".
-            failed_hosts = [o.split("`")[1] for o in rec["out"]
+            # On several hosts that is a line in the check's status (UX9):
+            # the messages of their own plus the lines of its last edit.
+            _last = [o for o in rec["out"] if o.startswith("<edit> ")][-1:]
+            said = ([o for o in rec["out"] if not o.startswith("<")]
+                    + (_last[0].split("\n") if _last else []))
+            failed_hosts = [o.split("`")[1] for o in said
                             if "could not be checked" in o
                             or " unreachable (" in o]
             checks[f"…a host that fails is named, the others still "
