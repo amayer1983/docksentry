@@ -210,8 +210,10 @@ instance with no `WEB_PASSWORD` set.
 the secret in access logs — prefer the header where you can.
 
 **Without `API_TOKENS` set, these endpoints follow the same rule as every
-other page**: open if you have not set `WEB_PASSWORD`, behind it if you
-have. If your Web UI is reachable from anywhere untrusted, set a password;
+other page**: behind the Web UI password if there is one, open if you
+ticked "no password" in the setup wizard. An instance that was set up
+once and has neither stays locked. If your Web UI is reachable from
+anywhere untrusted, set a password;
 the metrics carry your container names.
 
 ## Mail
