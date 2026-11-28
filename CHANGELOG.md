@@ -2,6 +2,16 @@
 
 All notable changes to Docksentry (formerly Docker Telegram Updater) are documented here.
 
+## [2.19.3] - 2026-11-28
+
+A fix release for `:latest`, for one thing: the "no password" tick in the
+setup wizard.
+
+### Fixed
+- **Ticking "no password" in the setup wizard no longer locks you out.** Since 2.19.0 the wizard said "saved" and the very next page was the lock: "No Web UI password is set …", after a restart too. The lock is meant for an instance that was configured once and lost its password, and the wizard's own save looked exactly like that. The tick is now stored as a choice of its own, so the Web UI stays open as you asked, and the startup log says so in one line. A password set anywhere (the wizard, Settings or `WEB_PASSWORD`) ends it, and a backup restore can't bring it in.
+- **If it already locked you out, it stays locked after the update.** What the old wizard saved is byte for byte what it saves when the password comes from `WEB_PASSWORD`, so it doesn't prove you chose to run open. Set `WEB_PASSWORD`, restart and sign in, as the lock page says.
+- **The README and the security notes said an empty password means no login.** They now say what actually happens.
+
 ## [2.19.2] - 2026-11-22
 
 A fix release for `:latest`. It carries everything from 2.19.1-beta.1
