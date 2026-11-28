@@ -2,6 +2,27 @@
 
 All notable changes to Docksentry (formerly Docker Telegram Updater) are documented here.
 
+## [2.20.0-beta.3] - 2026-11-28
+
+Brings the beta level with 2.19.3 on `:latest`.
+
+### Fixed
+- **Ticking "no password" in the setup wizard no longer locks you out.** The wizard said "saved" and the very next page was the lock ("No Web UI password is set …"), after a restart too. The lock is meant for an instance that was configured once and lost its password, and the wizard's own save looked exactly like that. The tick is now stored as a choice of its own, so the Web UI stays open as you asked, and the startup log says so in one line. A password set anywhere (the wizard, Settings or `WEB_PASSWORD`) ends it.
+- **Moving an open instance with the Web UI's backup export and import keeps it open.** The import brings the choice along only onto an instance that is open anyway, fresh or open by choice, never onto one with a password or a locked one. Telegram and Discord `/restore` and the restore at boot after a lost settings.json don't bring it, and the instance comes back locked. For the one at boot that's on purpose: right after you set a password under Settings, the newest copy next to the data is still the open one, so carrying it would reopen an instance you just closed.
+- **Locked out by the tick before this update? Set `WEB_PASSWORD` and restart to get in.** The update doesn't open it for you. What the old wizard saved is byte for byte what it saves when the password comes from `WEB_PASSWORD`, so it doesn't prove you chose to run open. The lock page says the same.
+- **The README and the security notes said an empty password means no login.** They now say what actually happens.
+
+## [2.19.3] - 2026-11-28
+
+A fix release for `:latest`, for one thing: the "no password" tick in the
+setup wizard.
+
+### Fixed
+- **Ticking "no password" in the setup wizard no longer locks you out.** Since 2.19.0 the wizard said "saved" and the very next page asked for a password that didn't exist (from 2.19.2 on it was the lock: "No Web UI password is set …"), after a restart too. The lock is meant for an instance that was configured once and lost its password, and the wizard's own save looked exactly like that. The tick is now stored as a choice of its own, so the Web UI stays open as you asked, and the startup log says so in one line. A password set anywhere (the wizard, Settings or `WEB_PASSWORD`) ends it.
+- **Moving an open instance with the Web UI's backup export and import keeps it open.** The import brings the choice along only onto an instance that is open anyway, fresh or open by choice, never onto one with a password or a locked one. Telegram and Discord `/restore` onto a new instance and the restore at boot after a lost settings.json don't bring it, and the instance comes back locked. For the one at boot that's on purpose: I measured that the newest copy next to the data is still the open one right after you set a password under Settings, so carrying it would reopen an instance you just closed.
+- **Locked out by the tick before this update? Set `WEB_PASSWORD` and restart to get in.** The update doesn't open it for you. What the old wizard saved is byte for byte what it saves when the password comes from `WEB_PASSWORD`, so it doesn't prove you chose to run open. The lock page says the same.
+- **The README and the security notes said an empty password means no login.** They now say what actually happens.
+
 ## [2.20.0-beta.2] - 2026-11-22
 
 Brings the beta level with 2.19.2 on `:latest`.
