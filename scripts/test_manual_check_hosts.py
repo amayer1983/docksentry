@@ -163,8 +163,11 @@ def main():
                 "check_all@refused", "check_all@flaky"]
             checks[f"…through container_flags.check_on_hosts ({text})"] = (
                 walks == [["local", "nas", "dead", "refused", "flaky"]])
+            # A host that did not answer says "… unreachable (…)" since
+            # UX5, one whose check failed otherwise "could not be checked".
             failed_hosts = [o.split("`")[1] for o in rec["out"]
-                            if "could not be checked" in o]
+                            if "could not be checked" in o
+                            or " unreachable (" in o]
             checks[f"…a host that fails is named, the others still "
                    f"answer ({text})"] = (
                 failed_hosts == ["dead", "refused", "flaky"]

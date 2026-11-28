@@ -655,6 +655,16 @@ def _calls_summary(calls, keep=()):
     return ", ".join(out)
 
 
+class _FrozenClock:
+    """The dead-host memory's clock, standing still for one row: a host
+    found dead says "next try in 60 s" (UX5) however long the row took
+    on a loaded machine."""
+
+    @staticmethod
+    def monotonic():
+        return 4242.0
+
+
 def run_row(setup, text, chat_type=None):
     """Drive one typed command; return its observed record. `chat_type`
     puts Telegram's chat type on the message (D9); without it the
@@ -665,9 +675,14 @@ def run_row(setup, text, chat_type=None):
     del ESCAPES[:]
     del STARTED[:]
     del THREAD_ERRORS[:]
-    bot, checker, backends, log, data = build(setup)
-    record = _drive(bot, checker, backends, log, data, text,
-                    chat_type=chat_type)
+    real_clock = hostslib.time
+    hostslib.time = _FrozenClock
+    try:
+        bot, checker, backends, log, data = build(setup)
+        record = _drive(bot, checker, backends, log, data, text,
+                        chat_type=chat_type)
+    finally:
+        hostslib.time = real_clock
     escapes = list(ESCAPES)
     shutil.rmtree(data, ignore_errors=True)
     return record, escapes
@@ -826,14 +841,20 @@ for _flag in ("pin", "autoupdate", "cooldown", "protect", "setlink", "note",
 #: nothing was found, so a miss never reads as "not there" on a host
 #: nobody could ask. /check and /update say it before they start
 #: checking, which is when the lookup ends.
-_W3_DEAD = "⚠ `dead` unreachable: no answer within 30 seconds"
-_W3_REFUSED = ("⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 "
-               "port 22: Connection refused")
+#: Since UX5 each such line is one sentence — why in a few words, the
+#: CLI's own in the log. A write (/update) asks every host and marks
+#: none dead, so it has no next try to name.
+_W3_DEAD = "⚠️ `dead` unreachable (Docker is not answering)"
+_W3_REFUSED = "⚠️ `refused` unreachable (connection refused)"
 _W3_BOTH = _W3_DEAD + "\n" + _W3_REFUSED
 #: A read's lookup (/status, /check) gives a remote host ten seconds
-#: since W7; /update keeps the backend's thirty.
-_W3_DEAD_READ = "⚠ `dead` unreachable: no answer within 10 seconds"
-_W3_BOTH_READ = _W3_DEAD_READ + "\n" + _W3_REFUSED
+#: since W7 (/update keeps the backend's thirty; the rows' host calls
+#: show it) and leaves it in the dead-host memory: the next read skips
+#: it for 60 s, and the sentence says so.
+_W3_NEXT = " · next try in 60 s"
+_W3_DEAD_READ = _W3_DEAD + _W3_NEXT
+_W3_REFUSED_READ = _W3_REFUSED + _W3_NEXT
+_W3_BOTH_READ = _W3_DEAD_READ + "\n" + _W3_REFUSED_READ
 _W3_DETAIL = ("🔎 *web*{tag} — ✅ running{health} · ⏱ ?\n\n📦 `nginx:1.25`\n"
               "     `251ad31786ba`\n\n🔁 unless-stopped\n\n"
               "🔄 *Update available*")
@@ -873,10 +894,10 @@ W3_SPEC = {
     "/status web @all": (list(_W3_FOUND) + [_W3_BOTH_READ], []),
     "/status nosuch": (["Container `nosuch` not found.\n" + _W3_BOTH_READ], []),
     "/status web @dead": ([_W3_DEAD_READ], []),
-    "/status web @refused": ([_W3_REFUSED], []),
+    "/status web @refused": ([_W3_REFUSED_READ], []),
     "/check web": (_W3_CHECK_OUT, _W3_CHECKED),
     "/check web @all": (_W3_CHECK_OUT, _W3_CHECKED),
-    "/check web @refused": ([_W3_REFUSED], []),
+    "/check web @refused": ([_W3_REFUSED_READ], []),
     "/check web @dead": ([_W3_DEAD_READ], []),
     "/update web @refused": ([_W3_REFUSED], []),
     "/update web @dead": ([_W3_DEAD], []),
@@ -961,7 +982,7 @@ def w3_extra_checks():
     finally:
         hostdiag._home_ssh = real_home
     hint = en("hostdiag_ssh_no_dir", dir=no_dir)
-    want = [f"⚠ `refused` unreachable: {denied}\n{hint}"]
+    want = [f"⚠️ `refused` unreachable (SSH login refused){_W3_NEXT}\n{hint}"]
     results.append(("W3 an unreachable host's SSH hint stands under its line",
                     rec["out"] == want and not esc and bool(hint),
                     f"got {rec['out']!r}, want {want!r}"))
@@ -970,13 +991,13 @@ def w3_extra_checks():
             "docker.sock. Is the docker daemon running?")
     rec, esc = _w3_row("none", "/status web", modes={"local": "refused"},
                        refused=gone)
-    want = [f"⚠ `local` unreachable: {gone}"]
+    want = ["⚠️ `local` unreachable (no Docker daemon at the endpoint)"]
     results.append(("W3 single host, daemon refuses: /status web says so",
                     rec["out"] == want and rec["raised"] is None and not esc,
                     f"got {rec['out']!r}, raised {rec['raised']!r}"))
     # One host, and its daemon does not answer: no raise out of /check.
     rec, esc = _w3_row("none", "/check web", modes={"local": "dead"})
-    want = ["⚠ `local` unreachable: no answer within 30 seconds"]
+    want = ["⚠️ `local` unreachable (Docker is not answering)"]
     results.append(("W3 single host, daemon dead: /check web says so",
                     rec["out"] == want and rec["raised"] is None
                     and rec["events"] == [] and not esc,
@@ -998,10 +1019,10 @@ _W4_CHECKED = ["check_all@local only=['web', 'webdav']",
                "check_all@nas only=['web']", "check_all@flaky only=['web']"]
 W4_SPEC = {
     "/status web*": (list(_W4_OVERVIEW) + [_W3_BOTH_READ], []),
-    "/status web* @refused": ([_W3_REFUSED], []),
+    "/status web* @refused": ([_W3_REFUSED_READ], []),
     "/status web* @dead": ([_W3_DEAD_READ], []),
     "/check web*": (_W3_CHECK_OUT, _W4_CHECKED),
-    "/check web* @refused": ([_W3_REFUSED], []),
+    "/check web* @refused": ([_W3_REFUSED_READ], []),
     "/check web* @dead": ([_W3_DEAD_READ], []),
     "/update web* @refused": ([_W3_REFUSED], []),
     "/update web* @dead": ([_W3_DEAD], []),
@@ -1061,7 +1082,7 @@ def w4_extra_checks():
     finally:
         hostdiag._home_ssh = real_home
     hint = en("hostdiag_ssh_no_dir", dir=no_dir)
-    want = [f"⚠ `refused` unreachable: {denied}\n{hint}"]
+    want = [f"⚠️ `refused` unreachable (SSH login refused){_W3_NEXT}\n{hint}"]
     results.append(("W4 a glob's unreachable host gets its SSH hint too",
                     rec["out"] == want and not esc and bool(hint),
                     f"got {rec['out']!r}, want {want!r}"))
@@ -1069,13 +1090,13 @@ def w4_extra_checks():
             "docker.sock. Is the docker daemon running?")
     rec, esc = _w3_row("none", "/check web*", modes={"local": "refused"},
                        refused=gone)
-    want = [f"⚠ `local` unreachable: {gone}"]
+    want = ["⚠️ `local` unreachable (no Docker daemon at the endpoint)"]
     results.append(("W4 single host, daemon refuses: /check web* says so",
                     rec["out"] == want and rec["raised"] is None
                     and rec["events"] == [] and not esc,
                     f"got {rec['out']!r}, raised {rec['raised']!r}"))
     rec, esc = _w3_row("none", "/status web*", modes={"local": "dead"})
-    want = ["⚠ `local` unreachable: no answer within 30 seconds"]
+    want = ["⚠️ `local` unreachable (Docker is not answering)"]
     results.append(("W4 single host, daemon dead: /status web* says so",
                     rec["out"] == want and rec["raised"] is None and not esc,
                     f"got {rec['out']!r}, raised {rec['raised']!r}"))
@@ -1096,21 +1117,16 @@ def w4_extra_checks():
 #: The clause makes no claim about the words' age: with the backoff a
 #: host can be skipped for 900 s, and "from a moment ago" was then up to
 #: fifteen minutes wrong (review of W7).
-_W7_LATER = " (from the last try, not asked again for 60s)"
-_W7_DEAD_PS = ("Command '['docker', '-H', 'ssh://dead', 'ps', '-q']' "
-               "timed out after 10 seconds")
-#: …and what a skipped host says of that, later: errfmt.human's words,
-#: never Python's argv, whoever remembered it (review of W7: the raw line
-#: came back with the seconds clause after it, and then human could no
-#: longer recognise it as a timeout).
-_W7_DEAD_LATER = "no answer within 10 seconds" + _W7_LATER
-_W7_REFUSED = ("ssh: connect to host 192.0.2.30 port 22: Connection "
-               "refused")
-_W7_REFUSED_CHECK = "could not list containers (rc=255): " + _W7_REFUSED
+#: Since UX5 a skipped host and a fresh failure say the same sentence —
+#: why, from the remembered words, and the seconds until a read asks
+#: again (60 on the frozen clock for both); what shows the skip is the
+#: host calls. Never Python's argv, whoever remembered it.
+_W7_DEAD_LINE = _W3_DEAD_READ
+_W7_REFUSED_LINE = _W3_REFUSED_READ
 
 
-def _w7_status_line(host, words):
-    return f"⚠️ `{host}` unreachable — not counted above: {words}"
+def _w7_status_line(host, why):
+    return f"⚠️ `{host}` unreachable ({why}), not counted above{_W3_NEXT}"
 
 
 def _w7_seq(texts, setup="multi", modes=None, refused=None, prime=None):
@@ -1142,23 +1158,18 @@ def w7_checks():
     def add(label, ok, detail=""):
         results.append((f"W7 {label}", bool(ok), detail))
 
-    def swap(lines, old, new):
-        return [o.replace(old, new) for o in lines]
-
     # /status, then /status: dead and refused are not asked again.
     (first, second), esc = _w7_seq(["/status", "/status"])
-    want = swap(swap(first["out"],
-                     _w7_status_line("dead", _W7_DEAD_PS),
-                     _w7_status_line("dead", _W7_DEAD_LATER)),
-                _w7_status_line("refused", _W7_REFUSED),
-                _w7_status_line("refused", _W7_REFUSED + _W7_LATER))
+    want = first["out"]
+    _both = (_w7_status_line("dead", "Docker is not answering") + "\n"
+             + _w7_status_line("refused", "connection refused"))
     add("/status then /status: the first is T2's /status row",
         _short(first["out"][0]) == EXPECTED[("multi", "/status")]["out"][0]
         and first["hosts"] == EXPECTED[("multi", "/status")]["hosts"],
         f"got {first!r}")
-    add("/status then /status: dead and refused are named with their "
-        "words and the seconds left", second["out"] == want
-        and want != first["out"] and not esc,
+    add("/status then /status: dead and refused are named with why and "
+        "the seconds left", second["out"] == want
+        and len(want) == 1 and _both in want[0] and not esc,
         f"got {second['out']!r}, want {want!r}")
     add("/status then /status: …and neither is asked, the others are",
         second["hosts"] == {"local": "ps -q t=10, inspect t=10",
@@ -1169,14 +1180,11 @@ def w7_checks():
     # /status, then /check: the check does not wait on them either.
     (first, second), esc = _w7_seq(["/status", "/check"])
     fresh, _e = _w7_seq(["/check"])
-    want = [("⚠️ Host `dead` could not be checked: " + _W7_DEAD_LATER)
-            if o.startswith("⚠️ Host `dead`")
-            else ("⚠️ Host `refused` could not be checked: " + _W7_REFUSED
-                  + _W7_LATER) if o.startswith("⚠️ Host `refused`")
-            else o for o in fresh[0]["out"]]
-    add("/status then /check: dead and refused say the remembered words "
-        "(neither has a hint), the rest as a fresh /check",
-        second["out"] == want and not esc,
+    want = fresh[0]["out"]
+    add("/status then /check: dead and refused say what a fresh /check "
+        "says (neither has a hint), and so does the rest",
+        second["out"] == want and _W7_DEAD_LINE in want
+        and _W7_REFUSED_LINE in want and not esc,
         f"got {second['out']!r}, want {want!r}")
     add("/status then /check: …neither host is asked or checked",
         "dead" not in second["hosts"] and "refused" not in second["hosts"]
@@ -1188,13 +1196,8 @@ def w7_checks():
     # flaky (registry trouble, daemon fine) is asked as usual.
     (first, second), esc = _w7_seq(["/check", "/status"])
     plain, _e = _w7_seq(["/status"])
-    want = swap(swap(plain[0]["out"],
-                     _w7_status_line("dead", _W7_DEAD_PS),
-                     _w7_status_line("dead", "no answer within 30 seconds"
-                                     + _W7_LATER)),
-                _w7_status_line("refused", _W7_REFUSED),
-                _w7_status_line("refused", _W7_REFUSED_CHECK + _W7_LATER))
-    add("/check then /status: the check's words, remembered",
+    want = plain[0]["out"]
+    add("/check then /status: the check's words, remembered, say the same",
         second["out"] == want and not esc,
         f"got {second['out']!r}, want {want!r}")
     add("/check then /status: …dead and refused not asked, flaky asked",
@@ -1204,8 +1207,7 @@ def w7_checks():
 
     # /status, then a lookup: /status web, /check web, /check --dry-run.
     (first, second), esc = _w7_seq(["/status", "/status web"])
-    tail = ("⚠ `dead` unreachable: " + _W7_DEAD_LATER + "\n"
-            "⚠ `refused` unreachable: " + _W7_REFUSED + _W7_LATER)
+    tail = _W7_DEAD_LINE + "\n" + _W7_REFUSED_LINE
     want = list(_W3_FOUND) + [tail]
     add("/status then /status web: the lookup names both without asking",
         second["out"] == want and "dead" not in second["hosts"]
@@ -1222,18 +1224,12 @@ def w7_checks():
     add("/status then /check --dry-run: dead and refused not asked",
         "dead" not in second["hosts"] and "refused" not in second["hosts"]
         and "check_all@dead" not in second["events"]
-        and any(o == "⚠️ Host `dead` could not be checked: "
-                + _W7_DEAD_LATER for o in second["out"])
+        and any(o == _W7_DEAD_LINE for o in second["out"])
         and not esc, f"got {second!r}")
 
     # A lookup leaves its words too: ten seconds is its probe.
     (first, second), esc = _w7_seq(["/status web", "/status"])
-    want = swap(swap(plain[0]["out"],
-                     _w7_status_line("dead", _W7_DEAD_PS),
-                     _w7_status_line("dead", "no answer within 10 seconds"
-                                     + _W7_LATER)),
-                _w7_status_line("refused", _W7_REFUSED),
-                _w7_status_line("refused", _W7_REFUSED + _W7_LATER))
+    want = plain[0]["out"]
     add("/status web then /status: the lookup's words, remembered",
         second["out"] == want and "dead" not in second["hosts"] and not esc,
         f"got {second['out']!r}, want {want!r}")
@@ -1289,28 +1285,27 @@ def w7_checks():
                                      refused=denied)
     finally:
         hostdiag._home_ssh = real_home
-    line = _w7_status_line("refused", denied + "\n" + hint)
-    later = _w7_status_line("refused", denied + _W7_LATER + "\n" + hint)
+    line = _w7_status_line("refused", "SSH login refused") + "\n" + hint
     add("/status then /status, SSH key refused: the repeat keeps the hint "
-        "under the remembered words",
+        "under the sentence",
         any(line in o for o in first["out"])
-        and any(later in o for o in second["out"])
+        and any(line in o for o in second["out"])
         and not esc, f"got {second['out']!r}")
+    refused_ssh = ("⚠️ `refused` unreachable (SSH login refused)"
+                   + _W3_NEXT)
     fresh_line = [o for o in fresh_check[0]["out"]
-                  if o.startswith("⚠️ Host `refused`")]
+                  if o.startswith("⚠️ `refused`")]
     skipped_line = [o for o in check["out"]
-                    if o.startswith("⚠️ Host `refused`")]
+                    if o.startswith("⚠️ `refused`")]
     add("/status then /check, SSH key refused: the skipped host says the "
         "same hint a fresh /check does",
         len(fresh_line) == 1 and fresh_line[0].endswith("\n\n" + hint)
-        and skipped_line == ["⚠️ Host `refused` could not be checked: "
-                             + denied + _W7_LATER + "\n\n" + hint]
+        and skipped_line == [refused_ssh + "\n\n" + hint]
         and "refused" not in check["hosts"] and not esc2 and not esc3,
         f"got {skipped_line!r}, fresh {fresh_line!r}")
     add("/status then /status web, SSH key refused: the lookup's line "
         "keeps the hint too",
-        any(("⚠ `refused` unreachable: " + denied + _W7_LATER + "\n"
-             + hint) in o for o in lookup["out"])
+        any((refused_ssh + "\n" + hint) in o for o in lookup["out"])
         and "refused" not in lookup["hosts"] and not esc4,
         f"got {lookup['out']!r}")
 
@@ -1965,7 +1960,7 @@ EXPECTED = {
     # '/status'` for bare and for `/status @nas` (rewritten to '/status' at
     # :3674). A read: no @token means every host.
     ('multi', '/status'): dict(
-        out=["*Container Status:*\n\n📊 *7* Containers\n⚠️ `dead` unreachable — not counted above: Command '['docker', '-H', 'ssh://dead', 'ps', '-q']' timed out after 10 seconds\n⚠️ `refused` unreachable — not counted above: ssh: connect to host 192.0.2.30 port 22: Connection refused · 🟢 2 · ⚪ 5\n🤖 Bot uptime: 0m\n\n───…#f20974b104"],
+        out=['*Container Status:*\n\n📊 *7* Containers · 🟢 2 · ⚪ 5\n⚠️ `dead` unreachable (Docker is not answering), not counted above · next try in 60 s\n⚠️ `refused` unreachable (connection refused), not counted above · next try in 60 s\n🤖 Bot uptime: 0m\n\n────────────────────────────\n\n⚪ `docksentry`\n     ⏱ ? · 📦 `ghc…#2431f0f84a'],
         hosts={'local': 'ps -q t=10, inspect t=10',
                'nas': 'ps -q t=10, inspect t=10',
                'dead': 'ps -q t=10',
@@ -1982,7 +1977,7 @@ EXPECTED = {
         out=['🔎 *web* — ✅ running (healthy) · ⏱ ?\n\n📦 `nginx:1.25`\n     `251ad31786ba`\n\n🔁 unless-stopped\n\n🔄 *Update available*  [2 buttons]',
              '🔎 *web* @nas — ✅ running (healthy) · ⏱ ?\n\n📦 `nginx:1.25`\n     `251ad31786ba`\n\n🔁 unless-stopped\n\n🔄 *Update available*',
              '🔎 *web* @flaky — ✅ running · ⏱ ?\n\n📦 `nginx:1.25`\n     `251ad31786ba`\n\n🔁 unless-stopped\n\n🔄 *Update available*',
-             '⚠ `dead` unreachable: no answer within 10 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused'],
+             '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s'],
         hosts={'local': 'ps -a --format, inspect t=10, image inspect --format t=10, stats --no-stream --format t=20, inspect --size --format t=15, image inspect --format t=15, inspect --format t=10',
                'nas': 'ps -a --format t=10, inspect t=10, image inspect --format t=10, stats --no-stream --format t=20, inspect --size --format t=15, image inspect --format t=15',
                'dead': 'ps -a --format t=10',
@@ -1999,7 +1994,7 @@ EXPECTED = {
         out=['*Status — 2 match(es) for* `web*`*:*\n🟢 `web` — running (healthy)\n⏹ `webdav` — exited',
              '*Status — 1 match(es) for* `web*`*:*\n🟢 `web` @nas — running (healthy)',
              '*Status — 1 match(es) for* `web*`*:*\n🟢 `web` @flaky — running',
-             '⚠ `dead` unreachable: no answer within 10 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused'],
+             '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s'],
         hosts={'local': 'ps -a --format, inspect t=10, image inspect --format t=10, inspect t=10, image inspect --format t=10',
                'nas': 'ps -a --format t=10, inspect t=10, image inspect --format t=10',
                'dead': 'ps -a --format t=10',
@@ -2026,7 +2021,7 @@ EXPECTED = {
         out=['🔎 *web* — ✅ running (healthy) · ⏱ ?\n\n📦 `nginx:1.25`\n     `251ad31786ba`\n\n🔁 unless-stopped\n\n🔄 *Update available*  [2 buttons]',
              '🔎 *web* @nas — ✅ running (healthy) · ⏱ ?\n\n📦 `nginx:1.25`\n     `251ad31786ba`\n\n🔁 unless-stopped\n\n🔄 *Update available*',
              '🔎 *web* @flaky — ✅ running · ⏱ ?\n\n📦 `nginx:1.25`\n     `251ad31786ba`\n\n🔁 unless-stopped\n\n🔄 *Update available*',
-             '⚠ `dead` unreachable: no answer within 10 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused'],
+             '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s'],
         hosts={'local': 'ps -a --format, inspect t=10, image inspect --format t=10, stats --no-stream --format t=20, inspect --size --format t=15, image inspect --format t=15, inspect --format t=10',
                'nas': 'ps -a --format t=10, inspect t=10, image inspect --format t=10, stats --no-stream --format t=20, inspect --size --format t=15, image inspect --format t=15',
                'dead': 'ps -a --format t=10',
@@ -2050,7 +2045,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/status@dsbot'): dict(
-        out=["*Container Status:*\n\n📊 *7* Containers\n⚠️ `dead` unreachable — not counted above: Command '['docker', '-H', 'ssh://dead', 'ps', '-q']' timed out after 10 seconds\n⚠️ `refused` unreachable — not counted above: ssh: connect to host 192.0.2.30 port 22: Connection refused · 🟢 2 · ⚪ 5\n🤖 Bot uptime: 0m\n\n───…#f20974b104"],
+        out=['*Container Status:*\n\n📊 *7* Containers · 🟢 2 · ⚪ 5\n⚠️ `dead` unreachable (Docker is not answering), not counted above · next try in 60 s\n⚠️ `refused` unreachable (connection refused), not counted above · next try in 60 s\n🤖 Bot uptime: 0m\n\n────────────────────────────\n\n⚪ `docksentry`\n     ⏱ ? · 📦 `ghc…#2431f0f84a'],
         hosts={'local': 'ps -q t=10, inspect t=10',
                'nas': 'ps -q t=10, inspect t=10',
                'dead': 'ps -q t=10',
@@ -2084,7 +2079,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/status nosuch'): dict(
-        out=['Container `nosuch` not found.\n⚠ `dead` unreachable: no answer within 10 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused'],
+        out=['Container `nosuch` not found.\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s'],
         hosts={'local': 'ps -a --format',
                'nas': 'ps -a --format t=10',
                'dead': 'ps -a --format t=10',
@@ -2098,7 +2093,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/status web @refused'): dict(
-        out=['⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused'],
+        out=['⚠️ `refused` unreachable (connection refused) · next try in 60 s'],
         hosts={'refused': 'ps -a --format t=10'},
         events=[],
         raised=None),
@@ -2108,7 +2103,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/status web* @refused'): dict(
-        out=['⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused'],
+        out=['⚠️ `refused` unreachable (connection refused) · next try in 60 s'],
         hosts={'refused': 'ps -a --format t=10'},
         events=[],
         raised=None),
@@ -2118,7 +2113,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/status web @dead'): dict(
-        out=['⚠ `dead` unreachable: no answer within 10 seconds'],
+        out=['⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s'],
         hosts={'dead': 'ps -a --format t=10'},
         events=[],
         raised=None),
@@ -2128,7 +2123,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/status web* @dead'): dict(
-        out=['⚠ `dead` unreachable: no answer within 10 seconds'],
+        out=['⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s'],
         hosts={'dead': 'ps -a --format t=10'},
         events=[],
         raised=None),
@@ -2138,7 +2133,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/status @all'): dict(
-        out=["*Container Status:*\n\n📊 *7* Containers\n⚠️ `dead` unreachable — not counted above: Command '['docker', '-H', 'ssh://dead', 'ps', '-q']' timed out after 10 seconds\n⚠️ `refused` unreachable — not counted above: ssh: connect to host 192.0.2.30 port 22: Connection refused · 🟢 2 · ⚪ 5\n🤖 Bot uptime: 0m\n\n───…#f20974b104"],
+        out=['*Container Status:*\n\n📊 *7* Containers · 🟢 2 · ⚪ 5\n⚠️ `dead` unreachable (Docker is not answering), not counted above · next try in 60 s\n⚠️ `refused` unreachable (connection refused), not counted above · next try in 60 s\n🤖 Bot uptime: 0m\n\n────────────────────────────\n\n⚪ `docksentry`\n     ⏱ ? · 📦 `ghc…#2431f0f84a'],
         hosts={'local': 'ps -q t=10, inspect t=10',
                'nas': 'ps -q t=10, inspect t=10',
                'dead': 'ps -q t=10',
@@ -2199,8 +2194,8 @@ EXPECTED = {
         out=['🔍 Checking for updates...',
              '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
-             '⚠️ Host `dead` could not be checked: no answer within 30 seconds',
-             '⚠️ Host `refused` could not be checked: could not list containers (rc=255): ssh: connect to host 192.0.2.30 port 22: Connection refused',
+             '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s',
+             '⚠️ `refused` unreachable (connection refused) · next try in 60 s',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
         hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
                'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
@@ -2215,7 +2210,7 @@ EXPECTED = {
         events=['check_all@local'],
         raised=None),
     ('multi', '/check web'): dict(
-        out=['⚠ `dead` unreachable: no answer within 10 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused',
+        out=['⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s',
              '🔍 Checking for updates...',
              '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
@@ -2234,7 +2229,7 @@ EXPECTED = {
         events=["check_all@local only=['web']"],
         raised=None),
     ('multi', '/check web*'): dict(
-        out=['⚠ `dead` unreachable: no answer within 10 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused',
+        out=['⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s',
              '🔍 Checking for updates...',
              '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
@@ -2265,7 +2260,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/check web @all'): dict(
-        out=['⚠ `dead` unreachable: no answer within 10 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused',
+        out=['⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s',
              '🔍 Checking for updates...',
              '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
@@ -2296,8 +2291,8 @@ EXPECTED = {
         out=['🔍 Checking for updates...',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
-             '⚠️ Host `dead` could not be checked: no answer within 30 seconds',
-             '⚠️ Host `refused` could not be checked: could not list containers (rc=255): ssh: connect to host 192.0.2.30 port 22: Connection refused',
+             '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s',
+             '⚠️ `refused` unreachable (connection refused) · next try in 60 s',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
         hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
                'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
@@ -2315,8 +2310,8 @@ EXPECTED = {
         out=['🔍 Checking for updates...',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
-             '⚠️ Host `dead` could not be checked: no answer within 30 seconds',
-             '⚠️ Host `refused` could not be checked: could not list containers (rc=255): ssh: connect to host 192.0.2.30 port 22: Connection refused',
+             '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s',
+             '⚠️ `refused` unreachable (connection refused) · next try in 60 s',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
         hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
                'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
@@ -2341,7 +2336,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/check web @refused'): dict(
-        out=['⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused'],
+        out=['⚠️ `refused` unreachable (connection refused) · next try in 60 s'],
         hosts={'refused': 'ps -a --format t=10'},
         events=[],
         raised=None),
@@ -2351,7 +2346,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/check web* @refused'): dict(
-        out=['⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused'],
+        out=['⚠️ `refused` unreachable (connection refused) · next try in 60 s'],
         hosts={'refused': 'ps -a --format t=10'},
         events=[],
         raised=None),
@@ -2361,7 +2356,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/check web* @dead'): dict(
-        out=['⚠ `dead` unreachable: no answer within 10 seconds'],
+        out=['⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s'],
         hosts={'dead': 'ps -a --format t=10'},
         events=[],
         raised=None),
@@ -2371,7 +2366,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/check web @dead'): dict(
-        out=['⚠ `dead` unreachable: no answer within 10 seconds'],
+        out=['⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s'],
         hosts={'dead': 'ps -a --format t=10'},
         events=[],
         raised=None),
@@ -2396,8 +2391,8 @@ EXPECTED = {
         out=['🔍 Checking for updates...',
              '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
-             '⚠️ Host `dead` could not be checked: no answer within 30 seconds',
-             '⚠️ Host `refused` could not be checked: could not list containers (rc=255): ssh: connect to host 192.0.2.30 port 22: Connection refused',
+             '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s',
+             '⚠️ `refused` unreachable (connection refused) · next try in 60 s',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
         hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
                'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
@@ -2529,7 +2524,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/update web @all'): dict(
-        out=['⚠ `dead` unreachable: no answer within 30 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused',
+        out=['⚠️ `dead` unreachable (Docker is not answering)\n⚠️ `refused` unreachable (connection refused)',
              '🔍 Checking for updates...',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s',
              '⏳ Updating 2 container(s) matching `web`…',
@@ -2566,7 +2561,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/update web @refused'): dict(
-        out=['⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused'],
+        out=['⚠️ `refused` unreachable (connection refused)'],
         hosts={'refused': 'ps -a --format'},
         events=[],
         raised=None),
@@ -2576,7 +2571,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/update web* @refused'): dict(
-        out=['⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused'],
+        out=['⚠️ `refused` unreachable (connection refused)'],
         hosts={'refused': 'ps -a --format'},
         events=[],
         raised=None),
@@ -2586,7 +2581,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/update web @dead'): dict(
-        out=['⚠ `dead` unreachable: no answer within 30 seconds'],
+        out=['⚠️ `dead` unreachable (Docker is not answering)'],
         hosts={'dead': 'ps -a --format'},
         events=[],
         raised=None),
@@ -2596,7 +2591,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/update web* @dead'): dict(
-        out=['⚠ `dead` unreachable: no answer within 30 seconds'],
+        out=['⚠️ `dead` unreachable (Docker is not answering)'],
         hosts={'dead': 'ps -a --format'},
         events=[],
         raised=None),
@@ -2606,7 +2601,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/update web* @all'): dict(
-        out=['⚠ `dead` unreachable: no answer within 30 seconds\n⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: Connection refused',
+        out=['⚠️ `dead` unreachable (Docker is not answering)\n⚠️ `refused` unreachable (connection refused)',
              '🔍 Checking for updates...',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s',
              '⏳ Updating 2 container(s) matching `web*`…',
@@ -6178,8 +6173,8 @@ EXPECTED = {
         out=['🔍 Checking for updates...',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._',
-             '⚠️ Host `dead` could not be checked: no answer within 30 seconds',
-             '⚠️ Host `refused` could not be checked: could not list containers (rc=255): ssh: connect to host 192.0.2.30 port 22: Connection refused',
+             '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s',
+             '⚠️ `refused` unreachable (connection refused) · next try in 60 s',
              '⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
         hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
                'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',

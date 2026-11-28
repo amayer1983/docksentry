@@ -710,6 +710,21 @@ class TelegramBot:
             return [e for e in entries if (e.get("name") or "") in hit]
         return [e for e in entries if e.get("name") == arg]
 
+    def _dead_line(self, host, error, key="host_dead", retry_in=None):
+        """The one sentence for a host that did not answer (UX5): its
+        name, why in a few words, and when a read asks it again. A read
+        that took the dead-host memory passes `retry_in` None and the
+        memory says how long it still skips the host; a write passes 0,
+        because it asked anyway and marked nobody — it answers like a
+        fresh one (W7). The CLI's words go to the log
+        (`hosts.dead_words`)."""
+        import hosts as hostslib
+        if retry_in is None:
+            dead = hostslib.remembered_dead(host)
+            retry_in = dead[1] if dead else 0
+        return hostslib.dead_words(host, error, self.t, key=key,
+                                   retry_in=retry_in)
+
     def _lookup_tail(self, found_any, first_err, unreachable):
         """The message that closes a name lookup across hosts, or None.
 
@@ -720,8 +735,8 @@ class TelegramBot:
         the container all along."""
         lines = [] if found_any or not first_err else [first_err]
         for gone in unreachable:
-            r = gone.reply()
-            lines.append(self.t(r.key, **r.params)
+            lines.append(self._dead_line(gone.host, gone.raw or gone.error,
+                                         retry_in=gone.retry_in)
                          + ("\n" + gone.hint if gone.hint else ""))
         return "\n".join(lines) or None
 
@@ -930,6 +945,13 @@ class TelegramBot:
                 # One unreachable host must not stop the others from being
                 # reported — same rule the scheduler follows (#7). On a
                 # single-host install the walk raises instead, as before.
+                # A host that did not answer at all is one sentence (UX5);
+                # one that answered and failed otherwise keeps its words.
+                if container_flags.host_lost(hc.error):
+                    self.send_message(
+                        self._dead_line(host, hc.error)
+                        + ("\n\n" + hc.hint if hc.hint else ""))
+                    return
                 _detail = human(hc.error, self.t)
                 if hc.hint:
                     _detail += "\n\n" + hc.hint
@@ -4278,7 +4300,15 @@ class TelegramBot:
             # for up to two minutes, repeatable by anyone allowed to
             # command it. Discord already did it right: it acks
             # first and works in a pool.
+            # A managed host's name stands for its endpoint (UX5: a dead
+            # host's sentence points here by name when it cannot say
+            # why). Only one that has an endpoint to dial — the local
+            # host has none — and anything else is taken as typed.
             _ep = _parts[2]
+            for _h in (self.hosts or ()):
+                if _h.endpoint and _h.name.lower() == _ep.lower():
+                    _ep = _h.endpoint
+                    break
 
             def _probe():
                 self.send_message(self._hostcheck_text(_ep))
@@ -4468,15 +4498,22 @@ class TelegramBot:
 
         # Summary line
         summary = f"📊 *{total}* {self.t('status_containers')}"
-        for _name, _why in unreachable:
-            summary += "\n" + self.t("status_host_unreachable",
-                                     host=_name, error=_why)
         if healthy:
             summary += f" · 🟢 {healthy}"
         if unhealthy:
             summary += f" · 🔴 {unhealthy}"
         if running:
             summary += f" · ⚪ {running}"
+        # One sentence per host that did not answer (UX5), its SSH hint
+        # underneath; the CLI's words go to the log. After the counts:
+        # they belong to the 📊 line, and with a host down they used to
+        # land at the end of its line ("…Connection refused · 🟢 2").
+        for _gone in unreachable:
+            summary += "\n" + self._dead_line(
+                getattr(_gone, "host", None),
+                getattr(_gone, "raw", "") or _gone[1],
+                key="status_host_dead") + (
+                "\n" + _gone.hint if getattr(_gone, "hint", "") else "")
 
         # Bot uptime
         import time as _t
@@ -5055,6 +5092,9 @@ class TelegramBot:
             if hc.error is not None:
                 # One unreachable host must not stop the others being
                 # reported — same rule the scheduler follows (#7).
+                if container_flags.host_lost(hc.error):
+                    self.send_message(self._dead_line(hc.host, hc.error))
+                    return
                 self.send_message(self.t("host_check_failed",
                                          host=hc.host.name,
                                          error=human(hc.error, self.t)))
@@ -5141,6 +5181,9 @@ class TelegramBot:
             if hc.error is not None:
                 # One unreachable host must not swallow the others'
                 # results — same rule the scheduler follows.
+                if container_flags.host_lost(hc.error):
+                    self.send_message(self._dead_line(hc.host, hc.error))
+                    return
                 self.send_message(self.t("host_check_failed",
                                          host=hc.host.name,
                                          error=human(hc.error, self.t)))
@@ -5250,6 +5293,11 @@ class TelegramBot:
             nonlocal pins_unreadable
             updates = hc.updates
             if hc.error is not None:
+                if container_flags.host_lost(hc.error):
+                    # A write's walk: no cache, no next try (W7).
+                    self.send_message(self._dead_line(hc.host, hc.error,
+                                                      retry_in=0))
+                    return
                 self.send_message(self.t("host_check_failed",
                                          host=hc.host.name,
                                          error=human(hc.error, self.t)))

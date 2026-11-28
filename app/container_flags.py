@@ -304,12 +304,24 @@ class Unreachable(namedtuple("Unreachable", "host error hint")):
 
     `error` is meant for a person (a timeout says how long we waited);
     `hint` is hostdiag's sentence for an SSH host, or "". `reply()` is
-    the `host_unreachable_short` one-liner Discord builds by hand; since
-    W3 Telegram's `/status`, `/check` and `/update <name>` render it, the
-    hint goes underneath. Only Telegram's plain `/status` overview still
-    says `status_host_unreachable`.
+    the `host_unreachable_short` one-liner Discord builds by hand.
+    Telegram's `/status`, `/check` and `/update <name>` rendered it too
+    from W3 on; since UX5 they say `hosts.dead_words` instead, the hint
+    underneath.
+
+    `raw` is the CLI's words (or the remembered ones, for a host that
+    was skipped), for a chat that says it short (UX5, `hosts.dead_words`);
+    `retry_in` the seconds a read still skips the host after this walk —
+    0 when the walk took no cache (a write), which marks nobody dead and
+    so has no next try to name. Attributes rather than fields, so the
+    tuple stays the three-tuple every caller compares and unpacks.
     """
-    __slots__ = ()
+
+    def __new__(cls, host, error, hint, raw="", retry_in=0):
+        self = super().__new__(cls, host, error, hint)
+        self.raw = raw
+        self.retry_in = retry_in
+        return self
 
     def reply(self):
         from container_store import LOCAL_HOST
@@ -413,7 +425,8 @@ def find_on_hosts(targets, *, backend_for, arg, include_stopped=True,
         dead = _hosts.remembered_dead(host) if use_cache else None
         if dead is not None:
             gone = Unreachable(host, _hosts.skipped_words(*dead, t=t),
-                               _hosts.skipped_hint(host, dead[0], t=t))
+                               _hosts.skipped_hint(host, dead[0], t=t),
+                               raw=dead[0], retry_in=dead[1])
             unreachable.append(gone)
             if on_host is not None:
                 on_host(HostFind(host, (), None, gone))
@@ -457,7 +470,7 @@ def find_on_hosts(targets, *, backend_for, arg, include_stopped=True,
                                      t=t) or ""
             except Exception:                               # noqa: BLE001
                 hint = ""
-            gone = Unreachable(host, text, hint)
+            gone = Unreachable(host, text, hint, raw=kept)
             unreachable.append(gone)
             names, reply = [], None
         elif names:
@@ -472,6 +485,8 @@ def find_on_hosts(targets, *, backend_for, arg, include_stopped=True,
         if gone is not None:
             if use_cache:
                 _hosts.remember(host, errfmt.clip(kept))
+                _left = _hosts.remembered_dead(host)
+                gone.retry_in = _left[1] if _left else 0
         elif backend is not None:
             _hosts.remember(host, None)
         if on_host is not None:
@@ -487,6 +502,15 @@ def _lost_host(error):
     from update_checker import ContainerListUnavailable
     return isinstance(error, (subprocess.TimeoutExpired,
                               ContainerListUnavailable))
+
+
+def host_lost(error):
+    """True when a check's `error` means the host did not answer at all
+    — its listing timed out or failed, or it was skipped because its
+    last try did — rather than a daemon that answered and something else
+    going wrong. Such a host gets `hosts.dead_words` (UX5)."""
+    import hosts as _hosts
+    return isinstance(error, _hosts.StillUnreachable) or _lost_host(error)
 
 
 #: One host's update check, as `on_host` sees it and `check_on_hosts`

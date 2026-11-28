@@ -180,18 +180,34 @@ class Scheduler:
         # updated, and "Permission denied (publickey)" is right and
         # useless on its own (#2).
         detail = human(err, self.bot.t)
+        host = None
         try:
             import hostdiag
             endpoint = ""
             for h in (self.hosts or ()):
                 if getattr(h, "name", None) == host_name:
+                    host = h
                     endpoint = getattr(h, "endpoint", "") or ""
                     break
             extra = hostdiag.hint(endpoint, err, t=self.bot.t)
             if extra:
                 detail += "\n\n" + extra
         except Exception:
-            pass
+            extra = ""
+        # A host that did not answer at all is one sentence, like in the
+        # chats (UX5); the raw words are in the log line `_run` printed.
+        # No next try: the scheduler keeps no dead-host memory, its next
+        # try is the next scheduled check. A host that answered and
+        # failed otherwise keeps its words.
+        import container_flags
+        if container_flags.host_lost(err):
+            import hosts as hostslib
+            import types
+            who = host if host is not None else types.SimpleNamespace(
+                name=host_name or "local", is_local=not host_name)
+            self._tell(hostslib.dead_words(who, err, self.bot.t, log=False)
+                       + ("\n\n" + extra if extra else ""))
+            return
         self._tell(self.bot.t("host_check_failed", host=host_name or "local",
                               error=detail))
 

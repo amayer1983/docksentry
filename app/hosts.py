@@ -443,6 +443,85 @@ def skipped_hint(host, reason, t=None):
         return ""
 
 
+#: Why a host did not answer, read off the CLI's own words (UX5). The
+#: chats used to quote those words whole — Python's argv for a timeout,
+#: "could not list containers (rc=255): ssh: connect to host … port 22:
+#: Connection refused" — and my decision of 22.11.2026 was one short
+#: sentence instead, the words themselves in the log. First match wins,
+#: so the narrow ones stand before the wide ones: the Docker socket's
+#: "permission denied" before SSH's, "Connection timed out" before
+#: anything else that mentions a connection. Measured on 28.11.2026
+#: with OpenSSH 9.6p1 and the Docker CLI 29.5.3: an unknown host name,
+#: a refused SSH port, a TCP endpoint with nothing behind it, a missing
+#: socket and a socket without permission. The other phrases — an older
+#: CLI's "…Docker daemon socket…", SSH's key and host-key refusals (the
+#: ones hostdiag reads), Go's "no such host", glibc's "Temporary failure
+#: in name resolution", "No route to host" — come from earlier reports
+#: and are not measured here. Anything not listed is "other", never a
+#: guess.
+_DEAD_KINDS = (
+    ("ssh_config", ("bad owner or permissions",)),
+    ("docker_access", ("permission denied while trying to connect to the "
+                       "docker",)),
+    ("ssh_hostkey", ("host key verification failed",
+                     "remote host identification")),
+    ("ssh_login", ("permission denied", "publickey",
+                   "no supported authentication", "authentication failed")),
+    ("dns", ("could not resolve hostname", "name or service not known",
+             "no such host", "name resolution", "nodename nor servname")),
+    ("timeout", ("timed out", "no answer within", "i/o timeout")),
+    ("refused", ("connection refused",)),
+    ("no_route", ("no route to host", "network is unreachable",
+                  "host is down")),
+    ("docker_down", ("cannot connect to the docker daemon",
+                     "is the docker daemon running",
+                     "failed to connect to the docker api")),
+    ("no_docker", ("command not found", "docker: not found")),
+)
+
+
+def dead_kind(error):
+    """One of the `_DEAD_KINDS` names, or "other", for why a host did
+    not answer. `error` is an exception or the CLI's words; a
+    `StillUnreachable` is read by the words it was remembered with. A
+    `subprocess.TimeoutExpired` needs no case of its own: it says
+    "timed out after N seconds"."""
+    if isinstance(error, StillUnreachable):
+        error = error.reason
+    text = " ".join(str(error or "").split()).lower()
+    for kind, words in _DEAD_KINDS:
+        if any(w in text for w in words):
+            return kind
+    return "other"
+
+
+def dead_words(host, error, t, *, retry_in=0, key="host_dead", log=True):
+    """The one sentence for a `host` that did not answer, in `t`'s
+    language: "⚠️ `srv30` unreachable (Docker is not answering) · next
+    try in 72 s". `retry_in` > 0 adds the next try — the seconds a read
+    still skips the host; 0 leaves it out (a write asked anyway, the
+    local host is never skipped, the scheduler keeps no such memory).
+    `key` is the sentence ("status_host_dead" says it was not counted).
+
+    A kind nobody named points at `/hosts check <host>` for a remote
+    host and at the log for the local one, because the words are no
+    longer in the chat. They go to the log here, once per sentence,
+    unless the caller logged them itself (`log=False`)."""
+    from container_store import LOCAL_HOST
+    name = getattr(host, "name", "") or LOCAL_HOST
+    kind = dead_kind(error)
+    if kind == "other" and not _remote_name(host):
+        kind = "other_local"
+    why = t(f"host_dead_{kind}", host=name)
+    if log:
+        import errfmt
+        raw = error.reason if isinstance(error, StillUnreachable) else error
+        print(f"Host {name} unreachable ({kind}): {errfmt.clip(raw)}")
+    if retry_in and retry_in > 0:
+        return t(key + "_retry", host=name, why=why, seconds=retry_in)
+    return t(key, host=name, why=why)
+
+
 class StillUnreachable(Exception):
     """A host a read did not ask, because its last try failed and it is
     still in its cooldown. `str()` is `skipped_words`; `reason` and

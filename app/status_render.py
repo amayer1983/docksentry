@@ -300,6 +300,20 @@ def overview_line(name, state_info, *, host_tag="", version=""):
 OverviewData = namedtuple("OverviewData", "inspected unreachable")
 
 
+class DeadHost(namedtuple("DeadHost", "name why")):
+    """One host the overview could not read: `(name, why)` as it always
+    was — `why` the CLI's words, or the remembered ones, with the SSH
+    hint under them — and, for a chat that says it short (UX5,
+    `hosts.dead_words`), `host`, `raw` (the words alone) and `hint`.
+    Attributes rather than fields, so `dict(unreachable)` and every
+    two-tuple comparison stay as they were."""
+
+    def __new__(cls, name, why, host=None, raw="", hint=""):
+        self = super().__new__(cls, name, why)
+        self.host, self.raw, self.hint = host, raw, hint
+        return self
+
+
 def collect_overview(targets, *, backend_for, t, use_cache=False):
     """Walk `targets` for the /status overview: `ps -q`, then `inspect`.
 
@@ -341,6 +355,7 @@ def collect_overview(targets, *, backend_for, t, use_cache=False):
     def _mark_unreachable(_host, _why):
         if use_cache:
             _hosts.remember(_host, _why)
+        _raw, _h = _why, ""
         # The host's own diagnostic hint (SSH auth, wrong socket …)
         # appended when hostdiag has one.
         try:
@@ -350,16 +365,19 @@ def collect_overview(targets, *, backend_for, t, use_cache=False):
                 _why += "\n" + _h
         except Exception:
             pass
-        unreachable.append(
-            (getattr(_host, "name", "") or LOCAL_HOST, _why))
+        unreachable.append(DeadHost(
+            getattr(_host, "name", "") or LOCAL_HOST, _why,
+            host=_host, raw=_raw, hint=_h or ""))
 
     for _host in (targets or [None]):
         _dead = _hosts.remembered_dead(_host) if use_cache else None
         if _dead is not None:
             _skip = _hosts.skipped_words(*_dead, t=t)
             _h = _hosts.skipped_hint(_host, _dead[0], t=t)
-            unreachable.append((getattr(_host, "name", "") or LOCAL_HOST,
-                                _skip + ("\n" + _h if _h else "")))
+            unreachable.append(DeadHost(
+                getattr(_host, "name", "") or LOCAL_HOST,
+                _skip + ("\n" + _h if _h else ""),
+                host=_host, raw=_dead[0], hint=_h or ""))
             continue
         _b = backend_for(_host)
         # A dead host does not answer at all: `ps` runs into its

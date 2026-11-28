@@ -594,7 +594,11 @@ try:
     hostdiag.hint = lambda *a, **k: "HINT-MARKER"
     try:
         rec, _e = row("multi", "/check", raw=True)
-        failed = [o for o in rec["out"] if "could not be checked" in o]
+        # Since UX5 a host that did not answer is one sentence
+        # ("… unreachable (…)"), one whose check failed otherwise keeps
+        # "could not be checked"; the hint goes under both.
+        failed = [o for o in rec["out"]
+                  if "could not be checked" in o or " unreachable (" in o]
         checks["/check puts the hint under every host that failed its check"] = (
             len(failed) == 3
             and all(o.endswith("\n\nHINT-MARKER") for o in failed))
@@ -619,10 +623,11 @@ try:
     finally:
         hostdiag._home_ssh = real_home
     hint_en = get_translator("en")("hostdiag_ssh_no_dir", dir=no_dir)
-    line = [o for o in rec["out"]
-            if o.startswith("⚠️ Host `refused` could not be checked: ")]
+    line = [o for o in rec["out"] if o.startswith("⚠️ `refused` unreachable (")]
+    # UX5: ssh's words are in the log now; the sentence names the kind.
     checks["/check: a refused SSH host's failure ends in hostdiag's hint"] = (
-        len(line) == 1 and denied in line[0]
+        len(line) == 1 and "SSH login refused" in line[0]
+        and denied not in line[0]
         and line[0].endswith("\n\n" + hint_en) and not esc)
     if len(line) != 1 or not line[0].endswith(hint_en):
         print(f"      → {line!r}")
