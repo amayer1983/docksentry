@@ -1165,7 +1165,19 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             wants_html = "text/html" in (self.headers.get("Accept") or "")
             api = path.startswith(("/api/", "/metrics"))
             if wants_html and not api:
-                nxt = quote(path or "/", safe="/?=&")
+                # The query comes along. Callers pass the bare path, and
+                # without the rest the login sent people back to plain
+                # /settings after a save that couldn't be written, where
+                # a new password had just made the page ask for a login.
+                # The message saying the password holds only until the
+                # next restart was in the query, and it was gone.
+                # Everything is escaped (`?`, `&`, `%` too), so the login
+                # page reads back exactly the address that was asked for.
+                target = path or "/"
+                query = urlparse(getattr(self, "path", "") or "").query
+                if query and "?" not in target:
+                    target += "?" + query
+                nxt = quote(target, safe="/")
                 self.send_response(302)
                 self.send_header("Location", f"/login?next={nxt}")
                 self.send_header("Content-Length", "0")
@@ -2602,15 +2614,14 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # next start, and then it came back open while its
                 # owner believed it closed. Nothing can be written
                 # then, so the page at least says how things stand.
+                # A code, not the text: the page renders the box itself
+                # (`_save_failed_html`), so it stays where a toast went
+                # after four seconds, and nobody can put words of their
+                # own into it with a link.
                 if config.save_persistent() is False:
-                    _save_err = ("Couldn't write settings.json (the log "
-                                 "says why). What you changed holds only "
-                                 "until the next restart.")
-                    if params.get("web_password", [""])[0]:
-                        _save_err += (" That goes for the new password "
-                                      "too: after a restart the Web UI "
-                                      "is back to how it was before.")
-                    self._send_redirect("/settings?error=" + quote(_save_err))
+                    _what = ("password" if params.get("web_password", [""])[0]
+                             else "1")
+                    self._send_redirect("/settings?save_failed=" + _what)
                     return
 
                 self._send_redirect("/settings?saved=1")
@@ -6280,6 +6291,26 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                    t("web_env_override_tt", var=o["var"], value=o["env"]))
             return f' <span class="env-mark" title="{_e(tip)}">env</span>'
 
+        def _save_failed_html(self):
+            """The box on Settings after a save that never reached the disk.
+
+            Rendered with the page, not a toast: this one says a password
+            just set protects the instance only until the next restart,
+            and a toast is gone after four seconds. Only the fixed text,
+            picked by `?save_failed=`; nothing from the address is shown.
+            """
+            query = urlparse(getattr(self, "path", "") or "").query
+            what = parse_qs(query).get("save_failed", [""])[0]
+            if what not in ("1", "password"):
+                return ""
+            text = ("Couldn't write settings.json (the log says why). What "
+                    "you changed holds only until the next restart.")
+            if what == "password":
+                text += (" That goes for the new password too: after a "
+                         "restart the Web UI is back to how it was before.")
+            return (f'<div class="card card-warn" role="alert">'
+                    f'<h2>Settings not saved</h2><p>{_e(text)}</p></div>\n')
+
         def _page_settings(self):
             from i18n import available_languages
             from version import VERSION
@@ -6307,7 +6338,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             help_ = self._help
             env_ = lambda key: self._env_mark(key, t)
 
-            content = f"""
+            content = self._save_failed_html() + f"""
 <div class="card">
 <h2>{t("web_settings")}</h2>
 <p class="card-intro">{t("web_settings_intro")}</p>
