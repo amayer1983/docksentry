@@ -109,9 +109,10 @@ checks["…and so does a daemon that is not there"] = (
     n == "" and "would not answer" in w)
 
 # ── the marker the next boot reads ───────────────────────────────────
-marker = "/tmp/ds-selfrestart-decoupled.json"
-if os.path.exists(marker):
-    os.unlink(marker)
+# A directory of this run's own: the suite runs procedures side by side,
+# and a fixed /tmp name let two runs delete each other's marker.
+import tempfile  # noqa: E402
+marker = os.path.join(tempfile.mkdtemp(prefix="ds-selfrestart-"), "restart.json")
 cfg = types.SimpleNamespace(restart_request_file=marker)
 ok = selfrestart.record_request(cfg, by="discord")
 checks["the request is recorded for the next boot"] = ok and os.path.exists(marker)
@@ -121,6 +122,7 @@ checks["…with a timestamp the staleness rule can read"] = (
     isinstance(rec.get("ts"), (int, float)) and rec["ts"] > 0)
 checks["…and it names which front end asked"] = rec.get("by") == "discord"
 os.unlink(marker)
+os.rmdir(os.path.dirname(marker))
 
 checks["an unwritable marker does not stop the restart"] = (
     selfrestart.record_request(

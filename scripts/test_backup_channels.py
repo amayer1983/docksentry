@@ -358,10 +358,19 @@ class Backend:
                                      stderr="")
 
 
+# The marker goes into a directory of this run's own: the suite runs
+# procedures side by side (and the ratchet runs this one in several tree
+# copies at once), and a fixed /tmp name let one run delete the other's.
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+_restart_marker = os.path.join(tempfile.mkdtemp(prefix="ds-restart-test-"),
+                               "restart.json")
+
+
 def restarter(policy, rc=0, own="docksentry"):
     b = bot()
     b.backend = Backend(policy, rc)
-    b.config.restart_request_file = "/tmp/ds-restart-test.json"
+    b.config.restart_request_file = _restart_marker
     b.checker = types.SimpleNamespace(_own_container_name=lambda: own)
     b.killed = []
     return b
@@ -377,8 +386,8 @@ try:
     checks["…and the message names the policy"] = any(
         "unless-stopped" in s for s in b.sent)
     checks["…and the request is recorded for the next boot"] = os.path.exists(
-        "/tmp/ds-restart-test.json")
-    os.unlink("/tmp/ds-restart-test.json")
+        _restart_marker)
+    os.unlink(_restart_marker)
 
     for policy in ("no", "none", ""):
         b = restarter(policy)
@@ -395,6 +404,7 @@ try:
         b.restart_self(b.checker) is False)
 finally:
     _th.Timer = _real_timer
+    shutil.rmtree(os.path.dirname(_restart_marker), ignore_errors=True)
 
 # The next boot must not call our own restart an external stop signal.
 msrc = open(os.path.join(os.path.dirname(__file__), "..", "app",
