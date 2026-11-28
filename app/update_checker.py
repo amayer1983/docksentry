@@ -3113,6 +3113,21 @@ class UpdateChecker:
             return ""
         return r.stdout.strip() if r.returncode == 0 else ""
 
+    def _before_ref(self, name, image):
+        """What to read an update's "before" (date, version label) from:
+        the image ID ``name`` runs, or the tag when that can't be read.
+
+        The tag is not the container's image. Two containers on one tag in
+        one batch: the first pull moves the tag, and the second line read
+        "2026-07-29 → 2026-07-29" without its version arrow (my live test,
+        22.11.2026). Measured with podman 4.9.3: after a retag, `image
+        inspect <tag>` gives the new image, `inspect --format {{.Image}}`
+        on the container still the old ID, and `image inspect <ID>` its
+        date. Call it before the pull; the callers fall back to the tag
+        when the ID gives nothing.
+        """
+        return self._container_image_id(name) or image
+
     def _is_trust_running(self, name):
         """Whether the user opted this container into "accept running over
         unhealthy" (#9). A `docksentry.trust-running` label wins over the
@@ -3900,11 +3915,16 @@ class UpdateChecker:
         """Update a container using Docker Compose."""
         self._debug(f"Updating (compose): {name} (project={project}, service={service})...")
 
-        # Get old image info
-        old_created = self._get_image_created(image)
+        # Get old image info — from the image the container runs, not
+        # from the tag (UX7): see `_before_ref`.
+        old_ref = self._before_ref(name, image)
+        old_created = self._get_image_created(old_ref)
+        if old_created == "?" and old_ref != image:
+            old_ref = image
+            old_created = self._get_image_created(image)
         # OCI image.version label, before pull (#22). Best-effort —
         # ~40 % coverage across real-world stacks.
-        old_version = self._get_image_version_label(image)
+        old_version = self._get_image_version_label(old_ref)
 
         # Compose is LOCAL-ONLY, deliberately (#7).
         #
@@ -5226,9 +5246,16 @@ class UpdateChecker:
         # best-effort, silently skipped when unavailable.
         old_created = "?"
         old_version = ""
+        # Read from the image the container runs, not from the tag (UX7):
+        # see `_before_ref`.
+        old_fmt = ('{{.Created}}||{{index .Config.Labels '
+                   '"org.opencontainers.image.version"}}')
+        old_ref = self._before_ref(name, image)
         old_inspect = self.backend.run(
-            ["image", "inspect", "--format",
-             '{{.Created}}||{{index .Config.Labels "org.opencontainers.image.version"}}', image])
+            ["image", "inspect", "--format", old_fmt, old_ref])
+        if old_inspect.returncode != 0 and old_ref != image:
+            old_inspect = self.backend.run(
+                ["image", "inspect", "--format", old_fmt, image])
         if old_inspect.returncode == 0:
             parts = old_inspect.stdout.strip().split("||")
             old_created = parts[0][:10]

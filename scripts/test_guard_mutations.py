@@ -9743,6 +9743,43 @@ GUARDED = [
      '  "queue_job": "Läuft gerade{where}: {name}, {num}/{total}, danach {rest} weitere.",\n',
      '  "queue_job": "Running now{where}: {name}, {num}/{total}, then {rest} more.",\n',
      'test_queue_progress.py'),
+    # UX7: "before" on an update line is the image the container ran, not
+    # the tag — the first pull of two containers on one tag moved it. Each
+    # applied by hand in a copy, red, no traceback.
+    ("an update's before is read from the image the container runs",
+     "app/update_checker.py",
+     "        return self._container_image_id(name) or image\n",
+     "        return image\n",
+     "test_update_before.py"),
+    ("…on the standalone path, date and version label",
+     "app/update_checker.py",
+     "        old_ref = self._before_ref(name, image)\n"
+     "        old_inspect = self.backend.run(\n",
+     "        old_ref = image\n"
+     "        old_inspect = self.backend.run(\n",
+     "test_update_before.py"),
+    ("…on the Compose path, the date",
+     "app/update_checker.py",
+     "        old_ref = self._before_ref(name, image)\n"
+     "        old_created = self._get_image_created(old_ref)\n",
+     "        old_ref = image\n"
+     "        old_created = self._get_image_created(old_ref)\n",
+     "test_update_before.py"),
+    ("…on the Compose path, the version label",
+     "app/update_checker.py",
+     "        old_version = self._get_image_version_label(old_ref)\n",
+     "        old_version = self._get_image_version_label(image)\n",
+     "test_update_before.py"),
+    ("…standalone: an image ID that gives nothing falls back to the tag",
+     "app/update_checker.py",
+     "        if old_inspect.returncode != 0 and old_ref != image:\n",
+     "        if False:\n",
+     "test_update_before.py"),
+    ("…Compose: an image ID that gives nothing falls back to the tag",
+     "app/update_checker.py",
+     "        if old_created == \"?\" and old_ref != image:\n",
+     "        if False:\n",
+     "test_update_before.py"),
 
 ]
 
