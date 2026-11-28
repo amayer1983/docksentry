@@ -531,11 +531,10 @@ def needs_setup_code(config):
     """True while the instance is open only because nobody set it up.
 
     That is the first run: no password, not locked, and no "no
-    password" tick. Whoever reaches the port first could otherwise set
-    the password and lock the owner out. Setting the first password,
-    ticking the box, or importing a backup that brings either asks for
-    the code from the start log then. An instance open by choice was
-    claimed by whoever ticked it, and one with a password is behind it.
+    password" tick. Setting the first password, ticking the box, or
+    importing a backup that brings either asks for the code from the
+    start log then. An instance open by choice or with a password has
+    been set up already and asks for none.
     """
     return open_right_now(config) and not open_by_choice(config)
 
@@ -4066,6 +4065,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'<input type="text" name="setup_code" id="setup-code" '
                     f'autocomplete="off" autocapitalize="characters" '
                     f'spellcheck="false" placeholder="XXXX-XXXX">\n'
+                    f'<p class="form-help" id="wiz-code-msg" '
+                    f'style="color:var(--danger);margin:0 0 8px 0;'
+                    f'display:none">{_e(t("web_setup_code_wrong"))}</p>\n'
                     f'<p class="form-help" style="margin:0 0 12px 0">'
                     f'{t("web_setup_code_help")}</p>\n')
 
@@ -4224,12 +4226,18 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
     const pw2 = document.getElementById('wiz-pw2');
     const nopw = document.getElementById('wiz-nopw');
     const pwMsg = document.getElementById('wiz-pw-msg');
+    const code = document.getElementById('setup-code');
+    const codeMsg = document.getElementById('wiz-code-msg');
 
     // Step 1 is the password, and it is a gate: you leave it either with
     // a password (typed twice, matching) or by deliberately ticking the
     // no-password box. Enforced again on the server, this is only so the
-    // user is not let past a mistake without seeing it.
+    // user is not let past a mistake without seeing it. While the setup
+    // code is asked for, an empty code field stops here too: the server
+    // would send the finished form back and everything typed is gone.
     function passwordStepOK() {{
+        if (code && !code.value.trim()) {{ codeMsg.style.display = 'block'; code.focus(); return false; }}
+        if (codeMsg) codeMsg.style.display = 'none';
         if (nopw.checked) return true;
         if (!pw.value) return false;
         if (pw.value !== pw2.value) {{ pwMsg.style.display = 'block'; return false; }}
@@ -8513,9 +8521,8 @@ class WebUI:
                   f"Docker on this host. Set one in the setup wizard or "
                   f"under Settings › General.")
             if needs_setup_code(self.config):
-                # The one place the code is shown. Whoever reads this log
-                # owns the container; whoever only reaches the port does
-                # not, and cannot set the first password without it.
+                # The one place the code is shown; the wizard asks for it
+                # before the first password is set.
                 print(f"Setup code for this start: "
                       f"{setup_code(self.config)} — the setup wizard asks "
                       f"for it before the first password is set.")

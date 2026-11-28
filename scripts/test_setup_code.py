@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """A fresh instance is claimed with the setup code from its start log.
 
-An instance nobody has set up yet has no password, and whoever reaches
-the port first used to be able to set one: the wizard, the password
-field under Settings, or a backup import carrying a password. The owner
-was then the one locked out. Now the start prints a setup code, and
-setting the first password, ticking "no password" or importing a backup
-that brings either one asks for it. Only someone who can read the
-container's log has it.
+An instance nobody has set up yet has no password. Its start prints a
+setup code, and setting the first password (wizard or Settings),
+ticking "no password" or importing a backup that brings either one asks
+for it. The code is only in the container's log.
 
 What holds:
 
@@ -27,8 +24,9 @@ What holds:
   * once a password is set, or the instance is open by choice, nothing
     asks for the code;
   * the wizard and Settings show a field for the code while it is
-    needed, and never the code itself; the import in the browser sends
-    the field along.
+    needed, and never the code itself; the wizard's first step does not
+    let the person on with the field empty; the import in the browser
+    sends the field along.
 
 Driven through the real handler (`webprobe`), a real Config on a
 throwaway data directory, the real `WebUI.start` for the log.
@@ -57,6 +55,10 @@ APP_JS = os.path.join(os.path.dirname(__file__), "..", "app", "static",
                       "app.js")
 EN = w.lang("en")
 WRONG = EN.get("web_setup_code_wrong", "\0missing")
+# The reason as the wizard shows it after a refusal. The same sentence
+# also sits hidden in the field's own message for the first step, so the
+# error line is what tells the two apart.
+WRONG_LINE = '<p class="login-error">' + web_ui._e(WRONG) + "</p>"
 
 checks = {}
 
@@ -145,6 +147,12 @@ checks["a start with a password prints none"] = (
     codes_in(startup_log(w.real_config(password="hunter2"))) == [])
 checks["a locked start prints none"] = (
     codes_in(startup_log(w.real_config(saved_once=True))) == [])
+_inst = unclaimed()
+wizard(_inst, tick=True, code=code_of(_inst.cfg))
+_log = startup_log(_inst.cfg)
+checks["a start that is open by choice prints none"] = (
+    web_ui.open_by_choice(_inst.cfg) and "as chosen in the setup wizard"
+    in _log and codes_in(_log) == [])
 
 # ── the wizard ───────────────────────────────────────────────────────
 inst = unclaimed()
@@ -156,7 +164,7 @@ checks["…and sends the person back to the wizard with the reason"] = (
     r.status == 303 and r.headers.get("location", "").startswith("/setup?"))
 page = inst.request("GET", r.headers.get("location", "/setup"))
 checks["…where the reason is said in the configured language"] = (
-    page.status == 200 and web_ui._e(WRONG) in page.text)
+    page.status == 200 and WRONG_LINE in page.text)
 r = wizard(inst, code="ABCD-EFGH" if code_of(inst.cfg) != "ABCD-EFGH"
            else "HGFE-DCBA")
 checks["a wrong code sets no password either"] = (
@@ -225,7 +233,7 @@ page = inst.request("GET", r.headers.get("location", "/setup"),
 _paused = EN.get("web_login_paused", "\0").split("{")[0].strip()
 checks["…and the wizard says it is a pause"] = (
     bool(_paused) and web_ui._e(_paused) in page.text
-    and web_ui._e(WRONG) not in page.text)
+    and WRONG_LINE not in page.text)
 r = wizard(inst, code=right, addr="10.0.0.8")
 checks["…for that address only"] = (
     r.headers.get("location") == "/?saved=1" and has_password(inst.cfg))
@@ -339,6 +347,20 @@ checks["the wizard has a field for the code while it is needed"] = (
 checks["…with its label in the configured language"] = (
     web_ui._e(EN.get("web_setup_code_label", "\0")) in html)
 checks["…and never the code itself"] = code_of(inst.cfg) not in html
+# The first step is the gate in the browser: with the field empty the
+# person is told so there, instead of filling in five steps and losing
+# them to the refusal at the end.
+_gate = html[html.find("function passwordStepOK"):]
+_gate = _gate[:_gate.find("\n    }")]
+checks["…and the wizard's first step does not go on with it empty"] = (
+    re.search(r"if \(code && !code\.value\.trim\(\)\) \{ "
+              r"codeMsg\.style\.display = 'block'; code\.focus\(\); "
+              r"return false; \}", _gate) is not None
+    and _gate.find("code.value") < _gate.find("return true")
+    and "const code = document.getElementById('setup-code');" in html
+    and re.search(r'<p [^>]*id="wiz-code-msg"[^>]*display:none[^>]*>'
+                  + re.escape(web_ui._e(WRONG)) + "</p>", html)
+    is not None)
 inst.cfg.web_setup_done = True
 html = page_html(inst, "_page_settings", "/settings")
 checks["Settings has the field as well"] = (
