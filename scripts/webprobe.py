@@ -3,7 +3,7 @@
 
 Not a `test_*.py` file, so `verify.py` does not run it on its own: the
 sign-in procedures share it (test_web_signin_guard, test_web_body_cap,
-test_web_credentials_change, test_open_access_warning).
+test_web_credentials_change, test_open_access_warning, test_setup_code).
 
 What is real: a `Config` built by `Config.from_env()` on a throwaway
 DATA_DIR, `create_handler` and everything under it, the session store as

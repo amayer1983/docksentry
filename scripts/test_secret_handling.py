@@ -130,7 +130,8 @@ checks["a session exists to begin with"] = bool(
 
 _cfg = _Cfg()
 _raised = _post(_handler(_cfg, sessions=_store),
-                f"settings_page=1&web_password={PASSWORD}")
+                f"settings_page=1&web_password={PASSWORD}"
+                f"&setup_code={web_ui.setup_code(_cfg)}")
 checks["saving a new password signs the old sessions out"] = (
     _store.validate(_tok) is None)
 checks["…without the save itself failing"] = (_raised == ""

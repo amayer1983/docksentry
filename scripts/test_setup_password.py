@@ -45,6 +45,8 @@ def wizard(body):
         webhook_url="", ui_mode="advanced", bot_token="", chat_id="",
         saved=False)
     cfg.save_persistent = lambda: setattr(cfg, "saved", True)
+    # A first run is claimed with the code from the start log.
+    body += "&setup_code=" + web_ui.setup_code(cfg)
     hc = web_ui.create_handler(cfg, checker=None,
                                bot=types.SimpleNamespace(enabled=False, t=None),
                                store=None)

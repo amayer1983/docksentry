@@ -503,6 +503,51 @@ def open_right_now(config):
             and not locked_without_password(config))
 
 
+#: Letters and digits a person can read off a log and type without
+#: guessing: no 0/O, no 1/I/L. Eight of 31 are almost 40 bits, and a wrong
+#: code is a failed sign-in, so the pause after five applies.
+_SETUP_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+_setup_lock = threading.Lock()
+
+
+def setup_code(config):
+    """The code that claims this instance, made once per start.
+
+    `WebUI.start` prints it into the container's log, and nowhere else
+    shows it. Kept on the Config object, which lives exactly as long as
+    the process: a restart makes a new one and prints that.
+    """
+    import secrets
+    with _setup_lock:
+        code = getattr(config, "_setup_code", None)
+        if not code:
+            raw = "".join(secrets.choice(_SETUP_ALPHABET) for _ in range(8))
+            code = f"{raw[:4]}-{raw[4:]}"
+            config._setup_code = code
+        return code
+
+
+def needs_setup_code(config):
+    """True while the instance is open only because nobody set it up.
+
+    That is the first run: no password, not locked, and no "no
+    password" tick. Whoever reaches the port first could otherwise set
+    the password and lock the owner out. Setting the first password,
+    ticking the box, or importing a backup that brings either asks for
+    the code from the start log then. An instance open by choice was
+    claimed by whoever ticked it, and one with a password is behind it.
+    """
+    return open_right_now(config) and not open_by_choice(config)
+
+
+def setup_code_matches(config, given):
+    """Is `given` this start's code? Case, spaces and the dash do not
+    count. Compared as bytes, so a code outside ASCII is just wrong."""
+    want = setup_code(config).replace("-", "").encode("ascii")
+    got = "".join(ch for ch in str(given or "") if ch not in " -\t")
+    return hmac.compare_digest(got.upper().encode("utf-8"), want)
+
+
 def create_handler(config, checker, bot, store, password=None, backend=None,
                    hosts=None, restart_discord=None):
     """Create a request handler with access to app components.
@@ -2422,6 +2467,32 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             else:
                 self._send_html("<h1>404</h1>", 404)
 
+        def _setup_code_refusal(self, given):
+            """Why this request may not claim the instance, as
+            (reason, seconds to wait), or ("", 0) when it may.
+
+            Only while `needs_setup_code` holds; otherwise there is
+            nothing to prove. A wrong code is a failed sign-in and
+            counts towards the pause, an empty one is not counted, and
+            in a pause even the right code waits — the same rules as
+            the current password under Settings.
+            """
+            if not needs_setup_code(config):
+                return "", 0
+            key = self._client_key()
+            wait = (self.signin_guard.begin(key) if given
+                    else self.signin_guard.wait(key))
+            if wait:
+                return self._paused_text(wait), wait
+            if given and self._password_ok(
+                    key, lambda: setup_code_matches(config, given)):
+                self.signin_guard.succeeded(key)
+                return "", 0
+            if given:
+                self._signin_failed(key, "setup code")
+            return _web_translator(config.language)(
+                "web_setup_code_wrong"), 0
+
         def _credentials_refusal(self, params, given):
             """Why this form may not change the Web UI password or
             username, or "" when it may.
@@ -2630,6 +2701,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     params, (params.get("web_password_current") or [""])[0])
                 if refusal:
                     errors.append(refusal)
+                if (params.get("web_password") or [""])[0]:
+                    # The first password claims the instance, here as
+                    # much as in the wizard.
+                    claim = self._setup_code_refusal(
+                        (params.get("setup_code") or [""])[0])[0]
+                    if claim:
+                        errors.append(claim)
                 if errors:
                     # `quote` comes from the module-level import. It used
                     # to be imported right here, which made it a local of
@@ -3444,6 +3522,19 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 pw = (params.get("web_password") or [""])[0]
                 pw2 = (params.get("web_password_confirm") or [""])[0]
                 no_pw = (params.get("no_password") or [""])[0] == "1"
+                # A first run is claimed with the code from the start
+                # log, the password as much as the "no password" tick.
+                # Nothing of the form is applied without it. Back to the
+                # wizard with `code=0` for a missing or wrong code, or
+                # the minutes of a pause. A form that fails the password
+                # check below anyway is sent back for that, uncounted.
+                if no_pw or (pw and pw == pw2):
+                    _claim, _wait = self._setup_code_refusal(
+                        (params.get("setup_code") or [""])[0])
+                    if _claim:
+                        self._send_redirect("/setup?code=%d" % (
+                            max(1, -(-int(_wait) // 60)) if _wait else 0))
+                        return
                 if not no_pw:
                     if not pw or pw != pw2:
                         self._send_redirect("/setup?pw=1")
@@ -3625,6 +3716,25 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
                     return self.wfile.write(payload)
+                # A bundle that brings a password or the "no password"
+                # choice claims a first run just like the wizard does, so
+                # it asks for the same code. The browser sends the code
+                # field as a header: the multipart reader above takes
+                # only the first part.
+                _s = bundle.get("settings")
+                if isinstance(_s, dict) and (
+                        _s.get("web_password")
+                        or _s.get("web_auth_disabled") is True):
+                    _claim, _w = self._setup_code_refusal(
+                        self.headers.get("X-Setup-Code", ""))
+                    if _claim:
+                        payload = json.dumps(
+                            {"ok": False, "error": _claim}).encode()
+                        self.send_response(403)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(payload)))
+                        self.end_headers()
+                        return self.wfile.write(payload)
                 # One implementation, two callers: Telegram restores from
                 # a file dropped into the chat and needs exactly this.
                 import backup as _backup
@@ -3936,6 +4046,28 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             # password — the JS gate is not the last word, the server is.
             pw_error = ("pw=1" in (self.path.split("?", 1)[1]
                                    if "?" in self.path else ""))
+            # `code=0` a missing or wrong setup code, `code=N` a pause of
+            # N minutes (`/api/wizard`). Only a number is read, so the
+            # sentence on the page is always one of ours.
+            _code_q = (parse_qs(self.path.split("?", 1)[1]
+                                if "?" in self.path else "")
+                       .get("code") or [""])[0]
+            code_error = ""
+            if _code_q.isascii() and _code_q.isdigit():
+                code_error = (t("web_login_paused", minutes=int(_code_q))
+                              if int(_code_q) else t("web_setup_code_wrong"))
+            # The field for the code from the start log, while the
+            # instance still has to be claimed. The code itself is never
+            # on a page.
+            code_field = ""
+            if needs_setup_code(config):
+                code_field = (
+                    f'<label>{t("web_setup_code_label")}</label>\n'
+                    f'<input type="text" name="setup_code" id="setup-code" '
+                    f'autocomplete="off" autocapitalize="characters" '
+                    f'spellcheck="false" placeholder="XXXX-XXXX">\n'
+                    f'<p class="form-help" style="margin:0 0 12px 0">'
+                    f'{t("web_setup_code_help")}</p>\n')
 
             langs = available_languages()
             lang_names = {"en": "English", "de": "Deutsch", "fr": "Français", "es": "Español",
@@ -3981,7 +4113,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <h3 style="font-size:15px;color:var(--accent);margin-bottom:8px">🔒 {t("web_setup_pw_title")}</h3>
 <p class="form-help" style="margin:0 0 12px 0">{t("web_setup_pw_intro")}</p>
 {'<p class="login-error">' + _e(t("web_setup_pw_required")) + '</p>' if pw_error else ''}
-<label>{t("web_setup_pw_username")}</label>
+{'<p class="login-error">' + _e(code_error) + '</p>' if code_error else ''}
+{code_field}<label>{t("web_setup_pw_username")}</label>
 <input type="text" name="web_username" id="wiz-user" autocomplete="username" value="{_e(getattr(config, 'web_username', ''))}">
 <label>{t("web_setup_pw_password")}</label>
 <input type="password" name="web_password" id="wiz-pw" autocomplete="new-password">
@@ -6675,6 +6808,17 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'  <input type="password" name="web_password_current" '
                     f'value="" autocomplete="current-password" '
                     f'form="settings-form">\n')
+            elif needs_setup_code(config):
+                # The first password claims the instance: the code from
+                # the start log, never the code itself. The backup import
+                # further down sends this field along too.
+                _current_pw = (
+                    f'<label>{t("web_setup_code_label")} '
+                    f'{help_(t("web_setup_code_help"))}</label>\n'
+                    f'  <input type="text" name="setup_code" id="setup-code" '
+                    f'value="" autocomplete="off" autocapitalize="characters" '
+                    f'spellcheck="false" placeholder="XXXX-XXXX" '
+                    f'form="settings-form">\n')
 
             # The cleanup button's question (WB3): with several hosts it
             # names them and the form posts them; with one, the page is
@@ -8368,6 +8512,13 @@ class WebUI:
                   f"(container port {self.port}) can use it, and through it "
                   f"Docker on this host. Set one in the setup wizard or "
                   f"under Settings › General.")
+            if needs_setup_code(self.config):
+                # The one place the code is shown. Whoever reads this log
+                # owns the container; whoever only reaches the port does
+                # not, and cannot set the first password without it.
+                print(f"Setup code for this start: "
+                      f"{setup_code(self.config)} — the setup wizard asks "
+                      f"for it before the first password is set.")
 
     def stop(self):
         if self.server:

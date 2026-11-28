@@ -441,7 +441,12 @@ function dsBackupImport(input) {
     }
     var fd = new FormData();
     fd.append('file', file);
-    fetch('/api/backup_import', { method: 'POST', body: fd })
+    // On a first run a bundle with a password asks for the setup code.
+    // It goes as a header: the server reads only the file part.
+    var opts = { method: 'POST', body: fd };
+    var code = document.getElementById('setup-code');
+    if (code && code.value) opts.headers = { 'X-Setup-Code': code.value };
+    fetch('/api/backup_import', opts)
         .then(function(r) { return r.json(); })
         .then(function(data) {
             if (data.ok) {

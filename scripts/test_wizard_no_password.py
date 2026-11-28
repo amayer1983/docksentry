@@ -150,8 +150,10 @@ def _basic(user, pw):
 
 def _ticked_form(cfg):
     """What the browser submits with the box ticked: the two password
-    fields are disabled by the page's JS and so not sent at all."""
-    return [("web_username", cfg.web_username or ""), ("no_password", "1"),
+    fields are disabled by the page's JS and so not sent at all. The
+    setup code from the start log goes along; a first run asks for it."""
+    return [("setup_code", web_ui.setup_code(cfg)),
+            ("web_username", cfg.web_username or ""), ("no_password", "1"),
             ("language", cfg.language), ("cron_schedule", cfg.cron_schedule),
             ("discord_webhook", cfg.discord_webhook or ""),
             ("webhook_url", cfg.webhook_url or ""), ("auto_mode", "manual")]
@@ -335,7 +337,8 @@ checks["the export of an instance open by choice carries the choice"] = (
     ex_st == 200 and exported.get("settings", {}).get(FLAG) is True)
 mv_dir = _data_dir()
 mv = _boot(mv_dir)
-im_st, _h, _t = _import(mv, exported)
+im_st, _h, _t = _import(mv, exported,
+                        {"X-Setup-Code": web_ui.setup_code(mv)})
 checks["its Web import onto a fresh instance keeps it open (no lock)"] = (
     im_st == 200 and _open(mv) and _settings_file(mv_dir).get(FLAG) is True)
 checks["…after a restart too"] = _open(_boot(mv_dir))

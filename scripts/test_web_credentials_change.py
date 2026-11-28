@@ -147,7 +147,8 @@ checks["the refusal is in the configured language"] = (
 # ── no password yet: the first one needs no old one ──────────────────
 first = w.Instance(w.real_config(saved_once=False))
 r = first.post_form("/settings", {"settings_page": "1",
-                                  "web_password": "first"})
+                                  "web_password": "first",
+                                  "setup_code": web_ui.setup_code(first.cfg)})
 checks["without a password set, the first one is taken as before"] = (
     pw_is(first, "first") and error_of(r) == "")
 
