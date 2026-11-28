@@ -2229,6 +2229,79 @@ GUARDED = [
      '            and not locked_without_password(config))\n',
      'test_wizard_no_password.py'),
 
+    ('a Settings save that can\'t be written does not answer "saved"',
+     'app/web_ui.py',
+     '                if config.save_persistent() is False:\n',
+     '                if config.save_persistent() is False and False:\n',
+     'test_wizard_no_password.py'),
+
+    ('…because save_persistent says when the write failed',
+     'app/config.py',
+     '            return False\n'
+     '        return True\n',
+     '            pass\n'
+     '        return True\n',
+     'test_wizard_no_password.py'),
+
+    ('…and a save that reached the disk still says saved',
+     'app/config.py',
+     '            return False\n'
+     '        return True\n',
+     '            return False\n'
+     '        return False\n',
+     'test_wizard_no_password.py'),
+
+    ('…it says the new password only holds until the next restart',
+     'app/web_ui.py',
+     '                    _what = ("password" if params.get("web_password", [""])[0]\n',
+     '                    _what = ("1" if params.get("web_password", [""])[0]\n',
+     'test_wizard_no_password.py'),
+
+    ('…and only mentions a password when one was set',
+     'app/web_ui.py',
+     '                             else "1")\n',
+     '                             else "password")\n',
+     'test_wizard_no_password.py'),
+
+    ('…in a box rendered with the Settings page, not only a toast',
+     'app/web_ui.py',
+     '            content = self._save_failed_html() + f"""\n',
+     '            content = f"""\n',
+     'test_wizard_no_password.py'),
+
+    ('…the box shows only after a failed save',
+     'app/web_ui.py',
+     '            if what not in ("1", "password"):\n'
+     '                return ""\n',
+     '            if False:\n'
+     '                return ""\n',
+     'test_wizard_no_password.py'),
+
+    ('after the login a browser comes back to the address it asked for, '
+     'query and all',
+     'app/web_ui.py',
+     '                if query and "?" not in target:\n',
+     '                if False:\n',
+     'test_wizard_no_password.py'),
+
+    ('…escaped whole, so a second parameter does not fall off',
+     'app/web_ui.py',
+     '                nxt = quote(target, safe="/")\n',
+     '                nxt = quote(target, safe="/?=&")\n',
+     'test_web_login.py'),
+
+    ('WEB_PASSWORD that cannot clear the open choice from a read-only '
+     'disk says so at start',
+     'app/config.py',
+     '            print("Web UI: WEB_PASSWORD is set, but settings.json still "\n'
+     '                  "holds the setup wizard\'s \\"no password\\" choice and it "\n'
+     '                  f"couldn\'t be removed ({e}). The password is in force "\n'
+     '                  "now. Without WEB_PASSWORD the Web UI would be open "\n'
+     '                  "again after a restart; make the data directory "\n'
+     '                  "writable and restart once to clear it.")\n',
+     '            print(f"Failed to save settings: {e}")\n',
+     'test_wizard_no_password.py'),
+
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
