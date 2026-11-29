@@ -311,7 +311,7 @@ Concrete failure modes let us add targeted Podman-specific fixes; vague "doesn't
 | `/audit <name>` | Audit container inspect coverage |
 | `/cleanup` | Remove old unused images |
 | `/checkimages` | How much space `/cleanup` would free (dry-run) |
-| `/backup` | Send settings, groups and pins as a file |
+| `/backup` | Send settings, groups and pins as a file (without passwords and tokens) |
 | `/restore` | Restore from a backup — send the file, or attach it here |
 | `/selfupdate` | Update the bot itself (latest) |
 | `/selfupdate <version>` | Pin to a specific version (e.g. `/selfupdate 1.17.4`) |

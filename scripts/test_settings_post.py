@@ -125,13 +125,22 @@ def main():
                      telegram_allowed_users=["1", "2"])
     post(cfg, "discord_webhook=&webhook_url=&telegram_topic_id="
               "&bot_label=&telegram_allowed_users=")
-    checks["an emptied Discord webhook is cleared"] = cfg.discord_webhook == ""
-    checks["an emptied webhook URL is cleared"] = cfg.webhook_url == ""
+    # The two webhooks are masked fields since the page stopped writing
+    # them back (test_backup_secrets.py): empty keeps them, their box
+    # removes them — the rule of every other credential on the page.
+    checks["an empty Discord webhook field keeps the saved one"] = (
+        cfg.discord_webhook == "https://discord.com/api/webhooks/1/a")
+    checks["an empty webhook URL field keeps the saved one"] = (
+        cfg.webhook_url == "https://example.invalid/hook")
+    post(cfg, "discord_webhook=&discord_webhook_clear=on"
+              "&webhook_url=&webhook_url_clear=on")
+    checks["…and the box clears the Discord webhook"] = cfg.discord_webhook == ""
+    checks["…and the webhook URL"] = cfg.webhook_url == ""
     checks["an emptied topic id is cleared"] = cfg.telegram_topic_id == ""
     checks["an emptied bot label is cleared"] = cfg.bot_label == ""
     checks["an emptied allowed-user list is cleared"] = (
         cfg.telegram_allowed_users == [])
-    checks["and the save was actually written"] = cfg.saves == 1
+    checks["and the save was actually written"] = cfg.saves == 2
 
     # A field that is not in the submission at all is still untouched —
     # keep_blank_values must not turn "absent" into "empty".

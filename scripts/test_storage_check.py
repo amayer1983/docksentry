@@ -361,7 +361,7 @@ os.environ.pop("HOSTNAME", None)
 _web = open(os.path.join(os.path.dirname(__file__), "..", "app",
                          "web_ui.py"), encoding="utf-8").read()
 checks["the Web UI export uses the shared builder"] = (
-    "_backup.payload(config, store, VERSION)" in _web
+    "_backup.payload(config, store, VERSION," in _web
     and "_backup.filename(config)" in _web)
 
 # ═══ the local copy has to cover the state it is protecting ══════════

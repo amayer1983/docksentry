@@ -460,6 +460,9 @@ function dsBackupImport(input) {
         .then(function(data) {
             if (data.ok) {
                 var keys = (data.restored || []).join(', ') || 'nothing';
+                // What the bundle could not bring along — a credential
+                // that was not in the file and is not set here either.
+                if (data.errors && data.errors.length) keys += ' ⚠ ' + data.errors.join('; ');
                 dsToast('Restored: ' + keys, 'success');
                 setTimeout(function() { location.reload(); }, 1200);
             } else {

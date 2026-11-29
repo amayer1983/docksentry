@@ -4630,11 +4630,11 @@ class TelegramBot:
         # you are trying to repair — which is exactly the machine you
         # cannot reach when it matters.
         #
-        # The chat is already the trusted channel: CHAT_ID plus the
-        # allow-list gate every command, and this one goes back to
-        # that same chat and nowhere else. It still carries webhook
-        # URLs and a password hash, so it is worth saying out loud
-        # rather than shipping quietly.
+        # The file stays in the chat's history, on every member's
+        # devices, so it goes without passwords, tokens and webhook
+        # addresses (`backup.payload` leaves them out unless asked), and
+        # the caption says so. The export with them is the Web UI's,
+        # behind the current password.
         try:
             import backup as _backup
             from version import VERSION as _V

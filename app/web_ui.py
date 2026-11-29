@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, quote, urlparse
 from config import INT_RANGES, PERSISTENT_KEYS
 from i18n import safe_language
 from link_resolver import LinkResolver
+from secret_settings import SECRET_URL_KEYS, mask_url, unmask_url
 
 
 # Static frontend assets live as real files under app/static/ (extracted
@@ -2326,16 +2327,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # generated_at + version. We don't include
                 # update_history.json (large, regenerates) or
                 # pending_updates.json (transient).
-                from version import VERSION
-                import backup as _backup
-                payload = _backup.payload(config, store, VERSION)
-                fname = _backup.filename(config)
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
+                #
+                # This link leaves passwords, tokens and webhook
+                # addresses out; the export with them is the POST below.
+                self._send_backup(secrets=False)
                 return
             elif path == "/api/v2/status":
                 # Everything the rebuilt status page draws, in one
@@ -2590,6 +2585,19 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                        != (getattr(config, "web_username", "") or "").strip())
             if not (new_pw or renames):
                 return ""
+            return self._current_password_refusal(given)
+
+        def _current_password_refusal(self, given,
+                                      wrong="web_password_current_wrong"):
+            """Why `given` is not the current Web UI password, or "" when
+            it is. Only asked while a password is set.
+
+            A wrong one is a failed sign-in and counts towards the pause;
+            an empty one is just forgotten and does not. In a pause the
+            answer is the pause, and nothing is checked. `wrong` is the
+            sentence for a missing or wrong one.
+            """
+            stored = getattr(config, "web_password", "") or ""
             key = self._client_key()
             # Only a try that will be checked takes a slot; an empty one
             # is not a sign-in and is not counted.
@@ -2603,8 +2611,21 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 return ""
             if given:
                 self._signin_failed(key, self._audit_actor()[0])
-            return _web_translator(config.language)(
-                "web_password_current_wrong")
+            return _web_translator(config.language)(wrong)
+
+        def _send_backup(self, secrets):
+            """The backup bundle as a file to save."""
+            from version import VERSION
+            import backup as _backup
+            payload = _backup.payload(config, store, VERSION,
+                                      secrets=secrets)
+            fname = _backup.filename(config)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
 
         def _audit_actor(self):
             """Who is making this request, as far as we can tell."""
@@ -2976,6 +2997,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 params = parse_qs(body, keep_blank_values=True)
 
                 errors = []
+                # Both webhooks are masked fields now: the page never
+                # writes them back, so an empty one means "unchanged" and
+                # `<name>_clear` removes it, like every credential here.
                 if "discord_webhook" in params:
                     ok, err = _validate_webhook_url(
                         params["discord_webhook"][0].strip(), kind="discord")
@@ -3027,10 +3051,11 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         "/connections?error=" + quote(" | ".join(errors)))
                     return
 
-                if "discord_webhook" in params:
-                    config.discord_webhook = params["discord_webhook"][0].strip()
-                if "webhook_url" in params:
-                    config.webhook_url = params["webhook_url"][0].strip()
+                for _hook in ("discord_webhook", "webhook_url"):
+                    if _hook in params and params[_hook][0].strip():
+                        setattr(config, _hook, params[_hook][0].strip())
+                    if f"{_hook}_clear" in params:
+                        setattr(config, _hook, "")
                 if "telegram_topic_id" in params:
                     config.telegram_topic_id = params["telegram_topic_id"][0].strip()
                 # Empty input clears the list (= "any user in the
@@ -3117,11 +3142,16 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # "leave it alone", and `<name>_clear` is what removes it.
                 if "discord_bot_channel" in params:
                     config.discord_bot_channel = params["discord_bot_channel"][0].strip()
+                # An address that carries a credential was shown with it
+                # masked; the mask coming back keeps the credential.
                 for _plain in ("ntfy_url", "ntfy_server", "ntfy_topic",
                                "ntfy_user", "gotify_url", "matrix_homeserver",
                                "matrix_room", "apprise_url", "apprise_tag"):
                     if _plain in params:
-                        setattr(config, _plain, params[_plain][0].strip())
+                        _val = params[_plain][0].strip()
+                        if _plain in SECRET_URL_KEYS:
+                            _val = unmask_url(_val, getattr(config, _plain))
+                        setattr(config, _plain, _val)
                 # Distinct loop variable on purpose: both loops using the
                 # same name made the `f"{var}_clear"` companions
                 # indistinguishable, and the symmetry check invented a
@@ -3635,16 +3665,17 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 if "cron_schedule" in params and params["cron_schedule"][0].strip():
                     config.cron_schedule = params["cron_schedule"][0].strip()
 
-                # Channels
+                # Channels. The page shows a saved webhook as a blank
+                # field, so blank keeps it.
                 if "discord_webhook" in params:
                     cand = params["discord_webhook"][0].strip()
                     ok, _ = _validate_webhook_url(cand, kind="discord")
-                    if ok:
+                    if ok and cand:
                         config.discord_webhook = cand
                 if "webhook_url" in params:
                     cand = params["webhook_url"][0].strip()
                     ok, _ = _validate_webhook_url(cand, kind="generic")
-                    if ok:
+                    if ok and cand:
                         config.webhook_url = cand
 
                 # Auto-update mode
@@ -3666,6 +3697,30 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 config.web_setup_done = True
                 config.save_persistent()
                 self._send_redirect("/?saved=1")
+            elif path == "/api/backup_export":
+                # The export WITH passwords, tokens and webhook addresses.
+                # A POST from the Backup card: the box has to be ticked,
+                # and while a password is set the current one goes along
+                # — being signed in is not enough to carry every
+                # credential off the machine. A wrong one is a failed
+                # sign-in. On a first run the setup code stands in for
+                # it (the gate in front of every POST).
+                length = int(self.headers.get("Content-Length", 0))
+                params = parse_qs(self.rfile.read(length).decode(),
+                                  keep_blank_values=True)
+                t = _web_translator(config.language)
+                refusal = ""
+                if "confirm" not in params:
+                    refusal = t("web_backup_secrets_unconfirmed")
+                elif getattr(config, "web_password", "") or "":
+                    refusal = self._current_password_refusal(
+                        (params.get("web_password_current") or [""])[0],
+                        wrong="web_backup_secrets_password")
+                if refusal:
+                    self._send_redirect("/settings?error=" + quote(refusal))
+                    return
+                self._send_backup(secrets=True)
+                return
             elif path == "/api/backup_import":
                 # Restore a backup bundle created by /api/backup_export.
                 # Accepts multipart/form-data with a `file` field. Each
@@ -4229,10 +4284,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 </div>
 
 <label>Discord Webhook ({t("web_setup_optional")})</label>
-<input type="text" name="discord_webhook" value="{_e(config.discord_webhook)}" placeholder="https://discord.com/api/webhooks/...">
+<input type="password" name="discord_webhook" value="" autocomplete="off" placeholder="{_e(t("web_secret_saved") if config.discord_webhook else "https://discord.com/api/webhooks/...")}">
 
 <label>Generic Webhook ({t("web_setup_optional")})</label>
-<input type="text" name="webhook_url" value="{_e(config.webhook_url)}" placeholder="https://your-service/webhook">
+<input type="password" name="webhook_url" value="" autocomplete="off" placeholder="{_e(t("web_secret_saved") if config.webhook_url else "https://your-service/webhook")}">
 </div>
 
 <!-- ── Step 5: Auto-update behavior ──────────────────────── -->
@@ -6881,6 +6936,36 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'value="" autocomplete="off" autocapitalize="characters" '
                     f'spellcheck="false" placeholder="XXXX-XXXX" '
                     f'form="settings-form">\n')
+            # The Backup card's export with secrets is a form of its own,
+            # built here from its opening tag to its closing one: the box,
+            # then the current password, or on a first run the setup code.
+            _export_form = (
+                '<form method="POST" action="/api/backup_export" '
+                'style="margin-top:12px">\n'
+                '  <div class="form-checkbox-row">\n'
+                '    <input type="checkbox" name="confirm" '
+                'id="cb-backup-secrets">\n'
+                f'    <label for="cb-backup-secrets">'
+                f'{t("web_backup_secrets_confirm")}</label>\n'
+                '  </div>\n')
+            if needs_setup_code(config):
+                _export_form += (
+                    f'  <label for="backup-code">{t("web_setup_code_label")}'
+                    f'</label>\n'
+                    f'  <input type="text" name="setup_code" id="backup-code" '
+                    f'value="" autocomplete="off" autocapitalize="characters" '
+                    f'spellcheck="false" placeholder="XXXX-XXXX">\n')
+            elif getattr(config, "web_password", "") or "":
+                _export_form += (
+                    f'  <label for="backup-pw">{t("web_password_current_label")}'
+                    f'</label>\n'
+                    f'  <input type="password" name="web_password_current" '
+                    f'id="backup-pw" value="" autocomplete="current-password">\n')
+            _export_form += (
+                f'  <button type="submit" class="btn btn-outline" '
+                f'style="margin-top:8px">⬇ {t("web_backup_export_secrets")}'
+                f'</button>\n'
+                '</form>')
 
             # The cleanup button's question (WB3): with several hosts it
             # names them and the form posts them; with one, the page is
@@ -6961,6 +7046,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
   <input type="file" id="backup-import-file" accept=".json,application/json" style="display:none" onchange="dsBackupImport(this)">
 </div>
 <p class="form-help" style="margin-top:12px">{t("web_backup_hint")}</p>
+{_export_form}
 </div>
 <!-- In General, with the rest of the read-only information. -->
 <div class="card">
@@ -7469,8 +7555,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <h3 style="font-size:14px;color:var(--accent);margin:6px 0 4px">{t("web_conn_discord_hook")}</h3>
 <p class="card-intro" style="margin-top:0">{t("web_conn_discord_hook_intro")}</p>
 {channel_head("discord")}
-  <label>Discord Webhook {help_(t("web_discord_help"))}{env_("discord_webhook")}</label>
-  <input type="text" name="discord_webhook" id="f-discord_webhook" value="{_e(config.discord_webhook)}" placeholder="https://discord.com/api/webhooks/..." style="flex:1" form="conn-form">
+  {secret_field("discord_webhook", "Discord Webhook", t("web_discord_help"), config.discord_webhook, "https://discord.com/api/webhooks/...")}
 
 <h3 style="font-size:14px;color:var(--accent);margin:22px 0 4px">{t("web_discord_bot_title")}</h3>
 <p class="card-intro" style="margin-top:0">{t("web_discord_bot_intro")}</p>
@@ -7512,8 +7597,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <h2>Webhook</h2>
 <p class="card-intro">{t("web_conn_webhook_intro")}</p>
 {channel_head("webhook")}
-  <label>Webhook URL {help_(t("web_webhook_help"))}{env_("webhook_url")}</label>
-  <input type="text" name="webhook_url" id="f-webhook_url" value="{_e(config.webhook_url)}" placeholder="https://your-service/webhook" style="flex:1" form="conn-form">
+  {secret_field("webhook_url", "Webhook URL", t("web_webhook_help"), config.webhook_url, "https://your-service/webhook")}
 </div>
 """,
                 "smtp": f"""<div class="card">
@@ -7569,7 +7653,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <p class="card-intro">{t("web_conn_ntfy_intro")}</p>
 {channel_head("ntfy")}
   <label>{t("web_ntfy_url")} {help_(t("web_ntfy_url_help"))}{env_("ntfy_url")}</label>
-  <input type="text" name="ntfy_url" value="{_e(config.ntfy_url)}" placeholder="https://ntfy.sh/my-topic" form="conn-form">
+  <input type="text" name="ntfy_url" value="{_e(mask_url(config.ntfy_url))}" placeholder="https://ntfy.sh/my-topic" form="conn-form">
   <div class="grid">
     <div>
       <label>{t("web_ntfy_server")} {help_(t("web_ntfy_server_help"))}{env_("ntfy_server")}</label>
@@ -7593,7 +7677,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <p class="card-intro">{t("web_conn_gotify_intro")}</p>
 {channel_head("gotify")}
   <label>{t("web_gotify_url")} {help_(t("web_gotify_url_help"))}{env_("gotify_url")}</label>
-  <input type="text" name="gotify_url" value="{_e(config.gotify_url)}" placeholder="https://gotify.example.com" form="conn-form">
+  <input type="text" name="gotify_url" value="{_e(mask_url(config.gotify_url))}" placeholder="https://gotify.example.com" form="conn-form">
   {secret_field("gotify_token", t("web_gotify_token"), t("web_gotify_token_help"), config.gotify_token, t("web_gotify_token_placeholder"))}
 </div>
 """,
@@ -7619,7 +7703,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <p class="card-intro">{t("web_conn_apprise_intro")}</p>
 {channel_head("apprise")}
   <label>{t("web_apprise_url")} {help_(t("web_apprise_url_help"))}{env_("apprise_url")}</label>
-  <input type="text" name="apprise_url" value="{_e(config.apprise_url)}" placeholder="http://apprise:8000/notify" form="conn-form">
+  <input type="text" name="apprise_url" value="{_e(mask_url(config.apprise_url))}" placeholder="http://apprise:8000/notify" form="conn-form">
   {secret_field("apprise_urls", t("web_apprise_urls"), t("web_apprise_urls_help"), config.apprise_urls, t("web_apprise_urls_placeholder"))}
   <div class="adv-only">
     <label>{t("web_apprise_tag")} {help_(t("web_apprise_tag_help"))}{env_("apprise_tag")}</label>

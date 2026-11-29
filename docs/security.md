@@ -10,6 +10,7 @@
 - A password supplied as `WEB_PASSWORD` is **not** hashed — an environment variable is plain text by nature, and it is compared as such. Set it in the interface if you would rather it were not
 - Web UI sign-in pauses after repeated failures from one address, and the password or username only changes with the current password
 - Sensitive values (Bot Token, Chat ID) masked in Web UI
+- Backups people download or get in a chat leave out passwords, tokens and webhook addresses; the export with them asks for the current password
 
 ## Docker Socket Proxy (recommended)
 

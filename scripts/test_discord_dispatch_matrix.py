@@ -2195,8 +2195,9 @@ EXPECTED = {
                         "<upload webhooks> docksentry-backup-<stamp>.json ['ask_major', "
                         "'autoupdate', 'docksentry_version', 'generated_at', 'groups', "
                         "'hosts', 'instance', 'links', 'notes', 'pinned', "
-                        "'schema_version', 'settings', 'update_windows'] 📦 Docksentry "
-                        'backup — restore via Web UI → Settings → Import.']}],
+                        "'schema_version', 'secrets_omitted', 'settings', "
+                        "'update_windows'] 📦 Docksentry backup, without passwords and "
+                        'tokens — restore via Web UI → Settings → Import.']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/backup", "actor": "u7", "source": "discord"}'],
                'files': {'backups/docksentry-backup-<stamp>.json': '{"ask_major": [], '
@@ -2210,6 +2211,7 @@ EXPECTED = {
                                                                    '"links": {}, "notes": '
                                                                    '{}, "pinned": [], '
                                                                    '"schema_version": 1, '
+                                                                   '"secrets_omitted": [], '
                                                                    '"settings": {}, '
                                                                    '"update_windows": '
                                                                    '{}}'}}},
@@ -2218,8 +2220,9 @@ EXPECTED = {
                         "<upload webhooks> docksentry-backup-<stamp>.json ['ask_major', "
                         "'autoupdate', 'docksentry_version', 'generated_at', 'groups', "
                         "'hosts', 'instance', 'links', 'notes', 'pinned', "
-                        "'schema_version', 'settings', 'update_windows'] 📦 Docksentry "
-                        'backup — restore via Web UI → Settings → Import.']}],
+                        "'schema_version', 'secrets_omitted', 'settings', "
+                        "'update_windows'] 📦 Docksentry backup, without passwords and "
+                        'tokens — restore via Web UI → Settings → Import.']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/backup", "actor": "u7", "source": "discord"}'],
                'files': {'backups/docksentry-backup-<stamp>.json': '{"ask_major": [], '
@@ -2233,6 +2236,7 @@ EXPECTED = {
                                                                    '"links": {}, "notes": '
                                                                    '{}, "pinned": [], '
                                                                    '"schema_version": 1, '
+                                                                   '"secrets_omitted": [], '
                                                                    '"settings": {}, '
                                                                    '"update_windows": '
                                                                    '{}}'}}},

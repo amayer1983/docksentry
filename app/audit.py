@@ -75,7 +75,13 @@ def redact(params):
         if len(key) > MAX_VALUE:
             key = key[:MAX_VALUE] + "…"
         low = key.lower()
-        if any(h in low for h in SECRET_HINTS):
+        # Besides the names: the shared list of secret settings, and an
+        # address carrying a credential under any name at all — an ntfy
+        # address with `user:pass@`, a Gotify one with `?token=`, a
+        # webhook sent as `url`.
+        from secret_settings import is_secret, url_has_secret
+        if (any(h in low for h in SECRET_HINTS) or is_secret(key, text)
+                or url_has_secret(text)):
             # Length is safe to keep and occasionally useful ("they saved
             # an empty password") — the value is not.
             out[key] = f"<redacted:{len(text)}>" if text else "<empty>"

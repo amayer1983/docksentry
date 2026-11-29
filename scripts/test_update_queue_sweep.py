@@ -230,15 +230,29 @@ def _join_drainer(e, seconds=10.0):
     end let "a drain that raised is not restarted by itself" miss its
     mutation in a full ratchet run on 25.11.2026 (8 of 8 caught when run
     alone). So every drainer seen here is joined to its end too.
+
+    Seen in the slot is not enough either: on a loaded machine the first
+    look can come after the drainer has already given its slot back, and
+    a thread never seen is never joined — the same mutation then slipped
+    through 9 times in 40 runs, 12 at a time (29.11.2026). So the
+    engine's drainer threads still running count as well, found by
+    what they run rather than by the slot.
     """
     end = _time.monotonic() + seconds
     seen = []
+
+    def _running():
+        return [th for th in threading.enumerate()
+                if getattr(getattr(th, "_target", None), "__self__",
+                           None) is e and th.is_alive()]
+
     while _time.monotonic() < end:
         t = getattr(e, "_drainer", None)
         if t is not None and t not in seen:
             seen.append(t)
         if t is None:
-            alive = [s for s in seen if s.is_alive()]
+            alive = [s for s in seen if s.is_alive()] + [
+                th for th in _running() if th not in seen]
             if not alive:
                 return True
             t = alive[0]

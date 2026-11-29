@@ -146,5 +146,6 @@ the same values, so they cannot disagree about a container's state.
 - Changing the password or the username in Settings asks for the current password
 - On a new instance, every change through the Web UI asks for the setup code from the container's log until a password is set or "no password" is ticked, and neither chat bot accepts `/restore` until then
 - A password set here is hashed with **scrypt** before it is stored; one supplied as `WEB_PASSWORD` stays plain text, because an environment variable is
-- Sensitive values (Bot Token, Chat ID) are masked in the UI
+- Sensitive values (Bot Token, Chat ID) are masked in the UI, and so are the webhooks and a password or token inside a channel address (ntfy, Gotify, Apprise): an empty webhook field keeps the saved one, its box removes it, and an address sent back with the mask in it keeps its credential
+- The backup export leaves out passwords, tokens and webhook addresses, and so does `/backup` in Telegram and Discord; restoring such a file keeps the ones already set. The export with them needs a ticked box and, with a password set, the current password. Restoring a backup never changes the Web UI password or username while one is set
 - For HTTPS, use a reverse proxy — see [Security](security.md)

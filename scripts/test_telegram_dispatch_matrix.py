@@ -4912,62 +4912,62 @@ EXPECTED = {
     # ── /backup ─────────────────────────────────────────────────────
     # :4755 `startswith('/backup')`; arguments are ignored.
     ('multi', '/backup'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/backup'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/backup web'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/backup web'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/backup web*'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/backup web*'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/backup web @nas'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/backup web @nas'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/backup web @all'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/backup web @all'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),
     ('multi', '/backup web @typo'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),
     ('single', '/backup web @typo'): dict(
-        out=['<document> 📦 Docksentry backup — restore via Web UI → Settings → Import.'],
+        out=['<document> 📦 Docksentry backup, without passwords and tokens — restore via Web UI → Settings → Import.'],
         hosts={},
         events=[],
         raised=None),

@@ -1776,10 +1776,10 @@ class DiscordBot:
         return value is empty because the followup has already said
         everything — returning text too would post the answer twice.
 
-        The bundle carries webhook URLs and the Web UI password hash. The
-        channel is already the trusted one (the guild check and the
-        allow-list gate every command), but that is worth saying out loud
-        rather than shipping quietly.
+        The file stays in the channel's history, so it goes without
+        passwords, tokens and webhook addresses (`backup.payload` leaves
+        them out unless asked), and the caption says so. The export with
+        them is the Web UI's, behind the current password.
         """
         import backup as _backup
         from version import VERSION as _V

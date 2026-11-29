@@ -21,6 +21,12 @@ second copy is the one that quietly stops matching the first.
 
 Deliberately not included: `update_history.json` (large, and it
 regenerates) and `pending_updates.json` (transient by definition).
+
+Passwords, tokens and webhook addresses (`secret_settings`) are left out
+unless the caller asks for them. The file a person downloads or gets in
+a chat travels further than the data directory it came from; the copy
+written next to the data keeps them, since that is the one a lost
+settings.json comes back from.
 """
 
 import json
@@ -34,6 +40,10 @@ SCHEMA_VERSION = 1
 #: Keep this many automatic copies. Small on purpose: these exist so a
 #: wiped volume has *something* next to it, not as an archive.
 KEEP = 5
+
+#: The Web UI sign-in. A restore leaves both as they are while a password
+#: is set.
+SIGNIN_KEYS = ("web_password", "web_username")
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 #: A Docker container id as a hostname — 12 or 64 hex characters.
@@ -74,8 +84,13 @@ def filename(config, when=None):
     return f"docksentry-backup-{who + '-' if who else ''}{stamp}.json"
 
 
-def build(config, store, version, when=None):
-    """Everything worth keeping, as a dict."""
+def build(config, store, version, when=None, secrets=False):
+    """Everything worth keeping, as a dict.
+
+    Without `secrets`, the settings leave out every secret and
+    `secrets_omitted` names them; with it, nothing is left out and the
+    list is empty. A bundle without that field is older than the rule
+    and is whole."""
     bundle = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": (when or datetime.now()).isoformat(timespec="seconds"),
@@ -96,6 +111,7 @@ def build(config, store, version, when=None):
         # silently erase every dock8520/ entry). Older bundles lack the
         # field; restore infers it from the keys instead.
         "hosts": [],
+        "secrets_omitted": [],
     }
     # Settings come off disk rather than off the live config: the file
     # holds what was actually saved, while the object also carries every
@@ -108,6 +124,13 @@ def build(config, store, version, when=None):
                 bundle["settings"] = json.load(f)
         except (IOError, ValueError):
             pass
+    if not secrets:
+        from secret_settings import split_secrets
+        if isinstance(bundle["settings"], dict):
+            bundle["settings"], bundle["secrets_omitted"] = split_secrets(
+                bundle["settings"])
+        else:
+            bundle["settings"] = {}
     from container_store import LOCAL_HOST
     bundle["hosts"] = [LOCAL_HOST] + [
         h.get("name") for h in (getattr(config, "docker_hosts", None) or [])
@@ -122,9 +145,9 @@ def build(config, store, version, when=None):
     return bundle
 
 
-def payload(config, store, version, when=None):
+def payload(config, store, version, when=None, secrets=False):
     """The bundle as bytes, ready to send or write."""
-    return json.dumps(build(config, store, version, when),
+    return json.dumps(build(config, store, version, when, secrets=secrets),
                       indent=2, ensure_ascii=False).encode("utf-8")
 
 
@@ -151,7 +174,10 @@ def write_local(config, store, version, keep=KEEP, when=None):
     try:
         os.makedirs(directory, exist_ok=True)
         path = os.path.join(directory, filename(config, when))
-        data = payload(config, store, version, when)
+        # Whole, secrets included: this copy is what a lost settings.json
+        # is restored from, and it lives next to that file at the same
+        # 0600.
+        data = payload(config, store, version, when, secrets=True)
         # Unique temp name, and 0600. Two separate findings from the
         # 18.10.2026 audit meeting in four lines:
         #
@@ -375,8 +401,17 @@ def restore(bundle, config, store, persistent_keys, open_choice=False):
     # we don't accept arbitrary attribute injection.
     if isinstance(bundle.get("settings"), dict):
         try:
+            # While a password is set, the sign-in stays as it is on all
+            # three doors: changing it takes the current password, under
+            # Settings, and a file is not that. Without one, the bundle's
+            # comes along as before.
+            keep_signin = bool(getattr(config, "web_password", "") or "")
+            signin_kept = False
             for key, value in bundle["settings"].items():
                 if key in persistent_keys:
+                    if keep_signin and key in SIGNIN_KEYS:
+                        signin_kept |= value != getattr(config, key, None)
+                        continue
                     setattr(config, key, value)
             if open_choice and bundle["settings"].get(
                     "web_auth_disabled") is True:
@@ -385,6 +420,23 @@ def restore(bundle, config, store, persistent_keys, open_choice=False):
                 config.web_auth_disabled = True
             config.save_persistent()
             restored.append("settings")
+            if signin_kept:
+                restored.append("Web UI sign-in kept as it is (change it "
+                                "under Settings, with the current password)")
+            # A bundle exported without its secrets leaves the ones set
+            # here alone — nothing in it says to clear them. What is not
+            # set here either is named, so nobody wonders later why a
+            # channel went quiet.
+            omitted = bundle.get("secrets_omitted")
+            if isinstance(omitted, list) and omitted:
+                names = sorted({k for k in omitted
+                                if isinstance(k, str) and k in persistent_keys})
+                missing = [k for k in names if not getattr(config, k, None)]
+                restored.append("passwords and tokens were not in this file "
+                                "(the ones set here are kept)")
+                if missing:
+                    errors.append(f"not in this file and not set here: "
+                                  f"{', '.join(missing)} — enter them again")
         except Exception as e:
             errors.append(f"settings: {str(e)[:100]}")
     # Lists — pinned, autoupdate, ask_major
