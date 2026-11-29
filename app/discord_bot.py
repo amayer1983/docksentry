@@ -360,6 +360,34 @@ class DiscordBot:
 
         return t
 
+    @property
+    def t_sentence(self):
+        """Like `t`, but only the sentence's own markup becomes Discord's:
+        the values filled into it are shown exactly as given.
+
+        `t` converts the finished text, so a `*` in an exception's text,
+        in docker's stderr or in a release link (`a*b*c`) would turn into
+        `**`. For the update lines that is a change from what Discord
+        printed before K3, which was the engine's text unconverted. Here
+        the template is filled with placeholders, converted, and the
+        values put back. A template the placeholders can't fill (a format
+        spec on a value) gets the plain words, unconverted.
+        """
+        from i18n import get_translator
+        base = get_translator(getattr(self.config, "language", "en") or "en")
+
+        def t(key, **kw):
+            marks = {k: f"\x00{i}\x00" for i, k in enumerate(kw)}
+            try:
+                text = self._tg_bold_to_discord(base(key, **marks))
+                for k, mark in marks.items():
+                    text = text.replace(mark, format(kw[k]))
+                return text
+            except Exception:                           # noqa: BLE001
+                return base(key, **kw)
+
+        return t
+
     @staticmethod
     def _tg_bold_to_discord(text):
         """`*bold*` → `**bold**`, leaving `**already**` and code spans be."""
@@ -2540,9 +2568,10 @@ class DiscordBot:
     def _result_lines(self, lines):
         """The batch's lines in Discord's words: each line's `Result`
         through `result_render.discord`. A line without one (a stand-in
-        batch's) stays as it is."""
+        batch's) stays as it is. `t_sentence`, not `t`: a `*` in a
+        container's link or a cleanup error stays a `*`."""
         import result_render
-        return [result_render.discord(x.result, self.t)
+        return [result_render.discord(x.result, self.t_sentence)
                 if getattr(x, "result", None) is not None else x
                 for x in lines]
 

@@ -2467,6 +2467,49 @@ def core_checks():
     except Exception as e:                              # noqa: BLE001
         add("Discord renders the batch's lines from their Result", False,
             repr(e))
+    # Before K3 Discord printed the engine's text as it was. A `*` in a
+    # value — an exception's text, docker's stderr, a release link — must
+    # still reach it as a `*`, not as Discord's `**` (review of K3).
+    label = ("…a `*` in a value (cleanup error, docker's words, release "
+             "link) reaches Discord as it was")
+    try:
+        from discord_bot import DiscordBot
+        import i18n
+        bot = DiscordBot.__new__(DiscordBot)
+        bot.config = type("C", (), {"language": "en"})()
+        starred = {"name": "web", "image": "nginx:1",
+                   "source_url": "https://x.example/a*b*c"}
+        rs = [R.note("cleanup_attempt_failed",
+                     error="glob *.tar: file *x* busy"),
+              R.note("cleanup_enospc", freed="1 GB", message="*foo* busy",
+                     error="*e*", count=1, host="h", images=1, size="1 GB"),
+              R.about(starred, R.KEPT, "pinned")]
+        en = i18n.get_translator("en")
+        want = [render.telegram(r, en) for r in rs]
+        out = _try(DiscordBot._result_lines, bot,
+                   [R.Line("stale", r) for r in rs])
+        add(label, out == want and "*x*" in want[0]
+            and "a*b*c" in want[2], repr((out, want)))
+    except Exception as e:                              # noqa: BLE001
+        add(label, False, repr(e))
+    # …while the sentence's own bold is still Discord's.
+    label = "…the sentence's own bold becomes Discord's, its values do not"
+    try:
+        from discord_bot import DiscordBot
+        import i18n
+        bot = DiscordBot.__new__(DiscordBot)
+        bot.config = type("C", (), {"language": "en"})()
+        real = i18n.get_translator
+        i18n.get_translator = lambda lang="en": (
+            lambda key, **kw: "*{x}* done".format(**kw) if kw
+            else "*{x}* done")
+        try:
+            got = _try(lambda: bot.t_sentence("k", x="a*b*c"))
+        finally:
+            i18n.get_translator = real
+        add(label, got == "**a*b*c** done", repr(got))
+    except Exception as e:                              # noqa: BLE001
+        add(label, False, repr(e))
 
     # ── the live status reads failures off the data ──
     try:

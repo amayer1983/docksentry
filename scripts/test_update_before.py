@@ -236,6 +236,57 @@ ok, msg = _standalone(c, "ds-test-a")
 checks["tag already moved before this update started: before is still "
        "2026-07-29"] = ok is True and ARROW in msg
 
+# The numbers ride along as data on every message that measured them, not
+# only on a plain OK (K3): a slow start (standalone and compose) and a
+# `--rm` container recreated after it vanished on stop, healthy or not.
+CHANGE = (Change("2026-07-29", "2026-11-20", "20 MB", "1.10.1", "1.12.0")
+          if Change is not None else object())
+
+
+def _carries(ok, msg, want_ok):
+    return ok is want_ok and getattr(msg, "change", None) == CHANGE
+
+
+os.makedirs(_tmp, exist_ok=True)       # the compose path needs its file
+with open(_yml, "w", encoding="utf-8") as fh:
+    fh.write("services: {}\n")
+try:
+    # Each path's own words, so a fallback to the other path can't pass.
+    for what, drive, words in (("standalone", _standalone, "left running"),
+                               ("compose", _compose, "left in place")):
+        try:
+            c, _ = _checker(Docker())
+            c._wait_healthy = lambda name, **kw: ("starting", "running",
+                                                   "starting")
+            ok, msg = drive(c, "ds-test-a")
+            good = (_carries(ok, msg, True) and "still 'starting'" in msg
+                    and words in msg)
+        except Exception as e:                            # noqa: BLE001
+            good, msg = False, f"{type(e).__name__}: {e}"
+        checks[f"…({what}) a slow start's message carries them as "
+               f"data"] = good
+        if not good:
+            print(f"      → {what} slow start: {str(msg)[:160]!r}")
+finally:
+    shutil.rmtree(_tmp, ignore_errors=True)
+
+for outcome, want_ok, words in (("healthy", True, "recreated after "
+                                 "auto-remove"),
+                                ("unhealthy", False, "Recreated after "
+                                 "auto-remove")):
+    try:
+        c, _ = _checker(Docker())
+        c._container_exists = lambda n: False
+        c._wait_healthy = lambda name, o=outcome, **kw: (o, "running", o)
+        ok, msg = _standalone(c, "ds-test-a")
+        good = _carries(ok, msg, want_ok) and words in msg
+    except Exception as e:                                # noqa: BLE001
+        good, msg = False, f"{type(e).__name__}: {e}"
+    checks[f"…a --rm container recreated after auto-remove ({outcome}): "
+           f"its message carries them as data"] = good
+    if not good:
+        print(f"      → --rm {outcome}: {str(msg)[:160]!r}")
+
 # ── verdict ────────────────────────────────────────────────────────────
 print("UX7 — before on an update line is the image the container ran")
 failed = 0

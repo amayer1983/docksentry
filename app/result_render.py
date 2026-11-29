@@ -63,6 +63,10 @@ def telegram(r, t, display=None):
 
 
 def discord(r, t):
-    """`r` as a Discord line: Telegram's words, which Discord shows the
-    same way. `t` is Discord's translator."""
+    """`r` as a Discord line. The wording is Telegram's; the markup is
+    whatever `t` makes of a translated sentence. Discord hands in
+    `DiscordBot.t_sentence`, which converts the template's own bold and
+    leaves the filled-in values alone — so with today's strings (no `*`
+    outside code in any of the 16 languages for these keys) the line is
+    the same text Telegram gets."""
     return telegram(r, t)
