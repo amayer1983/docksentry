@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Docksentry - Main entry point."""
 
+import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -47,6 +49,8 @@ def _setup_docker_auth(config):
         if os.path.isfile(path):
             os.environ["DOCKER_CONFIG"] = os.path.dirname(path) or "."
             print(f"Docker auth: using DOCKER_AUTH_CONFIG={path}")
+            for line in docker_credentials_notes():
+                print(line)
         else:
             print(f"Docker auth: DOCKER_AUTH_CONFIG={path} not found, skipping")
         return
@@ -71,6 +75,84 @@ def _setup_docker_auth(config):
         except (subprocess.SubprocessError, OSError) as e:
             print(f"Docker auth: docker login error: {e}")
             print("Docker auth: continuing with anonymous pulls")
+        return
+
+    # Neither: whatever is mounted at $DOCKER_CONFIG/config.json is it.
+    for line in docker_credentials_notes():
+        print(line)
+
+
+def docker_credentials_notes():
+    """What the Docker CLI will find at $DOCKER_CONFIG/config.json, as
+    start lines. Registry names only, never what is stored for them.
+
+    Three cases went by without a word before, measured on 29.11.2026:
+    a mount source missing on the host (`docker run -v` created an
+    empty directory there and mounted that), an exported DOCKER_CONFIG
+    in the shell running compose (it names a directory and wins over
+    .env, so `docker compose config` put a directory on config.json),
+    and a credential helper the image does not have (in the published
+    image every `docker pull` stopped at "error getting credentials",
+    exit 1).
+    """
+    path = os.path.join(os.environ.get("DOCKER_CONFIG", "/.docker"),
+                        "config.json")
+    if os.path.isdir(path):
+        return [f"Docker auth: {path} is a directory, not a file. The "
+                f"credentials file mounted there did not exist on the host, "
+                f"so Docker made a directory in its place, or DOCKER_CONFIG "
+                f"was set to a directory in the "
+                f"shell that ran compose. Pulls are anonymous."]
+    if not os.path.exists(path):
+        return [f"Docker auth: no credentials at {path}, pulls are "
+                f"anonymous"]
+    try:
+        with open(path, encoding="utf-8") as f:
+            cfg = json.load(f)
+        if not isinstance(cfg, dict):
+            raise ValueError("not a JSON object")
+    except (OSError, ValueError) as e:
+        return [f"Docker auth: {path} could not be read "
+                f"({type(e).__name__}), pulls are anonymous"]
+    lines = []
+    auths = cfg.get("auths")
+    names = sorted({_registry_name(k) for k, v in
+                    (auths.items() if isinstance(auths, dict) else ())
+                    if isinstance(v, dict) and v.get("auth")})
+    if names:
+        lines.append(f"Docker auth: credentials for {', '.join(names)} "
+                     f"in {path}")
+    helpers = []
+    store = cfg.get("credsStore")
+    if isinstance(store, str) and store:
+        helpers.append((store, "every registry"))
+    per = cfg.get("credHelpers")
+    for reg, h in (per.items() if isinstance(per, dict) else ()):
+        if isinstance(h, str) and h:
+            helpers.append((h, reg))
+    for helper, scope in helpers:
+        prog = f"docker-credential-{helper}"
+        if shutil.which(prog):
+            lines.append(f"Docker auth: {path} asks {prog} for {scope}")
+        else:
+            lines.append(f"Docker auth: {path} asks {prog} for {scope}, "
+                         f"and this image has no such program; a docker "
+                         f"pull there stops at \"error getting "
+                         f"credentials\". Mount a config.json without "
+                         f"\"credsStore\"/\"credHelpers\".")
+    if not lines:
+        lines.append(f"Docker auth: {path} holds no registry credentials, "
+                     f"pulls are anonymous")
+    return lines
+
+
+def _registry_name(key):
+    """`https://index.docker.io/v1/` → `docker.io`; other keys as hosts."""
+    host = key.split("//", 1)[-1].split("/", 1)[0].strip().lower()
+    if host in ("index.docker.io", "registry-1.docker.io",
+                "registry.hub.docker.com"):
+        return "docker.io"
+    return host
 
 
 def open_group_warning(config):

@@ -9,15 +9,29 @@ on:
       - .github/workflows/dockerhub-description.yml
   workflow_dispatch:
 
+# The Docker Hub token goes in as a secret; GitHub's own token only has
+# to read the README.
+permissions:
+  contents: read
+
+# Only the newest README matters.
+concurrency:
+  group: dockerhub-description
+  cancel-in-progress: true
+
 jobs:
   update-description:
     runs-on: ubuntu-latest
+    # 7-10 s on the runs I looked at.
+    timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Update Docker Hub Description
-        uses: peter-evans/dockerhub-description@v4
+        # A third-party action that is handed the Docker Hub token, so a
+        # commit, not a tag: a tag can be moved under me, a commit cannot.
+        uses: peter-evans/dockerhub-description@432a30c9e07499fd01da9f8a49f0faf9e0ca5b77 # v4.0.2
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}

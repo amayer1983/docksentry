@@ -1,0 +1,13 @@
+# What the builder gets: exactly what the Dockerfile copies. Everything
+# else stays out, .git, backups/ and a local compose file with real
+# credentials included. A list of what to leave out is always one name
+# short, so this lists what goes in. A new COPY in the Dockerfile needs
+# its line here (scripts/test_build_pipeline_pins.py says so).
+*
+!app
+!CHANGELOG.md
+!docker-entrypoint-compat.sh
+
+# Bytecode from local runs would otherwise land in the image.
+**/__pycache__
+**/*.pyc

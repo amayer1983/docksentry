@@ -1,13 +1,24 @@
-FROM python:3.12-alpine
+# By digest, not only by tag: python:3.12-alpine moves with every rebuild
+# upstream, and a build should take the base it was checked with. The
+# tag stays for whoever reads this. Refreshed by hand: take the index
+# digest `docker buildx imagetools inspect python:3.12-alpine` prints.
+# Taken 29.11.2026 (3.12.16 on Alpine 3.24). The apk packages below are
+# not pinned to versions; Alpine drops old ones from its mirrors, and a
+# pinned version that is gone breaks the build. They come from the
+# Alpine branch the digest fixes.
+FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
 
 # Injected at build time from the release tag (see docker-publish.yml);
 # defaults to "dev" for local builds. Drives the OCI version label so
 # Docksentry's own image reports a version in /status etc. (#39, @LeeNX).
 ARG VERSION=dev
+# The commit the image was built from (docker-publish.yml passes it).
+ARG REVISION=unknown
 
 LABEL maintainer="Andreas Mayer <andreas.mayer.1983@outlook.de>"
 LABEL org.opencontainers.image.title="Docksentry"
 LABEL org.opencontainers.image.version="${VERSION}"
+LABEL org.opencontainers.image.revision="${REVISION}"
 LABEL org.opencontainers.image.source="https://github.com/amayer1983/docksentry"
 LABEL org.opencontainers.image.description="Docksentry — Docker container update manager with Telegram bot, Web UI, and auto-rollback"
 

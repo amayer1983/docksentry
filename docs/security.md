@@ -2,9 +2,9 @@
 
 ## Overview
 
-- Only the configured `CHAT_ID` can interact with the Telegram bot
+- Only the configured `CHAT_ID` can interact with the Telegram bot. If that is a group, every member of it can, unless `TELEGRAM_ALLOWED_USERS` lists who may (the start says so when it is empty)
 - `no-new-privileges` security option recommended
-- Zero external dependencies — Python standard library + Docker CLI only (no supply-chain risk)
+- No third-party Python packages — the standard library and the Docker CLI only. The image and its build have dependencies of their own: the base image is pinned by digest and every GitHub Action by commit, both updated by hand, and each published image carries an SBOM, build provenance and the commit it was built from
 - Docker credentials mounted read-only
 - Web UI password set in the interface is hashed with **scrypt** (n=16384, r=8, p=1, per-password salt) before it reaches `settings.json`
 - A password supplied as `WEB_PASSWORD` is **not** hashed — an environment variable is plain text by nature, and it is compared as such. Set it in the interface if you would rather it were not
@@ -157,6 +157,17 @@ If you have a `tcp://` host that is neither, Docksentry says so once at
 startup, naming the host. That warning is deliberately not silenceable: it
 is a port that hands out root.
 
+### ssh connections stay open for five minutes
+
+For `ssh://` hosts the image reuses one connection per host
+(`ControlMaster`, `ControlPersist 300` in the image's own ssh_config).
+While that connection is open, a new command to the host goes through it
+without authenticating again, for up to five minutes after the last one.
+The socket is in `/tmp` inside the Docksentry container, not on the
+host, and your own `~/.ssh` is not changed by this. Anyone who can run
+commands in that container can use the open connection, which is one
+more reason to keep `docker exec` on it to yourself.
+
 ## Web UI with HTTPS (Reverse Proxy)
 
 The built-in Web UI uses HTTP. For secure remote access, put it behind a reverse proxy with TLS.
@@ -231,7 +242,7 @@ on that address, with any certificate at all.
 |---------|----------|-----|
 | Docker Socket Proxy | High | See example above |
 | HTTPS for Web UI | High | Reverse proxy with TLS |
-| Strong Web UI password | Medium | `WEB_PASSWORD=...` (hashed internally) |
+| Strong Web UI password | Medium | Set it in the Web UI (stored as a scrypt hash); `WEB_PASSWORD=...` is kept as plain text |
 | `no-new-privileges` | Medium | `security_opt` in compose |
 | Private network | Medium | Internal Docker network for proxy |
 | Rotate Telegram bot token | Low | Revoke via @BotFather if compromised |

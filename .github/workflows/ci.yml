@@ -6,21 +6,36 @@ on:
   pull_request:
     branches: [main]
 
+# The token reads the repository and nothing else; neither job writes.
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the run still going.
+# On main every commit keeps its own result.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   checks:
     runs-on: ubuntu-latest
+    # 5 s on 29.11.2026.
+    timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Check language files and documentation
         run: python3 scripts/pre-commit-check.py
 
   suite:
     runs-on: ubuntu-latest
+    # 1231 s on 29.11.2026, the longest of the last runs; about three
+    # times that, instead of GitHub's six hours for a hung run.
+    timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # The suite, not the report. `verify.py --check` compares
       # VERIFICATION.md against a freshly generated one; that stays a

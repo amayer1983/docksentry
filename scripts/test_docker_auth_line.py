@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""The start says what it found where the Docker CLI looks for credentials.
+
+docker-compose.yml mounts a credentials file at /.docker/config.json, and
+until now nothing said whether it was there. Three ways it goes wrong
+without a word, measured on 29.11.2026:
+
+* the file does not exist on the host: `docker run -v` created an
+  empty, root-owned *directory* at that path on the host and mounted
+  it, and the CLI in the published image warned "Error parsing config
+  file … is a directory" on a stream nobody reads;
+* DOCKER_CONFIG is exported in the shell that runs `docker compose`
+  (for the Docker CLI it names a directory, `~/.docker`): it wins over
+  .env, and the mount becomes a directory on top of config.json —
+  `docker compose config` shows it;
+* the file names a credential helper (`"credsStore": "desktop"`): the
+  published image has no `docker-credential-*` program, and every
+  `docker pull` stopped at "error getting credentials", for any
+  registry, exit 1.
+
+So `_setup_docker_auth` prints one line about the file in the mode with
+no credentials given (the bind mount) and after DOCKER_AUTH_CONFIG. It
+names registries, never what is stored for them.
+"""
+
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "app"))
+
+import main  # noqa: E402
+
+checks = {}
+SECRET = "c2VjcmV0OnB3"
+
+
+def startup(files, auth_config=None):
+    """Lines `_setup_docker_auth` prints with DOCKER_CONFIG at a fresh
+    directory laid out as `files` ({name: text | None for a directory})."""
+    d = tempfile.mkdtemp(prefix="dsauth-")
+    for name, text in files.items():
+        p = os.path.join(d, name)
+        if text is None:
+            os.makedirs(p)
+        else:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(text)
+    cfg = types.SimpleNamespace(
+        docker_auth_config=(os.path.join(d, auth_config)
+                            if auth_config else ""),
+        docker_username="", docker_password="", docker_registry="")
+    before = os.environ.get("DOCKER_CONFIG")
+    os.environ["DOCKER_CONFIG"] = d
+    # No docker-credential-* on PATH, like the image: measured there.
+    path_before = os.environ.get("PATH", "")
+    os.environ["PATH"] = tempfile.mkdtemp(prefix="dsauth-path-")
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            main._setup_docker_auth(cfg)
+    except Exception as e:                                  # noqa: BLE001
+        return f"RAISED {type(e).__name__}: {e}", d
+    finally:
+        os.environ["PATH"] = path_before
+        if before is None:
+            os.environ.pop("DOCKER_CONFIG", None)
+        else:
+            os.environ["DOCKER_CONFIG"] = before
+    return out.getvalue(), d
+
+
+def auth_lines(text):
+    return [l for l in text.splitlines() if l.startswith("Docker auth:")]
+
+
+hub = json.dumps({"auths": {"https://index.docker.io/v1/": {"auth": SECRET},
+                            "ghcr.io": {"auth": SECRET}}})
+out, d = startup({"config.json": hub})
+lines = auth_lines(out)
+checks["credentials in the mounted file: one line"] = len(lines) == 1
+checks["…naming the registries"] = bool(lines) and (
+    "docker.io" in lines[0] and "ghcr.io" in lines[0])
+checks["…and the file"] = bool(lines) and os.path.join(
+    d, "config.json") in lines[0]
+checks["…and never what is stored for them"] = SECRET not in out
+
+out, _ = startup({})
+lines = auth_lines(out)
+checks["no file: one line saying pulls go without credentials"] = (
+    len(lines) == 1 and "no credentials at" in lines[0]
+    and "anonymous" in lines[0])
+
+out, _ = startup({"config.json": None})
+lines = auth_lines(out)
+checks["a directory where the file should be: said"] = (
+    len(lines) == 1 and "directory" in lines[0])
+checks["…with what made it"] = bool(lines) and (
+    "did not exist on the host" in lines[0])
+
+out, _ = startup({"config.json": "{not json"})
+lines = auth_lines(out)
+checks["a file that is not JSON: said, nothing raised"] = (
+    len(lines) == 1 and "could not be read" in lines[0]
+    and "RAISED" not in out)
+
+out, _ = startup({"config.json": json.dumps({"auths": {}})})
+lines = auth_lines(out)
+checks["a file with no registries in it: said as anonymous"] = (
+    len(lines) == 1 and "anonymous" in lines[0])
+
+helper = json.dumps({"auths": {"https://index.docker.io/v1/": {}},
+                     "credsStore": "desktop"})
+out, _ = startup({"config.json": helper})
+lines = auth_lines(out)
+checks["a credential helper the image lacks: named"] = any(
+    "docker-credential-desktop" in l for l in lines)
+checks["…with what it does to a pull"] = any(
+    "error getting credentials" in l for l in lines)
+
+per = json.dumps({"auths": {"ghcr.io": {"auth": SECRET}},
+                  "credHelpers": {"123.dkr.ecr.eu-west-1.amazonaws.com":
+                                  "ecr-login"}})
+out, _ = startup({"config.json": per})
+lines = auth_lines(out)
+checks["a per-registry helper: named with its registry"] = any(
+    "docker-credential-ecr-login" in l
+    and "123.dkr.ecr.eu-west-1.amazonaws.com" in l for l in lines)
+
+# DOCKER_AUTH_CONFIG: the existing line stays, and the file gets the
+# same look.
+out, d = startup({"config.json": helper}, auth_config="config.json")
+lines = auth_lines(out)
+checks["DOCKER_AUTH_CONFIG still says it is used"] = any(
+    "using DOCKER_AUTH_CONFIG" in l for l in lines)
+checks["…and what is in that file"] = any(
+    "docker-credential-desktop" in l for l in lines)
+
+bad = [k for k, v in checks.items() if not v]
+for k, v in checks.items():
+    print(f"  {'✅' if v else '❌'} {k}")
+print("FAIL" if bad else "PASS")
+sys.exit(1 if bad else 0)

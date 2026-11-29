@@ -10,6 +10,19 @@ env:
   DOCKERHUB_IMAGE: amayer1983/docksentry
   GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/docksentry
 
+# Read-only by default; the job that pushes to ghcr.io asks for its one
+# write itself.
+permissions:
+  contents: read
+
+# One publish per tag at a time, and never cancelled half way: a tag
+# pushed again waits for the run that is publishing it. Per ref, because
+# GitHub keeps only one run waiting in a group and cancels the others,
+# so one group for all tags could drop a tag pushed right after another.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # The whole suite, the same run as the `suite` job in ci.yml, and the
   # build below waits for it. CI on main only marks a commit red after
@@ -18,9 +31,11 @@ jobs:
   # red. With `needs`, a red suite means no image.
   suite:
     runs-on: ubuntu-latest
+    # 1190 s on 29.11.2026; same headroom as ci.yml.
+    timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Run the verification suite
         env:
@@ -30,13 +45,16 @@ jobs:
   build-and-push:
     needs: suite
     runs-on: ubuntu-latest
+    # 46-64 s with the cache on the last three tags; a cold cache builds
+    # both platforms from scratch.
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Before anything is built, let alone pushed: the tag and the
       # version the image will report about itself have to agree.
@@ -71,7 +89,7 @@ jobs:
           echo "Tag and app/version.py agree: ${FILE_VERSION}"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Check Docker Hub credentials
         id: dockerhub-check
@@ -88,13 +106,13 @@ jobs:
 
       - name: Login to Docker Hub
         if: steps.dockerhub-check.outputs.enabled == 'true'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -154,14 +172,25 @@ jobs:
             echo "EOF" >> $GITHUB_OUTPUT
           fi
 
+      # Every action in this file is pinned to a commit, with the
+      # release it came from next to it; a tag can be moved, a commit
+      # cannot. To update one, take the commit the new tag points at
+      # (`git ls-remote --tags https://github.com/<owner>/<action>`).
+      #
+      # The image carries an SBOM and full provenance as attestations
+      # next to it in the registry, and the commit it was built from as
+      # a label.
       - name: Build and push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
           platforms: linux/amd64,linux/arm64
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
+            REVISION=${{ github.sha }}
+          sbom: true
+          provenance: mode=max
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
