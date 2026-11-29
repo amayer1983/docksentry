@@ -42,6 +42,7 @@ from discord_rest import DiscordREST, DiscordRESTError
 from errfmt import clip
 import commands
 import container_info
+import readouts
 import selfrestart
 import selfupdate
 
@@ -1301,15 +1302,16 @@ class DiscordBot:
         # in #7, not the agent half, which does not exist. Findings from
         # the core, so this says the same as Telegram about the same
         # endpoint.
+        #
+        # The endpoint goes out as typed: unlike Telegram's, a managed
+        # host's name is not looked up here (`readouts.hostcheck_target`).
         _ep = ((opts or {}).get("check") or "").strip()
         if _ep:
             return self._hostcheck_text(_ep)
-        if not self.hosts or not self.hosts.is_multi:
+        rows = readouts.host_rows(self.hosts)
+        if rows is None:
             return self.t("hosts_single")
-        lines = []
-        for h in self.hosts:
-            where = "local" if h.is_local else h.endpoint
-            lines.append(f"• `{h.name}` — {where}")
+        lines = [f"• `{h.name}` — {h.where}" for h in rows]
         return "**Managed hosts**\n" + "\n".join(lines)
 
     def _cmd_status(self, opts, *, aim):
@@ -1673,20 +1675,15 @@ class DiscordBot:
         return self._clip(self.t("history_title") + "\n" + "\n".join(lines))
 
     def _cmd_events(self, limit=15):
-        import json
-        import os
-        path = getattr(self.config, "monitor_events_file", "")
-        if not path or not os.path.exists(path):
-            return self.t("events_empty")
-        try:
-            with open(path, encoding="utf-8") as f:
-                events = json.load(f) or []
-        except (OSError, ValueError):
-            return self.t("events_empty")
+        # Read by the core (`readouts`); a log that is not a list, and
+        # whatever in it is not an object, is left out here — the raw
+        # kind and detail are Discord's own way of showing an event.
+        events = readouts.read_events(
+            getattr(self.config, "monitor_events_file", ""))
         if not isinstance(events, list) or not events:
             return self.t("events_empty")
         lines = []
-        for ev in reversed([e for e in events if isinstance(e, dict)][-limit:]):
+        for ev in readouts.latest(readouts.entries(events), limit):
             kind = ev.get("kind", "event")
             detail = ev.get("detail") or {}
             extra = ""
@@ -1740,22 +1737,21 @@ class DiscordBot:
             # `@local` on every row.
             head_tag = self._section_label(host)
             row_tag = self._label(host)
-            groups = store.get_groups() or {}
-            if not groups:
+            rows = readouts.group_rows(store)
+            if not rows:
                 lines.append(self.t("groups_empty") + head_tag)
                 continue
-            for gid, g in groups.items():
-                members = g.get("containers") or []
-                rd = " 🔁" if g.get("restart_dependents") else ""
-                if len(members) > 1:
-                    body = ("👑 `" + members[0] + "` → "
-                            + ", ".join(f"`{m}`" for m in members[1:]))
-                elif members:
-                    body = "`" + members[0] + "`"
+            for g in rows:
+                rd = " 🔁" if g.restart_dependents else ""
+                if len(g.members) > 1:
+                    body = ("👑 `" + g.head + "` → "
+                            + ", ".join(f"`{m}`" for m in g.followers))
+                elif g.members:
+                    body = "`" + g.members[0] + "`"
                 else:
                     body = "—"
-                lines.append(f"• `{g.get('name', gid)}`{row_tag} "
-                             f"({len(members)}){rd}\n  {body}")
+                lines.append(f"• `{g.name}`{row_tag} "
+                             f"({len(g.members)}){rd}\n  {body}")
         return self._clip("**Container groups**\n" + "\n".join(lines))
 
     @staticmethod
@@ -2289,30 +2285,31 @@ class DiscordBot:
         Deliberately reads the store WHOLE rather than per host: this
         answers "how is Docksentry configured", not "what is set on box
         X". The per-host views are what `/pin` and friends report.
+
+        The values are the core's (`readouts.settings_view`); the lists
+        are sorted here, Telegram shows them in stored order.
         """
         cfg = self.config
         on_off = self._on_off
-        pinned = sorted(self.store.get_pinned()) if self.store else []
-        auto = sorted(self.store.get_autoupdate()) if self.store else []
-        exclude = list(getattr(cfg, "exclude_containers", None) or [])
+        v = readouts.settings_view(
+            cfg,
+            sorted(self.store.get_pinned()) if self.store else [],
+            sorted(self.store.get_autoupdate()) if self.store else [],
+            self.hosts)
         lines = [
             "**Settings**",
-            f"🗓️ Schedule: `{getattr(cfg, 'cron_schedule', '?')}`",
-            f"🌍 Language: `{getattr(cfg, 'language', '?')}`",
-            f"🔄 Auto-selfupdate: {on_off(getattr(cfg, 'auto_selfupdate', False))}",
-            f"🔍 Debug: {on_off(getattr(cfg, 'debug', False))}",
-            f"🚫 Excluded: `{', '.join(exclude) or '-'}`",
-            f"📌 Pinned: `{', '.join(pinned) or '-'}`",
-            f"⚡ Auto-update: `{', '.join(auto) or '-'}`",
+            f"🗓️ Schedule: `{v.schedule}`",
+            f"🌍 Language: `{v.language}`",
+            f"🔄 Auto-selfupdate: {on_off(v.auto_selfupdate)}",
+            f"🔍 Debug: {on_off(v.debug)}",
+            f"🚫 Excluded: `{', '.join(v.exclude) or '-'}`",
+            f"📌 Pinned: `{', '.join(v.pinned) or '-'}`",
+            f"⚡ Auto-update: `{', '.join(v.autoupdate) or '-'}`",
         ]
-        if self.hosts and self.hosts.is_multi:
-            lines.append(f"🖧 Hosts: `{', '.join(self.hosts.names)}`")
-        try:
-            from maintenance import get_state
-            active = bool(get_state(cfg).get("active"))
-        except Exception:
-            active = False
-        lines.append(self.t("chan_maintenance_line", state=on_off(active)))
+        if v.hosts:
+            lines.append(f"🖧 Hosts: `{', '.join(v.hosts)}`")
+        lines.append(self.t("chan_maintenance_line",
+                            state=on_off(readouts.maintenance_on(cfg))))
         return self._clip("\n".join(lines))
 
     # ── the commands that change things ───────────────────────────

@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, quote, urlparse
 from config import INT_RANGES, PERSISTENT_KEYS
 from i18n import safe_language
 from link_resolver import LinkResolver
+import readouts
 from secret_settings import SECRET_URL_KEYS, mask_url, unmask_url
 
 
@@ -6724,27 +6725,17 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             # The monitor's persistent audit trail: what crashed, went
             # unhealthy or got OOM-killed while nobody was watching.
             # Rendered through the same monitor_* i18n keys as the live
-            # notifications so both channels tell the same story.
-            events = []
-            ev_path = getattr(config, "monitor_events_file", None)
-            if ev_path and os.path.exists(ev_path):
-                try:
-                    with open(ev_path, encoding="utf-8") as f:
-                        events = json.load(f) or []
-                # ValueError covers a stray non-UTF-8 byte as well.
-                except (ValueError, OSError):
-                    events = []
-                if not isinstance(events, list):
-                    events = []
+            # notifications so both channels tell the same story. Read,
+            # picked and worded by the core (`readouts`), as Telegram's
+            # /events is; a log that is not a list reads as none here.
+            events = readouts.read_events(
+                getattr(config, "monitor_events_file", None))
+            if not isinstance(events, list):
+                events = []
             if events:
                 ev_rows = ""
-                for ev in reversed(events[-100:]):
-                    kind = ev.get("kind", "")
-                    try:
-                        msg = t(f"monitor_{kind}", name=ev.get("container", "?"),
-                                **(ev.get("detail") or {}))
-                    except Exception:
-                        msg = f"{kind}: {ev.get('container', '?')}"
+                for ev in readouts.latest(events, 100):
+                    msg = readouts.event_text(t, ev)
                     # Who was holding memory and CPU when it died (#2,
                     # @NotRetarded). The alert has carried this since
                     # v1.65.0; the history could not, because it was
@@ -6753,34 +6744,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     # the row and the notification cannot word it
                     # differently. Absent on older events and on kinds
                     # where it means nothing — then this is simply empty.
-                    res = ev.get("resources") or {}
-                    # Same two moments the alert distinguishes (#66): the
-                    # top lists were taken as the container died, the
-                    # victim line in the check that followed. Events from
-                    # before this carry no `at` and keep the death
-                    # wording — the evidence path is what they took.
-                    when = "" if res.get("at", "death") == "death" else "_after"
-                    extra = ""
-                    for key, tkey in (("host", "monitor_host_memory"),
-                                      ("load", "monitor_host_cpu"),
-                                      ("victim", "monitor_victim_usage"),
-                                      ("mem", "monitor_top_memory" + when),
-                                      ("cpu", "monitor_top_cpu" + when)):
-                        if res.get(key):
-                            if key == "victim":
-                                arg = {"state": res[key],
-                                       "name": ev.get("container", "?")}
-                            elif key in ("host", "load"):
-                                arg = {"state": res[key]}
-                            else:
-                                arg = {"list": res[key]}
-                            extra += f'<div>{_e(t(tkey, **arg))}</div>'
-                    # An idle host said out loud, so a row without the CPU
-                    # line cannot be mistaken for a lost measurement.
-                    if not res.get("cpu") and res.get("cpu_quiet"):
-                        extra += f'<div>{_e(t("monitor_top_cpu_quiet" + when, pct=res["cpu_quiet"]))}</div>'
-                    if res.get("oom_flag"):
-                        extra += f'<div>{_e(t("monitor_oom_flag_" + res["oom_flag"]))}</div>'
+                    extra = "".join(
+                        f'<div>{_e(t(tkey, **arg))}</div>'
+                        for tkey, arg in readouts.resource_lines(ev))
                     if extra:
                         extra = f'<div class="event-res">{extra}</div>'
                     ev_rows += f"""<tr>

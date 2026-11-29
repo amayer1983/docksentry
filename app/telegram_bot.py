@@ -23,6 +23,7 @@ import container_info
 import selfrestart
 import selfupdate
 import commands
+import readouts
 from broadcast import Broadcast
 
 
@@ -3012,26 +3013,20 @@ class TelegramBot:
     def _build_events_msg(self, limit=15):
         """`/events` reply — the most recent monitor events from the
         persisted log, rendered through the same monitor_* keys as the
-        live notifications (#2). Newest first."""
-        events = []
-        path = getattr(self.config, "monitor_events_file", None)
-        if path and os.path.exists(path):
-            try:
-                with open(path, encoding="utf-8") as f:
-                    events = json.load(f) or []
-            except (ValueError, OSError):
-                events = []
+        live notifications (#2). Newest first. Read and picked by the
+        core (`readouts`); this only lays out the lines.
+
+        The file's shape is not checked here, unlike in Discord and the
+        Web UI: a log that parses as something other than a list of
+        objects raises out of this, as it always has."""
+        events = readouts.read_events(
+            getattr(self.config, "monitor_events_file", None))
         if not events:
             return self.t("events_empty")
         lines = [self.t("events_header", count=min(limit, len(events)))]
-        for ev in reversed(events[-limit:]):
-            kind = ev.get("kind", "")
-            try:
-                msg = self.t(f"monitor_{kind}", name=ev.get("container", "?"),
-                             **(ev.get("detail") or {}))
-            except Exception:
-                msg = f"{kind}: {ev.get('container', '?')}"
-            lines.append(f"`{ev.get('timestamp', '')}` {msg}")
+        for ev in readouts.latest(events, limit):
+            lines.append(f"`{ev.get('timestamp', '')}` "
+                         f"{readouts.event_text(self.t, ev)}")
         return "\n".join(lines)
 
     @staticmethod
@@ -3133,19 +3128,10 @@ class TelegramBot:
 
         `store` is the host's state view (#7) — groups belong to a host, so
         looking one up has to say which. Omitted it is this instance's own,
-        i.e. the local host / the whole store on a single-host install."""
-        groups = (store if store is not None else self.store).get_groups() or {}
-        if not groups:
-            return None, None
-        if arg in groups:
-            return arg, groups[arg]
-        al = arg.strip().lower()
-        for gid, g in groups.items():
-            if gid.lower() == al or (g.get("name", "") or "").lower() == al:
-                return gid, g
-        partial = [(gid, g) for gid, g in groups.items()
-                   if al in gid.lower() or al in (g.get("name", "") or "").lower()]
-        return partial[0] if len(partial) == 1 else (None, None)
+        i.e. the local host / the whole store on a single-host install.
+        The matching itself is the core's (`readouts.resolve_group`)."""
+        return readouts.resolve_group(
+            store if store is not None else self.store, arg)
 
     def _running_names(self, backend=None):
         """Set of currently-running container names (one docker call).
@@ -3162,20 +3148,21 @@ class TelegramBot:
     def _build_groups_list(self, store=None):
         """Read-only overview of all Container Groups (#2 roadmap /groups).
         `store` scopes it to one host (#7); default is this instance's."""
-        groups = (store if store is not None else self.store).get_groups() or {}
-        if not groups:
+        rows = readouts.group_rows(
+            store if store is not None else self.store)
+        if not rows:
             return self.t("groups_none")
         lines = [self.t("groups_title")]
-        for gid, g in groups.items():
-            members = g.get("containers") or []
-            rd = " 🔁" if g.get("restart_dependents") else ""
-            if len(members) > 1:
-                body = "👑 `" + members[0] + "` → " + ", ".join(f"`{m}`" for m in members[1:])
-            elif members:
-                body = "`" + members[0] + "`"
+        for g in rows:
+            rd = " 🔁" if g.restart_dependents else ""
+            if len(g.members) > 1:
+                body = "👑 `" + g.head + "` → " + ", ".join(
+                    f"`{m}`" for m in g.followers)
+            elif g.members:
+                body = "`" + g.members[0] + "`"
             else:
                 body = "—"
-            lines.append(f"\n• `{g.get('name', gid)}` ({len(members)}){rd}\n  {body}")
+            lines.append(f"\n• `{g.name}` ({len(g.members)}){rd}\n  {body}")
         lines.append("\n" + self.t("groups_list_hint"))
         return "\n".join(lines)
 
@@ -3189,33 +3176,31 @@ class TelegramBot:
         gid, g = self._resolve_group(arg, store)
         if not g:
             return self.t("groups_not_found", name=arg), None
-        members = g.get("containers") or []
-        rd = bool(g.get("restart_dependents"))
         # Ask the group's own host which members are up. Resolved only for a
         # genuinely remote host so the local call stays the zero-argument one
         # it has always been.
-        if host is not None and not getattr(host, "is_local", False):
+        remote = readouts.is_remote(host)
+        if remote:
             running = self._running_names(host.backend)
         else:
             running = self._running_names()
-        lines = [self.t("group_detail_title", name=g.get("name", gid))]
-        lines.append(self.t("group_detail_rd_on") if rd else self.t("group_detail_rd_off"))
+        d = readouts.group_detail(gid, g, running, remote=remote)
+        lines = [self.t("group_detail_title", name=d.name)]
+        lines.append(self.t("group_detail_rd_on") if d.restart_dependents
+                     else self.t("group_detail_rd_off"))
         lines.append("")
-        for i, m in enumerate(members):
-            icon = "🟢" if m in running else "⚪"
-            crown = " 👑" if i == 0 and len(members) > 1 else ""
-            lines.append(f"{icon} `{m}`{crown}")
+        for mem in d.members:
+            icon = "🟢" if mem.running else "⚪"
+            crown = " 👑" if mem.head else ""
+            lines.append(f"{icon} `{mem.name}`{crown}")
         markup = None
-        # The cascade behind this button (`_restart_group_dependents`) still
-        # shells out to a literal local `docker`, so only a local group gets
-        # one — offering it for a remote group would restart whatever happens
-        # to carry that name here. Single-host installs are all local, so the
-        # button appears exactly where it always did.
-        is_remote = host is not None and not getattr(host, "is_local", False)
-        if rd and len(members) > 1 and not is_remote:
+        # Which group gets the button is the core's call (local groups
+        # only, see `readouts.group_detail`). Single-host installs are all
+        # local, so it appears exactly where it always did.
+        if d.offer_restart:
             markup = {"inline_keyboard": [[
                 {"text": self.t("group_restart_deps_btn"),
-                 "callback_data": f"restart_deps:{gid}"}]]}
+                 "callback_data": f"restart_deps:{d.gid}"}]]}
         return "\n".join(lines), markup
 
 
@@ -4593,28 +4578,22 @@ class TelegramBot:
             # for up to two minutes, repeatable by anyone allowed to
             # command it. Discord already did it right: it acks
             # first and works in a pool.
-            # A managed host's name stands for its endpoint (UX5: a dead
-            # host's sentence points here by name when it cannot say
-            # why). Only one that has an endpoint to dial — the local
-            # host has none — and anything else is taken as typed.
-            _ep = _parts[2]
-            for _h in (self.hosts or ()):
-                if _h.endpoint and _h.name.lower() == _ep.lower():
-                    _ep = _h.endpoint
-                    break
+            # A managed host's name stands for its endpoint (UX5); which
+            # one, the core decides.
+            _ep = readouts.hostcheck_target(self.hosts, _parts[2])
 
             def _probe():
                 self.send_message(self._hostcheck_text(_ep))
 
             threading.Thread(target=_probe, daemon=True).start()
             return
-        if not self.hosts or not getattr(self.hosts, "is_multi", False):
+        rows = readouts.host_rows(self.hosts)
+        if rows is None:
             self.send_message(self.t("hosts_single"))
             return
         lines = [self.t("hosts_header")]
-        for h in self.hosts:
-            where = "local" if h.is_local else h.endpoint
-            lines.append(f"• `{h.name}` — `{where}`")
+        for h in rows:
+            lines.append(f"• `{h.name}` — `{h.where}`")
         self.send_message("\n".join(lines))
 
     def _cmd_restore(self, text, checker, scheduler, user_id):
@@ -5231,17 +5210,22 @@ class TelegramBot:
                               + self._host_tag(host))
 
     def _cmd_settings(self, text, checker, scheduler, user_id):
-        debug_status = self.t("debug_on") if self.config.debug else self.t("debug_off")
-        auto_su = "ON ✅" if self.config.auto_selfupdate else "OFF"
+        # The values are the core's (`readouts.settings_view`); pins and
+        # auto-updates as stored, the whole store — Discord sorts them,
+        # this lists them in stored order, as each always has.
+        v = readouts.settings_view(self.config, self._get_pinned(),
+                                   self._get_autoupdate())
+        debug_status = self.t("debug_on") if v.debug else self.t("debug_off")
+        auto_su = "ON ✅" if v.auto_selfupdate else "OFF"
         self.send_message(
             self.t("settings_title") + "\n\n"
-            + f"🗓️ Schedule: `{self.config.cron_schedule}`\n"
-            + f"🌍 {self.t('settings_language')}: `{self.config.language}`\n"
+            + f"🗓️ Schedule: `{v.schedule}`\n"
+            + f"🌍 {self.t('settings_language')}: `{v.language}`\n"
             + f"🔄 Auto-Selfupdate: {auto_su}\n"
             + f"🔍 Debug: {debug_status}\n"
-            + f"🚫 Exclude: `{', '.join(self.config.exclude_containers) or '-'}`\n"
-            + f"📌 Pinned: `{', '.join(self._get_pinned()) or '-'}`\n"
-            + f"⚡ Auto-Update: `{', '.join(self._get_autoupdate()) or '-'}`"
+            + f"🚫 Exclude: `{', '.join(v.exclude) or '-'}`\n"
+            + f"📌 Pinned: `{', '.join(v.pinned) or '-'}`\n"
+            + f"⚡ Auto-Update: `{', '.join(v.autoupdate) or '-'}`"
         )
 
     def _cmd_logs(self, text, checker, scheduler, user_id, *, aim):

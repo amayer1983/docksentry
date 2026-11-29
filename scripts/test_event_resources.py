@@ -94,8 +94,13 @@ def main():
     old = {"timestamp": "2026-07-01 10:00:00", "kind": "exited",
            "container": "unifi", "detail": {"code": 137}}
     checks["an old event yields an empty picture"] = (old.get("resources") or {}) == {}
-    src = open(os.path.join(os.path.dirname(__file__), "..", "app",
-                            "web_ui.py"), encoding="utf-8").read()
+    # Since K1 the lines are picked in the core (`readouts.resource_lines`)
+    # and the web UI's event card renders what it hands back.
+    app = os.path.join(os.path.dirname(__file__), "..", "app")
+    web = open(os.path.join(app, "web_ui.py"), encoding="utf-8").read()
+    src = open(os.path.join(app, "readouts.py"), encoding="utf-8").read()
+    checks["the event card renders the core's resource lines"] = (
+        "readouts.resource_lines(ev)" in web)
     checks["the renderer reads it defensively"] = 'ev.get("resources") or {}' in src
     # Same i18n keys as the alert, so a row and a notification about the
     # same death cannot word it differently.
