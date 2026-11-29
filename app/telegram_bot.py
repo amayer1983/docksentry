@@ -22,6 +22,7 @@ import container_info
 import selfrestart
 import selfupdate
 import commands
+import confirm
 import readouts
 from broadcast import Broadcast
 
@@ -1592,10 +1593,11 @@ class TelegramBot:
     #: not one, and downloading it to find that out is somebody else's
     #: bandwidth.
     RESTORE_MAX_BYTES = 2 * 1024 * 1024
-    #: How long a `/stop` confirmation stays pressable. Discord has
-    #: had the same 15 minutes from the start; this side had none, so
-    #: a question asked on Monday was still live on Friday.
-    STOP_CONFIRM_TTL = 15 * 60
+    #: How long a `/stop` or restore confirmation stays pressable:
+    #: `confirm.TTL`, the 15 minutes Discord has had from the start. This
+    #: side had none, so a question asked on Monday was still live on
+    #: Friday.
+    STOP_CONFIRM_TTL = confirm.TTL
 
     def _offer_restore(self, doc, asker=None):
         """A file arrived. Say what it is and ask, do not act.
@@ -1632,27 +1634,25 @@ class TelegramBot:
             self.send_message(self.t("restore_not_a_backup"))
             return
 
-        # Held in memory against a token, exactly like Discord's confirm
-        # flow: the button carries the token, not the payload, so a
-        # 30 kB bundle never has to fit in a callback_data field.
-        import secrets as _secrets
-        import time as _time
-        token = _secrets.token_hex(6)
+        # Held in memory against a token, by the same rules as Discord's
+        # (`confirm`): the button carries the token, not the payload, so
+        # a 30 kB bundle never has to fit in a callback_data field.
         pending = getattr(self, "_pending_restores", None)
         if pending is None:
             pending = self._pending_restores = {}
-        pending.clear()          # one at a time; the newest wins
-        # Who asked, and when — the same record `_offer_stop` keeps, for
-        # the same reason and more of it. A restore overwrites settings,
+        # One at a time; the newest wins (`single`). Who asked, and when —
+        # the same record `_offer_stop` keeps, for the same reason and
+        # more of it. A restore overwrites settings,
         # groups, pins, notes, links and update windows; a stop can be
         # taken back. This side kept neither, so in a group chat any
         # authorised user could press somebody else's button, and a file
         # dropped on Monday was still live on Friday when someone
         # scrolled up and tapped. An audit found the asymmetry on
         # 11.10.2026 and it was the wrong way round.
-        pending[token] = {"bundle": bundle,
-                          "user": str(asker) if asker is not None else "",
-                          "created": _time.time()}
+        token = confirm.offer(
+            pending, {"bundle": bundle},
+            str(asker) if asker is not None else "", time.time(),
+            single=True, nbytes=6)
 
         parts = [k for k in ("settings", "groups", "pinned", "autoupdate",
                              "notes", "links", "update_windows", "ask_major")
@@ -1681,20 +1681,18 @@ class TelegramBot:
         an update can start, protection can be switched on — so the press
         runs `lifecycle.act` from scratch, guards and all.
         """
-        import secrets as _secrets
-        import time as _time
-        token = _secrets.token_hex(6)
         pending = getattr(self, "_pending_stops", None)
         if pending is None:
             pending = self._pending_stops = {}
-        pending.clear()                      # one at a time; the newest wins
-        # Who asked, and when. Discord recorded both from the start; this
-        # side recorded neither, so any authorised user could press
-        # somebody else's button and a question left unanswered on Monday
-        # was still live on Friday when someone scrolled up and tapped.
-        pending[token] = {"arg": arg, "raw": raw_arg,
-                          "user": str(asker) if asker is not None else "",
-                          "created": _time.time()}
+        # One at a time; the newest wins (`single`). Who asked, and when:
+        # Discord recorded both from the start; this side recorded
+        # neither, so any authorised user could press somebody else's
+        # button and a question left unanswered on Monday was still live
+        # on Friday when someone scrolled up and tapped.
+        token = confirm.offer(
+            pending, {"arg": arg, "raw": raw_arg},
+            str(asker) if asker is not None else "", time.time(),
+            single=True, nbytes=6)
         self.send_message(
             self.t(question.key, **question.params) + hint,
             reply_markup={"inline_keyboard": [[
@@ -1756,7 +1754,7 @@ class TelegramBot:
         rec = (getattr(self, "_pending_restores", {}) or {}).pop(token, None)
         if rec is None:
             return self.t("restore_expired"), False
-        if time.time() - rec.get("created", 0) > self.STOP_CONFIRM_TTL:
+        if confirm.expired(rec, time.time(), self.STOP_CONFIRM_TTL):
             return self.t("restore_expired"), False
         bundle = rec.get("bundle")
         if not isinstance(bundle, dict):
@@ -3834,11 +3832,7 @@ class TelegramBot:
         pending = getattr(self, "_pending_restores", None)
         if not pending:
             return
-        now = time.time()
-        for tok in [k for k, v in pending.items()
-                    if now - (v or {}).get("created", 0)
-                    > self.STOP_CONFIRM_TTL]:
-            pending.pop(tok, None)
+        confirm.sweep(pending, time.time(), self.STOP_CONFIRM_TTL)
 
     # Telegram's button presses, one method per family of callback
     # data (core split, D8). Each takes what `_handle_callback` has
@@ -3850,6 +3844,8 @@ class TelegramBot:
         self.answer_callback(callback["id"], self.t("chan_cancelled"))
         if msg_id and chat_id:
             self.remove_buttons(chat_id, msg_id)
+        # Every live stop offer, not only this one: the button carries
+        # no token, and there is only ever one (`single`).
         getattr(self, "_pending_stops", {}).clear()
 
     def _cb_stop_go(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
@@ -3859,24 +3855,17 @@ class TelegramBot:
         # have passed since the question was asked.
         if msg_id and chat_id:
             self.remove_buttons(chat_id, msg_id)
-        _pending = getattr(self, "_pending_stops", {})
-        _tok = data.split(":", 1)[1]
-        rec = _pending.get(_tok)
-        # Fail closed, the way Discord does: no record, no recorded
-        # asker, or a different one, and nothing happens. A stop is
-        # not the place to be generous about who is allowed to answer.
-        if rec is not None and (not rec.get("user")
-                                or rec["user"] != user_id):
+        # Fail closed, the way Discord does — the same `confirm.claim`:
+        # no recorded asker, or a different one, and nothing happens. A
+        # stop is not the place to be generous about who may answer.
+        verdict, rec = confirm.claim(
+            getattr(self, "_pending_stops", {}), data.split(":", 1)[1],
+            user_id, time.time(), ttl=self.STOP_CONFIRM_TTL)
+        if verdict == confirm.NOT_YOURS:
             self.answer_callback(callback["id"],
                                  self.t("chan_confirm_not_yours"))
             return
-        if rec is not None and time.time() - rec.get("created", 0) > \
-                self.STOP_CONFIRM_TTL:
-            _pending.pop(_tok, None)
-            rec = None
-        else:
-            rec = _pending.pop(_tok, None)
-        if rec is None:
+        if verdict != confirm.CLAIMED:
             # The message keeps the answer; the toast only points at
             # it. Saying the same sentence twice in a row reads like
             # a glitch.
@@ -3928,9 +3917,9 @@ class TelegramBot:
         # stays, Alice has nothing left to press. A `/stop` can be
         # re-typed; a restore needs the file back.
         _rtok = data.split(":", 1)[1]
-        _rrec = (getattr(self, "_pending_restores", {}) or {}).get(_rtok)
-        if _rrec is not None and (not _rrec.get("user")
-                                  or _rrec["user"] != user_id):
+        _verdict, _rrec = confirm.gate(
+            getattr(self, "_pending_restores", {}) or {}, _rtok, user_id)
+        if _verdict == confirm.NOT_YOURS:
             self.answer_callback(callback["id"],
                                  self.t("restore_not_yours"))
             return
@@ -3953,7 +3942,7 @@ class TelegramBot:
         # and worse than dead, because it made the sweep and the
         # deadline cover each other, so neither could be falsified
         # on its own. One enforcement, one mutation that finds it.
-        if _rrec is None:
+        if _verdict == confirm.GONE:
             self.answer_callback(callback["id"], "⏳")
             self.send_message(self.t("restore_expired"))
             return

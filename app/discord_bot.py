@@ -33,7 +33,6 @@ The commands that CHANGE something add two more constraints:
 """
 
 import collections
-import secrets
 import threading
 import time
 
@@ -41,6 +40,7 @@ from discord_gateway import DiscordGateway
 from discord_rest import DiscordREST, DiscordRESTError
 from errfmt import clip
 import commands
+import confirm
 import container_info
 import readouts
 import selfrestart
@@ -119,11 +119,9 @@ SLOW_COMMANDS = ("update", "updateall", "cleanup")
 #: post a second, puzzling message under the file.
 ANSWERED = object()
 
-#: How long a confirmation button stays pressable. Deliberately the same
-#: 15 minutes Discord gives the interaction token: past that the button is
-#: dead on Discord's side anyway, and a stale "are you sure?" that still
-#: works an hour later is its own hazard.
-CONFIRM_TTL = 15 * 60
+#: How long a confirmation button stays pressable: `confirm.TTL`, the same
+#: 15 minutes Discord gives the interaction token.
+CONFIRM_TTL = confirm.TTL
 
 #: Life of a deferred interaction token, and the safety margin we keep
 #: from it. Past `DEFER_TOKEN_TTL - DEFER_TOKEN_MARGIN` seconds we don't
@@ -906,21 +904,17 @@ class DiscordBot:
     # runs anything, and only once — `dict.pop` claims the token.
 
     def _new_confirmation(self, action, params, data):
-        now = self._now()
-        for tok, rec in list(self._confirmations.items()):
-            if now - rec["created"] > CONFIRM_TTL:
-                self._confirmations.pop(tok, None)
-        token = secrets.token_hex(8)
-        self._confirmations[token] = {
-            "action": action,
-            "params": params,
-            "user": self._invoker(data),
-            # The original interaction's token, so the press can strip the
-            # buttons off the message it came from.
-            "origin": data.get("token"),
-            "created": now,
-        }
-        return token
+        # The rules (token, deadline, asker) are `confirm`'s, the same
+        # Telegram's /stop and restore follow. Several questions may be
+        # open at once here; the expired ones go first.
+        return confirm.offer(
+            self._confirmations,
+            {"action": action,
+             "params": params,
+             # The original interaction's token, so the press can strip
+             # the buttons off the message it came from.
+             "origin": data.get("token")},
+            self._invoker(data), self._now(), ttl=CONFIRM_TTL)
 
     @staticmethod
     def _confirm_components(action, token, label):
@@ -949,27 +943,18 @@ class DiscordBot:
         if action == "cancel":
             self._confirmations.pop(token, None)
             return self.t("chan_cancelled")
-        rec = self._confirmations.get(token)
-        if rec is None or rec["action"] != action:
-            return self.t("chan_confirm_expired")
-        # Bind to the asker before claiming the token: a failed identity
-        # check must leave the confirmation pressable by its owner.
-        #
-        # Fail CLOSED. The old `rec["user"] and who and who != ...` skipped
-        # the whole check whenever either id was missing, which is the one
-        # case where it matters: an interaction we cannot attribute is
-        # precisely the one that must not be allowed to stop a database.
-        # Both ids have to be present and equal.
-        who = self._invoker(data)
-        if not who or not rec.get("user") or who != rec["user"]:
+        # `confirm.claim`: a token issued for another action is gone; the
+        # asker is checked before the token is claimed, so a refused press
+        # leaves the confirmation pressable by its owner (fail closed:
+        # both ids present and equal); then the deadline; then the pop.
+        # From there the button is spent whatever happens — a press that
+        # fails is not an invitation to press again.
+        verdict, rec = confirm.claim(
+            self._confirmations, token, self._invoker(data), self._now(),
+            action=action, ttl=CONFIRM_TTL)
+        if verdict == confirm.NOT_YOURS:
             return self.t("chan_confirm_not_yours")
-        if self._now() - rec["created"] > CONFIRM_TTL:
-            self._confirmations.pop(token, None)
-            return self.t("chan_confirm_expired")
-        # Claim it. From here the button is spent whatever happens —
-        # a press that fails is not an invitation to press again.
-        rec = self._confirmations.pop(token, None)
-        if rec is None:
+        if verdict != confirm.CLAIMED:
             return self.t("chan_confirm_expired")
         self._retire_buttons(rec)
         if action == "stop":
