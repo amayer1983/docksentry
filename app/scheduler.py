@@ -106,6 +106,45 @@ def cron_matches(expr, now):
     return True
 
 
+def validate_cron(expr):
+    """Validate a 5-field cron expression. Returns (ok, error_message).
+
+    Mirrors the parsing logic in `cron_matches` — if any field would
+    raise ValueError there at runtime, validation fails here. The Web UI
+    asks it on save, `config.check_setting` on loading settings.json.
+    Empty / blank expressions are rejected (cron is required).
+    """
+    if not expr or not expr.strip():
+        return False, "empty"
+    parts = expr.strip().split()
+    if len(parts) != 5:
+        return False, f"need 5 space-separated fields, got {len(parts)}"
+
+    field_names = ("minute", "hour", "day-of-month", "month", "day-of-week")
+    for name, pattern in zip(field_names, parts, strict=True):
+        if pattern == "*":
+            continue
+        try:
+            if "/" in pattern and "-" in pattern.split("/")[0]:
+                range_part, step_part = pattern.split("/", 1)
+                start_s, end_s = range_part.split("-")
+                int(start_s); int(end_s); int(step_part)
+            elif pattern.startswith("*/"):
+                int(pattern[2:])
+            elif "," in pattern:
+                for v in pattern.split(","):
+                    int(v)
+            elif "-" in pattern:
+                start_s, end_s = pattern.split("-")
+                int(start_s); int(end_s)
+            else:
+                int(pattern)
+        except (ValueError, IndexError):
+            return False, f"invalid {name} field: {pattern!r}"
+
+    return True, None
+
+
 def cron_next_ticks(expr, count=3, after=None, max_minutes=60 * 24 * 366):
     """Return the next `count` datetime ticks that match the cron
     expression starting from `after` (default: now), capped at

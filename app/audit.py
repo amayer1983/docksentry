@@ -54,6 +54,40 @@ MAX_VALUE = 120
 #: and covers weeks of ordinary use.
 MAX_ENTRIES = 500
 
+#: The share of the ring that belongs to sign-ins (`/login`: failed,
+#: paused, ok); the rest belongs to everything else. A kind only loses
+#: entries while it holds more than its share, so 600 failed sign-ins
+#: cannot push out the settings change made before them — which is
+#: exactly what they did while it was one ring, measured on 29.11.2026 —
+#: and a busy day of updates cannot push out the sign-ins. Under the cap
+#: nothing changes, and either kind may use room the other leaves.
+SIGNIN_SHARE = 100
+
+
+def _kind(entry):
+    return "signin" if entry.get("action") == "/login" else "action"
+
+
+def trim(entries, limit=MAX_ENTRIES):
+    """`entries` (oldest first) cut to `limit`, oldest first, taking only
+    from a kind that holds more than its share. Order is kept."""
+    over = len(entries) - limit
+    if over <= 0:
+        return entries
+    share = {"signin": SIGNIN_SHARE, "action": limit - SIGNIN_SHARE}
+    held = {"signin": 0, "action": 0}
+    for e in entries:
+        held[_kind(e)] += 1
+    kept = []
+    for e in entries:
+        kind = _kind(e)
+        if over > 0 and held[kind] > share[kind]:
+            held[kind] -= 1
+            over -= 1
+            continue
+        kept.append(e)
+    return kept
+
 
 def redact(params):
     """Form/command parameters with anything secret-looking replaced.
@@ -102,7 +136,18 @@ class AuditLog:
 
     def __init__(self, config):
         self.path = getattr(config, "audit_file", "") or ""
-        self._lock = threading.Lock()
+        # One lock per FILE, not per object. main.py and the Web UI each
+        # built an AuditLog on the same audit.json, each locked against
+        # itself only, and every record is read-modify-write: two
+        # objects, two threads, 120 records each left 120 entries in the
+        # file, not 240 (measured 29.11.2026). The Web UI takes main's
+        # log now as well; the shared lock is what keeps any second
+        # object honest.
+        if self.path:
+            from container_store import path_lock
+            self._lock = path_lock(os.path.abspath(self.path))
+        else:
+            self._lock = threading.Lock()
 
     def record(self, source, actor, action, target="", detail=None):
         """Append one entry.
@@ -132,7 +177,7 @@ class AuditLog:
             with self._lock:
                 entries = self._read()
                 entries.append(entry)
-                atomic_write_json(self.path, entries[-MAX_ENTRIES:])
+                atomic_write_json(self.path, trim(entries))
         except Exception as e:                      # pragma: no cover
             print(f"Audit log error: {e}")
 

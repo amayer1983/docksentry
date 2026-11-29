@@ -137,6 +137,14 @@ def main():
         sys.exit(1)
 
     store = ContainerStore(config)
+    # State kept for a host that left DOCKER_HOSTS: said, never deleted.
+    try:
+        from container_store import stale_host_note
+        _stale = stale_host_note(config, store)
+        if _stale:
+            print(_stale)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not look for state of removed hosts (non-fatal): {e}")
     # Every managed host (#7): the machine we run on, plus anything in
     # DOCKER_HOSTS. With none configured this is a one-item registry whose
     # single entry is the local host, so nothing about a single-host
@@ -150,8 +158,8 @@ def main():
     # it once and hand it to the bot so both share the one update mutex.
     engine = UpdateEngine(config, store, hosts=host_registry)
     bot = TelegramBot(config, store, engine, hosts=host_registry)
-    # One audit log shared by every front end (v2.1). Web UI attaches
-    # its own to the HTTP server; the bots carry it directly.
+    # One audit log shared by every front end (v2.1): the bots carry it
+    # directly, and the Web UI gets this same object below.
     from audit import AuditLog
     audit_log = AuditLog(config)
     bot.audit = audit_log
@@ -358,21 +366,9 @@ def main():
     # safe regardless of why we restarted — only the real placeholder
     # matches the pattern, so all other history paths are no-ops.
     try:
-        import json as _json
         from version import VERSION as _NEW_VERSION
-        if os.path.exists(config.history_file):
-            with open(config.history_file, encoding="utf-8") as f:
-                _hist = _json.load(f)
-            if _hist:
-                last = _hist[-1]
-                detail = last.get("detail", "")
-                if detail.endswith("→ ?)"):
-                    last["detail"] = detail[:-len("?)")] + f"v{_NEW_VERSION})"
-                    # Atomic write (v1.22.1) — see
-                    # container_store.atomic_write_json.
-                    from container_store import atomic_write_json
-                    atomic_write_json(config.history_file, _hist, indent=2)
-                    print(f"History: patched selfupdate entry with new version v{_NEW_VERSION}")
+        if selfupdate.fill_in_version(config.history_file, _NEW_VERSION):
+            print(f"History: patched selfupdate entry with new version v{_NEW_VERSION}")
     except Exception as e:
         print(f"History fixup failed (non-fatal): {e}")
 
@@ -547,7 +543,7 @@ def main():
         web = WebUI(config, checker, bot, store, config.web_port,
                     config.web_password, backend=backend,
                     hosts=host_registry,
-                    restart_discord=restart_discord)
+                    restart_discord=restart_discord, audit=audit_log)
         web.start()
 
     # Version + debug state up front — the container log is often the only

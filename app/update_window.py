@@ -26,6 +26,40 @@ def _parse_hhmm(value):
         return None
 
 
+def readable_window(window):
+    """`window` as the setter stores it, or None when it cannot be used.
+
+    For a window that comes from somewhere other than the setter — a
+    backup bundle. Start and end must be HH:MM; weekdays are kept as
+    `set_update_window` keeps them, numbers 0–6, sorted, once each. A
+    weekday list that was given but holds none of those is unusable, not
+    "every day" — the same rule `is_window_open` applies.
+    """
+    if not isinstance(window, dict):
+        return None
+    start, end = window.get("start"), window.get("end")
+    if not (isinstance(start, str) and isinstance(end, str)
+            and _parse_hhmm(start) and _parse_hhmm(end)):
+        return None
+    raw = window.get("weekdays") or []
+    if not isinstance(raw, (list, tuple)):
+        return None
+    days = set()
+    for d in raw:
+        if isinstance(d, bool):
+            continue
+        if isinstance(d, float) and d.is_integer():
+            d = int(d)
+        elif isinstance(d, str) and d.strip().isdigit():
+            d = int(d.strip())
+        if isinstance(d, int) and 0 <= d <= 6:
+            days.add(d)
+    if raw and not days:
+        return None
+    return {"start": start.strip(), "end": end.strip(),
+            "weekdays": sorted(days)}
+
+
 def is_window_open(window, now=None):
     """window: dict with keys 'start', 'end', 'weekdays' — or None / empty.
 
@@ -40,6 +74,17 @@ def is_window_open(window, now=None):
     """
     if not window:
         return True
+    # A window that is there but cannot be read is a restriction somebody
+    # set: closed, like unreadable weekdays below. Until 29.11.2026 a
+    # window that was not an object, or weekdays that were a number,
+    # raised here — inside the auto-update selection for every container
+    # at once, so one damaged entry stopped the auto-updates of all the
+    # others on that host (measured).
+    if not isinstance(window, dict) or not isinstance(
+            window.get("weekdays") or [], (list, tuple)):
+        print(f"Update window {str(window)[:80]!r} cannot be read — "
+              f"treated as closed until it is set again")
+        return False
     start = _parse_hhmm(window.get("start", ""))
     end = _parse_hhmm(window.get("end", ""))
     if start is None or end is None or start == end:

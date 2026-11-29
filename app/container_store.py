@@ -133,6 +133,7 @@ def atomic_write_json(path, data, **dump_kwargs):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
+        sync_dir(d)
     except BaseException:
         # Our own temp file, named by us — safe to remove, and nobody
         # else can be holding it. Leaving it behind would litter the
@@ -142,6 +143,106 @@ def atomic_write_json(path, data, **dump_kwargs):
         except OSError:
             pass
         raise
+
+
+def sync_dir(directory):
+    """fsync a directory, so a rename in it reaches the disk.
+
+    The rename is an entry in the directory, not in the file: syncing
+    the temp file makes its bytes durable, but after a power cut the
+    directory can still name the old file. Best effort — some
+    filesystems refuse to sync a directory, and that is not a failed
+    write.
+    """
+    try:
+        fd = os.open(directory or ".", os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+# ── update_history.json ────────────────────────────────────────────────
+#: How many entries update_history.json keeps. One number for every
+#: writer: the update checker and the self-update each had their own
+#: `[-100:]`, and the start's version fill-in wrote back whatever it read.
+HISTORY_KEEP = 100
+
+
+def read_history(path):
+    """update_history.json as a list of entry dicts.
+
+    `[]` when the file is missing (nothing said), and `[]` with one log
+    line when it cannot be used: not readable, not UTF-8, not JSON, or
+    not a list. Entries that are not objects are left out — every reader
+    does `.get` on them. The one reader for the file, so a stray byte or
+    a wrong shape is the same answer everywhere instead of an exception
+    in whichever page or update happened to read it first.
+    """
+    if not path or not os.path.exists(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (ValueError, OSError) as e:
+        print(f"Failed to read {path}: {e}")
+        return []
+    if not isinstance(data, list):
+        print(f"Failed to read {path}: expected a list, got "
+              f"{type(data).__name__}")
+        return []
+    return [h for h in data if isinstance(h, dict)]
+
+
+def append_history(path, entry):
+    """Add one entry, keep the newest `HISTORY_KEEP`. Raises OSError.
+
+    Read, appended and written under the file's lock (P1): two hosts
+    finishing an update in the same moment each read the old list, and
+    the later write lost the other's entry — its update was gone from the
+    history and from "already updated" (Q16i). The self-update wrote
+    without the lock until 29.11.2026.
+    """
+    with path_lock(path):
+        history = read_history(path)
+        history.append(entry)
+        atomic_write_json(path, history[-HISTORY_KEEP:], indent=2)
+
+
+# ── Checked on the way out ─────────────────────────────────────────────
+# Every state file is one a person can edit and a backup can fill, so
+# what the store hands out is checked entry by entry: a link that
+# `is_safe_link` refuses, a note that is not text, a group that is not an
+# object, a list entry that is not a name. Until 29.11.2026 a hand-planted
+# `javascript:` link came back from `get_link` and went out in /changelog.
+# Each one left out is said once per process, not on every read — these
+# getters run on every page.
+_SAID = set()
+_SAID_GUARD = threading.Lock()
+
+
+def _left_out(path, key, why):
+    with _SAID_GUARD:
+        if (path, key) in _SAID:
+            return
+        _SAID.add((path, key))
+    print(f"{os.path.basename(path)}: entry {str(key)[:80]!r} left out "
+          f"({why})")
+
+
+def _names(path, items):
+    """The entries of a list file that are names (strings)."""
+    out = []
+    for item in items:
+        if isinstance(item, str):
+            out.append(item)
+        else:
+            _left_out(path, repr(item), "not a container name")
+    return out
 
 
 # ── Serialising the writers ────────────────────────────────────────────
@@ -223,7 +324,7 @@ class ContainerStore:
         return self._load(self.pinned_file)
 
     def save_pinned(self, names):
-        self._save(self.pinned_file, names)
+        return self._save(self.pinned_file, names)
 
     def is_pinned(self, name):
         """Is `name` pinned? An unreadable pin list answers YES.
@@ -287,7 +388,7 @@ class ContainerStore:
         return self._load(self.autoupdate_file)
 
     def save_autoupdate(self, names):
-        self._save(self.autoupdate_file, names)
+        return self._save(self.autoupdate_file, names)
 
     def is_auto(self, name):
         return name in self.get_autoupdate()
@@ -453,7 +554,22 @@ class ContainerStore:
     # any other group automatically.
 
     def get_groups(self):
-        return self._load_dict(self.groups_file)
+        """Groups that are objects, each with a list of member names."""
+        out = {}
+        for gid, group in self._load_dict(self.groups_file).items():
+            if not isinstance(group, dict):
+                _left_out(self.groups_file, gid, "not a group")
+                continue
+            members = group.get("containers")
+            if members is None:
+                out[gid] = group
+                continue
+            if not isinstance(members, list):
+                _left_out(self.groups_file, gid, "member list is not a list")
+                members = []
+            out[gid] = dict(group, containers=_names(self.groups_file,
+                                                     members))
+        return out
 
     def get_group(self, group_id):
         return self.get_groups().get(group_id)
@@ -537,7 +653,14 @@ class ContainerStore:
     # { container_name: "free-text note" }
 
     def get_notes(self):
-        return self._load_dict(self.notes_file)
+        """Notes that are text."""
+        out = {}
+        for name, note in self._load_dict(self.notes_file).items():
+            if isinstance(note, str):
+                out[name] = note
+            else:
+                _left_out(self.notes_file, name, "not text")
+        return out
 
     def get_note(self, name):
         return self.get_notes().get(name, "")
@@ -560,7 +683,16 @@ class ContainerStore:
     # OCI `image.source` label auto-detection when not set.
 
     def get_links(self):
-        return self._load_dict(self.links_file)
+        """Links that `is_safe_link` accepts — the rule every write path
+        applies, now on the read as well."""
+        out = {}
+        for name, url in self._load_dict(self.links_file).items():
+            if isinstance(url, str) and is_safe_link(url):
+                out[name] = url
+            else:
+                _left_out(self.links_file, name,
+                          "not a safe http(s) link")
+        return out
 
     def get_link(self, name):
         return self.get_links().get(name, "")
@@ -608,14 +740,18 @@ class ContainerStore:
             try:
                 with open(path, encoding="utf-8") as f:
                     data = json.load(f)
-            except (json.JSONDecodeError, IOError) as e:
+            # ValueError, not JSONDecodeError: one stray non-UTF-8 byte
+            # raises UnicodeDecodeError, which is neither that nor an
+            # OSError, and `is_pinned` raised instead of failing closed
+            # (measured 29.11.2026). Both are ValueErrors.
+            except (ValueError, OSError) as e:
                 print(f"Failed to read {path}: {e}")
                 return False, []
         if not isinstance(data, list):
             print(f"Failed to read {path}: expected a list, got "
                   f"{type(data).__name__}")
             return False, []
-        return True, data
+        return True, _names(path, data)
 
     @staticmethod
     def _save(path, names):
@@ -623,6 +759,10 @@ class ContainerStore:
         list-shaped files (pinned, autoupdate, ask_before_major). The
         v1.22.0 fix patched the dict path but missed this one — fixed
         in v1.22.1 via the shared atomic_write_json helper.
+
+        True when it was written, False when it was not (and said so).
+        `backup.restore` reported files as restored that this had failed
+        to write, because nothing told it.
         """
         with path_lock(path):
             try:
@@ -633,6 +773,8 @@ class ContainerStore:
                 # `<path>.tmp` here would hit nothing, or somebody
                 # else's leftover.
                 print(f"Failed to save {path}: {e}")
+                return False
+        return True
 
     @staticmethod
     def _load_dict(path):
@@ -642,7 +784,7 @@ class ContainerStore:
             try:
                 with open(path, encoding="utf-8") as f:
                     data = json.load(f)
-            except (json.JSONDecodeError, IOError) as e:
+            except (ValueError, OSError) as e:     # see _load_checked
                 print(f"Failed to read {path}: {e}")
                 return {}
         return data if isinstance(data, dict) else {}
@@ -659,6 +801,57 @@ class ContainerStore:
             except OSError as e:
                 # See `_save` — the temp file cleans itself up now.
                 print(f"Failed to save {path}: {e}")
+                return False
+        return True
+
+
+def hosts_in_state(store):
+    """`{host: entries}` for every host the state files name, local
+    included. Counts entries, not containers: a pin and a note on one
+    container are two."""
+    found = {}
+
+    def _count(key):
+        if isinstance(key, str):
+            host = split_host_key(key)[0]
+            found[host] = found.get(host, 0) + 1
+
+    for getter in ("get_pinned", "get_autoupdate", "get_ask_before_major",
+                   "get_trust_running", "get_protect_stop"):
+        for key in getattr(store, getter)():
+            _count(key)
+    for getter in ("get_cooldowns", "get_pending_major", "get_notes",
+                   "get_links", "get_update_windows"):
+        for key in getattr(store, getter)():
+            _count(key)
+    for group in store.get_groups().values():
+        for key in group.get("containers") or []:
+            _count(key)
+    return found
+
+
+def stale_host_note(config, store):
+    """The start log's line about hosts the state still keeps entries
+    for but that are not configured any more, or "".
+
+    Said, not cleaned up: the entries do nothing while the host is gone,
+    and they apply again the day a host with that name is added back —
+    which may be another machine. Deleting them would lose a setup over
+    a typo in DOCKER_HOSTS.
+    """
+    managed = {LOCAL_HOST} | {
+        str(h.get("name", "")).strip().lower()
+        for h in (getattr(config, "docker_hosts", None) or [])
+        if isinstance(h, dict)}
+    stale = {h: n for h, n in hosts_in_state(store).items()
+             if h.lower() not in managed}
+    if not stale:
+        return ""
+    names = ", ".join(f"{h} ({n} entr{'y' if n == 1 else 'ies'})"
+                      for h, n in sorted(stale.items()))
+    return (f"Kept state for host(s) not in DOCKER_HOSTS: {names}. Nothing "
+            f"is done with it; it applies again if a host with that name "
+            f"is added back.")
 
 
 # ── Multi-host: one store, container names keyed per host (#7) ─────────

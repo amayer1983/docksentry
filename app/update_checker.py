@@ -2254,8 +2254,11 @@ class UpdateChecker:
             if os.path.exists(self.config.disk_warn_state_file):
                 with open(self.config.disk_warn_state_file, encoding="utf-8") as f:
                     state = json.load(f)
-        except (json.JSONDecodeError, OSError):
+        # ValueError covers a stray non-UTF-8 byte as well as bad JSON.
+        except (ValueError, OSError):
             pass
+        if not isinstance(state, dict):
+            state = {}
 
         last_warn_iso = state.get("last_warn", "")
         try:
@@ -2426,23 +2429,10 @@ class UpdateChecker:
         _host = getattr(self.backend, "name", _LOCAL) or _LOCAL
         if _host != _LOCAL:
             entry["host"] = _host
-        # Read, appended and written under the file's lock (P1): two
-        # hosts finishing an update in the same moment each read the old
-        # list, and the later write lost the other's entry — its update
-        # was gone from the history and from "already updated" (Q16i).
-        from container_store import atomic_write_json, path_lock
-        with path_lock(self.config.history_file):
-            history = []
-            if os.path.exists(self.config.history_file):
-                try:
-                    with open(self.config.history_file, encoding="utf-8") as f:
-                        history = json.load(f)
-                except (json.JSONDecodeError, IOError):
-                    pass
-            history.append(entry)
-            # Keep last 100 entries — atomic write (v1.22.1)
-            history = history[-100:]
-            atomic_write_json(self.config.history_file, history, indent=2)
+        # Under the file's lock, capped, through the one writer the
+        # self-update uses too (see `append_history`).
+        from container_store import append_history
+        append_history(self.config.history_file, entry)
 
     @staticmethod
     def _own_id_candidates():

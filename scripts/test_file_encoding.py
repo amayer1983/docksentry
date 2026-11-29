@@ -56,6 +56,12 @@ for dirpath, _dirs, files in os.walk(APP):
                     or getattr(node.func, "attr", None))
             if name not in ("open", "fdopen"):
                 continue
+            # `os.open` takes flags and hands back a descriptor; there is
+            # no text mode to name an encoding for (`sync_dir`).
+            if (isinstance(node.func, ast.Attribute)
+                    and getattr(node.func.value, "id", None) == "os"
+                    and node.func.attr == "open"):
+                continue
             mode = ""
             if (len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
                     and isinstance(node.args[1].value, str)):
@@ -70,7 +76,9 @@ for dirpath, _dirs, files in os.walk(APP):
 # The counter-direction first: these are statements about a set, and an
 # empty set satisfies every one of them. If the walk ever stops finding
 # files, this says so instead of going quiet.
-checks["the scan finds the text-mode file calls"] = len(text_calls) >= 40
+# 30, not 40: on 29.11.2026 eight readers of update_history.json became
+# one (`container_store.read_history`) and the count went from 43 to 36.
+checks["the scan finds the text-mode file calls"] = len(text_calls) >= 30
 checks["…and the binary ones too"] = len(binary_calls) >= 1
 
 missing = [where for where, has_enc in text_calls if not has_enc]

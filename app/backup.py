@@ -197,7 +197,13 @@ def write_local(config, store, version, keep=KEEP, when=None):
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
+                # Synced like every state write: the copy exists for
+                # the day the rest is lost, a power cut included.
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, path)
+            from container_store import sync_dir
+            sync_dir(directory)
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -210,17 +216,40 @@ def write_local(config, store, version, keep=KEEP, when=None):
     return path
 
 
+_STAMP = re.compile(r"(\d{8}-\d{6})\.json$")
+
+
+def _by_age(directory, names):
+    """`names` oldest first, by the timestamp in the name.
+
+    Not by the name itself. The instance part comes before the time, so
+    once BOT_LABEL changed the old name sorted after the new one: six
+    August copies of `zeus` and three October ones of `atlas`, and
+    `prune(keep=5)` removed the three new ones (measured 29.11.2026). The
+    same volume holds both names after a rename, so it does happen. A
+    name without a timestamp goes by the file's modification time.
+    """
+    def _key(name):
+        m = _STAMP.search(name)
+        if m:
+            return m.group(1), name
+        try:
+            when = datetime.fromtimestamp(
+                os.path.getmtime(os.path.join(directory, name)))
+        except OSError:
+            when = datetime.fromtimestamp(0)
+        return when.strftime("%Y%m%d-%H%M%S"), name
+    return sorted(names, key=_key)
+
+
 def prune(directory, keep=KEEP):
     """Keep the newest `keep` backups, delete the rest. Returns removed."""
     try:
-        names = sorted(n for n in os.listdir(directory)
-                       if n.startswith("docksentry-backup-")
-                       and n.endswith(".json"))
+        names = _by_age(directory, [n for n in os.listdir(directory)
+                                    if n.startswith("docksentry-backup-")
+                                    and n.endswith(".json")])
     except OSError:
         return []
-    # The timestamp is fixed-width and last, so lexical order is
-    # chronological order for any one instance — and mixing instances in
-    # one directory does not happen: this is a container's own volume.
     removed = []
     for name in names[:-keep] if keep > 0 else names:
         try:
@@ -235,9 +264,9 @@ def newest_local(config):
     """The most recent local copy, or "" — for offering a restore."""
     directory = local_dir(config)
     try:
-        names = sorted(n for n in os.listdir(directory)
-                       if n.startswith("docksentry-backup-")
-                       and n.endswith(".json"))
+        names = _by_age(directory, [n for n in os.listdir(directory)
+                                    if n.startswith("docksentry-backup-")
+                                    and n.endswith(".json")])
     except OSError:
         return ""
     return os.path.join(directory, names[-1]) if names else ""
@@ -369,6 +398,19 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
     `t` is the caller's translator: the notes this adds to `restored`
     and `errors` go into its reply, so they are in its language. Without
     one, the instance's language at the time the note is written.
+
+    All or nothing (29.11.2026). Every file is planned first, from the
+    bundle held to the setters' own rules — a note kept to 2000
+    characters, a group's wait to 0–600, a container in one group, a
+    window that `is_window_open` can read, a setting of the right type
+    (`config.check_setting`) — and what cannot be used is left out and
+    counted in `errors`. Then the files are written, under their locks.
+    If one write fails, every file already written goes back to what it
+    was, the settings in memory and on disk too, and `RestoreFailed`
+    says which file. Before, the saves printed their OSError and carried
+    on: a read-only data directory answered "restored: pinned, notes,
+    update_windows" with nothing on disk (measured), and a failure in
+    the middle left half a backup over half the old state.
     """
     def _say(key, **kw):
         if t is not None:
@@ -388,7 +430,7 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
     # dock8520/ pin, group and note to it. Kept entries are counted and
     # said, because a restore that silently decides what survives is
     # only one step better than one that silently wipes.
-    from container_store import split_host_key
+    from container_store import split_host_key, path_lock
     covered = bundle_hosts(bundle)
     kept = {}   # host -> how many current entries were preserved
 
@@ -409,129 +451,287 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
                 merged[key] = value
                 kept[host] = kept.get(host, 0) + 1
         return merged
-    # Settings — apply via the PERSISTENT_KEYS allowlist so
-    # we don't accept arbitrary attribute injection.
-    if isinstance(bundle.get("settings"), dict):
-        try:
+
+    left_out = {}   # section -> entries that could not be used
+
+    def _skip(section):
+        left_out[section] = left_out.get(section, 0) + 1
+
+    # Every store file this may write, locked for the whole of it so a
+    # toggle in between cannot be lost under the restore or half-undone
+    # by a rollback. Sorted, so two restores take them in one order.
+    files = [getattr(store, a, None) for a in (
+        "pinned_file", "autoupdate_file", "ask_before_major_file",
+        "groups_file", "notes_file", "links_file", "update_windows_file")]
+    locks = [path_lock(p) for p in sorted({f for f in files if f})]
+    for lock in locks:
+        lock.acquire()
+    try:
+        # ── plan ────────────────────────────────────────────────────
+        settings_plan = None   # (values to set, signin_kept, open_choice)
+        if isinstance(bundle.get("settings"), dict):
+            from config import check_setting, UNUSABLE
             # While a password is set, the sign-in stays as it is on all
             # three doors: changing it takes the current password, under
             # Settings, and a file is not that. Without one, the bundle's
             # comes along as before.
             keep_signin = bool(getattr(config, "web_password", "") or "")
             signin_kept = False
+            values = {}
+            unusable = []
             for key, value in bundle["settings"].items():
                 if key in persistent_keys:
                     if keep_signin and key in SIGNIN_KEYS:
                         signin_kept |= value != getattr(config, key, None)
                         continue
-                    setattr(config, key, value)
-            if open_choice and bundle["settings"].get(
-                    "web_auth_disabled") is True:
+                    got, _note = check_setting(key, value)
+                    if got is UNUSABLE:
+                        unusable.append(key)
+                        continue
+                    values[key] = got
+            if unusable:
+                errors.append(_say("restore_settings_unusable",
+                                   keys=", ".join(sorted(unusable))))
+            settings_plan = (values, signin_kept,
+                             open_choice and bundle["settings"].get(
+                                 "web_auth_disabled") is True)
+
+        writes = []   # (label, path, save) in the order they are written
+        if isinstance(bundle.get("pinned"), list):
+            data = _keep_list(
+                [str(x) for x in bundle["pinned"] if isinstance(x, str)],
+                store.get_pinned())
+            writes.append(("pinned", getattr(store, "pinned_file", None),
+                           lambda d=data: store.save_pinned(d)))
+        if isinstance(bundle.get("autoupdate"), list):
+            data = _keep_list(
+                [str(x) for x in bundle["autoupdate"] if isinstance(x, str)],
+                store.get_autoupdate())
+            writes.append(("autoupdate", getattr(store, "autoupdate_file",
+                                                 None),
+                           lambda d=data: store.save_autoupdate(d)))
+        if isinstance(bundle.get("ask_major"), list):
+            # No public save_ask_before_major — write through the same
+            # _save the toggle uses.
+            data = _keep_list(
+                [str(x) for x in bundle["ask_major"] if isinstance(x, str)],
+                store.get_ask_before_major())
+            writes.append(("ask_major", store.ask_before_major_file,
+                           lambda d=data: store._save(
+                               store.ask_before_major_file, d)))
+        if isinstance(bundle.get("groups"), dict):
+            # Groups are keyed by id, not by host — a current group
+            # survives when the bundle does not have its id AND every
+            # container in it lives on an uncovered host. A group the
+            # bundle knows, or one that mixes covered containers in, is
+            # the bundle's to define. Each one held to `save_group`'s
+            # rules: a name, member names, a wait of 0–600, a container
+            # in one group only (the first that names it).
+            merged_groups = {}
+            taken = set()
+            for gid, group in bundle["groups"].items():
+                if not isinstance(group, dict):
+                    _skip("groups")
+                    continue
+                members = group.get("containers")
+                if not isinstance(members, list):
+                    if members is not None:
+                        _skip("groups")
+                    members = []
+                names = []
+                for c in members:
+                    c = c.strip() if isinstance(c, str) else ""
+                    if not c:
+                        _skip("groups")
+                    elif c in taken:
+                        _skip("groups")
+                    elif c not in names:
+                        names.append(c)
+                # Emptied by the one-group rule: gone, as `save_group`
+                # drops a group it empties. One that came empty stays.
+                if members and not names:
+                    continue
+                taken.update(names)
+                try:
+                    wait = max(0, min(int(group.get("wait_seconds", 30)),
+                                      600))
+                except (ValueError, TypeError):
+                    wait = 30
+                name = group.get("name")
+                clean = dict(group, containers=names, wait_seconds=wait,
+                             name=(name.strip() if isinstance(name, str)
+                                   and name.strip() else str(gid)))
+                if "restart_dependents" in group:
+                    clean["restart_dependents"] = bool(
+                        group["restart_dependents"])
+                merged_groups[str(gid)] = clean
+            for gid, group in (store.get_groups() or {}).items():
+                if gid in merged_groups or not isinstance(group, dict):
+                    continue
+                members = [str(c) for c in (group.get("containers") or [])]
+                if members and all(split_host_key(c)[0] not in covered
+                                   for c in members):
+                    merged_groups[gid] = group
+                    for c in members:
+                        kept[split_host_key(c)[0]] = (
+                            kept.get(split_host_key(c)[0], 0) + 1)
+            writes.append(("groups", store.groups_file,
+                           lambda d=merged_groups: store._save_dict(
+                               store.groups_file, d)))
+        if isinstance(bundle.get("notes"), dict):
+            # Text, stripped, at most 2000 characters, and an empty one
+            # not stored — what `set_note` does.
+            clean_notes = {}
+            for k, v in bundle["notes"].items():
+                if not isinstance(v, str):
+                    _skip("notes")
+                    continue
+                if v.strip():
+                    clean_notes[str(k)] = v.strip()[:2000]
+            data = _keep_dict(clean_notes, store.get_notes())
+            writes.append(("notes", store.notes_file,
+                           lambda d=data: store._save_dict(
+                               store.notes_file, d)))
+        if isinstance(bundle.get("links"), dict):
+            # Links are the one section that gets rendered as an
+            # `<a href>` (#52) — everything else in a bundle ends
+            # up as escaped text. Writing them through _save_dict
+            # raw bypassed set_link and therefore the validator,
+            # so a hand-edited backup file could plant
+            # `javascript:…` in container_links.json and have the
+            # Web UI hand it to the browser on the next render.
+            # A backup is a file, not a trusted channel: it
+            # arrives over an unauthenticated-by-content upload
+            # and nothing about "the user picked it" says the
+            # user wrote it.
+            #
+            # Every entry goes through the same is_safe_link the
+            # live write path uses. Rejects are dropped and
+            # COUNTED — swallowing them silently would restore a
+            # bundle "successfully" while quietly losing data the
+            # user believes is back.
+            from container_store import is_safe_link as _is_safe_link
+            clean_links = {}
+            for k, v in bundle["links"].items():
+                if isinstance(k, str) and isinstance(v, str) and _is_safe_link(v.strip()):
+                    clean_links[k] = v.strip()
+                else:
+                    dropped_links += 1
+            data = _keep_dict(clean_links, store.get_links())
+            # The import toast prints `restored` verbatim, so the
+            # count has to travel inside it to be seen at all.
+            writes.append(("links" if not dropped_links
+                           else f"links ({dropped_links} unsafe dropped)",
+                           store.links_file,
+                           lambda d=data: store._save_dict(
+                               store.links_file, d)))
+        if isinstance(bundle.get("update_windows"), dict):
+            # Read the way `is_window_open` reads one and stored the way
+            # `set_update_window` stores one. A window that cannot be
+            # read is left out and counted, not written as it was.
+            from update_window import readable_window
+            clean_windows = {}
+            for k, v in bundle["update_windows"].items():
+                w = readable_window(v)
+                if w is None:
+                    _skip("update_windows")
+                else:
+                    clean_windows[str(k)] = w
+            data = _keep_dict(clean_windows, store.get_update_windows())
+            writes.append(("update_windows", store.update_windows_file,
+                           lambda d=data: store._save_dict(
+                               store.update_windows_file, d)))
+
+        # ── write, or put everything back ───────────────────────────
+        # What every file holds now, before anything is written — the
+        # rollback writes these bytes back, or removes a file that was
+        # not there. One that cannot even be read stops the restore here,
+        # with nothing changed.
+        settings_file = getattr(config, "settings_file", "") or ""
+        seen_file = getattr(config, "settings_seen_file", "") or ""
+        snapshot = {}       # path -> bytes before, None if missing
+        attrs = {}          # config attribute -> value before
+        paths = ([settings_file, seen_file] if settings_plan is not None
+                 else []) + [path for _l, path, _s in writes]
+        for path in paths:
+            if path and path not in snapshot:
+                try:
+                    snapshot[path] = _read_bytes(path)
+                except OSError:
+                    raise RestoreFailed(_say("restore_write_failed",
+                                             file=os.path.basename(path)))
+
+        failed = None
+        if settings_plan is not None:
+            values, signin_kept, opened = settings_plan
+            for key in list(values) + (["web_auth_disabled"]
+                                       if opened else []):
+                attrs[key] = getattr(config, key, _MISSING)
+            for key, value in values.items():
+                setattr(config, key, value)
+            if opened:
                 # A password in the bundle still wins: save_persistent
                 # drops the choice as soon as one is in force.
                 config.web_auth_disabled = True
-            config.save_persistent()
-            restored.append("settings")
-            if signin_kept:
-                restored.append(_say("restore_signin_kept"))
-            # A bundle exported without its secrets leaves the ones set
-            # here alone — nothing in it says to clear them. What is not
-            # set here either is named, so nobody wonders later why a
-            # channel went quiet.
-            omitted = bundle.get("secrets_omitted")
-            if isinstance(omitted, list) and omitted:
-                names = sorted({k for k in omitted
-                                if isinstance(k, str) and k in persistent_keys})
-                missing = [k for k in names if not getattr(config, k, None)]
-                restored.append(_say("restore_secrets_kept"))
-                if missing:
-                    errors.append(_say("restore_secrets_missing",
-                                       keys=", ".join(missing)))
-        except Exception as e:
-            errors.append(f"settings: {str(e)[:100]}")
-    # Lists — pinned, autoupdate, ask_major
-    if isinstance(bundle.get("pinned"), list):
-        store.save_pinned(_keep_list(
-            [str(x) for x in bundle["pinned"] if isinstance(x, str)],
-            store.get_pinned()))
-        restored.append("pinned")
-    if isinstance(bundle.get("autoupdate"), list):
-        store.save_autoupdate(_keep_list(
-            [str(x) for x in bundle["autoupdate"] if isinstance(x, str)],
-            store.get_autoupdate()))
-        restored.append("autoupdate")
-    if isinstance(bundle.get("ask_major"), list):
-        # No public save_ask_before_major — write through
-        # the same _save the toggle uses. Coerce to str just
-        # to be paranoid about malformed bundles.
-        store._save(store.ask_before_major_file, _keep_list(
-            [str(x) for x in bundle["ask_major"] if isinstance(x, str)],
-            store.get_ask_before_major()))
-        restored.append("ask_major")
-    # Dicts — groups, notes, links, update_windows. Just
-    # write them through the existing _save_dict so the
-    # atomic-write path applies.
-    if isinstance(bundle.get("groups"), dict):
-        # Groups are keyed by id, not by host — a current group survives
-        # when the bundle does not have its id AND every container in it
-        # lives on an uncovered host. A group the bundle knows, or one
-        # that mixes covered containers in, is the bundle's to define.
-        merged_groups = dict(bundle["groups"])
-        for gid, group in (store.get_groups() or {}).items():
-            if gid in merged_groups or not isinstance(group, dict):
-                continue
-            members = [str(c) for c in (group.get("containers") or [])]
-            if members and all(split_host_key(c)[0] not in covered
-                               for c in members):
-                merged_groups[gid] = group
-                for c in members:
-                    kept[split_host_key(c)[0]] = (
-                        kept.get(split_host_key(c)[0], 0) + 1)
-        store._save_dict(store.groups_file, merged_groups)
-        restored.append("groups")
-    if isinstance(bundle.get("notes"), dict):
-        store._save_dict(store.notes_file,
-                         _keep_dict(bundle["notes"], store.get_notes()))
-        restored.append("notes")
-    if isinstance(bundle.get("links"), dict):
-        # Links are the one section that gets rendered as an
-        # `<a href>` (#52) — everything else in a bundle ends
-        # up as escaped text. Writing them through _save_dict
-        # raw bypassed set_link and therefore the validator,
-        # so a hand-edited backup file could plant
-        # `javascript:…` in container_links.json and have the
-        # Web UI hand it to the browser on the next render.
-        # A backup is a file, not a trusted channel: it
-        # arrives over an unauthenticated-by-content upload
-        # and nothing about "the user picked it" says the
-        # user wrote it.
-        #
-        # Every entry goes through the same is_safe_link the
-        # live write path uses. Rejects are dropped and
-        # COUNTED — swallowing them silently would restore a
-        # bundle "successfully" while quietly losing data the
-        # user believes is back.
-        from container_store import is_safe_link as _is_safe_link
-        clean_links = {}
-        for k, v in bundle["links"].items():
-            if isinstance(k, str) and isinstance(v, str) and _is_safe_link(v.strip()):
-                clean_links[k] = v.strip()
+            if config.save_persistent() is False:
+                failed = os.path.basename(settings_file) or "settings.json"
             else:
-                dropped_links += 1
-        store._save_dict(store.links_file,
-                         _keep_dict(clean_links, store.get_links()))
-        # The import toast prints `restored` verbatim, so the
-        # count has to travel inside it to be seen at all.
-        restored.append("links" if not dropped_links
-                        else f"links ({dropped_links} unsafe dropped)")
-        if dropped_links:
-            errors.append(
-                f"links: {dropped_links} entry/entries rejected by the "
-                f"URL validator (not http/https, or unsafe characters)")
-    if isinstance(bundle.get("update_windows"), dict):
-        store._save_dict(store.update_windows_file, _keep_dict(
-            bundle["update_windows"], store.get_update_windows()))
-        restored.append("update_windows")
+                restored.append("settings")
+                if signin_kept:
+                    restored.append(_say("restore_signin_kept"))
+                # A bundle exported without its secrets leaves the ones
+                # set here alone — nothing in it says to clear them.
+                # What is not set here either is named, so nobody
+                # wonders later why a channel went quiet.
+                omitted = bundle.get("secrets_omitted")
+                if isinstance(omitted, list) and omitted:
+                    names = sorted({k for k in omitted
+                                    if isinstance(k, str)
+                                    and k in persistent_keys})
+                    missing = [k for k in names
+                               if not getattr(config, k, None)]
+                    restored.append(_say("restore_secrets_kept"))
+                    if missing:
+                        errors.append(_say("restore_secrets_missing",
+                                           keys=", ".join(missing)))
+        for label, path, save in writes if failed is None else ():
+            if save() is False:
+                failed = os.path.basename(path or label)
+                break
+            restored.append(label)
+
+        if failed is not None:
+            for key, value in attrs.items():
+                if value is _MISSING:
+                    try:
+                        delattr(config, key)
+                    except AttributeError:
+                        pass
+                else:
+                    setattr(config, key, value)
+            not_back = []
+            for path, data in snapshot.items():
+                try:
+                    _put_back(path, data)
+                except OSError:
+                    not_back.append(os.path.basename(path))
+            if not_back:
+                raise RestoreFailed(_say("restore_rollback_failed",
+                                         file=failed,
+                                         files=", ".join(not_back)))
+            raise RestoreFailed(_say("restore_write_failed", file=failed))
+    finally:
+        for lock in reversed(locks):
+            lock.release()
+
+    for section in ("notes", "groups", "update_windows"):
+        if left_out.get(section):
+            errors.append(_say("restore_left_out", section=section,
+                               n=left_out[section]))
+    if dropped_links:
+        errors.append(
+            f"links: {dropped_links} entry/entries rejected by the "
+            f"URL validator (not http/https, or unsafe characters)")
 
     if kept:
         total = sum(kept.values())
@@ -554,3 +754,46 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
             f"manage: {', '.join(foreign)} — restored anyway; they take "
             f"effect if the host is added to DOCKER_HOSTS")
     return restored, errors, dropped_links
+
+
+class RestoreFailed(Exception):
+    """A restore that wrote nothing in the end: a write failed and every
+    file written before it was put back. The message is the caller's
+    sentence, in the caller's language."""
+
+
+_MISSING = object()
+
+
+def _read_bytes(path):
+    """A file's bytes, or None when there is none."""
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def _put_back(path, data):
+    """Return `path` to `data` (bytes), or remove it when `data` is None.
+    Atomic like every other write here, and 0600 like them."""
+    if data is None:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        return
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory,
+                               prefix=os.path.basename(path) + ".",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise

@@ -476,6 +476,123 @@ LOGGABLE_PERSISTENT_KEYS = {
 # anywhere to be treated as secret; they are named here so that a later
 # reader can see the decision was made rather than missed.
 
+# ── Checking a saved value (29.11.2026) ───────────────────────────────
+# settings.json is a file a person can edit and a restore can fill, and
+# every value in it used to be taken as it stood: `monitor_interval_seconds:
+# "abc"`, `cron_schedule: "nonsense-value"`, `auto_cleanup: "maybe"` all
+# came through unchanged and unsaid (measured). The type each setting must
+# have is the type of its environment default; the two keys without an
+# environment variable are named here.
+SETTING_TYPES = dict({k: type(v) for k, v in PERSISTENT_ENV_DEFAULTS.items()},
+                     web_setup_done=bool, ui_mode=str)
+
+#: The settings that decide who gets in. On a load, the fallback for a
+#: value that cannot be used is the environment's — and that is usually
+#: empty, which here means "everyone" or "no password". So a damaged value
+#: of these is said and left as it is, never swapped for the open one.
+ACCESS_KEYS = frozenset({"web_password", "web_username",
+                         "telegram_allowed_users", "discord_allowed_users",
+                         "discord_guild_id", "api_tokens"})
+
+#: `check_setting`'s answer for a value that cannot be used at all.
+UNUSABLE = object()
+
+_TRUE = ("true", "1", "yes", "on")
+_FALSE = ("false", "0", "no", "off", "")
+
+
+def check_setting(key, value):
+    """`(value, note)` for one saved setting.
+
+    `value` is what to apply — the saved one, or what it can be read as —
+    or `UNUSABLE`. `note` is None when the value was fine as it stood,
+    otherwise a short sentence for the log: what was converted, or why it
+    cannot be used. A key without a known type passes as it is.
+    """
+    want = SETTING_TYPES.get(key)
+    if want is None:
+        return value, None
+    if want is bool:
+        if isinstance(value, bool):
+            return value, None
+        if isinstance(value, int) and value in (0, 1):
+            return bool(value), f"{value} read as {'on' if value else 'off'}"
+        if isinstance(value, str) and value.strip().lower() in _TRUE + _FALSE:
+            on = value.strip().lower() in _TRUE
+            return on, f"text read as {'on' if on else 'off'}"
+        return UNUSABLE, "is neither on nor off"
+    if want is int:
+        if isinstance(value, bool):
+            return UNUSABLE, "is a switch, not a number"
+        note = None
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        elif isinstance(value, str):
+            try:
+                value = int(value.strip())
+            except ValueError:
+                return UNUSABLE, "is not a number"
+            note = "text read as a number"
+        if not isinstance(value, int):
+            return UNUSABLE, "is not a number"
+        if key in INT_RANGES:
+            lo, hi = INT_RANGES[key]
+            held = max(lo, min(value, hi))
+            if held != value:
+                return held, f"is outside {lo}–{hi}, held to {held}"
+        return value, note
+    if want is str:
+        if isinstance(value, str):
+            if key == "cron_schedule":
+                from scheduler import validate_cron
+                ok, why = validate_cron(value)
+                if not ok:
+                    return UNUSABLE, f"is not a schedule ({why})"
+            return value, None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            # A topic id saved as a number is the same id; not news.
+            return str(value), None
+        return UNUSABLE, f"is a {type(value).__name__}, not text"
+    if want is list:
+        if isinstance(value, str):
+            return ([p.strip() for p in value.split(",") if p.strip()],
+                    "text read as a comma-separated list")
+        if not isinstance(value, list):
+            return UNUSABLE, f"is a {type(value).__name__}, not a list"
+        if key == "api_tokens":
+            kept = [v for v in value if isinstance(v, dict)]
+        else:
+            kept = [str(v) if isinstance(v, int) and not isinstance(v, bool)
+                    else v for v in value]
+            kept = [v for v in kept if isinstance(v, str)]
+        if len(kept) != len(value):
+            return kept, (f"{len(value) - len(kept)} entr"
+                          f"{'y' if len(value) - len(kept) == 1 else 'ies'}"
+                          f" left out")
+        return kept, None
+    return value, None
+
+
+def _shown(key, value):
+    """A value for the log — or only its type, for one that may not be
+    logged (see LOGGABLE_PERSISTENT_KEYS). A number or a switch is shown
+    either way; no secret has that type."""
+    if (key in LOGGABLE_PERSISTENT_KEYS
+            or SETTING_TYPES.get(key) in (int, bool)):
+        text = repr(value)
+        return text if len(text) <= 60 else text[:60] + "…"
+    return f"<{type(value).__name__}, not shown>"
+
+
+def _named(key, value):
+    """`key (ENV_VAR=value)` — the setting by both its names, since the
+    environment variable is the one people set — or `key=value`."""
+    env = PERSISTENT_ENV_VARS.get(key)
+    if env:
+        return f"{key} ({env}={_shown(key, value)})"
+    return f"{key}={_shown(key, value)}"
+
+
 # Which Settings tab a key is edited on. Only meaningful for keys that
 # actually have a field in the Web UI form — a warning that doesn't say
 # where to go isn't worth printing. Keys with no field of their own are
@@ -1212,7 +1329,7 @@ class Config:
             self._loaded_keys = {k for k in PERSISTENT_KEYS if k in saved}
             for key in PERSISTENT_KEYS:
                 if key in saved:
-                    setattr(self, key, saved[key])
+                    self._apply_saved(key, saved[key])
         # UnicodeDecodeError is neither a JSONDecodeError nor an IOError,
         # so it used to escape this method entirely — during __init__,
         # which is the boot loop this whole block exists to prevent. One
@@ -1227,8 +1344,11 @@ class Config:
             print(f"WARNING: could not read {self.settings_file}: {e}")
             print("WARNING: starting from environment defaults; saved "
                   "settings are NOT applied.")
-        # The two session bounds are read back raw above, but consumed as
-        # `int(...) * 3600` at login time. Our own save_persistent always
+        # The two session bounds are consumed as `int(...) * 3600` at
+        # login time. Since 29.11.2026 `check_setting` above holds every
+        # saved number to its range and names it (`_named`); this second
+        # clamp stays for whatever set the attribute some other way. The
+        # reason it was written: our own save_persistent always
         # writes clamped ints, so this only bites a hand-edited or foreign
         # settings.json — where a `null` becomes int(None) → TypeError and
         # takes the login page down, and a `100000` silently outlives the
@@ -1247,6 +1367,32 @@ class Config:
         self._restrict_settings_perms()
         self._load_open_choice(saved if isinstance(saved, dict) else {})
         self._migrate_web_password(saved if isinstance(saved, dict) else {})
+
+    def _apply_saved(self, key, value):
+        """Apply one value from settings.json, checked (`check_setting`).
+
+        One that cannot be used leaves the environment's value in place —
+        except for the settings that decide who gets in, which stay as
+        saved (see ACCESS_KEYS). Either way the start log names the key.
+        """
+        got, note = check_setting(key, value)
+        where = os.path.basename(self.settings_file)
+        if got is UNUSABLE and key in ACCESS_KEYS:
+            print(f"WARNING: {where}: {key} {note} — left as it is, because "
+                  f"it decides who gets in; set it again under Settings.",
+                  flush=True)
+            got = value
+        elif got is UNUSABLE:
+            print(f"WARNING: {where}: {_named(key, value)} {note} — "
+                  f"not applied, the value from the environment "
+                  f"({_shown(key, getattr(self, key, None))}) stays.",
+                  flush=True)
+            return
+        elif note:
+            print(f"WARNING: {where}: {_named(key, value)}"
+                  f"{' ' if note.startswith('is ') else ': '}{note}.",
+                  flush=True)
+        setattr(self, key, got)
 
     def _load_open_choice(self, saved):
         """Read the wizard's "no password" tick, and drop it once a
@@ -1437,6 +1583,10 @@ class Config:
                 os.unlink(self.settings_file + ".tmp")
             except OSError:
                 pass
+            # Said to the caller as well: a restore must not report
+            # settings it could not write.
+            return False
+        return True
 
     def mark_settings_seen(self):
         """Record that a settings.json has existed in this data directory.
@@ -1488,7 +1638,14 @@ class Config:
         for key, value in saved.items():
             if key not in PERSISTENT_KEYS:
                 continue
-            setattr(self, key, value)
+            # Checked like a load, and a value that cannot be used is not
+            # restored: there is no settings.json to fall back on here.
+            got, _note = check_setting(key, value)
+            if got is UNUSABLE:
+                print(f"WARNING: backup: {_named(key, value)} "
+                      f"{_note} — not restored.", flush=True)
+                continue
+            setattr(self, key, got)
             applied.append(key)
         if not applied:
             return []

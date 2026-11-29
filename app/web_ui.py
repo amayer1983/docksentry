@@ -321,42 +321,9 @@ _DISCORD_HOSTS = {
 }
 
 
-def _validate_cron(expr):
-    """Validate a 5-field cron expression. Returns (ok, error_message).
-
-    Mirrors the parsing logic in Scheduler._matches_cron — if any field would
-    raise ValueError there at runtime, validation fails here at save time.
-    Empty / blank expressions are rejected (cron is required).
-    """
-    if not expr or not expr.strip():
-        return False, "empty"
-    parts = expr.strip().split()
-    if len(parts) != 5:
-        return False, f"need 5 space-separated fields, got {len(parts)}"
-
-    field_names = ("minute", "hour", "day-of-month", "month", "day-of-week")
-    for name, pattern in zip(field_names, parts, strict=True):
-        if pattern == "*":
-            continue
-        try:
-            if "/" in pattern and "-" in pattern.split("/")[0]:
-                range_part, step_part = pattern.split("/", 1)
-                start_s, end_s = range_part.split("-")
-                int(start_s); int(end_s); int(step_part)
-            elif pattern.startswith("*/"):
-                int(pattern[2:])
-            elif "," in pattern:
-                for v in pattern.split(","):
-                    int(v)
-            elif "-" in pattern:
-                start_s, end_s = pattern.split("-")
-                int(start_s); int(end_s)
-            else:
-                int(pattern)
-        except (ValueError, IndexError):
-            return False, f"invalid {name} field: {pattern!r}"
-
-    return True, None
+# Lives next to the matcher it mirrors since 29.11.2026, so the load of
+# settings.json can ask the same question without importing the Web UI.
+from scheduler import validate_cron as _validate_cron  # noqa: E402
 
 
 def _validate_webhook_url(url, kind="generic"):
@@ -3928,9 +3895,21 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # One implementation, two callers: Telegram restores from
                 # a file dropped into the chat and needs exactly this.
                 import backup as _backup
-                restored, errors, dropped_links = _backup.restore(
-                    bundle, config, store, PERSISTENT_KEYS,
-                    open_choice=open_right_now(config), t=t)
+                try:
+                    restored, errors, dropped_links = _backup.restore(
+                        bundle, config, store, PERSISTENT_KEYS,
+                        open_choice=open_right_now(config), t=t)
+                except _backup.RestoreFailed as e:
+                    # A write failed and everything was put back: said as
+                    # a failure, with the sentence that names the file.
+                    payload = json.dumps(
+                        {"ok": False, "error": str(e)}).encode()
+                    self.send_response(500)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
                 payload = json.dumps({
                     "ok": True,
                     "restored": restored,
@@ -5332,27 +5311,27 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             # Last-check timestamp from update_history.json
             last_check_text = t("web_stat_last_check_never")
             try:
-                if os.path.exists(config.history_file):
-                    with open(config.history_file, encoding="utf-8") as f:
-                        hist = json.load(f)
-                    if hist:
-                        last_ts_raw = hist[-1].get("timestamp", "")
-                        if last_ts_raw:
-                            from datetime import datetime as _dt
-                            try:
-                                last_ts = _dt.strptime(last_ts_raw, "%Y-%m-%d %H:%M:%S")
-                                delta = _dt.now() - last_ts
-                                if delta.total_seconds() < 60:
-                                    last_check_text = t("web_stat_just_now")
-                                elif delta.total_seconds() < 3600:
-                                    last_check_text = t("web_stat_minutes_ago", n=int(delta.total_seconds() // 60))
-                                elif delta.total_seconds() < 86400:
-                                    last_check_text = t("web_stat_hours_ago", n=int(delta.total_seconds() // 3600))
-                                else:
-                                    last_check_text = t("web_stat_days_ago", n=int(delta.total_seconds() // 86400))
-                            except ValueError:
-                                pass
-            except (json.JSONDecodeError, IOError):
+                from container_store import read_history
+                hist = read_history(config.history_file)
+                if hist:
+                    last_ts_raw = hist[-1].get("timestamp", "")
+                    if last_ts_raw:
+                        from datetime import datetime as _dt
+                        try:
+                            last_ts = _dt.strptime(last_ts_raw, "%Y-%m-%d %H:%M:%S")
+                            delta = _dt.now() - last_ts
+                            if delta.total_seconds() < 60:
+                                last_check_text = t("web_stat_just_now")
+                            elif delta.total_seconds() < 3600:
+                                last_check_text = t("web_stat_minutes_ago", n=int(delta.total_seconds() // 60))
+                            elif delta.total_seconds() < 86400:
+                                last_check_text = t("web_stat_hours_ago", n=int(delta.total_seconds() // 3600))
+                            else:
+                                last_check_text = t("web_stat_days_ago", n=int(delta.total_seconds() // 86400))
+                        except ValueError:
+                            pass
+            # A timestamp that is not a string, in a hand-edited history.
+            except (ValueError, TypeError):
                 pass
 
             # Disk usage stat
@@ -5785,14 +5764,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             pending_for_self = next((u for u in pending if u["name"] == name), None)
 
             # Update history filtered to this container
-            history = []
-            if os.path.exists(config.history_file):
-                try:
-                    with open(config.history_file, encoding="utf-8") as f:
-                        all_h = json.load(f)
-                    history = [h for h in all_h if h.get("container") == name]
-                except (json.JSONDecodeError, IOError):
-                    pass
+            from container_store import read_history
+            history = [h for h in read_history(config.history_file)
+                       if h.get("container") == name]
 
             # Compose info if part of a stack
             compose_info = self._compose_info_for(meta)
@@ -6659,13 +6633,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
         def _page_history(self):
             t = _web_translator(config.language)
 
-            history = []
-            if os.path.exists(config.history_file):
-                try:
-                    with open(config.history_file, encoding="utf-8") as f:
-                        history = json.load(f)
-                except (json.JSONDecodeError, IOError):
-                    pass
+            from container_store import read_history
+            history = read_history(config.history_file)
 
             # ?container=<name> filter (Bundle 2 / v1.20.0). Lets users
             # zoom into one container's update history without
@@ -6762,7 +6731,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 try:
                     with open(ev_path, encoding="utf-8") as f:
                         events = json.load(f) or []
-                except (json.JSONDecodeError, IOError):
+                # ValueError covers a stray non-UTF-8 byte as well.
+                except (ValueError, OSError):
+                    events = []
+                if not isinstance(events, list):
                     events = []
             if events:
                 ev_rows = ""
@@ -8700,9 +8672,10 @@ class _QuietHTTPServer(ThreadingHTTPServer):
 
 class WebUI:
     def __init__(self, config, checker, bot, store, port=8080, password="",
-                 backend=None, hosts=None, restart_discord=None):
+                 backend=None, hosts=None, restart_discord=None, audit=None):
         self.config = config
         self.port = port
+        self.audit = audit
         self.handler = create_handler(config, checker, bot, store,
                                       password or None, backend, hosts,
                                       restart_discord=restart_discord)
@@ -8712,11 +8685,13 @@ class WebUI:
     def start(self):
         self.server = _QuietHTTPServer(("0.0.0.0", self.port), self.handler)
         self.server.debug = bool(getattr(self.config, "debug", False))
-        # Shared by every request thread; AuditLog serialises its own
-        # writes, so one instance is what we want rather than one per
-        # request racing on the same file.
-        from audit import AuditLog
-        self.server.audit = AuditLog(self.config)
+        # Shared by every request thread, and the same object the bots
+        # write into: main.py hands its own log over. One of our own only
+        # when nobody did (a test, a Web UI started on its own).
+        if self.audit is None:
+            from audit import AuditLog
+            self.audit = AuditLog(self.config)
+        self.server.audit = self.audit
         # `{token name: last used, epoch}`. Deliberately in memory and not
         # on disk: a Prometheus scraper hits `/metrics` every few seconds,
         # and a file written that often to record "still being scraped"

@@ -594,10 +594,8 @@ def save_history(ctx, container_name, image, old_created, new_created):
     We know the OLD version (from `version.VERSION`) at this point
     but NOT the NEW version (the new image is pulled but our
     process hasn't restarted yet). Write `v{old} → ?` as a
-    placeholder; main.py's post-boot fixup patches the `?` with
-    the freshly-booted process's VERSION as part of resuming the
-    deferred check (#22)."""
-    import json as _json
+    placeholder; `fill_in_version`, called on the next start, patches
+    the `?` with the freshly-booted process's VERSION (#22)."""
     from datetime import datetime as _dt
     from version import VERSION as _CUR_VERSION
     entry = {
@@ -608,18 +606,9 @@ def save_history(ctx, container_name, image, old_created, new_created):
         "detail": f"🗓️ {old_created} → {new_created} (selfupdate v{_CUR_VERSION} → ?)",
     }
     try:
-        history = []
-        if os.path.exists(ctx.config.history_file):
-            try:
-                with open(ctx.config.history_file, encoding="utf-8") as f:
-                    history = _json.load(f)
-            except (_json.JSONDecodeError, IOError):
-                history = []
-        history.append(entry)
-        history = history[-100:]
-        # Atomic write (v1.22.1) — see container_store.atomic_write_json
-        from container_store import atomic_write_json
-        atomic_write_json(ctx.config.history_file, history, indent=2)
+        # The one writer of the history, under its lock and its cap.
+        from container_store import append_history
+        append_history(ctx.config.history_file, entry)
     except OSError as e:
         print(f"Failed to record selfupdate history: {e}")
 
@@ -979,6 +968,31 @@ def _stopped_instead(ctx, own_name, reply_to=None):
     _drop_queue(ctx, "update_queue_dropped_stopping")
 
 
+def fill_in_version(path, version):
+    """Fill in the `→ ?` the history row of a self-update was written
+    with, now that the new process knows its version. Only the last row,
+    and only when it ends that way. True when it wrote.
+
+    Moved here from main.py's start, which read the file with a reader
+    of its own and wrote back whatever it read, past the history's cap.
+    """
+    from container_store import (read_history, path_lock,
+                                 atomic_write_json, HISTORY_KEEP)
+    if not path or not os.path.exists(path):
+        return False
+    with path_lock(path):
+        history = read_history(path)
+        if not history:
+            return False
+        last = history[-1]
+        detail = last.get("detail", "") or ""
+        if not (isinstance(detail, str) and detail.endswith("→ ?)")):
+            return False
+        last["detail"] = detail[:-len("?)")] + f"v{version})"
+        atomic_write_json(path, history[-HISTORY_KEEP:], indent=2)
+        return True
+
+
 def _forget_records(ctx, own_name):
     """Take back what was written for a self-update that did not happen:
     the marker (read on the next start as "a self-update happened" for an
@@ -998,22 +1012,24 @@ def _forget_records(ctx, own_name):
     if not path or not os.path.exists(path):
         return
     try:
-        with open(path, encoding="utf-8") as f:
-            history = json.load(f)
-        for entry in reversed(history if isinstance(history, list) else []):
-            if not isinstance(entry, dict):
-                continue
-            detail = entry.get("detail") or ""
-            if (entry.get("container") == own_name
-                    and entry.get("success") is True
-                    and detail.endswith("→ ?)")):
-                entry["success"] = False
-                entry["detail"] = re.sub(r"\(selfupdate (v\S+) → \?\)$",
-                                         r"(selfupdate from \1 did not happen)",
-                                         detail)
-                from container_store import atomic_write_json
-                atomic_write_json(path, history, indent=2)
-                return
+        # The one reader of the history (a stray byte or a wrong shape
+        # reads as empty, not as an exception), under the writers' lock.
+        from container_store import (read_history, path_lock,
+                                     atomic_write_json, HISTORY_KEEP)
+        with path_lock(path):
+            history = read_history(path)
+            for entry in reversed(history):
+                detail = entry.get("detail") or ""
+                if (entry.get("container") == own_name
+                        and entry.get("success") is True
+                        and detail.endswith("→ ?)")):
+                    entry["success"] = False
+                    entry["detail"] = re.sub(
+                        r"\(selfupdate (v\S+) → \?\)$",
+                        r"(selfupdate from \1 did not happen)", detail)
+                    atomic_write_json(path, history[-HISTORY_KEEP:],
+                                      indent=2)
+                    return
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not correct the selfupdate history (non-fatal): {e}")
 

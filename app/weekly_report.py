@@ -17,13 +17,8 @@ from datetime import datetime, timedelta
 
 
 def _load_history(history_file):
-    if not os.path.exists(history_file):
-        return []
-    try:
-        with open(history_file, encoding="utf-8") as f:
-            return json.load(f)
-    except (json.JSONDecodeError, OSError):
-        return []
+    from container_store import read_history
+    return read_history(history_file)
 
 
 def _parse_ts(ts):
@@ -130,9 +125,11 @@ def _read_state(path):
         return {}
     try:
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (json.JSONDecodeError, OSError):
+            data = json.load(f)
+    # ValueError covers a stray non-UTF-8 byte as well as bad JSON.
+    except (ValueError, OSError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _write_state(path, state):
