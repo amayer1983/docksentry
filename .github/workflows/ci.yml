@@ -11,9 +11,11 @@ permissions:
   contents: read
 
 # A newer push to the same pull request replaces the run still going.
-# On main every commit keeps its own result.
+# On main the group is the commit: GitHub keeps only one run waiting in a
+# group and cancels the one before it, so a group per branch would drop
+# the result of a commit pushed while another one was still running.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

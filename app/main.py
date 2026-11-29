@@ -118,7 +118,8 @@ def docker_credentials_notes():
     auths = cfg.get("auths")
     names = sorted({_registry_name(k) for k, v in
                     (auths.items() if isinstance(auths, dict) else ())
-                    if isinstance(v, dict) and v.get("auth")})
+                    if isinstance(v, dict) and any(
+                        v.get(k) for k in _AUTH_FIELDS)})
     if names:
         lines.append(f"Docker auth: credentials for {', '.join(names)} "
                      f"in {path}")
@@ -144,6 +145,12 @@ def docker_credentials_notes():
         lines.append(f"Docker auth: {path} holds no registry credentials, "
                      f"pulls are anonymous")
     return lines
+
+
+# What in an `auths` entry the CLI logs in with: "auth" (base64 of
+# user:password), the token `docker login` stores when the registry
+# hands one out, or the fields written by hand.
+_AUTH_FIELDS = ("auth", "identitytoken", "registrytoken", "password")
 
 
 def _registry_name(key):

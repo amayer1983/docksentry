@@ -114,6 +114,29 @@ lines = auth_lines(out)
 checks["a file with no registries in it: said as anonymous"] = (
     len(lines) == 1 and "anonymous" in lines[0])
 
+# `docker login` stores an identity token instead of "auth" when the
+# registry hands one out; a hand-written file may hold username and
+# password as fields, or a registry token. All are credentials to the
+# CLI (its config file keeps these fields), so all are named.
+TOKEN = "eyJ-identity-token"
+other = json.dumps({"auths": {"myacr.azurecr.io": {"identitytoken": TOKEN},
+                              "reg.example.com": {"username": "u",
+                                                  "password": TOKEN},
+                              "tok.example.com": {"registrytoken": TOKEN}}})
+out, _ = startup({"config.json": other})
+lines = auth_lines(out)
+checks["an identity token or a username/password entry counts too"] = (
+    len(lines) == 1 and "myacr.azurecr.io" in lines[0]
+    and "reg.example.com" in lines[0] and "tok.example.com" in lines[0]
+    and "anonymous" not in lines[0])
+checks["…and the token stays out of the log"] = TOKEN not in out
+
+out, _ = startup({"config.json": json.dumps(
+    {"auths": {"reg.example.com": {"email": "a@example.com"}}})})
+lines = auth_lines(out)
+checks["an entry with nothing to log in with: still anonymous"] = (
+    len(lines) == 1 and "anonymous" in lines[0])
+
 helper = json.dumps({"auths": {"https://index.docker.io/v1/": {}},
                      "credsStore": "desktop"})
 out, _ = startup({"config.json": helper})

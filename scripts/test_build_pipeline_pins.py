@@ -1,16 +1,9 @@
 #!/usr/bin/env python3
 """The build pipeline runs only code that was looked at, with no more rights than it needs.
 
-The app has no third-party Python dependencies, and docs/security.md used
-to say that meant "no supply-chain risk". The build said otherwise: every
-action in the three workflows was named by a moving tag (`@v4`, `@v7`),
-one of them a third-party action that gets the Docker Hub token on every
-README push; two of three workflows had no `permissions:` block, so their
-GITHUB_TOKEN carried whatever the repository default is; no job had a
-timeout and no workflow a concurrency group; the base image was a tag
-with no digest; and there was no .dockerignore, so a local build sent
-`.git`, `backups/` and the dev compose file with its credentials to the
-builder, and `COPY app/ .` took `app/__pycache__` into the image.
+The app has no third-party Python dependencies, but the build still runs
+code from elsewhere: the actions in three workflows and the base image.
+This procedure pins down how the build takes them in.
 
 What this holds, read from the files themselves:
 
@@ -20,7 +13,8 @@ What this holds, read from the files themselves:
   write; the only write anywhere is `packages: write` on the job that
   pushes to ghcr.io;
 * every job has a `timeout-minutes:`, every workflow a `concurrency:`
-  group, and the publishing one never cancels a run in progress;
+  group, the publishing one never cancels a run in progress, and CI on
+  main groups by commit so no push loses its run;
 * every `FROM` in the Dockerfile carries a `@sha256:` digest;
 * the build context is exactly what the Dockerfile copies — the
   .dockerignore is read with Docker's rules (last match wins, a pattern
@@ -242,6 +236,18 @@ for wf in _wf_files:
     for f in faults:
         print(f"      → {wf}: {f}")
 
+# A run waiting in a concurrency group is cancelled by the next one that
+# queues (GitHub's docs: "any existing pending job or workflow in the
+# same concurrency group will be canceled"), unless `queue: max` is set.
+# So on a push to main the group has to be the commit, or three pushes
+# inside one suite run lose the middle commit's result.
+_ci_conc = top_block(_read(os.path.join(WORKFLOWS, "ci.yml")) or "",
+                     "concurrency")
+_ci_body = _ci_conc[1] if _ci_conc else []
+checks["ci.yml: on main every commit gets its own run"] = any(
+    re.match(r"^\s+group:.*\bgithub\.sha\b", l) for l in _ci_body) or any(
+    re.match(r"^\s+queue:\s*max\s*$", l) for l in _ci_body)
+
 # The job that pushes is the one place with a write, and it says so
 # itself rather than inheriting it.
 _pub = _read(os.path.join(WORKFLOWS, "docker-publish.yml")) or ""
@@ -359,8 +365,7 @@ _never = [".env", "docker-compose.dev.yml", "backups/docksentry-x.json",
           "scripts/test_x.py", "VERIFICATION.md", "docs/security.md"]
 _universe = sorted(set(_tracked) | set(_never))
 
-# The reader first: with no .dockerignore at all, everything goes in,
-# the credentials file included — which is what was measured.
+# The reader first: with no .dockerignore at all, everything goes in.
 checks["the context reader sends everything when nothing is ignored"] = all(
     in_context(p, []) for p in _never)
 checks["…and leaves out a directory a pattern names"] = (
