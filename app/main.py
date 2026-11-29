@@ -187,6 +187,18 @@ def open_group_warning(config):
             "TELEGRAM_ALLOWED_USERS.")
 
 
+def _announce_heartbeat(config):
+    """The start-up line for HEARTBEAT_URL: where the ping goes, or why a
+    set one is not used. Nothing while it is unset (heartbeat.py)."""
+    try:
+        import heartbeat
+        line = heartbeat.startup_line(config)
+        if line:
+            print(line)
+    except Exception as e:
+        print(f"Heartbeat check failed (non-fatal): {e}")
+
+
 def main():
     config = Config.from_env()
     # Wire up Docker registry auth before any subprocess that calls
@@ -546,6 +558,8 @@ def main():
                       f"hold those back.")
     except Exception as e:
         print(f"Update-policy coverage check failed (non-fatal): {e}")
+
+    _announce_heartbeat(config)
 
     # Start scheduler in background
     scheduler.start()

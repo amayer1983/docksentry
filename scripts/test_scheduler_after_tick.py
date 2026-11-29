@@ -15,7 +15,10 @@ Driven here:
 - the engine: passed in, or taken from the bot when not (main.py passes
   it; the older three-argument call keeps working);
 - `_after_tick` itself: flushes once, and a flush that raises stays in
-  the scheduler's log rather than ending the thread;
+  the scheduler's log rather than ending the thread. Since S8 the flush
+  runs on the scheduler's outbox, not on the loop's thread (a resend to
+  a dead channel takes a plugin's full retries); this procedure waits
+  for the outbox where it reads what the flush did;
 - the real `_run`, with the clock and the sleep stood in for: every pass
   goes through `_after_tick`, and the flush happens before that pass's
   sleep, not after it;
@@ -25,7 +28,8 @@ Driven here:
   an applied self-update (returns from `_run`), each next to the same
   pass without that reason, which does reach it;
 - read as a tree: the loop's last two statements are `self._after_tick()`
-  and `time.sleep(30)`, and the flush sits in `_after_tick` alone.
+  and `time.sleep(30)`, the flush sits in `_flush_held` alone, and
+  `_after_tick` is the one place that hands it to the outbox.
 
 Exits non-zero on any failure.
 """
@@ -113,11 +117,19 @@ def _flush_boom(*a, **k):
     raise RuntimeError("network still down")
 
 
+def _settle(s):
+    """Wait for what the pass handed to the scheduler's outbox."""
+    box = getattr(s, "_outbox", None)
+    if box is not None:
+        box.drain(10)
+
+
 tick = srcslice.attr(s3, "_after_tick", label="Scheduler._after_tick")
 notify_retry.flush = _flush_rec
 try:
     if tick is not None:
         tick()
+        _settle(s3)
 finally:
     notify_retry.flush = _real_flush
 check("_after_tick gives held notifications their next go, once",
@@ -131,6 +143,7 @@ try:
     with contextlib.redirect_stdout(log):
         if tick is not None:
             tick()
+            _settle(s3)
 except Exception as e:
     raised = e
 finally:
@@ -176,6 +189,9 @@ def run_loop(passes, spy_tick=False, flush=_flush_rec, cfg=None,
         s._after_tick = _spy
 
     def fake_sleep(sec):
+        # What this pass handed to the outbox has gone by the time a
+        # real 30 s sleep is over.
+        _settle(s)
         events.append(f"sleep {sec}")
         clk["t"] += sec
         clk["n"] += 1
@@ -346,8 +362,17 @@ for name, fn in _methods.items():
                 and sub.func.attr == "flush"
                 and ast.unparse(sub.func.value) == "notify_retry"):
             _flushers.append(name)
-check("the scheduler flushes in _after_tick and nowhere else",
-      _flushers == ["_after_tick"], f"flush called from {_flushers}")
+check("the scheduler flushes in _flush_held and nowhere else",
+      _flushers == ["_flush_held"], f"flush called from {_flushers}")
+_posters = []
+for name, fn in _methods.items():
+    for sub in ast.walk(fn):
+        if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute)
+                and sub.func.attr == "_post" and sub.args
+                and ast.unparse(sub.args[0]) == "self._flush_held"):
+            _posters.append(name)
+check("…and only _after_tick hands it to the outbox",
+      _posters == ["_after_tick"], f"posted from {_posters}")
 
 # ── main.py hands the scheduler its engine ───────────────────────────
 _msrc = open(os.path.join(APP, "main.py"), encoding="utf-8").read()

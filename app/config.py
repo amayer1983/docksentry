@@ -728,6 +728,7 @@ class Config:
                  docker_username, docker_password,
                  docker_auth_config, docker_registry,
                  pull_timeout=1800,
+                 heartbeat_url="", heartbeat_interval=60,
                  smtp_host="", smtp_port=587, smtp_user="", smtp_password="",
                  smtp_from="", smtp_to="", smtp_tls="starttls",
                  auto_update_all=False,
@@ -1130,6 +1131,12 @@ class Config:
         # the pull (#2). 1800s is ~11 MB/s sustained for that image, so
         # the limit is real on a slow line — it has to be settable.
         self.pull_timeout = pull_timeout
+        # A ping to an outside uptime monitor on every round of the
+        # scheduler's loop (`heartbeat.py`). Environment only, off while
+        # empty; the URL usually carries the check's secret and is never
+        # printed whole.
+        self.heartbeat_url = heartbeat_url
+        self.heartbeat_interval = heartbeat_interval
         # Docker registry authentication (#18). Three ways to supply
         # credentials, checked in priority order at startup:
         #   1. DOCKER_AUTH_CONFIG — path to an existing `config.json`
@@ -1858,6 +1865,10 @@ class Config:
                 _env("PULL_TIMEOUT", "1800"),
                 *INT_RANGES["pull_timeout"], 1800,
                 name="PULL_TIMEOUT"),
+            heartbeat_url=_env("HEARTBEAT_URL").strip(),
+            heartbeat_interval=_clamp_int(
+                _env("HEARTBEAT_INTERVAL", "60"), 30, 86400, 60,
+                name="HEARTBEAT_INTERVAL"),
             docker_username=_env("DOCKER_USERNAME").strip(),
             # DOCKER_PASSWORD: NO .strip() — leading/trailing whitespace
             # can be a legitimate part of a password. We still strip

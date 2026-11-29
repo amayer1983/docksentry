@@ -96,8 +96,17 @@ class ContainerMonitor:
     #: is how it gets forgotten.
     MAX_COOLDOWN_SECONDS = 6 * 3600
 
-    def __init__(self, config, checker, bot, backend=None, host_name=""):
+    def __init__(self, config, checker, bot, backend=None, host_name="",
+                 post=None, host=None):
         self.config = config
+        #: How the alerts are handed on (S8): the scheduler passes its
+        #: outbox, so a channel that does not answer does not hold the
+        #: monitor's next round. Without one they go out right here.
+        self._post = post
+        #: The managed host this monitor watches, for the memory of hosts
+        #: that just failed (`hosts.remembered_dead`). None for the
+        #: single-host install, which is local and never skipped.
+        self._host = host
         self.checker = checker
         self.bot = bot
         # The container CLI seam (v2 groundwork). Defaulting to get_backend
@@ -131,14 +140,79 @@ class ContainerMonitor:
         self._health_pending = {}  # name -> pre-unhealthy health (awaiting confirm)
         self._alerted_unhealthy = set()  # names we've actually fired unhealthy for
 
+    # ── the memory of hosts that just failed (S8) ───────────────
+
+    def _skip_dead_host(self):
+        """True while this monitor's remote host is still in its cooldown.
+
+        A dead remote host cost this monitor its `ps` timeout, 30 s, on
+        every round — on the scheduler's thread, every minute. Since S8
+        the monitor asks the memory every read shares: whoever found the
+        host dead last (this monitor, the scheduled check, a chat, the
+        Web), the host is not asked again until its cooldown is over,
+        which doubles with every failure up to 15 minutes. The baseline
+        stays as it is, exactly as after a failed read."""
+        host = getattr(self, "_host", None)
+        if host is None:
+            return False
+        try:
+            import hosts as _hosts
+            return _hosts.remembered_dead(host) is not None
+        except Exception:                                   # noqa: BLE001
+            return False
+
+    def _remember_host(self):
+        """Leave this round's outcome in the shared memory: the words of a
+        listing that timed out or failed, or that the host answered. An
+        inspect that failed after a listing that worked is a daemon that
+        answered, and is not held against the host."""
+        host = getattr(self, "_host", None)
+        if host is None:
+            return
+        try:
+            import errfmt
+            import hosts as _hosts
+            words = getattr(self, "_unanswered", None)
+            _hosts.remember(host, errfmt.clip(words) if words else None)
+        except Exception:                                   # noqa: BLE001
+            pass
+
+    def _forget_quiet(self, now_ts):
+        """Drop the alert history of every (container, kind) that has been
+        quiet for longer than the longest wait.
+
+        Such an entry decides nothing any more: the cooldown it would
+        gate is over, and `_bump_streak` starts a new incident at one
+        when the gap is longer than `MAX_COOLDOWN_SECONDS`. Kept, they
+        only grow — one per container name and kind that ever alerted,
+        renamed and removed containers included, for the life of the
+        process."""
+        stale = [k for k, ts in self._last_sent.items()
+                 if now_ts - ts > self.MAX_COOLDOWN_SECONDS]
+        for key in stale:
+            self._last_sent.pop(key, None)
+            self._alert_streak.pop(key, None)
+
+    def _send(self, fn, *args):
+        post = getattr(self, "_post", None)
+        if post is None:
+            return fn(*args)
+        post(fn, *args)
+        return None
+
     # ── docker reads ────────────────────────────────────────────
 
     def snapshot(self):
         """Current state of all containers (running and stopped), or None
         when docker can't be read (never diff against a broken snapshot)."""
+        self._unanswered = None
         try:
             ps = self.backend.ps(all=True, fmt="{{.Names}}", timeout=30)
             if ps.returncode != 0:
+                # The same words a chat's read keeps for a listing that
+                # failed: the CLI's own, or the exit code (no language).
+                self._unanswered = ((ps.stderr or "").strip()
+                                    or f"exit code {ps.returncode}")
                 return None
             names = [n for n in ps.stdout.strip().split("\n") if n]
             if not names:
@@ -147,6 +221,9 @@ class ContainerMonitor:
             if ins.returncode != 0:
                 return None
             data = json.loads(ins.stdout) or []
+        except subprocess.TimeoutExpired as e:
+            self._unanswered = str(e)
+            return None
         except (subprocess.SubprocessError, json.JSONDecodeError, OSError):
             return None
 
@@ -420,7 +497,10 @@ class ContainerMonitor:
             self._alerted_unhealthy = set()
             return []
 
+        if self._skip_dead_host():
+            return []
         cur = self.snapshot()
+        self._remember_host()
         if cur is None:
             return []
         own = None
@@ -467,6 +547,7 @@ class ContainerMonitor:
 
         sent = []
         now_ts = time.monotonic()
+        self._forget_quiet(now_ts)
         # One `stats` call per tick at most. A host that loses twenty
         # containers at once produces twenty events in this loop, and the
         # snapshot costs ~2s each — serialised, that would delay the very
@@ -1070,6 +1151,15 @@ class ContainerMonitor:
         will_attach = bool(body and send_doc)
         msg = _body + t("monitor_mass_footer" if will_attach
                         else "monitor_mass_footer_nofile")
+        self._send(self._deliver_mass, host, msg, msg_nofile,
+                   send_doc if will_attach else None, body)
+
+    def _deliver_mass(self, host, msg, msg_nofile, send_doc, body):
+        """The host digest and its log file, on the scheduler's outbox
+        when it handed one in (S8). The file was captured at detection,
+        by the caller; only the sending waits here."""
+        t = self.bot.t
+        will_attach = send_doc is not None
         # Not the seam, on purpose: it carries ONE text to every
         # channel, and these two differ — only Telegram is offered the
         # attachment, so only Telegram's footer may promise one.
@@ -1213,6 +1303,11 @@ class ContainerMonitor:
                 tail = ""
             if tail:
                 msg += f"\nLast logs:\n```\n{tail}\n```"
+        self._send(self._deliver, kind, shown, msg)
+
+    def _deliver(self, kind, shown, msg):
+        """One alert, to Telegram and the plugins — on the scheduler's
+        outbox when it handed one in (S8), else right here."""
         # The return value used to be thrown away, so a refused send left
         # no trace at all and nobody could tell afterwards whether the
         # alert had gone out (#66, @NotRetarded). `False` means it did not:

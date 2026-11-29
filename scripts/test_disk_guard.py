@@ -46,6 +46,16 @@ def main():
     bot = Bot()
     chk = Checker(("warn", 95.0, 1.0))          # full disk; throttle can't persist
     s = Scheduler(Config(), chk, bot)
+    real_check = s._check_disk_space
+
+    def check_and_wait():
+        # The warning goes out on the scheduler's outbox (S8); what is
+        # counted here is what was sent, so wait for it to have gone.
+        real_check()
+        box = getattr(s, "_outbox", None)
+        if box is not None:
+            box.drain(10)
+    s._check_disk_space = check_and_wait
 
     # 1) Sustained full disk: many checks → exactly ONE warning
     for _ in range(6):

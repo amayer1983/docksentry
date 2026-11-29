@@ -793,8 +793,7 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     run_script = update_script
     if host_data:
         helper_args += ["-v", f"{host_data}:{ctx.config.data_dir}"]
-        logpath = f"{ctx.config.data_dir}/selfupdate_helper.log"
-        run_script = f"({update_script}) > {logpath} 2>&1"
+        run_script = logged_script(update_script, ctx.config.data_dir)
     helper_args += ["docker:cli", "sh", "-c", run_script]
     # The helper stops us within seconds of starting, and the update
     # queue lives in memory. Before it starts the swap flag goes up, so
@@ -1032,6 +1031,17 @@ def _forget_records(ctx, own_name):
                     return
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not correct the selfupdate history (non-fatal): {e}")
+
+
+def logged_script(update_script, data_dir):
+    """`update_script` with all its output going to the helper log in
+    `data_dir`, for `sh -c` in the helper container.
+
+    The path is quoted, so a DATA_DIR with spaces or shell characters in
+    it stays one file name.
+    """
+    logpath = f"{data_dir}/selfupdate_helper.log"
+    return f"({update_script}) > {shlex.quote(logpath)} 2>&1"
 
 
 def build_script(name, run_parts, image, stop_timeout=60, cmd_parts=""):

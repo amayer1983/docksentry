@@ -204,6 +204,33 @@ class Scheduler:
         # reset on restart. See _run / _check_disk_space.
         self._weekly_sent_date = None
         self._disk_warned_at = None
+        # What the loop has to say goes out on a thread of its own (S8):
+        # see `outbox.py` and `_post`.
+        import outbox
+        self._outbox = outbox.Outbox("scheduler outbox")
+        # A ping to an outside monitor on every round of the loop, when
+        # HEARTBEAT_URL is set (`heartbeat.py`).
+        import heartbeat
+        self._heartbeat = heartbeat.from_config(config)
+
+    #: How long a stop waits for messages that are still on their way.
+    STOP_GRACE = 5.0
+
+    def _post(self, fn, *args, key=None):
+        """Run `fn(*args)` on the scheduler's outbox, or right here on a
+        scheduler built without `__init__` (several procedures build one
+        that way to drive a single method).
+
+        A send that waits for a dead channel waited with the loop: one
+        plugin gives it three tries of 15 s, and six dead channels held
+        the loop for minutes — no monitor pass, no disk check, and a cron
+        minute in between was missed. `key` keeps a second post of the
+        same kind from queuing behind one that is still waiting."""
+        box = getattr(self, "_outbox", None)
+        if box is None:
+            return fn(*args)
+        box.post(fn, *args, key=key)
+        return None
 
     def _host_failed(self, host_name, err):
         """Tell somebody a host dropped out — once, not every night.
@@ -249,9 +276,10 @@ class Scheduler:
         # A host that did not answer at all is one sentence in Telegram,
         # like in the chats (UX5); the raw words are in the log line `_run`
         # printed, and `/hosts check` shows them. No next try: the
-        # scheduler keeps no dead-host memory, its next try is the next
-        # scheduled check. The other channels have no `/hosts check`, so
-        # they keep the full alert with the reason. A host that answered
+        # scheduler's next try is the next scheduled check, whatever the
+        # cooldown a read would see (`_check_host`). The other channels
+        # have no `/hosts check`, so they keep the full alert with the
+        # reason. A host that answered
         # and failed otherwise keeps its words everywhere.
         import container_flags
         if container_flags.host_lost(err):
@@ -427,6 +455,11 @@ class Scheduler:
 
     def stop(self):
         self.running = False
+        # Messages still on their way get a moment, not the whole stop:
+        # a channel that is down would otherwise hold the shutdown.
+        box = getattr(self, "_outbox", None)
+        if box is not None:
+            box.drain(self.STOP_GRACE)
 
     def _matches_cron(self, now):
         """Simple cron matching: minute hour day month weekday."""
@@ -465,7 +498,8 @@ class Scheduler:
                 monitors.append(ContainerMonitor(
                     self.config, checker, self.bot,
                     backend=getattr(checker, "backend", None),
-                    host_name=host_name))
+                    host_name=host_name, post=self._post,
+                    host=self._host_named(host_name)))
         print(f"Scheduler started with schedule: {self.config.cron_schedule}")
         if last_check:
             print(f"Initial cron tick for {last_check} claimed by deferred-check (post-selfupdate)")
@@ -479,6 +513,11 @@ class Scheduler:
         # started a drainer again, and the queue stayed frozen.
         try:
             while self.running:
+                # The outside monitor's ping, when one is set: first, so
+                # a round that ends early (maintenance) still counts.
+                beat = getattr(self, "_heartbeat", None)
+                if beat is not None:
+                    beat.beat()
                 now = datetime.now()
                 current_minute = now.strftime("%Y-%m-%d %H:%M")
 
@@ -496,8 +535,8 @@ class Scheduler:
                         # the report every hour. Skip if we already sent it today.
                         if self._weekly_sent_date != today:
                             t = get_translator(self.config.language)
-                            if maybe_send_weekly_report(self.config, self.bot, t):
-                                self._weekly_sent_date = today
+                            self._post(self._weekly_report,
+                                       maybe_send_weekly_report, t, today)
                     except Exception as e:
                         print(f"Weekly report check error: {e}")
 
@@ -546,19 +585,19 @@ class Scheduler:
                     auto_pass = self._auto_pass_begin()
                     for host_checker, host_name in self._checkers():
                         try:
-                            updates = host_checker.check_all()
+                            updates = self._check_host(host_checker, host_name)
                             if updates:
                                 auto_updated += self.bot.handle_autoupdates(
                                     updates, host_checker) or 0
                             # If no updates, stay quiet (--quiet behavior)
-                            self._host_recovered(host_name)
+                            self._post(self._host_recovered, host_name)
                         except Exception as e:
                             # One unreachable or misbehaving host must not stop
                             # the others from being checked (#7) — report it and
                             # carry on down the list.
                             where = f" on {host_name}" if host_name else ""
                             print(f"Scheduled check error{where}: {e}")
-                            self._host_failed(host_name, e)
+                            self._post(self._host_failed, host_name, e)
                     self._auto_pass_end(auto_pass)
 
                     # Auto cleanup after successful auto-updates. The grace-hours
@@ -669,13 +708,12 @@ class Scheduler:
         # configured, so it is where a held notification gets its next
         # go — within 30s of the network coming back (#66,
         # @NotRetarded, whose crash alert went out over Discord and
-        # never over Telegram). Never blocks: the queue skips a channel
-        # the moment one of its resends fails.
-        try:
-            import notify_retry
-            notify_retry.flush()
-        except Exception as e:
-            print(f"Notify retry error: {e}")
+        # never over Telegram). On the outbox, not here: a resend to a
+        # channel that is still down takes a plugin's full three tries,
+        # up to 51 s, and the queue skips that channel only for the rest
+        # of the same retry. One retry waits at a time; the next pass
+        # asks again.
+        self._post(self._flush_held, key="flush")
         # Queued updates nobody has worked off yet (Q13). Every release
         # of the lock kicks the engine's drainer already; this is for
         # what a release does not cover, and on an install without
@@ -688,6 +726,59 @@ class Scheduler:
                 engine.sweep_queue(engine.kick_drain)
             except Exception as e:                      # noqa: BLE001
                 print(f"Queue sweep error: {e}")
+
+    def _flush_held(self):
+        """The retry of held notifications (#66), on the outbox."""
+        try:
+            import notify_retry
+            notify_retry.flush()
+        except Exception as e:
+            print(f"Notify retry error: {e}")
+
+    def _weekly_report(self, send, t, today):
+        """The weekly report, on the outbox. `today` is remembered once it
+        went out, so a state file that cannot be written does not fire
+        it again an hour later."""
+        try:
+            if send(self.config, self.bot, t):
+                self._weekly_sent_date = today
+        except Exception as e:
+            print(f"Weekly report check error: {e}")
+
+    def _host_named(self, host_name):
+        """The managed host behind a `_checkers()` name, or None (the
+        single-host install, a registry that cannot say)."""
+        get = getattr(self.hosts, "get", None) if self.hosts else None
+        if not host_name or get is None:
+            return None
+        try:
+            return get(host_name)
+        except Exception:                                   # noqa: BLE001
+            return None
+
+    def _check_host(self, checker, host_name):
+        """`check_all` on one host of the scheduled pass, through the
+        memory of hosts that just failed (S8).
+
+        A remote host still in its cooldown is not asked: its last try —
+        by this pass, the monitor, a chat or the Web — found it dead, and
+        asking again costs the full timeout on this thread. It comes back
+        as a `hosts.StillUnreachable` with the words it failed with,
+        which `_host_failed` reports once per outage like any other
+        failure. A host that could not list its containers is remembered
+        for the others; one that answered is forgotten. The same walk the
+        chats' reads use (`container_flags.check_on_hosts`), so the
+        memory says the same everywhere. The local host is never
+        skipped, and a single-host install raises as before."""
+        import container_flags
+        host = self._host_named(host_name)
+        walk = container_flags.check_on_hosts(
+            [host] if host is not None else None,
+            checker_for=lambda _h: checker, use_cache=True,
+            t=getattr(self.bot, "t", None))
+        if walk and walk[0].error is not None:
+            raise walk[0].error
+        return walk[0].updates if walk else None
 
     def _hold_queue(self):
         """Keep the drainer back for the rest of this pass.
@@ -730,7 +821,7 @@ class Scheduler:
         """
         ok, msg = self.bot.cleanup_guarded(self.checker)
         if ok is not None:
-            self._report_auto_cleanup(ok, msg)
+            self._post(self._report_auto_cleanup, ok, msg)
             return
         engine = getattr(self.bot, "engine", None)
         queued = None
@@ -804,18 +895,7 @@ class Scheduler:
             msg += f"\n🧹 {unit} reclaimable via `/cleanup` (unused images / build cache)."
         if not self.config.disk_warn_auto_cleanup:
             msg += "\n💡 Auto-cleanup is OFF — set `DISK_WARN_AUTO_CLEANUP=true` (or enable it in Web UI → Settings) to reclaim automatically next time."
-        # One text, both legs, routine on each — `announce`. It was a
-        # hand-written pair, and those are where a second half goes
-        # missing when somebody adds a line.
-        seam = getattr(self.bot, "broadcast", None)
-        if seam is not None:
-            seam.announce(msg)
-        else:
-            notifier = getattr(self.bot, "notifier", None)
-            if notifier and notifier.has_channels():
-                notifier.send_message(msg)
-            if self.bot.enabled:
-                self.bot.send_message(msg, auto=True)
+        self._post(self._announce_disk_warning, msg)
         print(msg)
 
         if self.config.disk_warn_auto_cleanup:
@@ -831,7 +911,22 @@ class Scheduler:
             if ok is None:
                 self._queue_disk_cleanup(cmsg)
                 return
-            self._announce_disk_cleanup(cmsg)
+            self._post(self._announce_disk_cleanup, cmsg)
+
+    def _announce_disk_warning(self, msg):
+        """The disk warning, on both legs (on the outbox)."""
+        # One text, both legs, routine on each — `announce`. It was a
+        # hand-written pair, and those are where a second half goes
+        # missing when somebody adds a line.
+        seam = getattr(self.bot, "broadcast", None)
+        if seam is not None:
+            seam.announce(msg)
+        else:
+            notifier = getattr(self.bot, "notifier", None)
+            if notifier and notifier.has_channels():
+                notifier.send_message(msg)
+            if self.bot.enabled:
+                self.bot.send_message(msg, auto=True)
 
     def _announce_disk_cleanup(self, cmsg):
         """What the disk-warning cleanup came to, on both legs."""

@@ -346,7 +346,11 @@ def forget_unreachable():
 # not leave the next /status calling nas unreachable for the rest of its
 # cooldown. Discord's reads take the cache since W7d, the Web's Check
 # Updates since W7w; Discord's name lookup and container autocomplete
-# read the memory directly (the autocomplete never writes to it). It is
+# read the memory directly (the autocomplete never writes to it). The
+# scheduler's container monitor and its scheduled check take it since S8:
+# both read, skip a host in its cooldown and leave their outcome — which
+# also means a host the monitor finds dead is skipped by the next
+# /status until its cooldown is over. It is
 # one memory: a host a Telegram, Discord or Web Check read found dead is
 # skipped by the other two and by the Web status page's `walk` too, with
 # the words that read remembered, and each such failure moves the same
@@ -500,7 +504,8 @@ def dead_words(host, error, t, *, retry_in=0, key="host_dead", log=True):
     language: "⚠️ `srv30` unreachable (Docker is not answering) · next
     try in 72 s". `retry_in` > 0 adds the next try — the seconds a read
     still skips the host; 0 leaves it out (a write asked anyway, the
-    local host is never skipped, the scheduler keeps no such memory).
+    local host is never skipped, the scheduled check's next try is its
+    next pass).
     `key` is the sentence ("status_host_dead" says it was not counted).
 
     A kind nobody named points at `/hosts check <host>` for a remote

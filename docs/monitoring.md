@@ -4,7 +4,10 @@ Updating containers is only half of it. The other half is noticing when one
 dies — and being told something you can act on rather than "it restarted".
 
 Monitoring is on by default (`MONITOR=false` turns it off) and watches
-**every managed host**, not just the local one.
+**every managed host**, not just the local one. A remote host that stops
+answering is not asked on every pass: like every read, the monitor leaves
+it alone for a minute, doubling with each failure up to 15 minutes, and
+the wait starts from the beginning once the host answers again.
 
 ## What raises an alert
 
@@ -154,3 +157,13 @@ Shown for the local host only. That file describes the machine Docksentry
 runs on, so printing it under a remote host's name would be a plain lie —
 remote monitors leave the line out rather than show a number from the wrong
 machine.
+
+## Who watches Docksentry
+
+When Docksentry itself stops, its alerts stop with it. Set `HEARTBEAT_URL`
+to the push URL of an uptime monitor (healthchecks.io, Uptime Kuma, Better
+Stack, …) and the scheduler's loop pings it every `HEARTBEAT_INTERVAL`
+seconds (60 by default); the monitor raises the alarm when the pings stop.
+Off unless set. A scheduled update pass holds the loop while it runs, so give
+the monitor a grace period longer than your longest night of updates — see
+[configuration](configuration.md#monitoring--events).
