@@ -137,8 +137,14 @@ def render(head, lines, running=None, waiting=(), limit=LIMIT):
 
 
 def failures(lines, seen):
-    """The lines from index `seen` on that report a failure (`❌`)."""
-    return [x for x in list(lines)[seen:] if str(x).startswith("❌")]
+    """The lines from index `seen` on that report a failure: a batch's
+    line by its `Result` (`update_result`), any other by its `❌`."""
+    def failed(x):
+        r = getattr(x, "result", None)
+        if r is not None:
+            return r.counted == "failed"
+        return str(x).startswith("❌")
+    return [x for x in list(lines)[seen:] if failed(x)]
 
 
 class LiveStatus:

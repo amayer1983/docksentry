@@ -1,0 +1,68 @@
+"""The words for an update's `Result`, one renderer per channel.
+
+`update_result` says what happened; this says it. Telegram's lines are the
+ones the batch has always written, and they are also what the Web UI sends
+(its update results go to Telegram, it shows none of its own) and what the
+scheduled pass and the queue's drain post. Discord's are its own function,
+so that the day it wants an embed instead of a line, the change is here
+and nowhere else — today it shows the same Markdown, which Discord reads
+the same way (backticked names, `[name](link)`).
+"""
+from container_store import LOCAL_HOST
+
+import update_result as R
+
+
+def name_md(name, host=None, link=""):
+    """A container the way the chat lines name it: `[name](link)` with a
+    release link, ``name`` without, and ` @host` after it for a host other
+    than the local one — a single-host install reads exactly as it did
+    before several hosts existed (#7)."""
+    shown = f"[{name}]({link})" if link else f"`{name}`"
+    if host and host != LOCAL_HOST:
+        return f"{shown} @{host}"
+    return shown
+
+
+def entry_view(r):
+    """The pending-entry fields a name is made from, for a `display`
+    that takes an entry (`UpdateEngine._display_name`)."""
+    return {"name": r.name, "host": r.host, "source_url": r.link or None}
+
+
+def _named(r, display):
+    if display is not None:
+        return display(entry_view(r))
+    return name_md(r.name, r.host, r.link)
+
+
+def telegram(r, t, display=None):
+    """`r` as a Telegram line. `t` words the translated ones; `display`
+    names the container from its entry (the engine's `_display_name`,
+    which the tests stand in for), `name_md` without one."""
+    if r.kind == R.NOTE:
+        if r.why in ("cleanup_enospc", "cleanup_between_updates",
+                     "cleanup_attempt_failed"):
+            return t(r.why, **dict(r.params))
+        if r.why == "rollback":
+            return "🔁 head rollback — dependents kicked: " + r.text
+        return r.text
+    name = _named(r, display)
+    if r.kind == R.KEPT:
+        return t(f"update_held_{r.why}", name=name)
+    if r.kind == R.SKIPPED:
+        return (f"⏭ {name}: skipped (group `{r.param('group')}` "
+                f"aborted earlier)")
+    if r.kind == R.HELD:
+        return (f"⏸ {name}: major bump {r.param('old')} → "
+                f"{r.param('new')} — confirmation required")
+    if r.why == "host_gone":
+        return (f"❌ {name}: host `{r.param('host')}` is not managed any "
+                f"more — skipped rather than acting on the wrong machine")
+    return f"{'✅' if r.kind == R.UPDATED else '❌'} {name}: {r.detail}"
+
+
+def discord(r, t):
+    """`r` as a Discord line: Telegram's words, which Discord shows the
+    same way. `t` is Discord's translator."""
+    return telegram(r, t)

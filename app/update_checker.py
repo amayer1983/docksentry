@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 # The container CLI seam. Module-level so the @staticmethod/@classmethod
 # helpers (which have no self) can reach the shared backend too.
 import container_backend as _cb
+from update_result import Change as _Change, Detail as _Detail
 from errfmt import clip
 
 
@@ -4044,6 +4045,7 @@ class UpdateChecker:
         new_size = self._get_image_size(image)
         new_version = self._get_image_version_label(image)
         self._version_arrow = self._format_version_arrow(old_version, new_version)
+        self._versions = (old_version, new_version)
 
         layer_note = self._layer_farewell(name)
 
@@ -4131,11 +4133,13 @@ class UpdateChecker:
             if tail:
                 msg += f"\nLast logs:\n```\n{tail}\n```"
             self._save_history(name, image, True, f"compose: {detail} (slow start)")
-            return True, msg
+            return True, _Detail(msg, self._change(old_created, new_created,
+                                                   new_size))
 
         detail = f"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
         self._save_history(name, image, True, f"compose: {detail}")
-        return True, f"OK ({detail}){layer_note}"
+        return True, _Detail(f"OK ({detail}){layer_note}",
+                             self._change(old_created, new_created, new_size))
 
     @staticmethod
     def _build_run_args(config, image, name, image_defaults=None, netns_name=None,
@@ -4882,6 +4886,15 @@ class UpdateChecker:
             return "🗓️ " + self._t("update_new_build", date=new_created)
         return f"🗓️ {old_created} → {new_created}"
 
+    def _change(self, old_created, new_created, new_size):
+        """The numbers behind an update's detail line, for whoever wants
+        them rather than the sentence (`update_result.Change`): the build
+        dates before and after, the new image's size, and this update's
+        version labels (kept next to `_version_arrow`)."""
+        old_v, new_v = getattr(self, "_versions", None) or ("", "")
+        return _Change(before=old_created, after=new_created, size=new_size,
+                       old_version=old_v or "", new_version=new_v or "")
+
     @staticmethod
     def _format_version_arrow(old_version, new_version):
         """Return ` (v{old} → v{new})` when both versions are present
@@ -5294,6 +5307,7 @@ class UpdateChecker:
         # appended later by update_container() at all return points so
         # both standalone and compose paths get the same treatment.
         self._version_arrow = self._format_version_arrow(old_version, new_version)
+        self._versions = (old_version, new_version)
 
         self._debug(f"  Pull OK: {name} ({old_created} → {new_created}, {new_size})")
 
@@ -5390,14 +5404,17 @@ class UpdateChecker:
                     if tail:
                         msg += f"\nLast logs:\n```\n{tail}\n```"
                     self._save_history(name, image, False, msg)
-                    return False, msg
+                    return False, _Detail(msg, self._change(
+                        old_created, new_created, new_size))
                 ok_img, mismatch = self._verify_running_image(name, image)
                 if not ok_img:
                     self._save_history(name, image, False, mismatch)
                     return False, mismatch
                 suffix = " (recreated after auto-remove)"
                 self._save_history(name, image, True, detail + suffix)
-                return True, f"OK ({detail}){suffix}{layer_note}"
+                return True, _Detail(f"OK ({detail}){suffix}{layer_note}",
+                                     self._change(old_created, new_created,
+                                                  new_size))
 
             # Container still exists. If the stop itself failed, leave it
             # alone — same as before.
@@ -5552,7 +5569,8 @@ class UpdateChecker:
                 if tail:
                     msg += f"\nLast logs:\n```\n{tail}\n```"
                 self._save_history(name, image, True, f"{detail} (slow start)")
-                return True, msg
+                return True, _Detail(msg, self._change(old_created,
+                                                       new_created, new_size))
 
             # Verify the new container really runs the pulled image before
             # we drop the rollback target (#35). Checked here, while
@@ -5586,7 +5604,9 @@ class UpdateChecker:
                 detail += " · ⚠️ old container force-killed (ignored SIGTERM)"
             self._save_history(name, image, True, detail)
             self._clear_inflight()
-            return True, f"OK ({detail})"
+            return True, _Detail(f"OK ({detail})",
+                                 self._change(old_created, new_created,
+                                              new_size))
 
         except Exception as e:
             self._debug(f"  Error: {clip(e)}")

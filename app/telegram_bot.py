@@ -2271,9 +2271,12 @@ class TelegramBot:
         Enriched with `source_url` before this is called, so the line
         carries the link (parity with the auto-update + bulk-update
         flows, fixed in v1.19.2/v1.19.3 after @NotRetarded surfaced the
-        gap)."""
-        status = "✅" if success else "❌"
-        self.send_message(f"{status} {self._display_name(target)}: {msg}")
+        gap). The words are the batch's (`result_render.telegram`)."""
+        import result_render
+        import update_result
+        self.send_message(result_render.telegram(
+            update_result.of_update(target, success, msg),
+            lambda key, **kw: self.t(key, **kw), self._display_name))
 
     def _claim_answer(self, container_key, key, params):
         """The sentence for a claim the engine answered with `key`.

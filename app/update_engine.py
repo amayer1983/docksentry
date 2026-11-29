@@ -32,6 +32,8 @@ import time
 from container_store import (LOCAL_HOST, HostScopedStore, entry_host,
                              host_key)
 from errfmt import clip
+import result_render
+import update_result
 
 
 def _being_stopped():
@@ -221,6 +223,18 @@ def _cleanup_must_wait(engine):
         return bool(engine.has_queued_updates())
     except Exception:                                       # noqa: BLE001
         return False
+
+
+def _result_line(engine, r):
+    """`r` (an `update_result.Result`) in Telegram's words: the line the
+    batch, the drain and the tap have always said. `engine`'s `_t` words
+    the translated ones and its `_display_name` names the container, both
+    asked only when the line needs them. A module function for the
+    stand-in `self`s the tests drive the batch with, as `_report_result`
+    is."""
+    return result_render.telegram(
+        r, lambda key, **kw: engine._t(key, **kw),
+        lambda entry: engine._display_name(entry))
 
 
 def _report_result(engine, name, image, success, detail, source_url=""):
@@ -1898,8 +1912,8 @@ class UpdateEngine:
             session.starting(k)
 
         def report(k, target, success, msg):
-            session.result(f"{'✅' if success else '❌'} "
-                           f"{self._display_name(target)}: {msg}")
+            session.result(_result_line(
+                self, update_result.of_update(target, success, msg)))
 
         def done():
             session.all_done = True
@@ -2448,9 +2462,9 @@ class UpdateEngine:
                 if note is not None:
                     # What the batch said beside the result line: the
                     # cascade, the cleanup after a full disk.
-                    said = {f"{'✅' if ok else '❌'} "
-                            f"{self._display_name(entry)}: {m}"
-                            for ok, m in outcome}
+                    said = {_result_line(
+                        self, update_result.of_update(entry, ok, m))
+                        for ok, m in outcome}
                     for line in lines:
                         if line not in said:
                             note(key, line)
@@ -2869,7 +2883,12 @@ class UpdateEngine:
         `updates` is mutated in place (sorted, enriched, `netns_name` added).
         Returns (results, success_count, major_pending), where major_pending
         is a list of (name, old_version, new_version, host) deferred for the
-        confirmation prompt.
+        confirmation prompt. `results` are `update_result.Line`s, in the
+        order they happened: each one `update_result.Result` (its
+        `.result`) in Telegram's words (`_result_line`) — which is what
+        the scheduled pass, the drain and the Web UI send, since their
+        lines go to Telegram. Another channel renders `.result` itself
+        (Discord: `result_render.discord`).
 
         Every piece of state read here — groups, ask-before-major,
         pending-major, cooldowns — is resolved for the host the individual
@@ -3043,6 +3062,9 @@ class UpdateEngine:
         success_count = 0
         major_pending = []
 
+        def _say(r):
+            results.append(update_result.Line(_result_line(self, r), r))
+
         def _tick(current, rest):
             if progress is None:
                 return
@@ -3064,8 +3086,8 @@ class UpdateEngine:
 
             # Skip the rest of a group whose earlier member already failed.
             if cur_group and abort_key in group_aborted:
-                results.append(
-                    f"⏭ {self._display_name(u)}: skipped (group `{cur_group}` aborted earlier)")
+                _say(update_result.about(u, update_result.SKIPPED,
+                                         "group_aborted", group=cur_group))
                 continue
 
             # Inter-container wait when staying inside the same group.
@@ -3096,8 +3118,8 @@ class UpdateEngine:
                         "compose": {k: u[k] for k in u if k.startswith("compose_")},
                     })
                     major_pending.append((u["name"], old_ver, new_ver, u_host))
-                    results.append(
-                        f"⏸ {self._display_name(u)}: major bump {old_ver} → {new_ver} — confirmation required")
+                    _say(update_result.about(u, update_result.HELD, "major",
+                                             old=old_ver, new=new_ver))
                     prev_group = abort_key
                     continue
 
@@ -3109,10 +3131,8 @@ class UpdateEngine:
                     # knows. Acting on it with the local checker is how
                     # dockmox filled its disk with dock8520's images —
                     # refusing is the only honest move left.
-                    results.append(
-                        f"❌ {self._display_name(u)}: host "
-                        f"`{_host_of(u)}` is not managed any more — "
-                        f"skipped rather than acting on the wrong machine")
+                    _say(update_result.about(u, update_result.FAILED,
+                                             "host_gone", host=_host_of(u)))
                     prev_group = abort_key
                     continue
                 if not auto:
@@ -3130,9 +3150,7 @@ class UpdateEngine:
                         labels=(u_host, u["name"]) not in snapshot_failed,
                         checker=u_checker)
                     if why is not None:
-                        results.append(self._t(
-                            f"update_held_{why}",
-                            name=self._display_name(u)))
+                        _say(update_result.about(u, update_result.KEPT, why))
                         if held is not None:
                             held[(u_host, u["name"])] = why
                         continue
@@ -3160,8 +3178,7 @@ class UpdateEngine:
                 finally:
                     if marks:
                         self.clear_updating(_u_key)
-                status = "✅" if success else "❌"
-                results.append(f"{status} {self._display_name(u)}: {msg}")
+                _say(update_result.of_update(u, success, msg))
 
                 # Disk pressure, handled where it happens (#2, @famewolf:
                 # "It should never get to 'no space left on device' if
@@ -3185,7 +3202,7 @@ class UpdateEngine:
                 try:
                     if not success and "no space left" in str(msg).lower():
                         _ok, _cmsg = u_checker.cleanup_images()
-                        results.append(self._t(
+                        _say(update_result.note(
                             "cleanup_enospc",
                             host=_host_of(u) or "local", message=_cmsg))
                     elif (proactive_cleanup
@@ -3210,12 +3227,12 @@ class UpdateEngine:
                         if _pct and _pct >= _thr:
                             self._batch_cleaned = True
                             _ok, _cmsg = _lc.cleanup_images()
-                            results.append(self._t(
+                            _say(update_result.note(
                                 "cleanup_between_updates",
                                 pct=_pct, threshold=_thr, message=_cmsg))
                 except Exception as _ce:
-                    results.append(self._t("cleanup_attempt_failed",
-                                           error=str(_ce)[:120]))
+                    _say(update_result.note("cleanup_attempt_failed",
+                                            error=str(_ce)[:120]))
                 _report_result(self, u["name"], u["image"], success, msg,
                                u.get("source_url", ""))
                 if on_result is not None:
@@ -3239,8 +3256,11 @@ class UpdateEngine:
                                 if (u_host, d) not in batch_names]
                         if deps:
                             wait_s = max(int(grp.get("wait_seconds", 30) or 30), 30)
-                            results.append(self._restart_group_dependents(
-                                u["name"], deps, checker, max_wait=wait_s))
+                            _say(update_result.note(
+                                "dependents", name=u["name"],
+                                text=self._restart_group_dependents(
+                                    u["name"], deps, checker,
+                                    max_wait=wait_s)))
                 elif cur_group:
                     # Failure aborts the remainder of this group. If the failed
                     # container is a restart_dependents head, its dependents'
@@ -3251,11 +3271,13 @@ class UpdateEngine:
                     group_aborted.add(abort_key)
                     if is_head:
                         wait_s = max(int(grp.get("wait_seconds", 30) or 30), 30)
-                        results.append("🔁 head rollback — dependents kicked: " +
-                                       self._restart_group_dependents(
-                                           u["name"], members[1:], checker, max_wait=wait_s))
+                        _say(update_result.note(
+                            "rollback", name=u["name"],
+                            text=self._restart_group_dependents(
+                                u["name"], members[1:], checker,
+                                max_wait=wait_s)))
             except Exception as e:
-                results.append(f"❌ {self._display_name(u)}: {clip(e)}")
+                _say(update_result.of_update(u, False, clip(e), why="raised"))
                 if cur_group:
                     group_aborted.add(abort_key)
                 _report_result(self, u["name"], u.get("image", "?"), False,
@@ -3280,11 +3302,10 @@ class UpdateEngine:
         _forget_jobs(self, {_host_of(u) for u in updates})
         return results, success_count, major_pending
 
-    #: Leading glyph → what that line means. Every results-line this class
-    #: produces starts with one of these, so counting them is counting
-    #: outcomes rather than re-deriving them from the text.
-    RESULT_GLYPHS = {"✅": "updated", "❌": "failed",
-                     "⏸": "held", "⏭": "skipped"}
+    #: Leading glyph → what that line means, for a line that carries no
+    #: `update_result.Result` (the batch's own lines do, and are counted
+    #: by it). The table is `update_result.GLYPHS`.
+    RESULT_GLYPHS = update_result.GLYPHS
 
     @classmethod
     def count_results(cls, results):
@@ -3299,15 +3320,10 @@ class UpdateEngine:
 
         Lines that are neither (the group-rollback note) are simply not
         counted; this reports outcomes per container, and that note is
-        about a group.
+        about a group. A line from the batch is counted by its `Result`,
+        any other by its first glyph (`update_result.count`).
         """
-        counts = {}
-        for line in results or ():
-            head = line.strip()[:1]
-            key = cls.RESULT_GLYPHS.get(head)
-            if key:
-                counts[key] = counts.get(key, 0) + 1
-        return counts
+        return update_result.count(results)
 
     @classmethod
     def summarize(cls, t, head, results):
@@ -3340,15 +3356,11 @@ class UpdateEngine:
         if not host:
             u = dict(u, host=None) if isinstance(u, dict) else u
         url = u.get("source_url") if isinstance(u, dict) else None
-        name = f"[{u['name']}]({url})" if url else f"`{u['name']}`"
         # With several hosts managed (#7), say WHICH one — otherwise two
         # boxes both running `nginx` produce identical lines. Only remote
-        # hosts get the marker: a single-host install tags everything
-        # "local" and its messages stay exactly as they always were.
+        # hosts get the marker (`result_render.name_md`).
         host = u.get("host") if isinstance(u, dict) else None
-        if host and host != LOCAL_HOST:
-            return f"{name} @{host}"
-        return name
+        return result_render.name_md(u["name"], host, url)
 
     @staticmethod
     def _version_badge(u):

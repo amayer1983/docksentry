@@ -36,6 +36,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 from update_checker import UpdateChecker  # noqa: E402
 
+try:
+    from update_result import Change  # noqa: E402
+except ImportError:                     # before K3
+    Change = None
+
 checks = {}
 TAG = "traefik/whoami:latest"
 OLD, NEW = "sha256:" + "a" * 64, "sha256:" + "b" * 64
@@ -179,6 +184,11 @@ try:
         checks[f"…({what}) no \"new build\" and no date twice for it"] = (
             a[0] is True and "new build" not in a[1]
             and "2026-11-20 → 2026-11-20" not in a[1])
+        # The same numbers as data, for a channel that wants them rather
+        # than the sentence (K3).
+        checks[f"…({what}) its message carries them as data"] = (
+            Change is not None and getattr(a[1], "change", None) == Change(
+                "2026-07-29", "2026-11-20", "20 MB", "1.10.1", "1.12.0"))
         checks[f"…({what}) its history entry says the same"] = (
             [d for n, d in history if n == "ds-test-a"] != []
             and all(ARROW in d for n, d in history if n == "ds-test-a"))

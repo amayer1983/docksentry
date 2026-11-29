@@ -2529,13 +2529,22 @@ class DiscordBot:
                 held = {}
                 results, _ok, _major = self.engine._process_update_batch(
                     [target], checker, auto=False, held=held)
-                lines.extend(results)
+                lines.extend(self._result_lines(results))
                 key = (host_name_of(host), target["name"])
                 if key not in held:
                     self._drop_pending([key])
         finally:
             self._release_lock(list(labels))
         return self._clip("**Update**\n" + "\n".join(lines))
+
+    def _result_lines(self, lines):
+        """The batch's lines in Discord's words: each line's `Result`
+        through `result_render.discord`. A line without one (a stand-in
+        batch's) stays as it is."""
+        import result_render
+        return [result_render.discord(x.result, self.t)
+                if getattr(x, "result", None) is not None else x
+                for x in lines]
 
     # ── /updateall ────────────────────────────────────────────────
     def _cmd_updateall(self, opts, data, *, aim):
@@ -2642,7 +2651,7 @@ class DiscordBot:
                 held = {}
                 results, _ok, _major = self.engine._process_update_batch(
                     entries, checker, auto=False, held=held)
-                lines.extend(results)
+                lines.extend(self._result_lines(results))
                 self._drop_pending([(host_name_of(host), u["name"])
                                     for u in entries
                                     if (host_name_of(host), u["name"])
