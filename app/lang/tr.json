@@ -923,7 +923,7 @@
   "restore_secrets_kept": "parolalar ve belirteçler bu dosyada yoktu (burada ayarlı olanlar korunur)",
   "restore_secrets_missing": "bu dosyada yok ve burada da ayarlı değil: {keys} — yeniden girin",
   "restore_write_failed": "Hiçbir şey geri yüklenmedi: {file} yazılamadı. Her şey eskisi gibi.",
-  "restore_rollback_failed": "Hiçbir şey geri yüklenmedi: {file} yazılamadı ve {files} de eski haline getirilemedi — veri dizinini kontrol edin.",
+  "restore_rollback_failed": "Yalnızca kısmen geri alındı: {file} yazılamadı ve {files} eski haline getirilemedi — içinde hâlâ yedekteki veriler olabilir. Veri dizinini kontrol edin.",
   "restore_left_out": "{section}: {n} kayıt kullanılamadığı için atlandı",
   "restore_settings_unusable": "kullanılamadığı için atlanan ayarlar: {keys}",
   "restore_not_yours": "Bu dosyayı yalnızca onu gönderen kişi geri yükleyebilir.",

@@ -12290,6 +12290,39 @@ GUARDED = [
      '        _stale = ""\n',
      'test_state_housekeeping.py'),
 
+    # S6 review: an allow list, the rollback of the open choice, a stray
+    # audit value, the whole restore sentence in the chats.
+    ('an allow list of no names is not emptied into "everyone"',
+     'app/config.py',
+     '        if value and not kept and key in OPEN_WHEN_EMPTY:\n',
+     '        if False:\n',
+     'test_settings_load_check.py'),
+    ('a failed restore puts the "no password" choice back too',
+     'app/backup.py',
+     '            for key in list(values) + ["web_auth_disabled"]:\n',
+     '            for key in list(values):\n',
+     'test_restore_transaction.py'),
+    ('a stray non-object in audit.json does not stop the log',
+     'app/audit.py',
+     '    if isinstance(entry, dict) and entry.get("action") == "/login":\n',
+     '    if entry.get("action") == "/login":\n',
+     'test_audit_one_file.py'),
+    ('Telegram says a failed restore\'s sentence whole',
+     'app/telegram_bot.py',
+     '            return self.t("restore_failed", error=str(e)), False\n',
+     '            return self.t("restore_failed", error=str(e)[:150]), False\n',
+     'test_restore_transaction.py'),
+    ('…and so does Discord',
+     'app/discord_bot.py',
+     '            return self.t("restore_failed", error=str(e))\n',
+     '            return self.t("restore_failed", error=str(e)[:150])\n',
+     'test_restore_transaction.py'),
+    ('"could not be put back" does not say nothing was restored',
+     'app/lang/en.json',
+     '"restore_rollback_failed": "Only partly undone: ',
+     '"restore_rollback_failed": "Nothing was restored: ',
+     'test_restore_transaction.py'),
+
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

@@ -78,7 +78,7 @@ _put(st.links_file, {"web": "javascript:alert(1)",
                      "db": "https://github.com/postgres/postgres",
                      "odd": {"href": "https://x.example"}})
 r, err, said = _try(st.get_link, "web")
-checks["a hand-planted javascript: link is not handed out"] = (
+checks["a link is_safe_link refuses is not handed out"] = (
     err is None and r == "")
 checks["…and the log says it was left out"] = (
     "container_links.json" in said or "links.json" in said)

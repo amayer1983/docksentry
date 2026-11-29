@@ -494,6 +494,11 @@ ACCESS_KEYS = frozenset({"web_password", "web_username",
                          "telegram_allowed_users", "discord_allowed_users",
                          "discord_guild_id", "api_tokens"})
 
+#: The allow lists: empty means everyone. A saved one whose entries are
+#: none of them names is not usable rather than emptied.
+OPEN_WHEN_EMPTY = frozenset({"telegram_allowed_users",
+                             "discord_allowed_users"})
+
 #: `check_setting`'s answer for a value that cannot be used at all.
 UNUSABLE = object()
 
@@ -565,6 +570,11 @@ def check_setting(key, value):
             kept = [str(v) if isinstance(v, int) and not isinstance(v, bool)
                     else v for v in value]
             kept = [v for v in kept if isinstance(v, str)]
+        if value and not kept and key in OPEN_WHEN_EMPTY:
+            # Leaving every entry out would empty the list, and an empty
+            # allow list lets everyone in. Not usable instead, so it is
+            # not swapped for the open value (see ACCESS_KEYS).
+            return UNUSABLE, "holds no entry that is a name"
         if len(kept) != len(value):
             return kept, (f"{len(value) - len(kept)} entr"
                           f"{'y' if len(value) - len(kept) == 1 else 'ies'}"

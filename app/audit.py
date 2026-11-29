@@ -56,16 +56,18 @@ MAX_ENTRIES = 500
 
 #: The share of the ring that belongs to sign-ins (`/login`: failed,
 #: paused, ok); the rest belongs to everything else. A kind only loses
-#: entries while it holds more than its share, so 600 failed sign-ins
-#: cannot push out the settings change made before them — which is
-#: exactly what they did while it was one ring, measured on 29.11.2026 —
-#: and a busy day of updates cannot push out the sign-ins. Under the cap
-#: nothing changes, and either kind may use room the other leaves.
+#: entries while it holds more than its share, so neither kind can push
+#: the other out of the ring. Under the cap nothing changes, and either
+#: kind may use room the other leaves.
 SIGNIN_SHARE = 100
 
 
 def _kind(entry):
-    return "signin" if entry.get("action") == "/login" else "action"
+    # A stray value that is not an entry counts as "everything else"; it
+    # is old, so it is among the first to go.
+    if isinstance(entry, dict) and entry.get("action") == "/login":
+        return "signin"
+    return "action"
 
 
 def trim(entries, limit=MAX_ENTRIES):

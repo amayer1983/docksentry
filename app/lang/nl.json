@@ -923,7 +923,7 @@
   "restore_secrets_kept": "wachtwoorden en tokens zaten niet in dit bestand (de hier ingestelde blijven)",
   "restore_secrets_missing": "niet in dit bestand en hier niet ingesteld: {keys} — vul ze opnieuw in",
   "restore_write_failed": "Er is niets hersteld: {file} kon niet worden geschreven. Alles is zoals het was.",
-  "restore_rollback_failed": "Er is niets hersteld: {file} kon niet worden geschreven, en {files} kon ook niet worden teruggezet — controleer de datamap.",
+  "restore_rollback_failed": "Maar deels teruggedraaid: {file} kon niet worden geschreven, en {files} kon niet worden teruggezet — daar kunnen nog gegevens uit de back-up staan. Controleer de datamap.",
   "restore_left_out": "{section}: {n} items waren niet bruikbaar en zijn weggelaten",
   "restore_settings_unusable": "instellingen weggelaten omdat ze niet bruikbaar waren: {keys}",
   "restore_not_yours": "Alleen wie dit bestand heeft gestuurd, kan het terugzetten.",

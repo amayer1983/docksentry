@@ -172,6 +172,27 @@ for i in range(450):
 got = _entries(path)
 checks["under the cap nothing is dropped"] = len(got) == 450
 
+# One entry in the file that is not an object (a hand edit, a stray
+# value). The ring sorts entries by kind; measured on b8d5413 that raised
+# on the stray value, the broad except swallowed it and the log stopped
+# recording for good. It has to keep recording, and the stray value is
+# the oldest, so it is the one that goes.
+path = os.path.join(work, "ring5.json")
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(["junk"] + [{"timestamp": "t", "source": "web", "actor": "a",
+                           "action": "/x"} for _ in range(499)], f)
+log = audit.AuditLog(_cfg(path))
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    log.record("web", "me", "/settings", "t")
+got = _entries(path)
+checks["a stray non-object in the file does not stop the log"] = (
+    len(got) == 500 and isinstance(got[-1], dict)
+    and got[-1].get("action") == "/settings")
+checks["…the stray value is the one that went"] = "junk" not in got
+checks["…and nothing was printed as an audit error"] = (
+    "Audit log error" not in out.getvalue())
+
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'✅' if v else '❌'} {k}")

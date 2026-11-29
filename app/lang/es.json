@@ -923,7 +923,7 @@
   "restore_secrets_kept": "las contraseñas y los tokens no estaban en este archivo (se conservan los definidos aquí)",
   "restore_secrets_missing": "no están en este archivo ni definidos aquí: {keys} — vuelve a introducirlos",
   "restore_write_failed": "No se restauró nada: no se pudo escribir {file}. Todo está como antes.",
-  "restore_rollback_failed": "No se restauró nada: no se pudo escribir {file}, y tampoco se pudo devolver {files} a su estado — revisa el directorio de datos.",
+  "restore_rollback_failed": "Solo se deshizo en parte: no se pudo escribir {file}, y {files} no se pudo devolver a su estado — puede que aún tenga datos de la copia. Revisa el directorio de datos.",
   "restore_left_out": "{section}: {n} entradas no se podían usar y se omitieron",
   "restore_settings_unusable": "ajustes omitidos porque no se podían usar: {keys}",
   "restore_not_yours": "Solo quien envió este archivo puede restaurarlo.",

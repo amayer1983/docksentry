@@ -217,9 +217,7 @@ def append_history(path, entry):
 # Every state file is one a person can edit and a backup can fill, so
 # what the store hands out is checked entry by entry: a link that
 # `is_safe_link` refuses, a note that is not text, a group that is not an
-# object, a list entry that is not a name. Until 29.11.2026 a hand-planted
-# `javascript:` link came back from `get_link` and went out in /changelog.
-# Each one left out is said once per process, not on every read — these
+# object, a list entry that is not a name. Each one left out is said once per process, not on every read — these
 # getters run on every page.
 _SAID = set()
 _SAID_GUARD = threading.Lock()

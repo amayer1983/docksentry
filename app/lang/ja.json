@@ -923,7 +923,7 @@
   "restore_secrets_kept": "パスワードとトークンはこのファイルに含まれていませんでした（ここで設定済みのものは残ります）",
   "restore_secrets_missing": "このファイルになく、ここでも未設定: {keys} — もう一度入力してください",
   "restore_write_failed": "何も復元されませんでした: {file} を書き込めませんでした。すべて元のままです。",
-  "restore_rollback_failed": "何も復元されませんでした: {file} を書き込めず、{files} も元に戻せませんでした — データディレクトリを確認してください。",
+  "restore_rollback_failed": "一部しか元に戻せませんでした: {file} を書き込めず、{files} も元に戻せませんでした — バックアップのデータが残っている可能性があります。データディレクトリを確認してください。",
   "restore_left_out": "{section}: 使えない {n} 件の項目を除外しました",
   "restore_settings_unusable": "使えないため除外した設定: {keys}",
   "restore_not_yours": "このファイルを復元できるのは、送った本人だけです。",

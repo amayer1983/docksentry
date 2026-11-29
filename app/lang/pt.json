@@ -923,7 +923,7 @@
   "restore_secrets_kept": "senhas e tokens não estavam neste arquivo (os definidos aqui são mantidos)",
   "restore_secrets_missing": "não estão neste arquivo nem definidos aqui: {keys} — insira-os novamente",
   "restore_write_failed": "Nada foi restaurado: não foi possível gravar {file}. Tudo está como antes.",
-  "restore_rollback_failed": "Nada foi restaurado: não foi possível gravar {file}, e também não foi possível repor {files} — verifique o diretório de dados.",
+  "restore_rollback_failed": "Desfeito só em parte: não foi possível gravar {file}, e não foi possível repor {files} — pode ainda conter dados do backup. Verifique o diretório de dados.",
   "restore_left_out": "{section}: {n} entradas não podiam ser usadas e foram deixadas de fora",
   "restore_settings_unusable": "configurações deixadas de fora por não poderem ser usadas: {keys}",
   "restore_not_yours": "Só quem enviou este ficheiro o pode restaurar.",

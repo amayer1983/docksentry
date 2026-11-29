@@ -1768,6 +1768,9 @@ class TelegramBot:
         try:
             restored, errors, dropped = _backup.restore(
                 bundle, self.config, self.store, _PK, t=self.t)
+        except _backup.RestoreFailed as e:
+            # Our own sentence, whole: its end says what to check.
+            return self.t("restore_failed", error=str(e)), False
         except Exception as e:
             return self.t("restore_failed", error=str(e)[:150]), False
         return (self.t("restore_done",

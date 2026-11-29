@@ -923,7 +923,7 @@
   "restore_secrets_kept": "비밀번호와 토큰은 이 파일에 없었습니다 (여기 설정된 것은 유지됨)",
   "restore_secrets_missing": "이 파일에 없고 여기에도 설정되지 않음: {keys} — 다시 입력하세요",
   "restore_write_failed": "아무것도 복원되지 않았습니다: {file}을(를) 쓸 수 없었습니다. 모든 것이 이전 그대로입니다.",
-  "restore_rollback_failed": "아무것도 복원되지 않았습니다: {file}을(를) 쓸 수 없었고 {files}도 되돌리지 못했습니다 — 데이터 디렉터리를 확인하세요.",
+  "restore_rollback_failed": "일부만 되돌렸습니다: {file}을(를) 쓸 수 없었고 {files}은(는) 되돌리지 못했습니다 — 백업 데이터가 남아 있을 수 있습니다. 데이터 디렉터리를 확인하세요.",
   "restore_left_out": "{section}: 사용할 수 없는 항목 {n}개를 제외했습니다",
   "restore_settings_unusable": "사용할 수 없어 제외한 설정: {keys}",
   "restore_not_yours": "이 파일은 보낸 사람만 복원할 수 있습니다.",

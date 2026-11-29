@@ -923,7 +923,7 @@
   "restore_secrets_kept": "haseł i tokenów nie było w tym pliku (te ustawione tutaj zostają)",
   "restore_secrets_missing": "brak w tym pliku i nie ustawiono tutaj: {keys} — wpisz je ponownie",
   "restore_write_failed": "Nic nie przywrócono: nie udało się zapisać {file}. Wszystko jest jak wcześniej.",
-  "restore_rollback_failed": "Nic nie przywrócono: nie udało się zapisać {file}, a {files} nie dało się też przywrócić — sprawdź katalog danych.",
+  "restore_rollback_failed": "Cofnięto tylko częściowo: nie udało się zapisać {file}, a {files} nie dało się przywrócić — mogą tam nadal być dane z kopii zapasowej. Sprawdź katalog danych.",
   "restore_left_out": "{section}: {n} wpisów nie dało się użyć i zostały pominięte",
   "restore_settings_unusable": "pominięte ustawienia, których nie dało się użyć: {keys}",
   "restore_not_yours": "Przywrócić ten plik może tylko osoba, która go wysłała.",

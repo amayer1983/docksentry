@@ -664,8 +664,10 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
         failed = None
         if settings_plan is not None:
             values, signin_kept, opened = settings_plan
-            for key in list(values) + (["web_auth_disabled"]
-                                       if opened else []):
+            # web_auth_disabled always: save_persistent turns it off as
+            # soon as a password is in force, so a bundle with a password
+            # changes it even when it does not carry it.
+            for key in list(values) + ["web_auth_disabled"]:
                 attrs[key] = getattr(config, key, _MISSING)
             for key, value in values.items():
                 setattr(config, key, value)
@@ -757,9 +759,10 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
 
 
 class RestoreFailed(Exception):
-    """A restore that wrote nothing in the end: a write failed and every
-    file written before it was put back. The message is the caller's
-    sentence, in the caller's language."""
+    """A restore that stopped: a write failed and every file written
+    before it was put back — or, when putting one back failed too, the
+    message names it. The message is the caller's sentence, in the
+    caller's language, and the chat doors pass it on whole."""
 
 
 _MISSING = object()

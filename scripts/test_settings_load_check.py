@@ -21,6 +21,8 @@ Three settings decide who gets in: the Web UI sign-in, the two allow
 lists and the API tokens. For those, "the value from the environment" is
 usually empty, which means "everyone" or "no password" — so a damaged
 value there is said and left as it is, never swapped for the open one.
+An allow list none of whose entries is a name counts as damaged, not as
+emptied — empty is the open value.
 
 The same check runs on a restored bundle's settings: a value that cannot
 be used is not applied, the current one stays, and the restore says so.
@@ -143,6 +145,48 @@ checks["a damaged allow list is left as it is, not emptied"] = (
 checks["…and the start log says so"] = bool(
     _said(log, "telegram_allowed_users"))
 
+# A list whose entries are none of them names. Leaving those out would
+# empty it, and an empty allow list lets everyone in. Measured on b8d5413:
+# [{"id": "111"}] came out as [].
+# Driven through the two gates themselves, with the counter-check that
+# the listed user still gets in where there is one.
+from discord_bot import DiscordBot  # noqa: E402
+from telegram_bot import TelegramBot  # noqa: E402
+
+
+def _discord_lets_in(cfg, uid):
+    b = DiscordBot.__new__(DiscordBot)
+    b.config, b.guild_id, b.log = cfg, "g1", (lambda *_a, **_k: None)
+    return b._authorized({"guild_id": "g1", "type": 2,
+                          "member": {"user": {"id": uid}}})
+
+
+def _telegram_lets_in(cfg, uid):
+    b = TelegramBot.__new__(TelegramBot)
+    b.config = cfg
+    cfg.chat_id, cfg.debug = "42", False
+    with contextlib.redirect_stdout(io.StringIO()):
+        return b._check_auth("42", uid)
+
+
+c, log = _load({"discord_allowed_users": [{"id": "111"}]})
+checks["an allow list of no names is not emptied on load"] = (
+    c.discord_allowed_users != [])
+checks["…a stranger does not pass the Discord gate"] = (
+    _discord_lets_in(c, "999") is False)
+checks["…and the start log names it"] = bool(
+    _said(log, "discord_allowed_users"))
+for raw in ([12345.0], [None]):
+    c, log = _load({"telegram_allowed_users": raw})
+    checks[f"a Telegram allow list {raw!r} does not let a stranger in"] = (
+        c.telegram_allowed_users != []
+        and _telegram_lets_in(c, "999") is False)
+c, log = _load({"discord_allowed_users": [{"id": "111"}, "222"]})
+checks["one name among the entries: the list keeps that name"] = (
+    c.discord_allowed_users == ["222"]
+    and _discord_lets_in(c, "222") is True
+    and _discord_lets_in(c, "999") is False)
+
 # ── secrets stay out of the log ──────────────────────────────────────
 c, log = _load({"smtp_password": ["hunter2-in-a-list"]})
 checks["a secret of the wrong type is named"] = bool(
@@ -182,6 +226,20 @@ checks["…and settings.json does not get them either"] = (
     on_disk.get("monitor_interval_seconds") != "abc"
     and on_disk.get("cron_schedule") != "nonsense-value")
 
+# An allow list of no names in a bundle does not become "everyone": it is
+# not restored, the current list stays, and the restore names it.
+c, _log = _load({})
+c.discord_allowed_users = ["111"]
+with contextlib.redirect_stdout(io.StringIO()):
+    restored, errors, _ = backup.restore(
+        {"settings": {"discord_allowed_users": [{"id": "111"}]}},
+        c, store, cm.PERSISTENT_KEYS)
+checks["a restored allow list of no names does not open the gate"] = (
+    c.discord_allowed_users == ["111"]
+    and _discord_lets_in(c, "999") is False)
+checks["…and the restore names it"] = any(
+    "discord_allowed_users" in e for e in errors)
+
 # The boot-time restore from the local copy (settings.json gone).
 c, _log = _load({})
 copy = os.path.join(tempfile.mkdtemp(prefix="ds-setcheck-"), "copy.json")
@@ -197,5 +255,16 @@ checks["the start's restore from the local copy checks each value too"] = (
     and c.bot_label == "from-copy" and keys == ["bot_label"])
 checks["…and says which one it did not restore"] = (
     "monitor_interval_seconds" in out.getvalue())
+
+c, _log = _load({})
+c.telegram_allowed_users = ["111"]
+with open(copy, "w", encoding="utf-8") as f:
+    json.dump({"schema_version": 1,
+               "settings": {"telegram_allowed_users": [None]}}, f)
+with contextlib.redirect_stdout(io.StringIO()):
+    c.restore_settings_from(copy)
+checks["the start's restore does not empty an allow list either"] = (
+    c.telegram_allowed_users == ["111"]
+    and _telegram_lets_in(c, "999") is False)
 
 sys.exit(__import__("webprobe").report(checks))

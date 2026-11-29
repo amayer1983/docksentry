@@ -286,6 +286,32 @@ with contextlib.redirect_stdout(io.StringIO()):
     ok = st._save(st.pinned_file, ["x"])
 checks["…one that works says True"] = ok is True
 
+# An instance open by choice restores a bundle that carries a password,
+# and a later write fails. Saving the settings ends the "no password"
+# choice in memory (a password is in force); the rollback has to bring
+# the choice back with the password, or the instance is locked until a
+# restart while the answer says everything is as it was. Measured on
+# b8d5413: password back to '', web_auth_disabled stayed False.
+import web_ui as _wui  # noqa: E402
+
+c, st, work = _instance()
+c.web_auth_disabled = True
+with contextlib.redirect_stdout(io.StringIO()):
+    c.save_persistent()
+open_before = (_wui.open_right_now(c), _wui.locked_without_password(c))
+disk_before = _bytes(c.settings_file)
+pw_bundle = dict(BUNDLE, settings={"bot_label": "after",
+                                   "web_password": "hunter2"})
+r, e, ex, _log = _restore(pw_bundle, c, st, fail_on=st.update_windows_file)
+checks["a failed restore over an open-by-choice instance: it says so"] = (
+    _is_failed(ex) and open_before == (True, False))
+checks["…the password is back to none"] = (c.web_password or "") == ""
+checks["…and the instance is open again, as it was"] = (
+    c.web_auth_disabled is True and _wui.open_right_now(c) is True
+    and _wui.locked_without_password(c) is False)
+checks["…settings.json is as it was"] = _bytes(c.settings_file) == disk_before
+
+
 # ── the three doors say it failed ───────────────────────────────────
 import types  # noqa: E402
 
@@ -371,5 +397,68 @@ checks["Discord answers it with the same line"] = (
     said.startswith(fail_en.strip()) and "groups.json" in said)
 checks["…and the pins behind Discord are as they were"] = (
     st.get_pinned() == ["old"])
+
+# The longest of these sentences — a write failed and files could not be
+# put back — reaches the chat whole, with the advice at its end. Both
+# chat doors cut an error to 150 characters; this sentence runs to 202
+# in Italian (measured). The put-back fails as a full disk would.
+_tpl = json.load(open(os.path.join(HERE, "..", "app", "lang", "it.json"),
+                      encoding="utf-8"))["restore_rollback_failed"]
+_tail = _tpl.split("{files}")[-1].strip()
+_real_put_back = backup._put_back
+
+
+def _no_put_back(path, data):
+    raise OSError(28, "No space left on device")
+
+
+def _door(run):
+    container_store.atomic_write_json = (
+        lambda path, data, **kw: (_ for _ in ()).throw(OSError(28, "full"))
+        if path == st.update_windows_file else real(path, data, **kw))
+    backup._put_back = _no_put_back
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                return run()
+            except Exception as ex:                      # noqa: BLE001
+                return f"RAISED {ex}"
+    finally:
+        container_store.atomic_write_json = real
+        backup._put_back = _real_put_back
+
+
+c, st, work = _instance()
+tb = telegram_bot.TelegramBot.__new__(telegram_bot.TelegramBot)
+tb.config, tb.store = c, st
+tb.t = get_translator("it")
+tb._pending_restores = {"tok": {"bundle": json.loads(json.dumps(BUNDLE)),
+                                "user": "1", "created": __import__("time").time()}}
+said = _door(lambda: tb._do_restore("tok")[0])
+checks["Telegram says the whole 'could not be put back' sentence"] = (
+    len(_tail) > 10 and said.rstrip().endswith(_tail))
+
+c, st, work = _instance()
+db = DiscordBot.__new__(DiscordBot)
+db.config, db.store = c, st
+c.language = "it"
+said = _door(lambda: db._run_restore(
+    {"bundle": json.loads(json.dumps(BUNDLE))}))
+checks["Discord says the whole sentence too"] = said.rstrip().endswith(_tail)
+
+# When files could not be put back, some may still hold the bundle's
+# data, so that sentence must not open like the one for a clean rollback
+# ("Nothing was restored"). Every language.
+_LANG = os.path.join(HERE, "..", "app", "lang")
+_same_opening = []
+for _name in sorted(os.listdir(_LANG)):
+    if not _name.endswith(".json"):
+        continue
+    _d = json.load(open(os.path.join(_LANG, _name), encoding="utf-8"))
+    if (_d["restore_rollback_failed"].split("{file}")[0]
+            == _d["restore_write_failed"].split("{file}")[0]):
+        _same_opening.append(_name)
+checks["'could not be put back' does not claim nothing was restored"] = (
+    _same_opening == [] and len(os.listdir(_LANG)) >= 16)
 
 sys.exit(webprobe.report(checks))

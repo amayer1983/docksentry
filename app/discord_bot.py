@@ -2270,6 +2270,9 @@ class DiscordBot:
         try:
             restored, errors, _dropped = _backup.restore(
                 params["bundle"], self.config, self.store, _PK)
+        except _backup.RestoreFailed as e:
+            # Our own sentence, whole: its end says what to check.
+            return self.t("restore_failed", error=str(e))
         except Exception as e:
             return self.t("restore_failed", error=str(e)[:150])
         note = ("\n⚠️ " + "; ".join(errors)) if errors else ""
