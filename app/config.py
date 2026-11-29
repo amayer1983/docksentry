@@ -1283,7 +1283,8 @@ class Config:
                   f"couldn't be removed ({e}). The password is in force "
                   "now. Without WEB_PASSWORD the Web UI would be open "
                   "again after a restart; make the data directory "
-                  "writable and restart once to clear it.")
+                  "writable, or free up space on it if it's full, and "
+                  "restart once to clear it.")
 
     def _quarantine_settings(self, why):
         """Move a damaged settings.json aside, loudly, and carry on.

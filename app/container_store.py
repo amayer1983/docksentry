@@ -223,7 +223,7 @@ class ContainerStore:
         return self._load(self.pinned_file)
 
     def save_pinned(self, names):
-        self._save(self.pinned_file, names)
+        return self._save(self.pinned_file, names)
 
     def is_pinned(self, name):
         """Is `name` pinned? An unreadable pin list answers YES.
@@ -287,7 +287,7 @@ class ContainerStore:
         return self._load(self.autoupdate_file)
 
     def save_autoupdate(self, names):
-        self._save(self.autoupdate_file, names)
+        return self._save(self.autoupdate_file, names)
 
     def is_auto(self, name):
         return name in self.get_autoupdate()
@@ -623,6 +623,10 @@ class ContainerStore:
         list-shaped files (pinned, autoupdate, ask_before_major). The
         v1.22.0 fix patched the dict path but missed this one — fixed
         in v1.22.1 via the shared atomic_write_json helper.
+
+        Returns False when the file couldn't be written, True when it
+        was. The backup import asks: it listed a section as restored
+        either way.
         """
         with path_lock(path):
             try:
@@ -633,6 +637,8 @@ class ContainerStore:
                 # `<path>.tmp` here would hit nothing, or somebody
                 # else's leftover.
                 print(f"Failed to save {path}: {e}")
+                return False
+        return True
 
     @staticmethod
     def _load_dict(path):
@@ -651,7 +657,8 @@ class ContainerStore:
     def _save_dict(path, data):
         """Atomic dict write — see module-level atomic_write_json for
         the rationale. Refactored in v1.22.1 to share the helper with
-        every other JSON write in the codebase.
+        every other JSON write in the codebase. Returns what `_save`
+        returns.
         """
         with path_lock(path):
             try:
@@ -659,6 +666,8 @@ class ContainerStore:
             except OSError as e:
                 # See `_save` — the temp file cleans itself up now.
                 print(f"Failed to save {path}: {e}")
+                return False
+        return True
 
 
 # ── Multi-host: one store, container names keyed per host (#7) ─────────
@@ -766,8 +775,9 @@ class HostScopedStore:
 
     @guarded("store.pinned_file")
     def save_pinned(self, names):
-        self.store.save_pinned(self._foreign(self.store.get_pinned())
-                               + [self._k(n) for n in names])
+        return self.store.save_pinned(
+            self._foreign(self.store.get_pinned())
+            + [self._k(n) for n in names])
 
     def is_pinned(self, name):
         return self.store.is_pinned(self._k(name))
@@ -784,8 +794,9 @@ class HostScopedStore:
 
     @guarded("store.autoupdate_file")
     def save_autoupdate(self, names):
-        self.store.save_autoupdate(self._foreign(self.store.get_autoupdate())
-                                   + [self._k(n) for n in names])
+        return self.store.save_autoupdate(
+            self._foreign(self.store.get_autoupdate())
+            + [self._k(n) for n in names])
 
     def is_auto(self, name):
         return self.store.is_auto(self._k(name))
