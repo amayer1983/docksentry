@@ -420,18 +420,26 @@ checks["the bare branch hands the checker down"] = (
     _branch is not None and "_self_audit_text(checker)" in _branch)
 
 # ── both chats, one answer ───────────────────────────────────────────
+# Since the read-only answers moved into one core (`readouts.self_audit`),
+# that is where the findings are gathered and the fine ones left out;
+# both chats ask it and only word what it hands back.
 tg = open(os.path.join(ROOT, "app", "telegram_bot.py"), encoding="utf-8").read()
 dc = open(os.path.join(ROOT, "app", "discord_bot.py"), encoding="utf-8").read()
+ro = open(os.path.join(ROOT, "app", "readouts.py"), encoding="utf-8").read()
+core = srcslice.section(ro, "def self_audit", "\n\n\n",
+                        label="readouts.py: self_audit")
+checks["the core asks selfcheck for the findings"] = (
+    core is not None
+    and "selfcheck.collect(" in core and "selfcheck.findings(" in core)
+checks["…and stays quiet about what is fine"] = (
+    core is not None and 'kind != "compose_ok"' in core)
 for label, src in (("Telegram", tg), ("Discord", dc)):
     body = srcslice.section(src, "def _self_audit_text", "\n    def ",
                             label=f"{label}: _self_audit_text")
     checks[f"{label} asks the core for the findings"] = (
-        body is not None
-        and "selfcheck.collect(" in body and "selfcheck.findings(" in body)
+        body is not None and "readouts.self_audit(" in body)
     checks[f"…{label} words them with its own translator"] = (
         body is not None and 'self.t(f"selfaudit_{kind}"' in body)
-    checks[f"…{label} stays quiet about what is fine"] = (
-        body is not None and 'kind == "compose_ok"' in body)
 
 # Sliced at the function boundary rather than a character count — a
 # docstring long enough to push the call out of view would have made

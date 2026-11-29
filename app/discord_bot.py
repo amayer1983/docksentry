@@ -2129,20 +2129,10 @@ class DiscordBot:
         The findings are the core's, so both chats say the same thing;
         only the wording is this connection's.
         """
-        import selfcheck
-        try:
-            names = [c.get("name") for c in
-                     (self.checker.get_running_containers() or [])
-                     if c.get("name")]
-        except Exception:                               # noqa: BLE001
-            names = []
-        state = selfcheck.collect(self.checker, names)
-        total, ok, wrong, missing = selfcheck.summary(state)
-        lines = [self.t("selfaudit_head", total=total, ok=ok,
-                        wrong=wrong, missing=missing)]
-        for kind, p in selfcheck.findings(state):
-            if kind == "compose_ok":
-                continue
+        a = readouts.self_audit(self.checker)
+        lines = [self.t("selfaudit_head", total=a.total, ok=a.ok,
+                        wrong=a.wrong, missing=a.missing)]
+        for kind, p in a.findings:
             lines.append(self.t(f"selfaudit_{kind}", **p))
         return self._clip("\n".join(lines))
 
@@ -2175,21 +2165,16 @@ class DiscordBot:
         if err is not None:
             return self.t(err.key, **err.params) + (
                 self._label(err.host) if err.host is not None else "")
-        host_keys = findings.get("host_unknown") or []
-        cfg_keys = findings.get("config_unknown") or []
-        dropped = findings.get("host_dropped") or []
-        if not host_keys and not cfg_keys and not dropped:
+        # Sections and their order are the core's; the field names go
+        # without their inspect block here, and without the "please open
+        # an issue" line Telegram adds — as they always have.
+        report = readouts.audit_report(findings)
+        if report.clean:
             return self.t("audit_clean", name=name) + self._label(host)
         out = [self.t("chan_audit_header", name=name) + self._label(host)]
-        if dropped:
-            out.append(self.t("audit_section_dropped"))
-            out += [f"  • `{k}`" for k in dropped]
-        if host_keys:
-            out.append(self.t("audit_section_host"))
-            out += [f"  • `{k}`" for k in host_keys]
-        if cfg_keys:
-            out.append(self.t("audit_section_config"))
-            out += [f"  • `{k}`" for k in cfg_keys]
+        for section in report.sections:
+            out.append(self.t(section.key))
+            out += [f"  • `{k}`" for k in section.fields]
         return "\n".join(out)[:1800]
 
     def _cmd_note(self, opts, *, aim):
@@ -2846,10 +2831,10 @@ class DiscordBot:
                 lines.append(self.t(r.key, tag=tag))
             else:
                 lines.append(self.t(r.key, **r.params))
-        if total > 0:
-            lines.append(self.t("chan_autocleanup_on")
-                         if getattr(self.config, "disk_warn_auto_cleanup",
-                                    False)
+        hint = readouts.cleanup_hint(
+            total, readouts.auto_cleanup_on(self.config))
+        if hint is not None:
+            lines.append(self.t("chan_autocleanup_on") if hint == "auto"
                          else self.t("chan_run_cleanup_hint"))
         return self._clip(self.t("chan_reclaimable_header") + "\n"
                           + "\n".join(lines))

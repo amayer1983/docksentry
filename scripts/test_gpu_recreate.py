@@ -116,9 +116,19 @@ tsrc = open(os.path.join(os.path.dirname(__file__), "..", "app",
                          "telegram_bot.py"), encoding="utf-8").read()
 dsrc = open(os.path.join(os.path.dirname(__file__), "..", "app",
                          "discord_bot.py"), encoding="utf-8").read()
-checks["Telegram's /audit shows it"] = "audit_section_dropped" in tsrc
-# Both fronts name the section through the same key now (#63).
-checks["…and Discord's"] = "audit_section_dropped" in dsrc
+# The sections are the core's (`readouts.audit_report`) since the
+# read-only answers moved there; both fronts render every section it
+# hands them, through the same key (#63).
+import readouts  # noqa: E402
+_rep = readouts.audit_report({"host_dropped": ["DeviceCgroupRules"]})
+checks["the core reports the skipped section"] = (
+    [s.key for s in _rep.sections] == ["audit_section_dropped"])
+checks["Telegram's /audit shows it"] = "for section in report.sections" in (
+    srcslice.section(tsrc, "    def _cmd_audit", "\n    def ",
+                     label="telegram_bot.py: _cmd_audit") or "")
+checks["…and Discord's"] = "for section in report.sections" in (
+    srcslice.section(dsrc, "    def _cmd_audit", "\n    def ",
+                     label="discord_bot.py: _cmd_audit") or "")
 
 # ═══ Docker's own defaults are not findings ══════════════════════════
 # The owner ran /audit against a stock ollama and got four findings —
@@ -171,7 +181,10 @@ from telegram_bot import TelegramBot  # noqa: E402
 _a = srcslice.method_source(TelegramBot, "_cmd_audit",
                             label="telegram_bot.py: _cmd_audit")
 checks["the issue-plea is gated on unknown findings"] = srcslice.in_order(
-    _a, "if host_keys or cfg_keys:", "audit_footer")
+    _a, "if report.unknown:", "audit_footer")
+checks["…and a skipped field alone is not unknown"] = (
+    readouts.audit_report({"host_dropped": ["DeviceCgroupRules"]}).unknown
+    is False)
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

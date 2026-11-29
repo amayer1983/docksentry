@@ -8,7 +8,6 @@ import re
 import shlex
 import socket
 import subprocess
-import os
 import threading
 import time
 import urllib.error
@@ -1838,20 +1837,10 @@ class TelegramBot:
         that simply was not there (#63). Twice now in this file, and the
         comment on `restart_self` above already says why.
         """
-        import selfcheck
-        try:
-            names = [c.get("name") for c in
-                     (checker.get_running_containers() or [])
-                     if c.get("name")]
-        except Exception:                               # noqa: BLE001
-            names = []
-        state = selfcheck.collect(checker, names)
-        total, ok, wrong, missing = selfcheck.summary(state)
-        lines = [self.t("selfaudit_head", total=total, ok=ok,
-                        wrong=wrong, missing=missing)]
-        for kind, p in selfcheck.findings(state):
-            if kind == "compose_ok":
-                continue                                # nothing to act on
+        a = readouts.self_audit(checker)
+        lines = [self.t("selfaudit_head", total=a.total, ok=a.ok,
+                        wrong=a.wrong, missing=a.missing)]
+        for kind, p in a.findings:
             lines.append(self.t(f"selfaudit_{kind}", **p))
         return "\n".join(lines)
 
@@ -3041,50 +3030,41 @@ class TelegramBot:
         """`/checkimages` reply — how much `/cleanup` would free right now.
         Nothing-to-clean and auto-cleanup states each get a clear line so
         the reply is answer-in-glance, not a puzzle."""
-        if reclaim_bytes <= 0:
+        v = readouts.reclaim(reclaim_bytes, auto_cleanup, grace)
+        if v.empty:
             return self.t("checkimages_none")
         # One decimal and a space before the unit, the same as every
         # other size this project prints: Docker's own "8.534MB" reads as
         # 8534 MB wherever a dot is the thousands separator (#63).
         from update_checker import UpdateChecker as _UC
-        size = _UC._human_bytes(reclaim_bytes)
+        size = _UC._human_bytes(v.bytes)
         msg = self.t("checkimages_reclaimable", size=size)
-        if auto_cleanup:
+        if v.auto_cleanup:
             msg += "\n" + self.t("checkimages_auto_on")
         else:
             msg += "\n" + self.t("checkimages_auto_off")
-        if grace and grace[1]:
-            prunable, held, hours = grace
+        if v.held:
+            held, total, hours = v.held
             msg += "\n" + self.t("checkimages_grace_held", held=held,
-                                 total=prunable + held, hours=hours)
+                                 total=total, hours=hours)
         return msg
 
     def _build_dry_run(self, updates, checker):
         """Read-only preview of what applying the pending updates WOULD do —
         the recreate path (compose vs standalone), dependents that would be
         restarted, and major-version jumps that would prompt confirmation.
-        Performs no changes (roadmap dry-run, #2)."""
-        self._enrich_with_source_url(updates)
-        # (host, container_name) → (group_id, position, members,
-        # restart_dependents). Groups belong to a host (#7), so the local
-        # `plex`'s group must not describe the NAS's `plex`.
-        from update_engine import host_store
-        group_for = {}
-        _seen_hosts = set()
-        for u in updates:
-            uhost = pending_host(u)
-            if uhost in _seen_hosts:
-                continue
-            _seen_hosts.add(uhost)
-            for gid, g in (host_store(self, uhost).get_groups() or {}).items():
-                conts = g.get("containers") or []
-                for pos, cname in enumerate(conts):
-                    group_for[(uhost, cname)] = (
-                        gid, pos, conts, bool(g.get("restart_dependents")))
+        Performs no changes (roadmap dry-run, #2).
 
+        What each update would do — the path, the dependents, the major
+        jump — is the core's (`readouts.dry_run`); this lays it out."""
+        self._enrich_with_source_url(updates)
+        from update_engine import host_store
+        steps = readouts.dry_run(
+            updates, store_for=lambda h: host_store(self, h),
+            is_major=lambda u: self._is_major_bump(u, checker))
         lines = [self.t("dryrun_title")]
-        for u in updates:
-            name = u["name"]
+        for step in steps:
+            u = step.update
             size = u.get("size", "?")
             created = u.get("created", "?")
             # The same line as "Updates Available" (UX4); how a Compose
@@ -3092,30 +3072,18 @@ class TelegramBot:
             block = [f"\n• {self._display_name(u)} ({u['image']})"
                      f"\n  📦 {size} | 🗓️ "
                      f"{self.t('update_image_from', date=created)}"]
-            # Update path — mirror _update_compose's own fallback rule: the
-            # compose path only runs when the YAML is actually reachable from
-            # inside Docksentry, otherwise it falls back to standalone.
-            cfile = u.get("compose_file")
-            if (u.get("compose_project") and u.get("compose_service")
-                    and cfile and os.path.isfile(cfile)):
+            if step.compose_service:
                 block.append("  " + self.t("dryrun_path_compose",
-                                           service=u.get("compose_service")))
+                                           service=step.compose_service))
             else:
                 block.append("  " + self.t("dryrun_path_standalone"))
-            # Dependents — only the HEAD (position 0) of a multi-member group
-            # with restart_dependents triggers the cascade.
-            gp = group_for.get((pending_host(u), name))
-            if gp and gp[1] == 0 and gp[3] and len(gp[2]) > 1:
-                deps = ", ".join(f"`{d}`" for d in gp[2][1:])
+            if step.dependents:
+                deps = ", ".join(f"`{d}`" for d in step.dependents)
                 block.append("  " + self.t("dryrun_dependents", deps=deps))
-            # Major-version jump — would be held for confirmation.
-            try:
-                is_major, cur_tag, cand_tag = self._is_major_bump(u, checker)
-                if is_major:
-                    block.append("  " + self.t("dryrun_major",
-                                               old=cur_tag, new=cand_tag))
-            except Exception:
-                pass
+            if step.major:
+                block.append("  " + self.t("dryrun_major",
+                                           old=step.major[0],
+                                           new=step.major[1]))
             lines.append("\n".join(block))
         lines.append("\n" + self.t("dryrun_footer"))
         return "\n".join(lines)
@@ -5057,7 +5025,7 @@ class TelegramBot:
         # one dead host is reported rather than stopping the rest, in
         # both front ends (#63).
         import container_flags
-        auto_on = bool(getattr(self.config, "disk_warn_auto_cleanup", False))
+        auto_on = readouts.auto_cleanup_on(self.config)
         targets, host_err = aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
@@ -5153,30 +5121,22 @@ class TelegramBot:
                                  if err.host is not None else ""))
             return
         tag = self._host_tag(host)
-        host_keys = findings.get("host_unknown") or []
-        cfg_keys = findings.get("config_unknown") or []
-        dropped = findings.get("host_dropped") or []
-        if not host_keys and not cfg_keys and not dropped:
+        # Which sections, in which order, and whether "please open an
+        # issue" belongs are the core's (`readouts.audit_report`). The
+        # fields we skip on purpose come first, said out loud: that list
+        # existed silently while my GPU container failed every update on
+        # a field sitting in it (#62's neighbour). Telegram names the
+        # inspect block in front of each field; Discord does not.
+        report = readouts.audit_report(findings)
+        if report.clean:
             self.send_message(self.t("audit_clean", name=name) + tag)
             return
         lines = [self.t("audit_findings_header", name=name) + tag]
-        if dropped:
-            # The fields we skip on purpose, said out loud. This list
-            # existed silently while my GPU container failed
-            # every update on a field sitting in it (#62's neighbour).
-            lines.append(self.t("audit_section_dropped"))
-            lines.extend(f"  • `HostConfig.{k}`" for k in dropped)
-        if host_keys:
-            lines.append(self.t("audit_section_host"))
-            lines.extend(f"  • `HostConfig.{k}`" for k in host_keys)
-        if cfg_keys:
-            lines.append(self.t("audit_section_config"))
-            lines.extend(f"  • `Config.{k}`" for k in cfg_keys)
-        # "Please open an issue" belongs under UNKNOWN fields only.
-        # The deliberately-skipped section is a statement of policy,
-        # not a coverage gap — asking people to file issues about it
-        # invites reports we would close as intended behaviour.
-        if host_keys or cfg_keys:
+        for section in report.sections:
+            lines.append(self.t(section.key))
+            lines.extend(f"  • `{section.block}.{k}`"
+                         for k in section.fields)
+        if report.unknown:
             lines.append(self.t("audit_footer"))
         self.send_message("\n".join(lines))
 

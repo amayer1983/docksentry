@@ -1,9 +1,16 @@
-"""What /groups, /events, /settings and /hosts answer — decided once.
+"""What the read-only answers say — decided once.
 
-The four read-only answers used to be assembled three times: Telegram,
-Discord and the Web UI's event card each opened the event log, walked the
-groups and picked the settings on their own. Here they are data — plain
-lists and frozen dataclasses, no Markdown, no HTML — and each channel only
+/groups, /events, /settings and /hosts; /audit, the dry run and
+/checkimages.
+
+The first four used to be assembled three times: Telegram, Discord and the
+Web UI's event card each opened the event log, walked the groups and
+picked the settings on their own. The other three were laid out in the
+chat code, each chat its own copy: which audit section comes first
+and when the "please report" line belongs, which update would go through
+Compose, who restarts behind a group head, when the grace period gets a
+line and when auto-cleanup is mentioned. Here they are data — plain lists
+and frozen dataclasses, no Markdown, no HTML — and each channel only
 renders them. The one exception is `event_text`: Telegram and the Web UI
 word an event through the same `monitor_*` keys as the live alert, so the
 translated sentence is part of what they share.
@@ -259,3 +266,177 @@ def hostcheck_target(hosts, typed):
         if h.endpoint and h.name.lower() == typed.lower():
             return h.endpoint
     return typed
+
+
+# ── /audit ─────────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class SelfAudit:
+    """`/audit` with no name: what Docksentry sees of itself. The counts
+    are the headline; `findings` are `selfcheck`'s (kind, params) pairs
+    worth saying — a readable Compose file is not one, there is nothing
+    to do about it."""
+    total: int
+    ok: int
+    wrong: int
+    missing: int
+    findings: tuple
+
+
+def self_audit(checker):
+    """The self-audit for the host `checker` looks at. The running
+    containers are the ones looked at; a listing that fails is an empty
+    one, so the report still says who we are and what we mount."""
+    import selfcheck
+    try:
+        names = [c.get("name") for c in
+                 (checker.get_running_containers() or [])
+                 if c.get("name")]
+    except Exception:                               # noqa: BLE001
+        names = []
+    state = selfcheck.collect(checker, names)
+    total, ok, wrong, missing = selfcheck.summary(state)
+    return SelfAudit(total, ok, wrong, missing,
+                     tuple((kind, p) for kind, p in selfcheck.findings(state)
+                           if kind != "compose_ok"))
+
+
+#: (heading key, inspect block, findings key) in the order /audit lists
+#: them: the fields skipped on purpose first, then the unknown ones.
+_AUDIT_SECTIONS = (("audit_section_dropped", "HostConfig", "host_dropped"),
+                   ("audit_section_host", "HostConfig", "host_unknown"),
+                   ("audit_section_config", "Config", "config_unknown"))
+
+
+@dataclass(frozen=True)
+class AuditSection:
+    key: str                    # the heading's i18n key
+    block: str                  # "HostConfig" or "Config"
+    fields: tuple
+
+
+@dataclass(frozen=True)
+class AuditReport:
+    """`/audit <name>`: the sections that have fields in them, in order.
+
+    `unknown` says whether the "please open an issue" line belongs: only
+    under fields nobody has looked at. The skipped-on-purpose section is
+    a statement of policy, and asking for reports about it invites
+    issues that would be closed as intended."""
+    sections: tuple             # of AuditSection, the empty ones left out
+    unknown: bool
+
+    @property
+    def clean(self):
+        return not self.sections
+
+
+def audit_report(findings):
+    """`container_flags.audit_container`'s findings as the report."""
+    findings = findings or {}
+    return AuditReport(
+        tuple(AuditSection(key, block, tuple(findings.get(which) or ()))
+              for key, block, which in _AUDIT_SECTIONS
+              if findings.get(which)),
+        bool(findings.get("host_unknown") or findings.get("config_unknown")))
+
+
+# ── /checkimages ───────────────────────────────────────────────────────
+def auto_cleanup_on(config):
+    """Whether a disk warning cleans up on its own (DISK_WARN_AUTO_CLEANUP)."""
+    return bool(getattr(config, "disk_warn_auto_cleanup", False))
+
+
+@dataclass(frozen=True)
+class Reclaim:
+    """One host's `/checkimages` answer: what `/cleanup` could free."""
+    bytes: int
+    auto_cleanup: bool
+    grace: object = None        # `grace_holds_back()`: (prunable, held, hours)
+
+    @property
+    def empty(self):
+        """Nothing to free — the whole answer, no hints after it."""
+        return self.bytes <= 0
+
+    @property
+    def held(self):
+        """(held, of, grace hours) when the grace period keeps unused
+        images back — why a cleanup can free 0 B after this said more —
+        else None."""
+        if not (self.grace and self.grace[1]):
+            return None
+        prunable, held, hours = self.grace
+        return held, prunable + held, hours
+
+
+def reclaim(free, auto_cleanup, grace=None):
+    return Reclaim(free, bool(auto_cleanup), grace)
+
+
+def cleanup_hint(total, auto_cleanup):
+    """What a reply covering several hosts closes with: "auto" when a disk
+    warning cleans up on its own, "manual" when `/cleanup` has to be run,
+    None when there is nothing to free anywhere."""
+    if total <= 0:
+        return None
+    return "auto" if auto_cleanup else "manual"
+
+
+# ── the dry run ────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class DryRunStep:
+    """What applying one pending update would do. `update` is the pending
+    row itself, for the channel's own name, image, size and date."""
+    update: dict
+    compose_service: object     # the service `up -d` recreates; None: standalone
+    dependents: tuple           # restarted after it
+    major: object               # (current tag, candidate tag) held for a yes
+
+
+def dry_run(updates, *, store_for, is_major):
+    """The dry run for `updates`, in their order.
+
+    `store_for(host)` is the host's state view — groups belong to a host
+    (#7), so the local `plex`'s group must not describe the NAS's `plex`.
+    `is_major(update)` is the engine's `(is_major, current, candidate)`;
+    a lookup that raises is no major jump.
+
+    The path follows `_update_compose`'s own fallback: Compose only when
+    the file is reachable from inside Docksentry, standalone otherwise.
+    Dependents restart only behind the HEAD (position 0) of a group of
+    two or more with restart_dependents on. A container in two groups is
+    described by the one stored last."""
+    from container_store import entry_host
+    group_for = {}
+    seen = set()
+    for u in updates:
+        host = entry_host(u)
+        if host in seen:
+            continue
+        seen.add(host)
+        for gid, g in (store_for(host).get_groups() or {}).items():
+            members = g.get("containers") or []
+            for pos, cname in enumerate(members):
+                group_for[(host, cname)] = (
+                    gid, pos, members, bool(g.get("restart_dependents")))
+    steps = []
+    for u in updates:
+        name = u["name"]
+        cfile = u.get("compose_file")
+        service = None
+        if (u.get("compose_project") and u.get("compose_service")
+                and cfile and os.path.isfile(cfile)):
+            service = u.get("compose_service")
+        gp = group_for.get((entry_host(u), name))
+        dependents = ()
+        if gp and gp[1] == 0 and gp[3] and len(gp[2]) > 1:
+            dependents = tuple(gp[2][1:])
+        major = None
+        try:
+            jump, current, candidate = is_major(u)
+            if jump:
+                major = (current, candidate)
+        except Exception:                           # noqa: BLE001
+            pass
+        steps.append(DryRunStep(u, service, dependents, major))
+    return steps
