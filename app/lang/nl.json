@@ -913,6 +913,7 @@
   "restore_download_failed": "⚠️ Telegram wilde me dat bestand niet geven.",
   "restore_not_json": "⚠️ Dat bestand is geen JSON, en dus geen Docksentry-back-up.",
   "restore_not_a_backup": "⚠️ Dat is JSON, maar geen Docksentry-back-up — er zit geen `schema_version` in.",
+  "restore_needs_setup": "⚠️ Deze instantie is nog niet ingericht. Stel in de web-UI met de instelcode uit het log van de container een wachtwoord in (of kies \"geen wachtwoord\") en stuur de back-up daarna opnieuw.",
   "restore_not_yours": "Alleen wie dit bestand heeft gestuurd, kan het terugzetten.",
   "restart_now_btn": "🔄 Nu herstarten",
   "restart_running": "Bezig met herstarten…",

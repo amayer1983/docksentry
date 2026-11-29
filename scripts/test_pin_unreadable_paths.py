@@ -580,6 +580,9 @@ def _post(path, body, pin_bytes):
     ck, cfg = _world(pin_bytes)
     cfg.web_password = ""
     cfg.web_username = ""
+    # Set up without a password; a first run asks every change for the
+    # setup code (test_setup_code_gate).
+    cfg.web_auth_disabled = True
     wbot = _WebBot(ck)
     wbot.config = cfg
     h = _handler(ck, cfg, wbot)

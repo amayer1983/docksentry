@@ -913,6 +913,7 @@
   "restore_download_failed": "⚠️ Telegram non mi ha passato quel file.",
   "restore_not_json": "⚠️ Quel file non è JSON, quindi non è un backup di Docksentry.",
   "restore_not_a_backup": "⚠️ Quello è JSON, ma non è un backup di Docksentry — non contiene `schema_version`.",
+  "restore_needs_setup": "⚠️ Questa istanza non è ancora configurata. Imposta una password (o scegli «senza password») nell'interfaccia web con il codice di configurazione dal log del container, poi invia di nuovo il backup.",
   "restore_not_yours": "Solo chi ha inviato questo file può ripristinarlo.",
   "restart_now_btn": "🔄 Riavvia ora",
   "restart_running": "Riavvio in corso…",

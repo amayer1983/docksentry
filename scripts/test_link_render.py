@@ -198,6 +198,9 @@ def _config():
         pending_file=MISSING,
         history_file=MISSING,
         maintenance_file=MISSING,
+        # Set up without a password; a first run asks every change for
+        # the setup code (test_setup_code_gate).
+        web_auth_disabled=True,
     )
 
 

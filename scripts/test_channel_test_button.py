@@ -51,6 +51,9 @@ class _Cfg:
         self.smtp_tls_verify = True
         self.language = "en"
         self.channel_smtp_enabled = True
+        # Set up without a password; a first run asks every change for
+        # the setup code (test_setup_code_gate).
+        self.web_auth_disabled = True
 
     def __getattr__(self, name):
         if name.startswith("_"):

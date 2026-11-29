@@ -113,6 +113,9 @@ class _Cfg:
     """Enough config for the save handler; records nothing but values."""
     _CALLS = ("env_override", "save", "load", "apply", "write", "set_")
     language = "en"
+    # Set up without a password; a first run asks every change for the
+    # setup code (test_setup_code_gate).
+    web_auth_disabled = True
 
     def __init__(self, **kw):
         self.__dict__.update(kw)

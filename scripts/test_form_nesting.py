@@ -197,6 +197,13 @@ def main():
                                      body):
                 wanted |= {n + suffix for n in names}
 
+        # Read in front of every handler: the setup code a first run
+        # asks for with each change (`_setup_code_given`, called by the
+        # gate in do_POST before any route runs).
+        gate = src[src.find("def _setup_code_given"):]
+        gate = gate[:gate.find("\n        def ", 10)]
+        wanted |= set(re.findall(r'\.get\(["\'](\w+)["\']\) or \[', gate))
+
         sent = set(re.findall(r'name="([\w]+)"[^>]*' + re.escape(form_id), region))
         sent |= set(re.findall(re.escape(form_id) + r'[^>]*name="([\w]+)"', region))
         # Controls built by a helper rather than written out. Five

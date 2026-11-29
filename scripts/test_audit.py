@@ -383,6 +383,7 @@ def _scheduler_entries(updates):
 
     class _Cfg:
         language = "en"
+        web_auth_disabled = True      # set up, see test_setup_code_gate
         auto_update_all = True
         bot_token = ""
         chat_id = "1"
@@ -447,6 +448,9 @@ def _web_entries(path, params, method="POST"):
         _CALLABLE = ("env_override", "save", "load", "apply", "write",
                      "set_", "has_", "reload")
         language = "en"
+        # Set up without a password; a first run asks every change for
+        # the setup code (test_setup_code_gate).
+        web_auth_disabled = True
 
         def __getattr__(self, name):
             if name.startswith("_"):
@@ -500,6 +504,9 @@ def _web_json(path, body, content_type="application/json"):
         _CALLABLE = ("env_override", "save", "load", "apply", "write",
                      "set_", "has_", "reload")
         language = "en"
+        # Set up without a password; a first run asks every change for
+        # the setup code (test_setup_code_gate).
+        web_auth_disabled = True
 
         def __getattr__(self, name):
             if name.startswith("_"):
@@ -574,6 +581,9 @@ def _body_survives():
         _CALLABLE = ("env_override", "save", "load", "apply", "write",
                      "set_", "has_", "reload")
         language = "en"
+        # Set up without a password; a first run asks every change for
+        # the setup code (test_setup_code_gate).
+        web_auth_disabled = True
 
         def __getattr__(self, name):
             if name.startswith("_"):

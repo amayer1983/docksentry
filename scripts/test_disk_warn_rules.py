@@ -126,6 +126,9 @@ def _save(value):
         _CALLS = ("env_override", "save", "load", "apply", "write", "set_")
         disk_warn_percent = 85
         language = "en"
+        # Set up without a password; a first run asks every change for
+        # the setup code (test_setup_code_gate).
+        web_auth_disabled = True
 
         def __getattr__(self, name):
             if name.startswith("_"):

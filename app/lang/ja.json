@@ -913,6 +913,7 @@
   "restore_download_failed": "⚠️ Telegram がそのファイルを渡しませんでした。",
   "restore_not_json": "⚠️ そのファイルは JSON ではないため、Docksentry のバックアップではありません。",
   "restore_not_a_backup": "⚠️ これは JSON ですが、Docksentry のバックアップではありません — `schema_version` がありません。",
+  "restore_needs_setup": "⚠️ このインスタンスはまだセットアップされていません。コンテナのログにあるセットアップコードを使って Web UI でパスワードを設定して（または「パスワードなし」を選んで）から、バックアップをもう一度送ってください。",
   "restore_not_yours": "このファイルを復元できるのは、送った本人だけです。",
   "restart_now_btn": "🔄 今すぐ再起動",
   "restart_running": "再起動中…",

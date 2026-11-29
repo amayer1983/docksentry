@@ -2,10 +2,9 @@
 """A fresh instance is claimed with the setup code from its start log.
 
 An instance nobody has set up yet has no password. Its start prints a
-setup code, and setting the first password (wizard or Settings),
-ticking "no password", setting up who commands the Discord bot, or
-importing a backup that brings any of these asks for it. The code is
-only in the container's log.
+setup code, and until a password is set or "no password" is ticked
+every change through the Web UI asks for it (test_setup_code_gate
+drives every route). The code is only in the container's log.
 
 What holds:
 
@@ -19,20 +18,22 @@ What holds:
   * a wrong code is a failed sign-in: five of them pause the address,
     and in the pause even the right code waits; an empty one is not
     counted;
-  * Settings: a first password needs the code, any other save does not;
-  * the Web import needs it for a bundle that brings a password, the
-    "no password" choice or the Discord bot's credentials, server or
-    allowed users, and not for one that brings none of them;
+  * Settings: a first password needs the code, and so does any other
+    save there;
+  * the Web import needs it for every bundle, whatever it brings,
+    an empty list of allowed Discord users included;
   * Connections: changing the Discord bot's token, application, server
-    or allowed users needs it (the bot takes commands from Discord, and
-    a backup sent to it restores every setting), a save that leaves the
-    bot alone does not;
+    or allowed users needs it, and so does any other save there, the
+    Telegram allow-list included;
   * once a password is set, or the instance is open by choice, nothing
     asks for the code;
   * the wizard, Settings and Connections show a field for the code
-    while it is needed, and never the code itself; the wizard's first step does not
-    let the person on with the field empty; the import in the browser
-    sends the field along.
+    while it is needed, and never the code itself (Connections next to
+    its one Save); the wizard's first step does not let the person on
+    with the field empty; the import and the channel test in the
+    browser send the field along;
+  * only ASCII letters are folded for the comparison, so a letter that
+    upper-cases to an ASCII one is not taken for it.
 
 Driven through the real handler (`webprobe`), a real Config on a
 throwaway data directory, the real `WebUI.start` for the log.
@@ -285,7 +286,12 @@ checks["…with it the password is set"] = (
 inst = unclaimed()
 inst.cfg.web_setup_done = True
 r = inst.post_form("/settings", [("language", "de")])
-checks["…and a save that sets no password needs no code"] = (
+checks["…and so does a save that sets no password"] = (
+    r.status == 303 and "/settings?error=" in r.headers.get("location", "")
+    and inst.cfg.language != "de" and not settings_file(inst.cfg))
+r = inst.post_form("/settings", [("language", "de"),
+                                 ("setup_code", code_of(inst.cfg))])
+checks["…which with the code is saved as before"] = (
     r.status == 303 and "error" not in r.headers.get("location", "")
     and settings_file(inst.cfg).get("language") == "de")
 
@@ -325,7 +331,16 @@ checks["import: the \"no password\" choice needs it too"] = (
     r.status == 403 and not settings_file(inst.cfg).get("web_auth_disabled"))
 inst = unclaimed()
 r = import_(inst, bundle(language="de"))
-checks["import: a bundle with neither needs no code"] = (
+checks["import: a bundle with neither needs it as well"] = (
+    r.status == 403 and inst.cfg.language != "de"
+    and not settings_file(inst.cfg))
+inst = unclaimed()
+inst.cfg.discord_allowed_users = ["111"]
+r = import_(inst, bundle(discord_allowed_users=[]))
+checks["…and one that empties who may command the Discord bot"] = (
+    r.status == 403 and inst.cfg.discord_allowed_users == ["111"])
+r = import_(inst, bundle(language="de"), code=code_of(inst.cfg))
+checks["…which with the code is restored as before"] = (
     r.status == 200 and inst.cfg.language == "de")
 inst = unclaimed()
 r = import_(inst, bundle(discord_bot_token="OTHER.TOKEN",
@@ -412,7 +427,18 @@ r = inst.post_form("/connections", [
     ("conn_page", "1"), ("bot_label", "lab"), ("discord_bot_token", ""),
     ("discord_app_id", ""), ("discord_guild_id", ""),
     ("discord_allowed_users", "")])
-checks["…a save there that leaves the bot alone needs no code"] = (
+checks["…and so does a save there that leaves the bot alone"] = (
+    r.status == 303 and conn_error(r) == WRONG
+    and inst.cfg.bot_label != "lab" and not seen)
+r = inst.post_form("/connections", [
+    ("conn_page", "1"), ("telegram_allowed_users", "111, 666")])
+checks["…the Telegram allow-list among them"] = (
+    conn_error(r) == WRONG and not inst.cfg.telegram_allowed_users
+    and not settings_file(inst.cfg))
+r = inst.post_form("/connections", [
+    ("conn_page", "1"), ("bot_label", "lab"),
+    ("setup_code", code_of(inst.cfg))])
+checks["…which with the code is saved as before"] = (
     r.status == 303 and r.headers.get("location") == "/connections?saved=1"
     and inst.cfg.bot_label == "lab" and not seen)
 inst, seen = with_restarts(w.Instance(w.real_config(password="hunter2")))
@@ -474,8 +500,12 @@ checks["…and not once a password is set"] = (
 inst = unclaimed()
 html = page_html(inst, "_page_connections", "/connections")
 _at = html.find(FIELD)
-checks["Connections has the field next to the Discord bot"] = (
+_save = html.find('<button type="submit" class="btn" form="conn-form">')
+checks["Connections has the field next to its one Save"] = (
     _at > html.find('name="discord_allowed_users"') > 0
+    and html.count(FIELD) == 1
+    and html.rfind("<!-- One Save for the whole page", 0, _at) > 0
+    and 0 < _save - _at < 1200
     and 'form="conn-form"' in html[html.rfind("<input", 0, _at):][:300]
     and code_of(inst.cfg) not in html)
 html = page_html(w.Instance(w.real_config(password="hunter2")),
@@ -494,13 +524,34 @@ with open(APP_JS, encoding="utf-8") as f:
 js = re.sub(r"/\*.*?\*/", "", js, flags=re.S)
 js = "\n".join(ln.split("//", 1)[0] if "://" not in ln else ln
                for ln in js.splitlines())
-_fn = js[js.find("function dsBackupImport"):]
-_fn = _fn[:_fn.find("\nfunction ")]
+def js_fn(name):
+    body = js[js.find("function " + name + "("):]
+    return body[:body.find("\nfunction ")] if body else ""
+
+
+_helper = js_fn("dsSetupCode")
+checks["the browser has one helper that adds the code field as a header"] = (
+    "var code = document.getElementById('setup-code');" in _helper
+    and re.search(r"if \(code && code\.value\) headers\['X-Setup-Code'\] "
+                  r"= code\.value;", _helper) is not None
+    and "return headers;" in _helper)
+_fn = js_fn("dsBackupImport")
 checks["the browser's import sends the code field along"] = (
-    "var code = document.getElementById('setup-code');" in _fn
-    and re.search(r"if \(code && code\.value\) opts\.headers = "
-                  r"\{ 'X-Setup-Code': code\.value \};", _fn) is not None
+    re.search(r"var opts = \{ method: 'POST', body: fd, "
+              r"headers: dsSetupCode\(\{\}\) \};", _fn) is not None
     and re.search(r"fetch\('/api/backup_import',\s*opts\)", _fn)
     is not None)
+_fn = js_fn("dsTestChannel")
+checks["…and so does the channel test"] = (
+    re.search(r"headers: dsSetupCode\(\{'Content-Type': "
+              r"'application/x-www-form-urlencoded'\}\),", _fn) is not None
+    and "fetch('/api/test_channel'" in _fn)
+
+# Only ASCII is folded. `str.upper()` turns U+017F (long s) into "S".
+_ns = types.SimpleNamespace(_setup_code="SSKT-ABCD")
+checks["the comparison folds only ASCII letters"] = (
+    web_ui.setup_code_matches(_ns, "sskt-abcd") is True
+    and web_ui.setup_code_matches(_ns, "\u017f\u017fkt-abcd") is False
+    and web_ui.setup_code_matches(_ns, "SSKT-ABCD") is True)
 
 sys.exit(w.report(checks))

@@ -531,30 +531,27 @@ def needs_setup_code(config):
     """True while the instance is open only because nobody set it up.
 
     That is the first run: no password, not locked, and no "no
-    password" tick. Setting the first password, ticking the box, or
-    importing a backup that brings either asks for the code from the
-    start log then. An instance open by choice or with a password has
-    been set up already and asks for none.
+    password" tick. Until a password is set or the box is ticked, every
+    state-changing request asks for the code from the start log (the
+    handler's `_setup_code_gate`), and neither chat bot takes /restore.
+    An instance open by choice or with a password has been set up
+    already and asks for none.
     """
     return open_right_now(config) and not open_by_choice(config)
 
 
-#: What decides who commands the Discord bot: its token, its application,
-#: the server it answers in, and who there may use it. The bot takes
-#: commands from Discord, not through the Web UI, and a backup sent to it
-#: is restored with every persistent key, the Web UI password included.
-#: So on a first run setting any of these claims the instance as much as
-#: a first password does, and asks for the same code.
-DISCORD_ACCESS_KEYS = ("discord_bot_token", "discord_app_id",
-                       "discord_guild_id", "discord_allowed_users")
-
-
 def setup_code_matches(config, given):
-    """Is `given` this start's code? Case, spaces and the dash do not
-    count. Compared as bytes, so a code outside ASCII is just wrong."""
+    """Is `given` this start's code? Spaces, the dash and the case of
+    the letters a–z do not count.
+
+    The case is folded on the UTF-8 bytes: `bytes.upper()` touches only
+    a–z, so any other character stays as it is and cannot match the
+    code, which is ASCII. (`str.upper()` turns U+017F, the long s, into
+    "S"; on bytes it stays two bytes that are not "S".)
+    """
     want = setup_code(config).replace("-", "").encode("ascii")
     got = "".join(ch for ch in str(given or "") if ch not in " -\t")
-    return hmac.compare_digest(got.upper().encode("utf-8"), want)
+    return hmac.compare_digest(got.encode("utf-8").upper(), want)
 
 
 def create_handler(config, checker, bot, store, password=None, backend=None,
@@ -2455,6 +2452,11 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 self.wfile.write(payload)
                 return
             elif path == "/api/check":
+                # The status page's link. A check writes what it finds,
+                # so it waits for the setup like every POST does.
+                if needs_setup_code(config):
+                    self._send_redirect("/setup?code=0")
+                    return
                 threading.Thread(target=self._api_check).start()
                 self._send_redirect("/")
             elif path == "/api/wizard_skip":
@@ -2477,17 +2479,15 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 self._send_html("<h1>404</h1>", 404)
 
         def _setup_code_refusal(self, given):
-            """Why this request may not claim the instance, as
-            (reason, seconds to wait), or ("", 0) when it may.
+            """Why `given` is not this start's setup code, as (reason,
+            seconds to wait), or ("", 0) when it is.
 
-            Only while `needs_setup_code` holds; otherwise there is
-            nothing to prove. A wrong code is a failed sign-in and
-            counts towards the pause, an empty one is not counted, and
-            in a pause even the right code waits — the same rules as
-            the current password under Settings.
+            Asked by `_setup_code_gate` while `needs_setup_code` holds.
+            A wrong code is a failed sign-in and counts towards the
+            pause, an empty one is not counted, and in a pause even the
+            right code waits — the same rules as the current password
+            under Settings.
             """
-            if not needs_setup_code(config):
-                return "", 0
             key = self._client_key()
             wait = (self.signin_guard.begin(key) if given
                     else self.signin_guard.wait(key))
@@ -2501,6 +2501,73 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 self._signin_failed(key, "setup code")
             return _web_translator(config.language)(
                 "web_setup_code_wrong"), 0
+
+        def _setup_code_given(self):
+            """The setup code this request brings: the `X-Setup-Code`
+            header, else the `setup_code` field of a form body.
+
+            A form body is read here and handed back through
+            `_ReplayedBody`, so the handler reads it as if nothing had.
+            A body without a content type counts as a form, the way the
+            handlers parse it. A multipart or JSON body is not looked
+            into; the browser sends the field as the header for those
+            (app.js `dsSetupCode`).
+            """
+            given = self.headers.get("X-Setup-Code", "") or ""
+            if given:
+                return given
+            ctype = (self.headers.get("Content-Type", "") or "").lower()
+            if ctype and "application/x-www-form-urlencoded" not in ctype:
+                return ""
+            try:
+                length = int(self.headers.get("Content-Length", 0) or 0)
+            except ValueError:
+                return ""
+            if not 0 < length <= MAX_POST_BYTES:
+                return ""
+            body = self.rfile.read(length)
+            self.rfile = _ReplayedBody(body, self.rfile)
+            return (parse_qs(body.decode("utf-8", "replace"))
+                    .get("setup_code") or [""])[0]
+
+        def _setup_code_gate(self, path):
+            """Refuse this POST unless the instance has been set up or
+            the request brings this start's setup code. True when it
+            answered.
+
+            One place for every state-changing request, in front of the
+            dispatch: while `needs_setup_code` holds, no handler runs
+            without the code, whatever the request would change. The
+            answer fits the caller. The wizard, Settings and Connections
+            get their page back with the reason, any other form goes to
+            the wizard (`/setup?code=N`, N the minutes of a pause), and
+            a fetch from a page or a script gets a 403 with the reason
+            as JSON.
+            """
+            if not needs_setup_code(config):
+                return False
+            reason, wait = self._setup_code_refusal(self._setup_code_given())
+            if not reason:
+                return False
+            ctype = (self.headers.get("Content-Type", "") or "").lower()
+            mode = (self.headers.get("Sec-Fetch-Mode", "") or "").lower()
+            form = ((not ctype
+                     or "application/x-www-form-urlencoded" in ctype)
+                    and mode in ("", "navigate")
+                    and not self.headers.get("X-Setup-Code"))
+            if form and path in ("/settings", "/connections"):
+                self._send_redirect(path + "?error=" + quote(reason))
+            elif form:
+                self._send_redirect("/setup?code=%d" % (
+                    max(1, -(-int(wait) // 60)) if wait else 0))
+            else:
+                payload = json.dumps({"ok": False, "error": reason}).encode()
+                self.send_response(403)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            return True
 
         def _credentials_refusal(self, params, given):
             """Why this form may not change the Web UI password or
@@ -2657,6 +2724,11 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             if not self._check_csrf():
                 return self._send_forbidden("CSRF check failed")
             path = self._get_path()
+            # An instance nobody has set up yet changes nothing without
+            # the code from its start log. Before the audit and the
+            # local backup below: a refused request reached no state.
+            if self._setup_code_gate(path):
+                return
             # One seam for the whole front end (v2.1 audit trail). Placed
             # here rather than in each handler because there are 31
             # state-changing endpoints today (26 when this was written): instrumenting them one by one
@@ -2710,13 +2782,6 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     params, (params.get("web_password_current") or [""])[0])
                 if refusal:
                     errors.append(refusal)
-                if (params.get("web_password") or [""])[0]:
-                    # The first password claims the instance, here as
-                    # much as in the wizard.
-                    claim = self._setup_code_refusal(
-                        (params.get("setup_code") or [""])[0])[0]
-                    if claim:
-                        errors.append(claim)
                 if errors:
                     # `quote` comes from the module-level import. It used
                     # to be imported right here, which made it a local of
@@ -2924,9 +2989,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # `_discord_changed` decides afterwards whether the bot
                 # has to be restarted, so saving anything else on this
                 # page never bounces a working bot. Worked out here,
-                # before anything is applied: on a first run a change to
-                # who commands the bot needs the setup code
-                # (DISCORD_ACCESS_KEYS says why).
+                # before anything is applied.
                 _discord_before = (config.discord_bot_token,
                                    config.discord_app_id,
                                    config.discord_guild_id,
@@ -2959,11 +3022,6 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                      else config.discord_guild_id),
                     _users)
                 _discord_changed = _discord_before != _discord_after
-                if _discord_changed:
-                    claim = self._setup_code_refusal(
-                        (params.get("setup_code") or [""])[0])[0]
-                    if claim:
-                        errors.append(claim)
                 if errors:
                     self._send_redirect(
                         "/connections?error=" + quote(" | ".join(errors)))
@@ -3082,8 +3140,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         setattr(config, _key, "")
 
                 # ── Interactive Discord bot (#57, @NotRetarded) ──────
-                # Worked out with the validation above, so the setup code
-                # could be asked for before anything was applied.
+                # Worked out with the validation above, before anything
+                # was applied; restarted below only when it changed.
                 if _discord_changed:
                     (config.discord_bot_token, config.discord_app_id,
                      config.discord_guild_id,
@@ -3549,19 +3607,6 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 pw = (params.get("web_password") or [""])[0]
                 pw2 = (params.get("web_password_confirm") or [""])[0]
                 no_pw = (params.get("no_password") or [""])[0] == "1"
-                # A first run is claimed with the code from the start
-                # log, the password as much as the "no password" tick.
-                # Nothing of the form is applied without it. Back to the
-                # wizard with `code=0` for a missing or wrong code, or
-                # the minutes of a pause. A form that fails the password
-                # check below anyway is sent back for that, uncounted.
-                if no_pw or (pw and pw == pw2):
-                    _claim, _wait = self._setup_code_refusal(
-                        (params.get("setup_code") or [""])[0])
-                    if _claim:
-                        self._send_redirect("/setup?code=%d" % (
-                            max(1, -(-int(_wait) // 60)) if _wait else 0))
-                        return
                 if not no_pw:
                     if not pw or pw != pw2:
                         self._send_redirect("/setup?pw=1")
@@ -3743,26 +3788,6 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
                     return self.wfile.write(payload)
-                # A bundle that brings a password, the "no password"
-                # choice or who commands the Discord bot claims a first
-                # run just like the wizard does, so it asks for the same
-                # code. The browser sends the code field as a header: the
-                # multipart reader above takes only the first part.
-                _s = bundle.get("settings")
-                if isinstance(_s, dict) and (
-                        _s.get("web_password")
-                        or _s.get("web_auth_disabled") is True
-                        or any(_s.get(k) for k in DISCORD_ACCESS_KEYS)):
-                    _claim, _w = self._setup_code_refusal(
-                        self.headers.get("X-Setup-Code", ""))
-                    if _claim:
-                        payload = json.dumps(
-                            {"ok": False, "error": _claim}).encode()
-                        self.send_response(403)
-                        self.send_header("Content-Type", "application/json")
-                        self.send_header("Content-Length", str(len(payload)))
-                        self.end_headers()
-                        return self.wfile.write(payload)
                 # One implementation, two callers: Telegram restores from
                 # a file dropped into the chat and needs exactly this.
                 import backup as _backup
@@ -6846,8 +6871,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'value="" autocomplete="current-password" '
                     f'form="settings-form">\n')
             elif needs_setup_code(config):
-                # The first password claims the instance: the code from
-                # the start log, never the code itself. The backup import
+                # On a first run every save here needs the code from the
+                # start log, never the code itself. The backup import
                 # further down sends this field along too.
                 _current_pw = (
                     f'<label>{t("web_setup_code_label")} '
@@ -7240,18 +7265,18 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 discord_bot_notice = (
                     f'<p style="font-size:13px;color:{_col};margin:0 0 8px">'
                     f'{_e(_msg)}{_extra}</p>')
-            # On a first run, setting up the bot claims the instance
-            # (DISCORD_ACCESS_KEYS): the field for the code from the
-            # start log, never the code itself.
-            discord_code_row = ""
+            # On a first run every save here needs the code from the
+            # start log (`_setup_code_gate`): its field sits next to the
+            # page's one Save. Never the code itself.
+            conn_code_row = ""
             if needs_setup_code(config):
-                discord_code_row = (
-                    f'<label>{t("web_setup_code_label")} '
+                conn_code_row = (
+                    f'  <label>{t("web_setup_code_label")} '
                     f'{help_(t("web_setup_code_help"))}</label>\n'
                     f'  <input type="text" name="setup_code" id="setup-code" '
                     f'value="" autocomplete="off" autocapitalize="characters" '
                     f'spellcheck="false" placeholder="XXXX-XXXX" '
-                    f'form="conn-form">\n')
+                    f'style="max-width:220px" form="conn-form">\n')
 
             # Clearing the token needs its own act. The field renders
             # blank on every load — a saved secret is never written back
@@ -7476,7 +7501,6 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
     <label>{t("web_discord_allowed_users")} {help_(t("web_discord_allowed_users_help"))}{env_("discord_allowed_users")}</label>
     <input type="text" name="discord_allowed_users" value="{_e(', '.join(str(u) for u in (config.discord_allowed_users or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
   </div>
-  {discord_code_row}
 <h3 style="font-size:14px;color:var(--accent);margin:22px 0 4px">{t("web_conn_discordbot")}</h3>
 <p class="card-intro" style="margin-top:0">{t("web_conn_discordbot_intro")}</p>
 {channel_head("discordbot")}
@@ -7728,7 +7752,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
      button reads as "save Discord" — and it does not, it saves every
      card above as well. -->
 <div style="margin-top:16px">
-  <button type="submit" class="btn" form="conn-form">{t("web_save")}</button>
+{conn_code_row}  <button type="submit" class="btn" form="conn-form">{t("web_save")}</button>
 </div>
 
 """)

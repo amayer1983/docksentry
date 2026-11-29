@@ -231,6 +231,9 @@ def make_config(tmp):
     return types.SimpleNamespace(
         language="en", auto_selfupdate=False, ui_mode="advanced", debug=False,
         disk_warn_percent=85, web_password="", web_setup_done=True,
+        # Set up without a password; a first run asks every change for
+        # the setup code (test_setup_code_gate).
+        web_auth_disabled=True,
         pending_file=p("pending.json"), history_file=p("history.json"),
         maintenance_file=p("maintenance.json"),
         pinned_file=p("pinned.json"), autoupdate_file=p("autoupdate.json"),

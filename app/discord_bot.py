@@ -234,6 +234,22 @@ class Reply(str):
         return obj
 
 
+def _waits_for_setup(config):
+    """True while the Web UI still waits for its setup code.
+
+    Until a password is set or "no password" is ticked there, no restore
+    is taken from a chat: a backup carries the Web UI's password among
+    its settings. With the Web UI off (`WEB_UI`, off by default) there
+    is nothing to set up and nothing waits. `web_ui.needs_setup_code`
+    is the one answer to "set up yet?"; imported at the call, the way
+    `main` imports the Web UI only when it is on.
+    """
+    if not getattr(config, "web_ui", False):
+        return False
+    from web_ui import needs_setup_code
+    return needs_setup_code(config)
+
+
 class DiscordBot:
     """Owns the gateway connection and answers interactions.
 
@@ -1811,6 +1827,8 @@ class DiscordBot:
         url = chosen.get("url") or ""
         if not name.lower().endswith(".json"):
             return self.t("restore_not_json")
+        if _waits_for_setup(self.config):
+            return self.t("restore_needs_setup")
         if size > self.RESTORE_MAX_BYTES:
             return self.t(
                 "chan_file_too_large", size=f"{size / 1024 / 1024:.1f}",
@@ -2245,6 +2263,8 @@ class DiscordBot:
 
     def _run_restore(self, params):
         """Apply a confirmed bundle. Returns the reply."""
+        if _waits_for_setup(self.config):
+            return self.t("restore_needs_setup")
         import backup as _backup
         from config import PERSISTENT_KEYS as _PK
         try:

@@ -913,6 +913,7 @@
   "restore_download_failed": "⚠️ 텔레그램이 그 파일을 넘겨주지 않았습니다.",
   "restore_not_json": "⚠️ 그 파일은 JSON이 아니므로 Docksentry 백업이 아닙니다.",
   "restore_not_a_backup": "⚠️ JSON이기는 하지만 Docksentry 백업은 아닙니다 — `schema_version`이 없습니다.",
+  "restore_needs_setup": "⚠️ 이 인스턴스는 아직 설정되지 않았습니다. 컨테이너 로그에 있는 설정 코드로 웹 UI에서 비밀번호를 설정(또는 \"비밀번호 없음\" 선택)한 뒤 백업을 다시 보내세요.",
   "restore_not_yours": "이 파일은 보낸 사람만 복원할 수 있습니다.",
   "restart_now_btn": "🔄 지금 재시작",
   "restart_running": "다시 시작하는 중…",

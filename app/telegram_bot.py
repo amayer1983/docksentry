@@ -293,6 +293,22 @@ Aim = collections.namedtuple(
     "Aim", ["arg", "targets", "defaulted_to_local", "error"])
 
 
+def _waits_for_setup(config):
+    """True while the Web UI still waits for its setup code.
+
+    Until a password is set or "no password" is ticked there, no restore
+    is taken from a chat: a backup carries the Web UI's password among
+    its settings. With the Web UI off (`WEB_UI`, off by default) there
+    is nothing to set up and nothing waits. `web_ui.needs_setup_code`
+    is the one answer to "set up yet?"; imported at the call, the way
+    `main` imports the Web UI only when it is on.
+    """
+    if not getattr(config, "web_ui", False):
+        return False
+    from web_ui import needs_setup_code
+    return needs_setup_code(config)
+
+
 class TelegramBot:
     def __init__(self, config, container_store, engine=None, hosts=None):
         self.config = config
@@ -1595,6 +1611,9 @@ class TelegramBot:
         size = int(doc.get("file_size") or 0)
         if not name.lower().endswith(".json"):
             return                                   # not for us, stay quiet
+        if _waits_for_setup(self.config):
+            self.send_message(self.t("restore_needs_setup"))
+            return
         if size > self.RESTORE_MAX_BYTES:
             self.send_message(self.t(
                 "restore_too_big", size=f"{size / 1024 / 1024:.1f}",
@@ -1742,6 +1761,8 @@ class TelegramBot:
         bundle = rec.get("bundle")
         if not isinstance(bundle, dict):
             return self.t("restore_expired"), False
+        if _waits_for_setup(self.config):
+            return self.t("restore_needs_setup"), False
         import backup as _backup
         from config import PERSISTENT_KEYS as _PK
         try:

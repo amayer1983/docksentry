@@ -913,6 +913,7 @@
   "restore_download_failed": "⚠️ Telegram 不肯把那个文件交给我。",
   "restore_not_json": "⚠️ 那个文件不是 JSON，所以不是 Docksentry 的备份。",
   "restore_not_a_backup": "⚠️ 这是 JSON，但不是 Docksentry 的备份 — 里面没有 `schema_version`。",
+  "restore_needs_setup": "⚠️ 此实例尚未完成设置。请用容器日志中的设置码在 Web 界面中设置密码（或选择“无密码”），然后重新发送备份。",
   "restore_not_yours": "只有发送这个文件的人才能还原它。",
   "restart_now_btn": "🔄 立即重启",
   "restart_running": "正在重启…",

@@ -190,6 +190,17 @@
 // Sends a one-off test message via the current value in the input
 // field — uses whatever the user typed even before clicking Save.
 // Reports success/failure via a small floating toast.
+// ── The setup code, for a page's own requests ─────────────────
+// On an instance nobody has set up yet every change asks for the code
+// from the start log. The wizard, Settings and Connections have a field
+// for it (id `setup-code`); a request a page makes by itself carries
+// what is typed there as `X-Setup-Code`. Anywhere else this adds nothing.
+function dsSetupCode(headers) {
+    var code = document.getElementById('setup-code');
+    if (code && code.value) headers['X-Setup-Code'] = code.value;
+    return headers;
+}
+
 // ── Test one notification channel (Connections page) ──────────
 // Sends through the SAVED settings, not the values currently in the
 // form: e-mail alone has seven fields, and a test that only knew the
@@ -200,7 +211,7 @@ function dsTestChannel(name) {
     if (btn) { btn.disabled = true; btn.dataset.origText = btn.textContent; btn.textContent = '…'; }
     fetch('/api/test_channel', {
         method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        headers: dsSetupCode({'Content-Type': 'application/x-www-form-urlencoded'}),
         body: 'name=' + encodeURIComponent(name),
     }).then(function(r) {
         return r.json().catch(function() { return {ok: false, error: 'HTTP ' + r.status}; });
@@ -441,11 +452,9 @@ function dsBackupImport(input) {
     }
     var fd = new FormData();
     fd.append('file', file);
-    // On a first run a bundle with a password asks for the setup code.
-    // It goes as a header: the server reads only the file part.
-    var opts = { method: 'POST', body: fd };
-    var code = document.getElementById('setup-code');
-    if (code && code.value) opts.headers = { 'X-Setup-Code': code.value };
+    // On a first run the import asks for the setup code. It goes as a
+    // header: the server reads only the file part.
+    var opts = { method: 'POST', body: fd, headers: dsSetupCode({}) };
     fetch('/api/backup_import', opts)
         .then(function(r) { return r.json(); })
         .then(function(data) {

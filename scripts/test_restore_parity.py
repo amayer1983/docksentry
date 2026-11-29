@@ -151,6 +151,9 @@ def _web(name="backup.json", size=1000, body=GOOD):
         _CALLABLE = ("env_override", "save", "load", "apply", "write",
                      "set_", "has_", "reload")
         language = "en"
+        # Set up without a password; a first run asks every change for
+        # the setup code (test_setup_code_gate).
+        web_auth_disabled = True
 
         def __getattr__(self, name):
             if name.startswith("_"):

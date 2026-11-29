@@ -913,6 +913,7 @@
   "restore_download_failed": "⚠️ Telegram o dosyayı bana vermedi.",
   "restore_not_json": "⚠️ O dosya JSON değil, yani Docksentry yedeği değil.",
   "restore_not_a_backup": "⚠️ Bu JSON, ama bir Docksentry yedeği değil — içinde `schema_version` yok.",
+  "restore_needs_setup": "⚠️ Bu örnek henüz kurulmadı. Konteyner günlüğündeki kurulum koduyla Web arayüzünde bir parola belirle (veya \"parolasız\" seç), sonra yedeği yeniden gönder.",
   "restore_not_yours": "Bu dosyayı yalnızca onu gönderen kişi geri yükleyebilir.",
   "restart_now_btn": "🔄 Şimdi yeniden başlat",
   "restart_running": "Yeniden başlatılıyor…",

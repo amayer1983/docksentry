@@ -34,6 +34,9 @@ from datetime import datetime
 #: `discord_webhook` are all caught by three entries.
 SECRET_HINTS = ("password", "token", "secret", "webhook", "auth", "apikey",
                 "api_key", "credential", "passwd", "bot_", "chat_id",
+                # The setup code from the start log, sent with every
+                # change on a first run.
+                "setup_code",
                 # `apprise_urls` embeds its credentials in the URL —
                 # `pover://user@token`, `mailto://user:pw@smtp…` — and
                 # matched none of the hints above, so it went into the

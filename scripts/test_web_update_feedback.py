@@ -113,6 +113,9 @@ def _post_update(name="db", engine=None, thread_fails=False, pending=None):
     handler_cls = web_ui.create_handler(
         types.SimpleNamespace(
             web_password="", web_username="", language="en",
+            # Set up without a password; a first run asks every change
+            # for the setup code (test_setup_code_gate).
+            web_auth_disabled=True,
             pending_file=_pending_file(
                 _PENDING if pending is None else pending)),
         checker=None, bot=bot, store=None)
