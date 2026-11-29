@@ -2231,8 +2231,10 @@ GUARDED = [
 
     ('a Settings save that can\'t be written does not answer "saved"',
      'app/web_ui.py',
-     '                if config.save_persistent() is False:\n',
-     '                if config.save_persistent() is False and False:\n',
+     '                if config.save_persistent() is False:\n'
+     '                    _what = ("password"',
+     '                if config.save_persistent() is False and False:\n'
+     '                    _what = ("password"',
      'test_wizard_no_password.py'),
 
     ('…because save_persistent says when the write failed',
