@@ -139,6 +139,20 @@ jobs:
               PRERELEASE=false
             fi
             echo "prerelease=$PRERELEASE" >> $GITHUB_OUTPUT
+            # `latest` and `beta` move forward only. Releases run side by
+            # side (2.19.x hotfixes next to the 3.0 betas), and a 2.19.x
+            # tagged after 3.0.0 would otherwise move `latest` back to
+            # 2.19 for everyone on it. release_channel.py compares this
+            # version with every tag of its channel and prints the
+            # rolling tag to move, or nothing.
+            if ! TAG_LIST="$(git ls-remote --tags --refs origin 'v*')"; then
+              echo "::error::Could not read the release tags from origin. Nothing was built or pushed."
+              exit 1
+            fi
+            if ! ROLLING="$(printf '%s\n' "$TAG_LIST" | python3 scripts/release_channel.py "$VERSION")"; then
+              echo "::error::Could not decide which rolling tag v${VERSION} moves. Nothing was built or pushed."
+              exit 1
+            fi
             echo "tags<<EOF" >> $GITHUB_OUTPUT
             # `beta` moves with pre-releases the way `latest` moves with
             # stable ones, so trying them is a one-time compose change
@@ -147,18 +161,16 @@ jobs:
             # seperate developmental chain (beta) that is opt in for
             # future large changes. We could have ran them in parallel
             # with seperate containers/directories."
+            # $ROLLING is `latest` for a release, `beta` for a pre-release,
+            # empty when a newer tag of that channel exists.
             if [[ "$DOCKERHUB_ENABLED" == "true" ]]; then
-              if [[ "$PRERELEASE" == "false" ]]; then
-                echo "${{ env.DOCKERHUB_IMAGE }}:latest" >> $GITHUB_OUTPUT
-              else
-                echo "${{ env.DOCKERHUB_IMAGE }}:beta" >> $GITHUB_OUTPUT
+              if [[ -n "$ROLLING" ]]; then
+                echo "${{ env.DOCKERHUB_IMAGE }}:$ROLLING" >> $GITHUB_OUTPUT
               fi
               echo "${{ env.DOCKERHUB_IMAGE }}:$VERSION" >> $GITHUB_OUTPUT
             fi
-            if [[ "$PRERELEASE" == "false" ]]; then
-              echo "${{ env.GHCR_IMAGE }}:latest" >> $GITHUB_OUTPUT
-            else
-              echo "${{ env.GHCR_IMAGE }}:beta" >> $GITHUB_OUTPUT
+            if [[ -n "$ROLLING" ]]; then
+              echo "${{ env.GHCR_IMAGE }}:$ROLLING" >> $GITHUB_OUTPUT
             fi
             echo "${{ env.GHCR_IMAGE }}:$VERSION" >> $GITHUB_OUTPUT
             echo "EOF" >> $GITHUB_OUTPUT

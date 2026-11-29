@@ -512,14 +512,16 @@ def resolve_target(ctx, current_image, target):
             return None, ctx.t("selfupdate_previous_fetch_failed", error=content)
         import re
         pat = re.compile(r"^## \[(\d+)\.(\d+)\.(\d+)\]", re.MULTILINE)
-        try:
-            cur = tuple(int(x) for x in VERSION.split(".")[:3])
-        except ValueError:
-            cur = (0, 0, 0)
+        # Releases only (the pattern takes no `-beta.N`), compared with
+        # the changelog's key, which ranks a beta below its own release.
+        # Splitting VERSION on dots threw on "0-beta" and fell back to
+        # (0,0,0), so on every beta `previous` found nothing older —
+        # measured with 3.0.0-beta.1 and 2.20.0-beta.2 on 34331b5.
+        cur = changelog.version_key(VERSION)
         best = None
         for m in pat.finditer(content):
             v = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-            if v < cur and (best is None or v > best):
+            if v + (1, 0) < cur and (best is None or v > best):
                 best = v
         if not best:
             return None, ctx.t("selfupdate_previous_none", current=VERSION)
@@ -575,6 +577,36 @@ def version_line(ctx, target_image):
     if not new_ver:
         return ""
     return ctx.t("selfupdate_versions", old=f"v{_cur}", new=f"v{new_ver}") + "\n"
+
+
+def older_than_running(image):
+    """The version label of `image` when it ranks below the running
+    version, else "".
+
+    For the automatic self-update, which swaps onto whatever its tag now
+    points at: a rolling tag moved backwards would take every install on
+    it back with no one asking. An image without a label, or with one
+    that is no version, is not called older — there is nothing to
+    compare, and the self-update has always taken those.
+    """
+    from version import VERSION as _cur
+    from update_checker import UpdateChecker as _UC
+    new_ver = _UC.image_version_label(image)
+    new_key = changelog.version_key(new_ver)
+    if not new_ver or new_key == changelog.version_key(""):
+        return ""
+    return new_ver if new_key < changelog.version_key(_cur) else ""
+
+
+def not_backwards_line(image, older):
+    """The log line for an automatic self-update that `older_than_running`
+    stopped, with the way back for whoever does want it."""
+    from version import VERSION as _cur
+    # `/selfupdate` takes X.Y.Z only; a beta is pinned in compose.
+    back = (f"/selfupdate {older}" if re.match(r"^\d+\.\d+\.\d+$", older)
+            else f"the image tag :{older} in your compose file")
+    return (f"Selfupdate check: NOT applied — {image} now holds v{older}, "
+            f"older than the running v{_cur}. To go back on purpose: {back}")
 
 
 def save_history(ctx, container_name, image, old_created, new_created):

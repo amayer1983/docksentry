@@ -116,6 +116,18 @@ if guard:
     rc, _ = _run("2.19.0", 'VERSION = "2.18.0"\n')
     checks["a stale version file is refused"] = rc != 0
 
+    # Across the major: the first 3.0 tags, and the two slips a 3.0
+    # release could make — the 2.18.0 incident again, and a bump that
+    # was forgotten altogether.
+    rc, _ = _run("3.0.0-beta.1", 'VERSION = "3.0.0-beta.1"\n')
+    checks["a matching 3.0 pre-release tag passes"] = rc == 0
+    rc, _ = _run("3.0.0", 'VERSION = "3.0.0"\n')
+    checks["…and so does 3.0.0"] = rc == 0
+    rc, _ = _run("3.0.0", 'VERSION = "3.0.0-beta.4"\n')
+    checks["3.0.0 on a file that still says beta is refused"] = rc != 0
+    rc, _ = _run("3.0.0-beta.1", 'VERSION = "2.20.0-beta.2"\n')
+    checks["a 3.0 tag on a 2.x version file is refused"] = rc != 0
+
     # A version.py that cannot be read must abort, not pass. An empty
     # read compared against a tag would otherwise be "not equal" by
     # accident rather than on purpose — and if the comparison were ever
@@ -141,7 +153,7 @@ else:
 # this adds the real shipped tags on top, where they exist.
 tags = subprocess.run(["git", "tag"], cwd=ROOT, capture_output=True,
                       text=True).stdout.split()
-shipped = [t for t in tags if re.match(r"^v2\.1[0-9]+\.", t)]
+shipped = [t for t in tags if re.match(r"^v(2\.1[0-9]+|[3-9]|[1-9][0-9]+)\.", t)]
 HAVE_HISTORY = len(shipped) >= 10
 
 wrong, right = [], []

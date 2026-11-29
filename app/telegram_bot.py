@@ -3260,6 +3260,13 @@ class TelegramBot:
         if new_id == old_id:
             print(f"Selfupdate check: already up to date ({new_id[:19]}).")
             return False
+        # Never backwards on its own: a 2.19.x hotfix tagged after 3.0.0
+        # would otherwise have taken this install back to 2.19 overnight.
+        # Going back stays possible, on purpose, with a version named.
+        older = selfupdate.older_than_running(own_image)
+        if older:
+            print(selfupdate.not_backwards_line(own_image, older))
+            return False
         print(f"Selfupdate check: update found {old_id[:19]} -> {new_id[:19]} "
               f"({old_created} -> {new_created}) — starting selfupdate.")
 
