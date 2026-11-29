@@ -21,7 +21,8 @@ What holds:
   * with the code every one of them reaches its handler, and the code
     is not written into the audit log;
   * a path that is not a route is refused the same way, and GET
-    /api/check (the status page's link) starts no check;
+    /api/check starts no check (it never does since the status page's
+    link became a POST button; the POST is one of the routes above);
   * once the instance is open by choice, or has a password, no route
     asks for the code;
   * neither chat bot takes /restore while the code is needed: the offer
@@ -288,8 +289,7 @@ try:
 finally:
     threading.Thread.start = _real
 checks["GET /api/check starts no check while the code is needed"] = (
-    not started and not inst.touched and r.status == 303
-    and r.headers.get("location") == "/setup?code=0")
+    not started and not inst.touched and r.status == 405)
 checks["…while the pages themselves are still served"] = (
     inst.request("GET", "/setup").status == 200)
 

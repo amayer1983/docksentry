@@ -28,7 +28,9 @@ into, then `do_POST` / `do_GET`. So the password check (Basic auth with
 WEB_PASSWORD, or a session cookie from a real `/login`), the CSRF check
 on Origin/Referer, the audit seam and the backup seam all run for real,
 and the response is read back off the bytes the handler wrote (status,
-headers apart from Server/Date/Content-Length, body). A row is a short
+headers apart from Server/Date/Content-Length, body). The four security
+headers every answer carries (S4) are left out of the rows and checked
+once over all of them: each present exactly once. A row is a short
 scenario, because a toggle or a login only means something next to the
 request before or after it.
 
@@ -108,6 +110,14 @@ ENV = {"WEB_UI": "true", "WEB_PASSWORD": PASSWORD, "WEBHOOK_URL": HOOK + "ok"}
 SETUPS = ("multi", "one", "headless")
 
 LOG = []          # (kind, payload) in the order things happened
+#: The headers every answer carries since S4. Out of the rows, so a row
+#: says what its request does; `ANSWERS` counts the responses read and
+#: `BARE` holds the status of each one that lacked one of them or sent
+#: one twice.
+SECURITY_HEADERS = ("Content-Security-Policy", "X-Frame-Options",
+                    "X-Content-Type-Options", "Referrer-Policy")
+ANSWERS = [0]
+BARE = []
 _LOG_LOCK = threading.Lock()
 
 
@@ -411,9 +421,13 @@ class Row:
         status = lines[0].split(" ", 2)[1] if lines and lines[0] else "?"
         parts = [status]
         ctype = ""
+        security = {}
         for line in lines[1:]:
             k, _, v = line.partition(": ")
             if k in ("Server", "Date", "Content-Length"):
+                continue
+            if k in SECURITY_HEADERS:
+                security[k] = security.get(k, 0) + 1
                 continue
             if k == "Set-Cookie":
                 mt = re.match(r"ds_session=([^;]*)", v)
@@ -435,6 +449,9 @@ class Row:
             else:
                 shown = body.decode("utf-8", "replace")
             parts.append("body: " + self.norm(shown))
+        ANSWERS[0] += 1
+        if any(security.get(k) != 1 for k in SECURITY_HEADERS):
+            BARE.append(status)
         return " | ".join(parts)
 
     def line(self, entry):
@@ -726,12 +743,22 @@ def _rows():
     # S1: the body is looked at before anything else.
     add("login: body over the cap", P("/login", *LOGIN, auth=None,
                                       length=17 * 1024))
+    # S4: signing out is a POST behind the CSRF check; a GET leaves the
+    # session alone.
     add("login, cookie, logout, cookie",
         P("/login", *LOGIN, auth=None),
         P("/api/pin", ("name", "web"), auth="cookie"),
+        P("/logout", auth="cookie"),
+        P("/api/pin", ("name", "db"), auth="cookie"))
+    add("logout without a session", P("/logout", auth=None))
+    add("login, cookie, GET logout, cookie",
+        P("/login", *LOGIN, auth=None),
         G("/logout", auth="cookie"),
         P("/api/pin", ("name", "db"), auth="cookie"))
-    add("logout without a session", G("/logout", auth=None))
+    add("login, cookie, cross-origin logout, cookie",
+        P("/login", *LOGIN, auth=None),
+        P("/logout", auth="cookie", origin="http://evil.example"),
+        P("/api/pin", ("name", "db"), auth="cookie"))
     # ── /settings ──
     add("settings: empty form", P("/settings"))
     add("settings: cron with four fields", P(
@@ -1117,18 +1144,25 @@ def _rows():
         P("/api/env_adopt", ("key", "language"), referer="/settings"))
     add("env_adopt: nosuch", P("/api/env_adopt", ("key", "nosuch")))
     add("env_adopt: no key, no Referer", P("/api/env_adopt", referer=None))
-    # ── the state-changing GETs ──
+    # ── the GETs that changed something until S4 ──
+    # A check and finishing the setup are POSTs behind the CSRF check
+    # now; the GETs change nothing. The lock rows moved to the POST.
     add("GET /api/check", G("/api/check"))
-    add("GET /api/check: update lock held", ("lock",), G("/api/check"),
+    add("POST /api/check: update lock held", ("lock",), P("/api/check"),
         ("unlock",))
-    add("GET /api/check: check lock held", ("check_lock",),
-        G("/api/check"), ("check_unlock",))
-    add("GET /api/check twice", G("/api/check"), G("/api/check"))
+    add("POST /api/check: check lock held", ("check_lock",),
+        P("/api/check"), ("check_unlock",))
+    add("POST /api/check twice", P("/api/check"), P("/api/check"))
     add("GET /api/check: cross-origin", G("/api/check",
                                           origin="http://evil.example"))
     add("GET /api/wizard_skip", G("/api/wizard_skip"))
     add("GET /api/wizard_skip: no password",
         ("config", "web_password", ""), G("/api/wizard_skip", auth=None))
+    add("POST /api/wizard_skip", P("/api/wizard_skip"))
+    add("POST /api/wizard_skip: no password",
+        ("config", "web_password", ""), P("/api/wizard_skip", auth=None))
+    add("POST /api/wizard_skip: cross-origin",
+        P("/api/wizard_skip", origin="http://evil.example"))
     return rows
 
 
@@ -1187,9 +1221,6 @@ _mark(KNOWN_DEFECTS, ["cooldown: name=web seconds=abc",
 _mark(KNOWN_DEFECTS, ["selfupdate", "selfupdate: lock held"],
       "no slice yet: the page says 'Settings saved.' whatever happened")
 
-_mark(PINNED_FOR, ["GET /api/check: cross-origin"],
-      "WB1: the POST it added is behind the CSRF check; this GET stays "
-      "for the V1 page's link")
 _mark(PINNED_FOR, ["update: name=web", "bulk: update web,nas/web"],
       "Q3/Q14: one claim of the update lock runs the whole batch")
 _mark(PINNED_FOR, ["major: confirm web, lock held"],
@@ -1220,12 +1251,20 @@ BRANCH_NOTES = {
                        "is :2172). Since WB1 a branch next to /api/cleanup "
                        "starts the same `_api_check` thread as the GET and "
                        "redirects to /, behind auth and CSRF; the V2 Check "
-                       "button posts here.",
+                       "button posts here. Since S4 the V1 status page's "
+                       "button too, and the lock rows are here: "
+                       "`_api_check` on a thread is skipped while updating "
+                       "or checking, else every host's check_all, a raise "
+                       "printed per host, then notify_updates; a remote "
+                       "host found dead a moment ago is skipped with its "
+                       "remembered words (W7w).",
     "login": ":2261 → `_do_login` (:1756): CSRF-checked, no auth; a "
              "failure sleeps 0.5 s and answers 401; `next` must be local. "
              "Since S1 a failure is audited with the address and counts "
              "towards its pause (five free, then 429 with Retry-After).",
-    "logout": ":1867 → `_do_logout` (:1809), before the auth gate.",
+    "logout": ":1867 → `_do_logout` (:1809), before the auth gate. Since "
+              "S4 a POST, CSRF-checked, still before the auth gate; a GET "
+              "redirects to / and leaves the session.",
     "settings": ":2297. Cron validated first (`_validate_cron`), then about "
                 "35 fields parsed and clamped inline, absent checkboxes "
                 "read as off, `bot.t` follows `language`, a new password "
@@ -1326,13 +1365,15 @@ BRANCH_NOTES = {
               "container, ui_mode=simple, setup done.",
     "ui_mode": ":3051.",
     "env_adopt": ":3062 → config.adopt_env_value.",
-    "GET /api/check": ":2172 → `_api_check` (:7270) on a thread: skipped "
-                      "while updating or checking, else every host's "
-                      "check_all, a raise printed per host, then "
-                      "notify_updates. A remote host found dead a moment "
-                      "ago is skipped with its remembered words (W7w). No "
-                      "CSRF check on a GET.",
-    "GET /api/wizard_skip": ":2175, only with a password set.",
+    "GET /api/check": "Until S4 :2172 started `_api_check` with no CSRF "
+                      "check (a GET carries no Origin). Since S4 a 405 "
+                      "with Allow: POST; nothing starts.",
+    "GET /api/wizard_skip": "Until S4 :2175 finished the setup, only with a "
+                            "password set. Since S4 a 303 to / that changes "
+                            "nothing.",
+    "POST /api/wizard_skip": "S4: what the GET did, behind CSRF, the setup "
+                             "gate and the audit: with a password set the "
+                             "setup is done, without one back to /setup.",
 }
 
 
@@ -1414,6 +1455,13 @@ def check():
                 if got.get(k) != exp.get(k):
                     print(f"      →   {k}: expected {exp.get(k)!r}")
                     print(f"      →   {k}: got      {got.get(k)!r}")
+    ok = ANSWERS[0] > 0 and not BARE
+    print(f"  {'PASS' if ok else 'FAIL'}  every answer ({ANSWERS[0]}) carries "
+          f"the four security headers, each once")
+    if not ok:
+        print(f"      → {len(BARE)} without, statuses "
+              f"{sorted(set(BARE))}")
+        failed += 1
     rows = set(all_rows())
     for key in sorted(k for k in EXPECTED if k not in rows):
         print(f"  FAIL  expectation without a row: {key!r}")
@@ -1477,6 +1525,10 @@ def main():
 # ── with the address, a session audited by name, a change without ───
 # ── the current password refused) and 9 new rows (the body cap, ─────
 # ── both changes with the current password) ────────────────────────
+# ── after S4: GET /api/check, /api/wizard_skip and /logout change ───
+# ── nothing (12 rows), the lock rows moved to POST /api/check (9), ──
+# ── new: POST /api/wizard_skip ×3, GET logout and cross-origin ─────
+# ── logout (15 rows); the security headers are out of the rows ──────
 EXPECTED = {
     # ── gate ────────────────────────────────────────────────────────
     # do_POST :2257 — /login first, then `_check_auth` (:938, Basic or
@@ -1599,7 +1651,11 @@ EXPECTED = {
     # no POST branch on main: the 404 at :3537 (the GET is :2172). Since WB1
     # a branch next to /api/cleanup starts the same `_api_check` thread as
     # the GET and redirects to /, behind auth and CSRF; the V2 Check button
-    # posts here.
+    # posts here. Since S4 the V1 status page's button too, and the lock
+    # rows are here: `_api_check` on a thread is skipped while updating or
+    # checking, else every host's check_all, a raise printed per host, then
+    # notify_updates; a remote host found dead a moment ago is skipped with
+    # its remembered words (W7w).
     ('multi', 'POST /api/check'): {'steps': [{'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ["<log> Web UI check error on dead: Command '['docker', '-H', "
@@ -1828,7 +1884,7 @@ EXPECTED = {
                 'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=28800'},
                {'do': "POST /api/pin name=web auth='cookie'", 'http': '303 | Location: /'},
-               {'do': "GET /logout auth='cookie'",
+               {'do': "POST /logout auth='cookie'",
                 'http': '302 | Location: /login | Set-Cookie: ds_session=; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=0'},
                {'do': "POST /api/pin name=db auth='cookie'",
@@ -1845,7 +1901,7 @@ EXPECTED = {
                 'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=28800'},
                {'do': "POST /api/pin name=web auth='cookie'", 'http': '303 | Location: /'},
-               {'do': "GET /logout auth='cookie'",
+               {'do': "POST /logout auth='cookie'",
                 'http': '302 | Location: /login | Set-Cookie: ds_session=; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=0'},
                {'do': "POST /api/pin name=db auth='cookie'",
@@ -1862,7 +1918,7 @@ EXPECTED = {
                 'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=28800'},
                {'do': "POST /api/pin name=web auth='cookie'", 'http': '303 | Location: /'},
-               {'do': "GET /logout auth='cookie'",
+               {'do': "POST /logout auth='cookie'",
                 'http': '302 | Location: /login | Set-Cookie: ds_session=; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=0'},
                {'do': "POST /api/pin name=db auth='cookie'",
@@ -1876,19 +1932,105 @@ EXPECTED = {
                'files': {'pinned_containers.json': '["web"]'},
                'backups': 1}},
     # ── logout ──────────────────────────────────────────────────────
-    # :1867 → `_do_logout` (:1809), before the auth gate.
-    ('multi', 'logout without a session'): {'steps': [{'do': 'GET /logout auth=None',
+    # :1867 → `_do_logout` (:1809), before the auth gate. Since S4 a POST,
+    # CSRF-checked, still before the auth gate; a GET redirects to / and
+    # leaves the session.
+    ('multi', 'logout without a session'): {'steps': [{'do': 'POST /logout auth=None',
                 'http': '302 | Location: /login | Set-Cookie: ds_session=; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=0'}],
      'state': {'pending': ['web@local', 'web@nas']}},
-    ('one', 'logout without a session'): {'steps': [{'do': 'GET /logout auth=None',
+    ('one', 'logout without a session'): {'steps': [{'do': 'POST /logout auth=None',
                 'http': '302 | Location: /login | Set-Cookie: ds_session=; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=0'}],
      'state': {'pending': ['web@local']}},
-    ('headless', 'logout without a session'): {'steps': [{'do': 'GET /logout auth=None',
+    ('headless', 'logout without a session'): {'steps': [{'do': 'POST /logout auth=None',
                 'http': '302 | Location: /login | Set-Cookie: ds_session=; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=0'}],
      'state': {'pending': ['web@local']}},
+    ('multi', 'login, cookie, GET logout, cookie'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
+                'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
+                        'HttpOnly; SameSite=Lax; Max-Age=28800'},
+               {'do': "GET /logout auth='cookie'", 'http': '303 | Location: /'},
+               {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'sessions': 1,
+               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
+                         '"target": "ok"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"db"}, "source": "web", "target": "db"}'],
+               'files': {'pinned_containers.json': '["db"]'},
+               'backups': 1}},
+    ('one', 'login, cookie, GET logout, cookie'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
+                'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
+                        'HttpOnly; SameSite=Lax; Max-Age=28800'},
+               {'do': "GET /logout auth='cookie'", 'http': '303 | Location: /'},
+               {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local'],
+               'sessions': 1,
+               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
+                         '"target": "ok"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"db"}, "source": "web", "target": "db"}'],
+               'files': {'pinned_containers.json': '["db"]'},
+               'backups': 1}},
+    ('headless', 'login, cookie, GET logout, cookie'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
+                'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
+                        'HttpOnly; SameSite=Lax; Max-Age=28800'},
+               {'do': "GET /logout auth='cookie'", 'http': '303 | Location: /'},
+               {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local'],
+               'sessions': 1,
+               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
+                         '"target": "ok"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"db"}, "source": "web", "target": "db"}'],
+               'files': {'pinned_containers.json': '["db"]'},
+               'backups': 1}},
+    ('multi', 'login, cookie, cross-origin logout, cookie'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
+                'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
+                        'HttpOnly; SameSite=Lax; Max-Age=28800'},
+               {'do': "POST /logout auth='cookie' origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'},
+               {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'sessions': 1,
+               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
+                         '"target": "ok"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"db"}, "source": "web", "target": "db"}'],
+               'files': {'pinned_containers.json': '["db"]'},
+               'backups': 1}},
+    ('one', 'login, cookie, cross-origin logout, cookie'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
+                'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
+                        'HttpOnly; SameSite=Lax; Max-Age=28800'},
+               {'do': "POST /logout auth='cookie' origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'},
+               {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local'],
+               'sessions': 1,
+               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
+                         '"target": "ok"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"db"}, "source": "web", "target": "db"}'],
+               'files': {'pinned_containers.json': '["db"]'},
+               'backups': 1}},
+    ('headless', 'login, cookie, cross-origin logout, cookie'): {'steps': [{'do': 'POST /login username=admin&password=secret auth=None',
+                'http': '302 | Location: / | Set-Cookie: ds_session=<session1>; Path=/; '
+                        'HttpOnly; SameSite=Lax; Max-Age=28800'},
+               {'do': "POST /logout auth='cookie' origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'},
+               {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local'],
+               'sessions': 1,
+               'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
+                         '"target": "ok"}',
+                         '{"action": "/api/pin", "actor": "admin", "detail": {"name": '
+                         '"db"}, "source": "web", "target": "db"}'],
+               'files': {'pinned_containers.json': '["db"]'},
+               'backups': 1}},
     # ── settings ────────────────────────────────────────────────────
     # :2297. Cron validated first (`_validate_cron`), then about 35 fields
     # parsed and clamped inline, absent checkboxes read as off, `bot.t`
@@ -8082,116 +8224,72 @@ EXPECTED = {
                'audit': ['{"action": "/api/env_adopt", "actor": "admin", "source": "web"}'],
                'backups': 1}},
     # ── GET /api/check ──────────────────────────────────────────────
-    # :2172 → `_api_check` (:7270) on a thread: skipped while updating or
-    # checking, else every host's check_all, a raise printed per host, then
-    # notify_updates. A remote host found dead a moment ago is skipped with
-    # its remembered words (W7w). No CSRF check on a GET.
+    # Until S4 :2172 started `_api_check` with no CSRF check (a GET carries
+    # no Origin). Since S4 a 405 with Allow: POST; nothing starts.
     ('multi', 'GET /api/check'): {'steps': [{'do': 'GET /api/check',
-                'http': '303 | Location: /',
-                'out': ["<log> Web UI check error on dead: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '--format', '{{.Names}}|{{.Image}}']' timed "
-                        'out after 30 seconds',
-                        '<log> Web UI check error on refused: could not list containers '
-                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Connection '
-                        'refused',
-                        '<log> Web UI check error on flaky: registry did not answer in 15s',
-                        '<telegram> 🔄 *2 updates*\n'
-                        '\n'
-                        '• [web](https://github.com/example/web/releases/latest) '
-                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Image from 2026-01-01\n'
-                        '• [web](https://github.com/example/web/releases/latest) @nas '
-                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [4 buttons]',
-                        '<webhook ok> {"containers": [{"compose": false, "created": '
-                        '"2026-01-01", "image": "nginx:1.25", "name": "web", '
-                        '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
-                        'MB", "source_url": '
-                        '"https://github.com/example/web/releases/latest"}, {"compose": '
-                        'false, "created": "2026-01-01", "image": "nginx:1.25", '
-                        '"na…#56a7491d0c'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=5',
-                          'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                 'inspect --format ×2, inspect --format t=10, inspect '
-                                 '--format t=5',
-                          'dead': 'ps --format',
-                          'refused': 'ps --format'},
-                'events': ['check_all@local',
-                           'check_all@nas',
-                           'check_all@dead',
-                           'check_all@refused',
-                           'check_all@flaky']}],
+                'http': '405 | Allow: POST | Content-Type: text/html; charset=utf-8 | '
+                        'body: <h1>405 - Method Not Allowed</h1><p><a '
+                        'href="/">Docksentry</a></p>'}],
      'state': {'pending': ['web@local', 'web@nas']}},
     ('one', 'GET /api/check'): {'steps': [{'do': 'GET /api/check',
-                'http': '303 | Location: /',
-                'out': ['<telegram> 🔄 *1 update*\n'
-                        '\n'
-                        '• [web](https://github.com/example/web/releases/latest) '
-                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
-                        '<webhook ok> {"containers": [{"compose": false, "created": '
-                        '"2026-01-01", "image": "nginx:1.25", "name": "web", '
-                        '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
-                        'MB", "source_url": '
-                        '"https://github.com/example/web/releases/latest"}], "count": 1, '
-                        '"event": "updates_available"}'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=10, inspect '
-                                   '--format t=5'},
-                'events': ['check_all@local']}],
+                'http': '405 | Allow: POST | Content-Type: text/html; charset=utf-8 | '
+                        'body: <h1>405 - Method Not Allowed</h1><p><a '
+                        'href="/">Docksentry</a></p>'}],
      'state': {'pending': ['web@local']}},
     ('headless', 'GET /api/check'): {'steps': [{'do': 'GET /api/check',
-                'http': '303 | Location: /',
-                'out': ['<webhook ok> {"containers": [{"compose": false, "created": '
-                        '"2026-01-01", "image": "nginx:1.25", "name": "web", '
-                        '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
-                        'MB", "source_url": '
-                        '"https://github.com/example/web/releases/latest"}], "count": 1, '
-                        '"event": "updates_available"}'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=10, inspect '
-                                   '--format t=5'},
-                'events': ['check_all@local']}],
+                'http': '405 | Allow: POST | Content-Type: text/html; charset=utf-8 | '
+                        'body: <h1>405 - Method Not Allowed</h1><p><a '
+                        'href="/">Docksentry</a></p>'}],
      'state': {'pending': ['web@local']}},
-    ('multi', 'GET /api/check: update lock held'): {'steps': [{'do': 'lock'},
-               {'do': 'GET /api/check',
+    ('multi', 'POST /api/check: update lock held'): {'steps': [{'do': 'lock'},
+               {'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ['<log> Web UI check skipped: an update is currently running']},
                {'do': 'unlock'}],
-     'state': {'pending': ['web@local', 'web@nas']}},
-    ('one', 'GET /api/check: update lock held'): {'steps': [{'do': 'lock'},
-               {'do': 'GET /api/check',
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
+    ('one', 'POST /api/check: update lock held'): {'steps': [{'do': 'lock'},
+               {'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ['<log> Web UI check skipped: an update is currently running']},
                {'do': 'unlock'}],
-     'state': {'pending': ['web@local']}},
-    ('headless', 'GET /api/check: update lock held'): {'steps': [{'do': 'lock'},
-               {'do': 'GET /api/check',
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'POST /api/check: update lock held'): {'steps': [{'do': 'lock'},
+               {'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ['<log> Web UI check skipped: an update is currently running']},
                {'do': 'unlock'}],
-     'state': {'pending': ['web@local']}},
-    ('multi', 'GET /api/check: check lock held'): {'steps': [{'do': 'check_lock'},
-               {'do': 'GET /api/check',
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
+    ('multi', 'POST /api/check: check lock held'): {'steps': [{'do': 'check_lock'},
+               {'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ['<log> Web UI check skipped: a check is already running']},
                {'do': 'check_unlock'}],
-     'state': {'pending': ['web@local', 'web@nas']}},
-    ('one', 'GET /api/check: check lock held'): {'steps': [{'do': 'check_lock'},
-               {'do': 'GET /api/check',
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
+    ('one', 'POST /api/check: check lock held'): {'steps': [{'do': 'check_lock'},
+               {'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ['<log> Web UI check skipped: a check is already running']},
                {'do': 'check_unlock'}],
-     'state': {'pending': ['web@local']}},
-    ('headless', 'GET /api/check: check lock held'): {'steps': [{'do': 'check_lock'},
-               {'do': 'GET /api/check',
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'POST /api/check: check lock held'): {'steps': [{'do': 'check_lock'},
+               {'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ['<log> Web UI check skipped: a check is already running']},
                {'do': 'check_unlock'}],
-     'state': {'pending': ['web@local']}},
-    ('multi', 'GET /api/check twice'): {'steps': [{'do': 'GET /api/check',
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
+    ('multi', 'POST /api/check twice'): {'steps': [{'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ["<log> Web UI check error on dead: Command '['docker', '-H', "
                         "'ssh://dead', 'ps', '--format', '{{.Names}}|{{.Image}}']' timed "
@@ -8228,7 +8326,7 @@ EXPECTED = {
                            'check_all@dead',
                            'check_all@refused',
                            'check_all@flaky']},
-               {'do': 'GET /api/check',
+               {'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ['<log> Web UI check error on dead: no answer within 30 seconds '
                         '(from the last try, not asked again for 60s)',
@@ -8256,8 +8354,11 @@ EXPECTED = {
                           'nas': 'ps --format, inspect t=60, inspect --format ×2, inspect '
                                  '--format t=10, inspect --format t=5'},
                 'events': ['check_all@local', 'check_all@nas', 'check_all@flaky']}],
-     'state': {'pending': ['web@local', 'web@nas']}},
-    ('one', 'GET /api/check twice'): {'steps': [{'do': 'GET /api/check',
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}',
+                         '{"action": "/api/check", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
+    ('one', 'POST /api/check twice'): {'steps': [{'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ['<telegram> 🔄 *1 update*\n'
                         '\n'
@@ -8274,7 +8375,7 @@ EXPECTED = {
                                    'inspect --format ×2, inspect --format t=10, inspect '
                                    '--format t=5'},
                 'events': ['check_all@local']},
-               {'do': 'GET /api/check',
+               {'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ['<telegram> 🔄 *1 update*\n'
                         '\n'
@@ -8290,8 +8391,11 @@ EXPECTED = {
                 'hosts': {'local': 'ps --format, inspect t=60, inspect --format ×2, '
                                    'inspect --format t=10, inspect --format t=5'},
                 'events': ['check_all@local']}],
-     'state': {'pending': ['web@local']}},
-    ('headless', 'GET /api/check twice'): {'steps': [{'do': 'GET /api/check',
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}',
+                         '{"action": "/api/check", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'POST /api/check twice'): {'steps': [{'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ['<webhook ok> {"containers": [{"compose": false, "created": '
                         '"2026-01-01", "image": "nginx:1.25", "name": "web", '
@@ -8303,7 +8407,7 @@ EXPECTED = {
                                    'inspect --format ×2, inspect --format t=10, inspect '
                                    '--format t=5'},
                 'events': ['check_all@local']},
-               {'do': 'GET /api/check',
+               {'do': 'POST /api/check',
                 'http': '303 | Location: /',
                 'out': ['<webhook ok> {"containers": [{"compose": false, "created": '
                         '"2026-01-01", "image": "nginx:1.25", "name": "web", '
@@ -8314,95 +8418,87 @@ EXPECTED = {
                 'hosts': {'local': 'ps --format, inspect t=60, inspect --format ×2, '
                                    'inspect --format t=10, inspect --format t=5'},
                 'events': ['check_all@local']}],
-     'state': {'pending': ['web@local']}},
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}',
+                         '{"action": "/api/check", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
     ('multi', 'GET /api/check: cross-origin'): {'steps': [{'do': "GET /api/check origin='http://evil.example'",
-                'http': '303 | Location: /',
-                'out': ["<log> Web UI check error on dead: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '--format', '{{.Names}}|{{.Image}}']' timed "
-                        'out after 30 seconds',
-                        '<log> Web UI check error on refused: could not list containers '
-                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Connection '
-                        'refused',
-                        '<log> Web UI check error on flaky: registry did not answer in 15s',
-                        '<telegram> 🔄 *2 updates*\n'
-                        '\n'
-                        '• [web](https://github.com/example/web/releases/latest) '
-                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Image from 2026-01-01\n'
-                        '• [web](https://github.com/example/web/releases/latest) @nas '
-                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [4 buttons]',
-                        '<webhook ok> {"containers": [{"compose": false, "created": '
-                        '"2026-01-01", "image": "nginx:1.25", "name": "web", '
-                        '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
-                        'MB", "source_url": '
-                        '"https://github.com/example/web/releases/latest"}, {"compose": '
-                        'false, "created": "2026-01-01", "image": "nginx:1.25", '
-                        '"na…#56a7491d0c'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=5',
-                          'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                 'inspect --format ×2, inspect --format t=10, inspect '
-                                 '--format t=5',
-                          'dead': 'ps --format',
-                          'refused': 'ps --format'},
-                'events': ['check_all@local',
-                           'check_all@nas',
-                           'check_all@dead',
-                           'check_all@refused',
-                           'check_all@flaky']}],
+                'http': '405 | Allow: POST | Content-Type: text/html; charset=utf-8 | '
+                        'body: <h1>405 - Method Not Allowed</h1><p><a '
+                        'href="/">Docksentry</a></p>'}],
      'state': {'pending': ['web@local', 'web@nas']}},
     ('one', 'GET /api/check: cross-origin'): {'steps': [{'do': "GET /api/check origin='http://evil.example'",
-                'http': '303 | Location: /',
-                'out': ['<telegram> 🔄 *1 update*\n'
-                        '\n'
-                        '• [web](https://github.com/example/web/releases/latest) '
-                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
-                        '  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
-                        '<webhook ok> {"containers": [{"compose": false, "created": '
-                        '"2026-01-01", "image": "nginx:1.25", "name": "web", '
-                        '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
-                        'MB", "source_url": '
-                        '"https://github.com/example/web/releases/latest"}], "count": 1, '
-                        '"event": "updates_available"}'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=10, inspect '
-                                   '--format t=5'},
-                'events': ['check_all@local']}],
+                'http': '405 | Allow: POST | Content-Type: text/html; charset=utf-8 | '
+                        'body: <h1>405 - Method Not Allowed</h1><p><a '
+                        'href="/">Docksentry</a></p>'}],
      'state': {'pending': ['web@local']}},
     ('headless', 'GET /api/check: cross-origin'): {'steps': [{'do': "GET /api/check origin='http://evil.example'",
-                'http': '303 | Location: /',
-                'out': ['<webhook ok> {"containers": [{"compose": false, "created": '
-                        '"2026-01-01", "image": "nginx:1.25", "name": "web", '
-                        '"new_version": "1.26.0", "old_version": "1.25.0", "size": "10 '
-                        'MB", "source_url": '
-                        '"https://github.com/example/web/releases/latest"}], "count": 1, '
-                        '"event": "updates_available"}'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=10, inspect '
-                                   '--format t=5'},
-                'events': ['check_all@local']}],
+                'http': '405 | Allow: POST | Content-Type: text/html; charset=utf-8 | '
+                        'body: <h1>405 - Method Not Allowed</h1><p><a '
+                        'href="/">Docksentry</a></p>'}],
      'state': {'pending': ['web@local']}},
     # ── GET /api/wizard_skip ────────────────────────────────────────
-    # :2175, only with a password set.
+    # Until S4 :2175 finished the setup, only with a password set. Since S4
+    # a 303 to / that changes nothing.
     ('multi', 'GET /api/wizard_skip'): {'steps': [{'do': 'GET /api/wizard_skip', 'http': '303 | Location: /'}],
-     'state': {'pending': ['web@local', 'web@nas'],
-               'files': {'settings.json': '{"web_setup_done": true}'}}},
+     'state': {'pending': ['web@local', 'web@nas']}},
     ('one', 'GET /api/wizard_skip'): {'steps': [{'do': 'GET /api/wizard_skip', 'http': '303 | Location: /'}],
-     'state': {'pending': ['web@local'],
-               'files': {'settings.json': '{"web_setup_done": true}'}}},
+     'state': {'pending': ['web@local']}},
     ('headless', 'GET /api/wizard_skip'): {'steps': [{'do': 'GET /api/wizard_skip', 'http': '303 | Location: /'}],
-     'state': {'pending': ['web@local'],
-               'files': {'settings.json': '{"web_setup_done": true}'}}},
+     'state': {'pending': ['web@local']}},
     ('multi', 'GET /api/wizard_skip: no password'): {'steps': [{'do': 'config web_password '},
-               {'do': 'GET /api/wizard_skip auth=None', 'http': '303 | Location: /setup'}],
+               {'do': 'GET /api/wizard_skip auth=None', 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local', 'web@nas']}},
     ('one', 'GET /api/wizard_skip: no password'): {'steps': [{'do': 'config web_password '},
-               {'do': 'GET /api/wizard_skip auth=None', 'http': '303 | Location: /setup'}],
+               {'do': 'GET /api/wizard_skip auth=None', 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local']}},
     ('headless', 'GET /api/wizard_skip: no password'): {'steps': [{'do': 'config web_password '},
-               {'do': 'GET /api/wizard_skip auth=None', 'http': '303 | Location: /setup'}],
+               {'do': 'GET /api/wizard_skip auth=None', 'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local']}},
+    # ── POST /api/wizard_skip ───────────────────────────────────────
+    # S4: what the GET did, behind CSRF, the setup gate and the audit: with
+    # a password set the setup is done, without one back to /setup.
+    ('multi', 'POST /api/wizard_skip'): {'steps': [{'do': 'POST /api/wizard_skip', 'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/wizard_skip", "actor": "admin", "source": '
+                         '"web"}'],
+               'files': {'settings.json': '{"web_setup_done": true}'},
+               'backups': 1}},
+    ('one', 'POST /api/wizard_skip'): {'steps': [{'do': 'POST /api/wizard_skip', 'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/wizard_skip", "actor": "admin", "source": '
+                         '"web"}'],
+               'files': {'settings.json': '{"web_setup_done": true}'},
+               'backups': 1}},
+    ('headless', 'POST /api/wizard_skip'): {'steps': [{'do': 'POST /api/wizard_skip', 'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/wizard_skip", "actor": "admin", "source": '
+                         '"web"}'],
+               'files': {'settings.json': '{"web_setup_done": true}'},
+               'backups': 1}},
+    ('multi', 'POST /api/wizard_skip: no password'): {'steps': [{'do': 'config web_password '},
+               {'do': 'POST /api/wizard_skip auth=None',
+                'http': '303 | Location: /setup?code=0'}],
+     'state': {'pending': ['web@local', 'web@nas']}},
+    ('one', 'POST /api/wizard_skip: no password'): {'steps': [{'do': 'config web_password '},
+               {'do': 'POST /api/wizard_skip auth=None',
+                'http': '303 | Location: /setup?code=0'}],
+     'state': {'pending': ['web@local']}},
+    ('headless', 'POST /api/wizard_skip: no password'): {'steps': [{'do': 'config web_password '},
+               {'do': 'POST /api/wizard_skip auth=None',
+                'http': '303 | Location: /setup?code=0'}],
+     'state': {'pending': ['web@local']}},
+    ('multi', 'POST /api/wizard_skip: cross-origin'): {'steps': [{'do': "POST /api/wizard_skip origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'}],
+     'state': {'pending': ['web@local', 'web@nas']}},
+    ('one', 'POST /api/wizard_skip: cross-origin'): {'steps': [{'do': "POST /api/wizard_skip origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'}],
+     'state': {'pending': ['web@local']}},
+    ('headless', 'POST /api/wizard_skip: cross-origin'): {'steps': [{'do': "POST /api/wizard_skip origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'}],
      'state': {'pending': ['web@local']}},
 }
 # ── end of the generated table ──

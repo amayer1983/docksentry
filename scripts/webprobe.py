@@ -188,7 +188,11 @@ class Instance:
         for ln in lines[1:]:
             k, _s, v = ln.partition(":")
             got[k.strip().lower()] = v.strip()
-        return Resp(status, got, text, out.getvalue(), src)
+        resp = Resp(status, got, text, out.getvalue(), src)
+        # Every header line as sent, for a check that a header comes
+        # exactly once (the dict above keeps only the last of a name).
+        resp.head_lines = lines[1:]
+        return resp
 
     # ── the requests the procedures send ─────────────────────────────
     def login(self, user, pw, addr="10.0.0.1"):

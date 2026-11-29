@@ -662,7 +662,12 @@ function dsAutoDetectImport() {
         if (btn) { btn.disabled = false; btn.textContent = 'Import selected'; }
     });
 }
+// Text for HTML, attributes included: the group dialog puts names into
+// data-container="…" and title="…". A <div>'s innerHTML, which this used
+// to be, leaves both quote marks alone. Same five as v2.js's esc.
 function dsEscape(s) {
-    var d = document.createElement('div');
-    d.textContent = s; return d.innerHTML;
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;',
+                 '"': '&quot;', "'": '&#39;' }[c];
+    });
 }

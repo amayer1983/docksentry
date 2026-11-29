@@ -1714,8 +1714,10 @@ GUARDED = [
 
     ("…and the login form is checked too",
      "app/web_ui.py",
-     '                if not self._check_csrf():\n                    return self._send_forbidden("CSRF check failed")',
-     "                if False:\n                    return self._send_forbidden(\"CSRF check failed\")",
+     '                if not self._check_csrf():\n                    return self._send_forbidden("CSRF check failed")\n'
+     '                length = int(',
+     "                if False:\n                    return self._send_forbidden(\"CSRF check failed\")\n"
+     "                length = int(",
      "test_web_csrf.py"),
 
     ("a maintenance window holds an auto-update back",
@@ -3505,9 +3507,9 @@ GUARDED = [
     # cross-origin POST rows red. None with a traceback.
     ("the V2 list view's Check button starts a check on the server",
      "app/web_ui.py",
-     "                # (the V1 page's link, which stays), same redirect.\n"
+     "                # button posts here too since its link (a GET) went.\n"
      "                threading.Thread(target=self._api_check).start()\n",
-     "                # (the V1 page's link, which stays), same redirect.\n",
+     "                # button posts here too since its link (a GET) went.\n",
      "test_web_action_matrix.py"),
 
     ("…do_POST answers the path the V2 Check button posts",
@@ -11268,14 +11270,15 @@ GUARDED = [
      '                    max(1, -(-int(wait) // 60)) if wait else 0))\n',
      '                    0 if wait else 0))\n',
      'test_setup_code.py'),
+    # Since S4 the GET starts no check at all (the POST is one of the
+    # gated routes); the mutation puts the old GET back.
     ('…and GET /api/check starts no check before the setup',
      'app/web_ui.py',
-     '                if needs_setup_code(config):\n'
-     '                    self._send_redirect("/setup?code=0")\n'
-     '                    return\n',
-     '                if False:\n'
-     '                    self._send_redirect("/setup?code=0")\n'
-     '                    return\n',
+     '                # if it had.\n'
+     '                self._send_post_only()\n',
+     '                # if it had.\n'
+     '                threading.Thread(target=self._api_check).start()\n'
+     '                self._send_redirect("/")\n',
      'test_setup_code_gate.py'),
     ('the setup code is not written into the audit log',
      'app/audit.py',
@@ -11815,6 +11818,136 @@ GUARDED = [
      '  "restore_secrets_missing": ',
      '  "restore_secrets_missingx": ',
      'test_lang_parity.py'),
+
+    # S4: the security headers on every answer, and what changes
+    # something only as a POST behind the CSRF check. Each mutation
+    # applied by hand in a copy first: red, no traceback.
+    ("every answer of the Web UI carries the security headers",
+     "app/web_ui.py",
+     "            for name, value in SECURITY_HEADERS:\n"
+     "                self.send_header(name, value)\n",
+     "            for name, value in ():\n"
+     "                self.send_header(name, value)\n",
+     "test_web_security_headers.py"),
+    ("…and the Web action matrix checks them on all its answers",
+     "app/web_ui.py",
+     "            for name, value in SECURITY_HEADERS:\n"
+     "                self.send_header(name, value)\n",
+     "            for name, value in SECURITY_HEADERS[1:]:\n"
+     "                self.send_header(name, value)\n",
+     "test_web_action_matrix.py"),
+    ("…no other site may show the pages in a frame (the policy)",
+     "app/web_ui.py",
+     "     \"frame-ancestors 'none'\"),\n",
+     "     \"frame-ancestors *\"),\n",
+     "test_web_security_headers.py"),
+    ("…nor by the older header",
+     "app/web_ui.py",
+     '    ("X-Frame-Options", "DENY"),\n',
+     '    ("X-Frame-Options", "SAMEORIGIN"),\n',
+     "test_web_security_headers.py"),
+    ("…scripts load only from the Web UI itself",
+     "app/web_ui.py",
+     "     \"default-src 'self'; script-src 'self' 'unsafe-inline'; \"\n",
+     "     \"default-src 'self'; script-src * 'unsafe-inline'; \"\n",
+     "test_web_security_headers.py"),
+    ("…and so does everything else",
+     "app/web_ui.py",
+     "     \"default-src 'self'; script-src 'self' 'unsafe-inline'; \"\n",
+     "     \"default-src *; script-src 'self' 'unsafe-inline'; \"\n",
+     "test_web_security_headers.py"),
+    ("…forms post only back to it, no plugins, no <base>",
+     "app/web_ui.py",
+     "     \"object-src 'none'; base-uri 'none'; form-action 'self'; \"\n",
+     "     \"object-src 'none'; base-uri 'none'; \"\n",
+     "test_web_security_headers.py"),
+    ("…a script or stylesheet is never sniffed as something else",
+     "app/web_ui.py",
+     '    ("X-Content-Type-Options", "nosniff"),\n',
+     '    ("X-Content-Type-Options", ""),\n',
+     "test_web_security_headers.py"),
+    ("…and the Referer stays on our own requests, which the CSRF check "
+     "falls back to",
+     "app/web_ui.py",
+     '    ("Referrer-Policy", "same-origin"),\n',
+     '    ("Referrer-Policy", "no-referrer"),\n',
+     "test_web_security_headers.py"),
+    ("GET /api/check starts no check",
+     "app/web_ui.py",
+     '                # if it had.\n'
+     '                self._send_post_only()\n',
+     '                # if it had.\n'
+     '                threading.Thread(target=self._api_check).start()\n'
+     '                self._send_redirect("/")\n',
+     "test_web_post_only.py"),
+    ("…and its 405 names the method that does",
+     "app/web_ui.py",
+     '            self.send_response(405)\n'
+     '            self.send_header("Allow", "POST")\n',
+     '            self.send_response(405)\n',
+     "test_web_post_only.py"),
+    ("…and the status page's Check Updates is a POST button",
+     "app/web_ui.py",
+     '<form method="POST" action="/api/check" class="header-form">\n',
+     '<form method="GET" action="/api/check" class="header-form">\n',
+     "test_web_post_only.py"),
+    ("GET /api/wizard_skip leaves the setup as it is",
+     "app/web_ui.py",
+     "                # unfinished setup to the wizard.\n"
+     '                self._send_redirect("/")\n',
+     "                # unfinished setup to the wizard.\n"
+     "                config.web_setup_done = True\n"
+     '                self._send_redirect("/")\n',
+     "test_web_post_only.py"),
+    ("…POST /api/wizard_skip with a password finishes it",
+     "app/web_ui.py",
+     "                config.web_setup_done = True\n"
+     "                config.save_persistent()\n"
+     '                self._send_redirect("/")\n',
+     '                self._send_redirect("/")\n',
+     "test_web_post_only.py"),
+    ("…and without one still sends the person back to the wizard",
+     "app/web_ui.py",
+     '                # jumped by URL. A POST since it finishes the setup: the\n'
+     '                # CSRF check and the audit log above see it.\n'
+     '                if not (getattr(config, "web_password", "") or ""):\n',
+     '                # jumped by URL. A POST since it finishes the setup: the\n'
+     '                # CSRF check and the audit log above see it.\n'
+     '                if False:\n',
+     "test_web_post_only.py"),
+    ("GET /logout leaves the session alone",
+     "app/web_ui.py",
+     "                # session alone.\n"
+     '                return self._send_redirect("/")\n',
+     "                # session alone.\n"
+     "                return self._do_logout()\n",
+     "test_web_post_only.py"),
+    ("…POST /logout ends it",
+     "app/web_ui.py",
+     '                    return self._send_forbidden("CSRF check failed")\n'
+     "                return self._do_logout()\n",
+     '                    return self._send_forbidden("CSRF check failed")\n'
+     '                return self._send_redirect("/")\n',
+     "test_web_post_only.py"),
+    ("…but not when another site asks",
+     "app/web_ui.py",
+     "                if not self._check_csrf():\n"
+     '                    return self._send_forbidden("CSRF check failed")\n'
+     "                return self._do_logout()\n",
+     "                if False:\n"
+     '                    return self._send_forbidden("CSRF check failed")\n'
+     "                return self._do_logout()\n",
+     "test_web_post_only.py"),
+    ("…and the sign-out button is a POST form",
+     "app/web_ui.py",
+     "                    f'<form method=\"POST\" action=\"/logout\" class=\"header-form\">'\n",
+     "                    f'<form method=\"GET\" action=\"/logout\" class=\"header-form\">'\n",
+     "test_web_post_only.py"),
+    ("dsEscape escapes quote marks, so a name cannot end an attribute",
+     "app/static/app.js",
+     "    return String(s == null ? '' : s).replace(/[&<>\"']/g, function (c) {\n",
+     "    return String(s == null ? '' : s).replace(/[&<>]/g, function (c) {\n",
+     "test_js_escape.py"),
 
 ]
 

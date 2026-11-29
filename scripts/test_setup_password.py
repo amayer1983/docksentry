@@ -101,8 +101,10 @@ checks["…and leaves no password set (open, as chosen)"] = (
 # ── the skip endpoint cannot jump the password by URL ───────────────
 src = open(os.path.join(os.path.dirname(__file__), "..", "app",
                         "web_ui.py"), encoding="utf-8").read()
-skip = srcslice.section(src, 'elif path == "/api/wizard_skip":', length=700,
-                        label="web_ui.py: /api/wizard_skip")
+# The POST since S4 (the GET changes nothing and sends you to the pages).
+post = srcslice.section(src, "        def do_POST(self):", label="web_ui.py: do_POST")
+skip = srcslice.section(post or "", 'elif path == "/api/wizard_skip":',
+                        length=1000, label="web_ui.py: POST /api/wizard_skip")
 checks["the skip endpoint refuses to open a passwordless dashboard"] = (
     skip is not None
     and 'if not (getattr(config, "web_password"' in skip
@@ -129,7 +131,7 @@ checks["…and the password field is a password input, not text"] = (
 # ── the logout button is an SVG, not a glyph that may be missing ────
 # It shipped as ⏻ (U+23FB) and rendered as a tofu box in @NotRetarded's
 # font (#60). The theme toggle beside it was already an SVG.
-lo = srcslice.section(src, "logout_html = ", length=900,
+lo = srcslice.section(src, "logout_html = ", length=1400,
                       label="web_ui.py: logout_html")
 checks["the logout control is an SVG, not the power glyph"] = (
     lo is not None and "<svg" in lo and "⏻" not in lo)

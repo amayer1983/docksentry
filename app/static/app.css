@@ -575,6 +575,9 @@ body.mode-advanced .simple-hint { display: none; }
     text-decoration: none;
     font-size: 13px;
     padding: 6px 14px;
+    /* "Check Updates" was a link and is a POST button now; a <button>
+       does not inherit the page's line-height and came out 3px lower. */
+    line-height: inherit;
 }
 .card-header-row {
     display: flex;

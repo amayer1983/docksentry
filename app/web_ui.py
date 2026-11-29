@@ -40,6 +40,25 @@ _STATIC_TYPES = {".css": "text/css; charset=utf-8",
                  ".png": "image/png"}
 _STATIC_CACHE = {}
 
+#: Sent with every answer of the Web UI (`WebHandler.end_headers`).
+#: The pages are ours alone: no frame of another site may hold them,
+#: and they load scripts, styles and everything else only from here.
+#: Inline scripts and `onclick` handlers stay allowed — the pages are
+#: built with them — so the policy is about where things come from.
+#: Images may be `data:` (the logo is one). `same-origin` keeps the
+#: Referer on our own requests: `_check_csrf` falls back to it when a
+#: browser sends no Origin.
+SECURITY_HEADERS = (
+    ("Content-Security-Policy",
+     "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+     "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+     "object-src 'none'; base-uri 'none'; form-action 'self'; "
+     "frame-ancestors 'none'"),
+    ("X-Frame-Options", "DENY"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "same-origin"),
+)
+
 # Serialises every update check triggered from the Web UI — the global
 # "Check Updates" button and the per-container one alike. Both write
 # config.pending_file, so two overlapping runs raced each other and the
@@ -723,6 +742,24 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 
         def log_message(self, format, *args):
             pass  # Suppress default logging
+
+        def end_headers(self):
+            # Every answer passes through here, `send_error` included,
+            # so the headers are on all of them without each sender
+            # having to remember.
+            for name, value in SECURITY_HEADERS:
+                self.send_header(name, value)
+            super().end_headers()
+
+        def _send_post_only(self):
+            """405 for a GET to a path that changes something: that is
+            a POST now, behind the CSRF check, and a GET changes nothing."""
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"<h1>405 - Method Not Allowed</h1>"
+                             b'<p><a href="/">Docksentry</a></p>')
 
         def _host_views(self, multi=None, store_for=None, own_name=""):
             """One view per managed host, local first.
@@ -1705,8 +1742,12 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # toggle right next to it was already an SVG for the same
                 # reason — a glyph you cannot guarantee is a glyph you
                 # should not ship in a control.
+                # A form that POSTs, like the self-update and mode buttons
+                # beside it: signing out changes something, so it goes
+                # through the CSRF check like they do.
                 logout_html = (
-                    f'<a href="/logout" class="btn-icon" '
+                    f'<form method="POST" action="/logout" class="header-form">'
+                    f'<button type="submit" class="btn-icon" '
                     f'title="{_e(_t("web_logout"))}" aria-label="{_e(_t("web_logout"))}">'
                     f'<svg viewBox="0 0 24 24" width="18" height="18" fill="none" '
                     f'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
@@ -1714,7 +1755,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>'
                     f'<polyline points="16 17 21 12 16 7"/>'
                     f'<line x1="21" y1="12" x2="9" y2="12"/>'
-                    f'</svg></a>')
+                    f'</svg></button></form>')
             from version import VERSION
             from maintenance import get_state as _maint_state, format_remaining as _maint_remaining
             t = _web_translator(config.language)
@@ -2148,7 +2189,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             if bare == "/login":
                 return self._page_login()
             if bare == "/logout":
-                return self._do_logout()
+                # Signing out is the header's button, a POST behind the
+                # CSRF check. A GET (an old page's link, say) leaves the
+                # session alone.
+                return self._send_redirect("/")
             # The static assets come before the gate too, and they have to:
             # the login page links its stylesheet and its icon, and a 401
             # with `WWW-Authenticate` on those is exactly what pops the
@@ -2447,26 +2491,15 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 self.wfile.write(payload)
                 return
             elif path == "/api/check":
-                # The status page's link. A check writes what it finds,
-                # so it waits for the setup like every POST does.
-                if needs_setup_code(config):
-                    self._send_redirect("/setup?code=0")
-                    return
-                threading.Thread(target=self._api_check).start()
-                self._send_redirect("/")
+                # A check is the status page's button now, a POST (the
+                # setup gate and the CSRF check in front of it). A GET
+                # starts nothing and says so, rather than redirecting as
+                # if it had.
+                self._send_post_only()
             elif path == "/api/wizard_skip":
-                # No longer linked from the wizard — the password step is
-                # the first thing now and its own "no password" tick is the
-                # deliberate escape. The endpoint stays only so a bookmark
-                # to it doesn't 404, and it refuses to open a passwordless
-                # dashboard: without a password set it sends you back to the
-                # wizard rather than past it. The password decision cannot
-                # be jumped by URL.
-                if not (getattr(config, "web_password", "") or ""):
-                    self._send_redirect("/setup")
-                    return
-                config.web_setup_done = True
-                config.save_persistent()
+                # Finishing the setup this way is a POST now (do_POST).
+                # A bookmark to it lands on the pages, which still send an
+                # unfinished setup to the wizard.
                 self._send_redirect("/")
             elif path.startswith("/container/"):
                 self._page_container(path[len("/container/"):])
@@ -2737,6 +2770,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(length).decode()
                 return self._do_login(parse_qs(body, keep_blank_values=True))
+            # Signing out needs no sign-in either — a session that has
+            # already run out still gets the login page — but only our
+            # own page may ask for it.
+            if self._get_path() == "/logout":
+                if not self._check_csrf():
+                    return self._send_forbidden("CSRF check failed")
+                return self._do_logout()
             if not self._check_auth():
                 return self._send_auth_required(self._get_path())
             # CSRF mitigation: every POST must originate from the same host.
@@ -3329,8 +3369,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # `post('/api/check', {})`). Only do_GET had this path, so
                 # the click went through auth and CSRF and then got the
                 # 404 at the end of this method — the button re-enabled
-                # itself and nothing was checked. Same worker as the GET
-                # (the V1 page's link, which stays), same redirect.
+                # itself and nothing was checked. The V1 status page's
+                # button posts here too since its link (a GET) went.
                 threading.Thread(target=self._api_check).start()
                 self._send_redirect("/")
             elif path == "/api/cleanup":
@@ -3607,6 +3647,21 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     config.adopt_env_value(key)
                 ref = self.headers.get("Referer", "/")
                 self._send_redirect(urlparse(ref).path or "/settings")
+            elif path == "/api/wizard_skip":
+                # No longer linked from the wizard — the password step is
+                # the first thing now and its own "no password" tick is the
+                # deliberate escape. The endpoint stays for whoever calls
+                # it, and it refuses to open a passwordless dashboard:
+                # without a password set it sends you back to the wizard
+                # rather than past it. The password decision cannot be
+                # jumped by URL. A POST since it finishes the setup: the
+                # CSRF check and the audit log above see it.
+                if not (getattr(config, "web_password", "") or ""):
+                    self._send_redirect("/setup")
+                    return
+                config.web_setup_done = True
+                config.save_persistent()
+                self._send_redirect("/")
             elif path == "/api/wizard":
                 length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(length).decode()
@@ -5353,7 +5408,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <div class="card">
 <div class="card-header-row">
 <h2 style="margin:0">{t("web_containers")}</h2>
-<a href="/api/check" class="btn btn-blue btn-compact btn-icon-text">{_ICONS["search"]}<span>{_strip_emoji(t("web_check_updates"))}</span></a>
+<form method="POST" action="/api/check" class="header-form">
+<button type="submit" class="btn btn-blue btn-compact btn-icon-text">{_ICONS["search"]}<span>{_strip_emoji(t("web_check_updates"))}</span></button>
+</form>
 </div>
 <div class="toolbar-row">
 <input type="text" id="containerSearch" class="search-input" placeholder="{_e(t('web_search_placeholder'))}">

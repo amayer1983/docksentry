@@ -768,9 +768,10 @@ try:
     checks["…and no walk is started for it"] = calls == []
 
     # ═════════════════════════════════════════════════════════════════
-    # Web, through the real do_GET on T5's hosts (W6w)
+    # Web, through the real do_POST on T5's hosts (W6w)
     # ═════════════════════════════════════════════════════════════════
-    # The Web UI's "Check Updates" (GET /api/check) walked
+    # The Web UI's "Check Updates" (GET /api/check until S4, a POST
+    # since; the GET starts nothing now) walked
     # hosts.host_checkers in a loop of its own: `check_all()` with no
     # arguments (no `bot=`, so DEBUG does not push the trace to Telegram
     # for a click), a raise printed as "Web UI check error on <host>"
@@ -780,7 +781,7 @@ try:
     # as the row clicks past the two busy gates, without a hint, a sink
     # or a scope, told not to raise, and with the dead-host memory (W7w:
     # a click is a read, so a remote host found dead a moment ago is
-    # skipped — T5's "GET /api/check twice" shows the second click).
+    # skipped — T5's "POST /api/check twice" shows the second click).
     import test_web_action_matrix as w
     web_steps = dict(w.all_scenarios())
 
@@ -796,16 +797,18 @@ try:
                 cf.check_on_hosts = real_walk
 
     WEB_SITES = [
-        ("multi", "GET /api/check", [ALL]),
-        ("one", "GET /api/check", [["local"]]),
-        ("headless", "GET /api/check", [["local"]]),
-        ("multi", "GET /api/check twice", [ALL, ALL]),
-        ("one", "GET /api/check twice", [["local"], ["local"]]),
-        ("multi", "GET /api/check: cross-origin", [ALL]),
-        ("multi", "GET /api/check: update lock held", []),
-        ("one", "GET /api/check: update lock held", []),
-        ("multi", "GET /api/check: check lock held", []),
-        ("headless", "GET /api/check: check lock held", []),
+        ("multi", "POST /api/check", [ALL]),
+        ("one", "POST /api/check", [["local"]]),
+        ("headless", "POST /api/check", [["local"]]),
+        ("multi", "POST /api/check twice", [ALL, ALL]),
+        ("one", "POST /api/check twice", [["local"], ["local"]]),
+        ("multi", "POST /api/check: cross-origin", []),
+        ("multi", "GET /api/check", []),
+        ("multi", "GET /api/check: cross-origin", []),
+        ("multi", "POST /api/check: update lock held", []),
+        ("one", "POST /api/check: update lock held", []),
+        ("multi", "POST /api/check: check lock held", []),
+        ("headless", "POST /api/check: check lock held", []),
         ("multi", "gate: GET /api/check, no credentials", []),
     ]
     for setup, name, walks in WEB_SITES:

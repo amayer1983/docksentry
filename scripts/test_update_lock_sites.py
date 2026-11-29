@@ -321,7 +321,7 @@ UPDATE_RUNNING_READS = {
     ("web_ui.py", "create_handler.WebHandler.do_POST"):
         (1, "lifecycle passes it on"),
     ("web_ui.py", "create_handler.WebHandler._api_check"):
-        (1, "pre-gate for GET /api/check"),
+        (1, "pre-gate for POST /api/check"),
     ("web_ui.py", "create_handler.WebHandler._api_check_one"):
         (1, "pre-gate for /api/check_one"),
     ("monitor.py", "ContainerMonitor.tick"):

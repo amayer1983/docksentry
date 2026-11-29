@@ -11,6 +11,7 @@
 - Web UI sign-in pauses after repeated failures from one address, and the password or username only changes with the current password
 - Sensitive values (Bot Token, Chat ID) masked in Web UI
 - Backups people download or get in a chat leave out passwords, tokens and webhook addresses; the export with them asks for the current password
+- Web UI pages carry a Content-Security-Policy and can't be framed by another site, and every change is a POST that has to come from the Web UI's own pages
 
 ## Docker Socket Proxy (recommended)
 
