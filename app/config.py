@@ -502,6 +502,30 @@ OPEN_WHEN_EMPTY = frozenset({"telegram_allowed_users",
 #: `check_setting`'s answer for a value that cannot be used at all.
 UNUSABLE = object()
 
+
+def _lets_everyone_in(current):
+    """True for an allow list with no entry in it — the gates read that
+    as "everyone"."""
+    return not [u for u in (current or []) if str(u).strip()]
+
+
+def check_restored(key, value, current):
+    """`check_setting` for a value coming back from a backup, given the
+    value in force now. `(value, note, as_is)`.
+
+    A value that cannot be used is left out and the current one stays —
+    except an allow list whose current value is empty. Leaving it out
+    there would let everyone in, and at the start or on a new instance
+    the current list is the environment's, which usually is empty. So it
+    is taken as it is, the way a load takes it (see ACCESS_KEYS), and
+    `as_is` says so: it lets nobody in until it is set again.
+    """
+    got, note = check_setting(key, value)
+    if (got is UNUSABLE and key in OPEN_WHEN_EMPTY
+            and _lets_everyone_in(current)):
+        return value, note, True
+    return got, note, False
+
 _TRUE = ("true", "1", "yes", "on")
 _FALSE = ("false", "0", "no", "off", "")
 
@@ -1648,10 +1672,17 @@ class Config:
         for key, value in saved.items():
             if key not in PERSISTENT_KEYS:
                 continue
-            # Checked like a load, and a value that cannot be used is not
-            # restored: there is no settings.json to fall back on here.
-            got, _note = check_setting(key, value)
-            if got is UNUSABLE:
+            # Checked like a load. A value that cannot be used is not
+            # restored and the environment's stays — but an allow list
+            # whose environment value is empty is taken as it is, since
+            # leaving it out would open the gate (check_restored).
+            got, _note, as_is = check_restored(key, value,
+                                               getattr(self, key, None))
+            if as_is:
+                print(f"WARNING: backup: {key} {_note} — restored as it "
+                      f"is, because an empty list would let everyone in; "
+                      f"set it again under Settings.", flush=True)
+            elif got is UNUSABLE:
                 print(f"WARNING: backup: {_named(key, value)} "
                       f"{_note} — not restored.", flush=True)
                 continue

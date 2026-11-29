@@ -926,6 +926,7 @@
   "restore_rollback_failed": "Cofnięto tylko częściowo: nie udało się zapisać {file}, a {files} nie dało się przywrócić — mogą tam nadal być dane z kopii zapasowej. Sprawdź katalog danych.",
   "restore_left_out": "{section}: {n} wpisów nie dało się użyć i zostały pominięte",
   "restore_settings_unusable": "pominięte ustawienia, których nie dało się użyć: {keys}",
+  "restore_settings_as_is": "listy dozwolonych bez ani jednego użytecznego wpisu, przejęte bez zmian, bo pusta wpuściłaby wszystkich — nie wpuszczają nikogo, dopóki nie ustawisz ich ponownie w Ustawieniach: {keys}",
   "restore_not_yours": "Przywrócić ten plik może tylko osoba, która go wysłała.",
   "restart_now_btn": "🔄 Zrestartuj teraz",
   "restart_running": "Restartowanie…",

@@ -403,8 +403,9 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
     bundle held to the setters' own rules — a note kept to 2000
     characters, a group's wait to 0–600, a container in one group, a
     window that `is_window_open` can read, a setting of the right type
-    (`config.check_setting`) — and what cannot be used is left out and
-    counted in `errors`. Then the files are written, under their locks.
+    (`config.check_restored`) — and what cannot be used is left out and
+    counted in `errors`; only an allow list over an empty one comes in
+    as it is, since leaving it out would let everyone in. Then the files are written, under their locks.
     If one write fails, every file already written goes back to what it
     was, the settings in memory and on disk too, and `RestoreFailed`
     says which file. Before, the saves printed their OSError and carried
@@ -470,7 +471,7 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
         # ── plan ────────────────────────────────────────────────────
         settings_plan = None   # (values to set, signin_kept, open_choice)
         if isinstance(bundle.get("settings"), dict):
-            from config import check_setting, UNUSABLE
+            from config import check_restored, UNUSABLE
             # While a password is set, the sign-in stays as it is on all
             # three doors: changing it takes the current password, under
             # Settings, and a file is not that. Without one, the bundle's
@@ -479,19 +480,28 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
             signin_kept = False
             values = {}
             unusable = []
+            as_is = []
             for key, value in bundle["settings"].items():
                 if key in persistent_keys:
                     if keep_signin and key in SIGNIN_KEYS:
                         signin_kept |= value != getattr(config, key, None)
                         continue
-                    got, _note = check_setting(key, value)
-                    if got is UNUSABLE:
+                    # An allow list of no names over an empty one comes
+                    # in as it is: leaving it out would let everyone in.
+                    got, _note, raw = check_restored(
+                        key, value, getattr(config, key, None))
+                    if raw:
+                        as_is.append(key)
+                    elif got is UNUSABLE:
                         unusable.append(key)
                         continue
                     values[key] = got
             if unusable:
                 errors.append(_say("restore_settings_unusable",
                                    keys=", ".join(sorted(unusable))))
+            if as_is:
+                errors.append(_say("restore_settings_as_is",
+                                   keys=", ".join(sorted(as_is))))
             settings_plan = (values, signin_kept,
                              open_choice and bundle["settings"].get(
                                  "web_auth_disabled") is True)

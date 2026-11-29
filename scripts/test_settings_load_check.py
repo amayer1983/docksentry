@@ -267,4 +267,71 @@ checks["the start's restore does not empty an allow list either"] = (
     c.telegram_allowed_users == ["111"]
     and _telegram_lets_in(c, "999") is False)
 
+# The same with nothing to keep: at the start and on a new instance the
+# current lists are the environment's, which here are empty — "everyone".
+# Leaving the bundle's value out would open the gate; it is taken as it
+# is instead, the way a load takes it.
+c, _log = _load({})
+with open(copy, "w", encoding="utf-8") as f:
+    json.dump({"schema_version": 1,
+               "settings": {"discord_allowed_users": [{"id": "111"}],
+                            "telegram_allowed_users": [12345.0]}}, f)
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    keys = c.restore_settings_from(copy)
+checks["the start's restore over empty lists keeps the gates closed"] = (
+    _discord_lets_in(c, "999") is False
+    and _telegram_lets_in(c, "999") is False)
+checks["…takes both lists as the copy has them"] = (
+    c.discord_allowed_users == [{"id": "111"}]
+    and c.telegram_allowed_users == [12345.0]
+    and keys == ["discord_allowed_users", "telegram_allowed_users"])
+checks["…and the start log names them"] = (
+    "discord_allowed_users" in out.getvalue()
+    and "telegram_allowed_users" in out.getvalue())
+with open(c.settings_file, encoding="utf-8") as f:
+    on_disk = json.load(f)
+checks["…and settings.json holds them too"] = (
+    on_disk.get("discord_allowed_users") == [{"id": "111"}])
+
+c, _log = _load({})
+with contextlib.redirect_stdout(io.StringIO()):
+    restored, errors, _ = backup.restore(
+        {"settings": {"discord_allowed_users": [{"id": "111"}]}},
+        c, store, cm.PERSISTENT_KEYS)
+checks["a restore onto a new instance keeps the gate closed"] = (
+    c.discord_allowed_users == [{"id": "111"}]
+    and _discord_lets_in(c, "999") is False)
+from i18n import get_translator  # noqa: E402
+checks["…and the answer says the list is taken as it is"] = (
+    get_translator("en")("restore_settings_as_is",
+                         keys="discord_allowed_users") in errors
+    and not any(e.startswith("settings left out") for e in errors))
+
+# The whole chain the app can walk by itself: a list of no names in
+# settings.json, the local copy taken from it, settings.json lost, and
+# the start that puts it back from that copy.
+c, _log = _load({"discord_allowed_users": [{"id": "111"}]})
+with contextlib.redirect_stdout(io.StringIO()):
+    written = backup.write_local(c, store, "test")
+os.remove(c.settings_file)
+keep = {k: os.environ.get(k) for k in ENV_NAMES + ("DISCORD_ALLOWED_USERS",)}
+for k in keep:
+    os.environ.pop(k, None)
+os.environ["DATA_DIR"] = c.data_dir
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        c2 = cm.Config.from_env()
+        newest = backup.newest_local(c2)
+        c2.restore_settings_from(newest)
+finally:
+    for k, v in keep.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+checks["settings.json lost after a list of no names: the gate stays shut"] = (
+    bool(written) and bool(newest)
+    and _discord_lets_in(c2, "999") is False)
+
 sys.exit(__import__("webprobe").report(checks))

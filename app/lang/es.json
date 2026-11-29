@@ -926,6 +926,7 @@
   "restore_rollback_failed": "Solo se deshizo en parte: no se pudo escribir {file}, y {files} no se pudo devolver a su estado — puede que aún tenga datos de la copia. Revisa el directorio de datos.",
   "restore_left_out": "{section}: {n} entradas no se podían usar y se omitieron",
   "restore_settings_unusable": "ajustes omitidos porque no se podían usar: {keys}",
+  "restore_settings_as_is": "listas de permitidos sin ninguna entrada utilizable, tomadas tal cual, porque una vacía dejaría entrar a todos — no dejan entrar a nadie hasta que las vuelvas a definir en Ajustes: {keys}",
   "restore_not_yours": "Solo quien envió este archivo puede restaurarlo.",
   "restart_now_btn": "🔄 Reiniciar ahora",
   "restart_running": "Reiniciando…",

@@ -926,6 +926,7 @@
   "restore_rollback_failed": "Nur teilweise zurückgesetzt: {file} ließ sich nicht schreiben, und bei {files} ging das Zurücksetzen nicht – dort können noch Daten aus der Sicherung stehen. Bitte das Datenverzeichnis prüfen.",
   "restore_left_out": "{section}: {n} Einträge waren nicht verwendbar und wurden ausgelassen",
   "restore_settings_unusable": "Einstellungen ausgelassen, weil nicht verwendbar: {keys}",
+  "restore_settings_as_is": "Allow-Listen ohne einen verwendbaren Eintrag, so übernommen, wie sie sind, weil eine leere alle hereinließe — sie lassen niemanden herein, bis du sie unter Einstellungen neu setzt: {keys}",
   "restore_not_yours": "Nur wer diese Datei geschickt hat, kann sie einspielen.",
   "restart_now_btn": "🔄 Jetzt neu starten",
   "restart_running": "Wird neu gestartet…",

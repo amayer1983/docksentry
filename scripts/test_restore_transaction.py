@@ -403,9 +403,9 @@ checks["…and the pins behind Discord are as they were"] = (
 # chat doors cut an error to 150 characters; this sentence runs to 202
 # in Italian (measured). The put-back fails as a full disk would.
 _tpl = json.load(open(os.path.join(HERE, "..", "app", "lang", "it.json"),
-                      encoding="utf-8"))["restore_rollback_failed"]
+                      encoding="utf-8")).get("restore_rollback_failed", "")
 _tail = _tpl.split("{files}")[-1].strip()
-_real_put_back = backup._put_back
+_real_put_back = getattr(backup, "_put_back", None)
 
 
 def _no_put_back(path, data):
@@ -425,7 +425,10 @@ def _door(run):
                 return f"RAISED {ex}"
     finally:
         container_store.atomic_write_json = real
-        backup._put_back = _real_put_back
+        if _real_put_back is None:
+            del backup._put_back
+        else:
+            backup._put_back = _real_put_back
 
 
 c, st, work = _instance()
@@ -444,7 +447,8 @@ db.config, db.store = c, st
 c.language = "it"
 said = _door(lambda: db._run_restore(
     {"bundle": json.loads(json.dumps(BUNDLE))}))
-checks["Discord says the whole sentence too"] = said.rstrip().endswith(_tail)
+checks["Discord says the whole sentence too"] = (
+    len(_tail) > 10 and said.rstrip().endswith(_tail))
 
 # When files could not be put back, some may still hold the bundle's
 # data, so that sentence must not open like the one for a clean rollback
@@ -455,8 +459,10 @@ for _name in sorted(os.listdir(_LANG)):
     if not _name.endswith(".json"):
         continue
     _d = json.load(open(os.path.join(_LANG, _name), encoding="utf-8"))
-    if (_d["restore_rollback_failed"].split("{file}")[0]
-            == _d["restore_write_failed"].split("{file}")[0]):
+    _rb = _d.get("restore_rollback_failed") or ""
+    _wf = _d.get("restore_write_failed") or ""
+    if (not _rb or not _wf
+            or _rb.split("{file}")[0] == _wf.split("{file}")[0]):
         _same_opening.append(_name)
 checks["'could not be put back' does not claim nothing was restored"] = (
     _same_opening == [] and len(os.listdir(_LANG)) >= 16)

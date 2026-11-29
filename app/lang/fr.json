@@ -926,6 +926,7 @@
   "restore_rollback_failed": "Annulé seulement en partie : impossible d'écrire {file}, et {files} n'a pas pu être remis — il peut encore contenir les données de la sauvegarde. Vérifie le répertoire de données.",
   "restore_left_out": "{section} : {n} entrées inutilisables ont été laissées de côté",
   "restore_settings_unusable": "paramètres laissés de côté car inutilisables : {keys}",
+  "restore_settings_as_is": "listes d'autorisation sans aucune entrée utilisable, reprises telles quelles, car une liste vide laisserait entrer tout le monde — elles ne laissent entrer personne tant que vous ne les redéfinissez pas dans les Paramètres : {keys}",
   "restore_not_yours": "Seule la personne qui a envoyé ce fichier peut le restaurer.",
   "restart_now_btn": "🔄 Redémarrer maintenant",
   "restart_running": "Redémarrage…",
