@@ -371,6 +371,17 @@ def restore(bundle, config, store, persistent_keys, open_choice=False):
                 merged[key] = value
                 kept[host] = kept.get(host, 0) + 1
         return merged
+
+    # A section counts as restored when it reached the disk. On a
+    # read-only or full data directory it didn't, and every one was
+    # listed anyway: the store prints the error and carries on, and
+    # nothing here asked.
+    def _written(name, ok):
+        if ok is False:
+            errors.append(f"{name}: couldn't be written to the data "
+                          f"directory (the log says why), not restored")
+        else:
+            restored.append(name)
     # Settings — apply via the PERSISTENT_KEYS allowlist so
     # we don't accept arbitrary attribute injection.
     if isinstance(bundle.get("settings"), dict):
@@ -383,29 +394,37 @@ def restore(bundle, config, store, persistent_keys, open_choice=False):
                 # A password in the bundle still wins: save_persistent
                 # drops the choice as soon as one is in force.
                 config.web_auth_disabled = True
-            config.save_persistent()
-            restored.append("settings")
+            # Applied in memory either way. Listed as restored when
+            # settings.json was written too: a password from the bundle
+            # that only lives in memory protected an instance open by
+            # choice until the next start, which came back open, and
+            # the answer said "Restored: settings".
+            written = config.save_persistent()
+            if written is False:
+                errors.append("settings: couldn't write settings.json (the "
+                              "log says why), they hold only until the "
+                              "next restart")
+            else:
+                restored.append("settings")
         except Exception as e:
             errors.append(f"settings: {str(e)[:100]}")
     # Lists — pinned, autoupdate, ask_major
     if isinstance(bundle.get("pinned"), list):
-        store.save_pinned(_keep_list(
+        _written("pinned", store.save_pinned(_keep_list(
             [str(x) for x in bundle["pinned"] if isinstance(x, str)],
-            store.get_pinned()))
-        restored.append("pinned")
+            store.get_pinned())))
     if isinstance(bundle.get("autoupdate"), list):
-        store.save_autoupdate(_keep_list(
+        _written("autoupdate", store.save_autoupdate(_keep_list(
             [str(x) for x in bundle["autoupdate"] if isinstance(x, str)],
-            store.get_autoupdate()))
-        restored.append("autoupdate")
+            store.get_autoupdate())))
     if isinstance(bundle.get("ask_major"), list):
         # No public save_ask_before_major — write through
         # the same _save the toggle uses. Coerce to str just
         # to be paranoid about malformed bundles.
-        store._save(store.ask_before_major_file, _keep_list(
-            [str(x) for x in bundle["ask_major"] if isinstance(x, str)],
-            store.get_ask_before_major()))
-        restored.append("ask_major")
+        _written("ask_major", store._save(
+            store.ask_before_major_file, _keep_list(
+                [str(x) for x in bundle["ask_major"] if isinstance(x, str)],
+                store.get_ask_before_major())))
     # Dicts — groups, notes, links, update_windows. Just
     # write them through the existing _save_dict so the
     # atomic-write path applies.
@@ -425,12 +444,11 @@ def restore(bundle, config, store, persistent_keys, open_choice=False):
                 for c in members:
                     kept[split_host_key(c)[0]] = (
                         kept.get(split_host_key(c)[0], 0) + 1)
-        store._save_dict(store.groups_file, merged_groups)
-        restored.append("groups")
+        _written("groups",
+                 store._save_dict(store.groups_file, merged_groups))
     if isinstance(bundle.get("notes"), dict):
-        store._save_dict(store.notes_file,
-                         _keep_dict(bundle["notes"], store.get_notes()))
-        restored.append("notes")
+        _written("notes", store._save_dict(
+            store.notes_file, _keep_dict(bundle["notes"], store.get_notes())))
     if isinstance(bundle.get("links"), dict):
         # Links are the one section that gets rendered as an
         # `<a href>` (#52) — everything else in a bundle ends
@@ -456,20 +474,20 @@ def restore(bundle, config, store, persistent_keys, open_choice=False):
                 clean_links[k] = v.strip()
             else:
                 dropped_links += 1
-        store._save_dict(store.links_file,
-                         _keep_dict(clean_links, store.get_links()))
+        _links_ok = store._save_dict(
+            store.links_file, _keep_dict(clean_links, store.get_links()))
         # The import toast prints `restored` verbatim, so the
         # count has to travel inside it to be seen at all.
-        restored.append("links" if not dropped_links
-                        else f"links ({dropped_links} unsafe dropped)")
+        _written("links" if not dropped_links
+                 else f"links ({dropped_links} unsafe dropped)", _links_ok)
         if dropped_links:
             errors.append(
                 f"links: {dropped_links} entry/entries rejected by the "
                 f"URL validator (not http/https, or unsafe characters)")
     if isinstance(bundle.get("update_windows"), dict):
-        store._save_dict(store.update_windows_file, _keep_dict(
-            bundle["update_windows"], store.get_update_windows()))
-        restored.append("update_windows")
+        _written("update_windows", store._save_dict(
+            store.update_windows_file, _keep_dict(
+                bundle["update_windows"], store.get_update_windows())))
 
     if kept:
         total = sum(kept.values())

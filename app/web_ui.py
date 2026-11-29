@@ -3280,7 +3280,14 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # advanced default.
                 config.ui_mode = "simple"
                 config.web_setup_done = True
-                config.save_persistent()
+                # Not "saved" when settings.json couldn't be written. The
+                # wizard holds until the next start, which is back before
+                # it, open to whoever finishes /setup first. The box on
+                # Settings says so, the password included.
+                if config.save_persistent() is False:
+                    self._send_redirect("/settings?save_failed="
+                                        + ("1" if no_pw else "password"))
+                    return
                 self._send_redirect("/?saved=1")
             elif path == "/api/backup_import":
                 # Restore a backup bundle created by /api/backup_export.
@@ -3418,15 +3425,29 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # the file proves no choice; the answer says it and how
                 # to get in.
                 _locked_now = locked_without_password(config)
+                # In the language the import just set, which is the one
+                # the page reloads into.
+                _t_now = _web_translator(config.language)
+                _notice = []
+                if _locked_now:
+                    _notice.append(_t_now("web_import_locked"))
+                # Settings that never reached the disk: the same words as
+                # the box on Settings. A password from the backup is in
+                # force now and gone after the next restart, and on an
+                # instance open by choice that restart opens it again.
+                if (isinstance(bundle.get("settings"), dict)
+                        and "settings" not in restored):
+                    _lost = (_t_now("web_save_failed_title") + ": "
+                             + _t_now("web_save_failed_text"))
+                    if bundle["settings"].get("web_password"):
+                        _lost += " " + _t_now("web_save_failed_password")
+                    _notice.append(_lost)
                 payload = json.dumps({
                     "ok": True,
                     "restored": restored,
                     "errors": errors,
                     "locked": _locked_now,
-                    # In the language the import just set, which is
-                    # the one the page reloads into.
-                    "notice": (_web_translator(config.language)(
-                        "web_import_locked") if _locked_now else ""),
+                    "notice": "\n\n".join(_notice),
                     # Machine-readable twin of the note in `restored` —
                     # 0 when the bundle had no links section at all.
                     "links_dropped": dropped_links,

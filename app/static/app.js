@@ -445,16 +445,19 @@ function dsBackupImport(input) {
         .then(function(r) { return r.json(); })
         .then(function(data) {
             if (data.ok) {
-                // Restored, but the instance is locked now: the backup
-                // carried no password and no "no password" choice. Say
-                // so in a box that waits for the reader; the reload
-                // then lands on the lock page.
-                if (data.locked && data.notice) {
-                    alert(data.notice);
+                var keys = (data.restored || []).join(', ') || 'nothing';
+                // Restored, but the instance is locked now (the backup
+                // carried no password and no "no password" choice), or
+                // something couldn't be written. Say so in a box that
+                // waits for the reader, with every error, before the
+                // reload.
+                var said = [data.notice].concat(data.errors || [])
+                    .filter(function(s) { return s; });
+                if (said.length) {
+                    alert(['Restored: ' + keys].concat(said).join('\n\n'));
                     location.reload();
                     return;
                 }
-                var keys = (data.restored || []).join(', ') || 'nothing';
                 dsToast('Restored: ' + keys, 'success');
                 setTimeout(function() { location.reload(); }, 1200);
             } else {

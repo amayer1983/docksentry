@@ -464,8 +464,9 @@ _m = re.search(r"function dsBackupImport\(input\) \{.*?\n\}\n", _js, re.S)
 _imp_js = re.sub(r"//[^\n]*", "", _m.group(0)) if _m else ""
 checks["…and the page shows that notice in a box that waits, before it "
        "reloads"] = bool(re.search(
-           r"if \(data\.locked && data\.notice\) \{\s*"
-           r"alert\(data\.notice\);\s*location\.reload\(\);\s*return;",
+           r"var said = \[data\.notice\]"
+           r"[^\n]*\n[^\n]*\n\s*if \(said\.length\) \{\s*"
+           r"alert\([^;]*said[^;]*\);\s*location\.reload\(\);\s*return;",
            _imp_js))
 # Why the restore at boot stays shut: the copy next to the data is
 # written before a request changes anything, so right after a password
