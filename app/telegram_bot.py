@@ -2533,96 +2533,39 @@ class TelegramBot:
         (used by the scheduler to decide whether to follow up with cleanup).
 
         The actual per-container work runs in the shared `_process_update_batch`
-        engine (#2) — this method only does the auto-specific scaffolding:
-        candidate selection (auto-list + maintenance windows), the mutex
-        claim, pending-file bookkeeping, and the notification framing.
+        engine (#2), and which updates go in unattended is decided in
+        `auto_select.select` (auto-list, labels, maintenance windows,
+        policy, image age) — this method does the auto-specific
+        scaffolding around them: the mutex claim, pending-file
+        bookkeeping, and the notification framing.
 
         The scheduler calls this once per managed host with that host's
         `updates` (#7), so the auto-update list and the maintenance windows
-        consulted here are that host's — turning auto-update on for `nginx`
+        consulted are that host's — turning auto-update on for `nginx`
         on the NAS must not start auto-updating the local `nginx` too.
         """
         from update_engine import host_store
-        from update_window import is_window_open
         from container_store import LOCAL_HOST
+        import auto_select
 
         _host_of = pending_host
 
-        # One scheduler tick = one host, but resolve per entry rather than
-        # assume it: the cost is one cached lookup and it stays correct if
-        # a caller ever hands over a mixed batch.
-        _state = {}
-
-        def _state_of(u):
-            """(auto-update list, maintenance windows) for this update's host."""
-            h = _host_of(u)
-            if h not in _state:
-                s = host_store(self, h)
-                _state[h] = (s.get_autoupdate(), s.get_update_windows())
-            return _state[h]
-
         batch_hosts = {_host_of(u) for u in updates} or {LOCAL_HOST}
 
-        # AUTO_UPDATE_ALL (#45, @NotRetarded): treat *every* checked container
-        # as auto-update, not just the per-container opt-ins. Pinned/excluded
-        # and label-opt-out containers never reach `updates` in the first
-        # place, so this only auto-applies things that were already going to
-        # be reported. Off by default — the per-container list still rules.
-        all_auto = getattr(self.config, "auto_update_all", False)
-
-        def _effective_auto(u):
-            """Auto-update this container? A `docksentry.auto` label wins
-            over both the stored per-container toggle and AUTO_UPDATE_ALL
-            (#42, @LeeNX — compose file as source of truth): `auto=false`
-            keeps a container manual even under AUTO_UPDATE_ALL, `auto=true`
-            opts it in without touching the Web UI. No label → previous
-            behaviour."""
-            lab = None
-            if checker is not None:
-                try:
-                    lab = checker.label_bool(
-                        checker.get_container_labels(u["name"]), "auto")
-                except Exception:
-                    lab = None
-            if lab is not None:
-                return lab
-            return all_auto or u["name"] in _state_of(u)[0]
-
-        auto_candidates = [u for u in updates if _effective_auto(u)]
-        # Filter out containers whose maintenance window is closed right now
-        skipped_window = [u for u in auto_candidates
-                          if not is_window_open(_state_of(u)[1].get(u["name"]))]
-        auto_updates = [u for u in auto_candidates if u not in skipped_window]
-
-        # Per-container update policy (v1.53.0, roadmap #2 —
-        # @NotRetarded/@famewolf): cap which semver bump levels auto-apply.
-        # A policy-blocked update is held back from auto (but stays in
-        # pending and is surfaced below), exactly like the ask-major gate —
-        # this does NOT rewrite image references or follow tags, it only
-        # gates the existing auto path. Manual /update and "Update all"
-        # (auto=False) bypass policy entirely — an explicit human action
-        # always wins. Fail-open: an unclassifiable bump is allowed.
-        policy_blocked = []  # list of (u, level, old, new)
-        age_blocked = []     # list of (u, days_old, required)
-        allowed_auto = []
-        for u in auto_updates:
-            dec = self._policy_decision(u, checker)
-            if dec is not None:
-                policy_blocked.append((u, dec[0], dec[1], dec[2]))
-                continue
-            # Too fresh to apply unattended (MIN_IMAGE_AGE_DAYS /
-            # docksentry.min-age). Same gate as the policy: the AUTO path
-            # only, and the update stays pending rather than being
-            # discarded — it applies on a later tick once the image has
-            # aged, without anyone doing anything.
-            age = self._age_decision(u, checker)
-            if age is not None:
-                age_blocked.append((u, age[0], age[1]))
-                continue
-            allowed_auto.append(u)
-        auto_updates = allowed_auto
-
-        manual_updates = [u for u in updates if u not in auto_candidates]
+        # What goes in unattended, what waits for its window, what policy
+        # or age holds back, what is only reported: decided in the core
+        # (`auto_select.select`), said here.
+        pick = auto_select.select(
+            updates, checker=checker,
+            store_for=lambda h: host_store(self, h), host_of=_host_of,
+            all_auto=getattr(self.config, "auto_update_all", False),
+            policy_of=lambda u: self._policy_decision(u, checker),
+            age_of=lambda u: self._age_decision(u, checker))
+        skipped_window = pick.window_closed
+        policy_blocked = pick.policy_held
+        age_blocked = pick.age_held
+        auto_updates = pick.apply
+        manual_updates = pick.manual
         success_count = 0
         major_pending_now = []
 

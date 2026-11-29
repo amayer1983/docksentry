@@ -1334,9 +1334,11 @@ GUARDED = [
      "test_health_outcomes.py"),
 
     ("docksentry.auto=false keeps a container manual under AUTO_UPDATE_ALL",
-     "app/telegram_bot.py",
-     "            if lab is not None:\n                return lab",
-     "            if False:\n                return lab",
+     "app/auto_select.py",
+     "        if lab is not None:\n"
+     "            return lab",
+     "        if False:\n"
+     "            return lab",
      "test_auto_label_rule.py"),
 
     ("a major version bump waits for confirmation",
@@ -1346,9 +1348,9 @@ GUARDED = [
      "test_debt_closers.py"),
 
     ("an image too fresh to trust is held back",
-     "app/telegram_bot.py",
-     "            if age is not None:",
-     "            if False:",
+     "app/auto_select.py",
+     "        if age is not None:",
+     "        if False:",
      "test_debt_closers.py"),
 
     ("secrets are redacted before anything is written to the audit log",
@@ -1722,9 +1724,10 @@ GUARDED = [
      "test_web_csrf.py"),
 
     ("a maintenance window holds an auto-update back",
-     "app/telegram_bot.py",
-     "        skipped_window = [u for u in auto_candidates\n                          if not is_window_open(_state_of(u)[1].get(u[\"name\"]))]",
-     "        skipped_window = []",
+     "app/auto_select.py",
+     "    skipped_window = [u for u in auto_candidates\n"
+     "                      if not is_window_open(_state_of(u)[1].get(u[\"name\"]))]",
+     "    skipped_window = []",
      "test_update_window_enforcement.py"),
 
     ("…and its weekday list is not ignored",
@@ -2907,11 +2910,10 @@ GUARDED = [
      '        if status != 404:\n            return True',
      'test_discord_bot.py'),
 
-    ("maintenance mode stops the scheduled run: no self-update, no "
-     "auto-update",
+    ("maintenance mode stops the scheduled run: no self-update, no auto-update",
      "app/scheduler.py",
-     "                    if _maint_active(self.config):",
-     "                    if False:",
+     "        if _maint_active(self.config):",
+     "        if False:",
      "test_scheduler_maintenance.py"),
 
     ("…and keeps the monitor quiet while it lasts",
@@ -6493,11 +6495,10 @@ GUARDED = [
     # and the next host's batch was skipped. The pass holds the drainer
     # back until _after_tick. Each applied by hand, red without a
     # traceback.
-    ("a scheduled pass keeps the drainer out of the gaps between its "
-     "hosts",
+    ("a scheduled pass keeps the drainer out of the gaps between its hosts",
      "app/scheduler.py",
-     "                    self._hold_queue()\n",
-     "                    pass  # MUTATION: no hold\n",
+     "        self._hold_queue()\n",
+     "        pass  # MUTATION: no hold\n",
      "test_scheduler_pass_queue.py"),
 
     ("…a kick while the drainer is held starts nothing",
@@ -6683,24 +6684,20 @@ GUARDED = [
 
     ("the cron minute in maintenance mode skips _after_tick",
      "app/scheduler.py",
-     "                        print(f\"Scheduled check at {current_minute} "
-     "skipped — maintenance mode active\")\n"
+     "                        # check, monitor and `_after_tick`.\n"
      "                        time.sleep(30)\n",
-     "                        print(f\"Scheduled check at {current_minute} "
-     "skipped — maintenance mode active\")\n"
+     "                        # check, monitor and `_after_tick`.\n"
      "                        self._after_tick()  # MUTATION\n"
      "                        time.sleep(30)\n",
      "test_scheduler_after_tick.py"),
 
     ("an applied self-update leaves the loop without _after_tick",
      "app/scheduler.py",
-     "                                print(\"Self-update applied, exiting "
-     "tick — check will resume after restart\")\n"
-     "                                return\n",
-     "                                print(\"Self-update applied, exiting "
-     "tick — check will resume after restart\")\n"
-     "                                self._after_tick()  # MUTATION\n"
-     "                                return\n",
+     "                        # hold go on the way out.\n"
+     "                        return\n",
+     "                        # hold go on the way out.\n"
+     "                        self._after_tick()  # MUTATION\n"
+     "                        return\n",
      "test_scheduler_after_tick.py"),
 
     # Q13: one drainer, the engine's, kicked by every release and by
@@ -9901,11 +9898,13 @@ GUARDED = [
      '                if not any(_host_of_key(k) == host\n',
      '                if False and any(_host_of_key(k) == host\n',
      'test_queue_progress.py'),
-    ('a scheduled pass over several hosts opens one status for all of them',
-     'app/scheduler.py',
-     '                    auto_pass = self._auto_pass_begin()\n',
-     '                    auto_pass = None\n',
-     'test_queue_progress.py'),
+    ("a scheduled pass over several hosts opens one status for all of them",
+     "app/scheduler.py",
+     "        # (UX6); closed below, after the last host.\n"
+     "        auto_pass = self._auto_pass_begin()\n",
+     "        # (UX6); closed below, after the last host.\n"
+     "        auto_pass = None\n",
+     "test_queue_progress.py"),
     ('…the deferred check after a restart too',
      'app/scheduler.py',
      '                # One status message over the hosts (UX6).\n                auto_pass = self._auto_pass_begin()\n',
@@ -12591,11 +12590,11 @@ GUARDED = [
      '        box = getattr(self, "_outbox", None)\n        if box is None:\n            return fn(*args)\n',
      '        box = None\n        if box is None:\n            return fn(*args)\n',
      'test_scheduler_offthread.py'),
-    ('…a host that dropped out of the scheduled check is reported off the loop',
-     'app/scheduler.py',
-     '                            self._post(self._host_failed, host_name, e)\n',
-     '                            self._host_failed(host_name, e)\n',
-     'test_scheduler_offthread.py'),
+    ("…a host that dropped out of the scheduled check is reported off the loop",
+     "app/scheduler.py",
+     "                    self._post(self._host_failed, host_name, e)\n",
+     "                    self._host_failed(host_name, e)\n",
+     "test_scheduler_offthread.py"),
     ('…the weekly report is sent off the loop',
      'app/scheduler.py',
      '                            self._post(self._weekly_report,\n                                       maybe_send_weekly_report, t, today)\n',
@@ -13456,6 +13455,94 @@ GUARDED = [
      '            self._invoker(data), self._now(), ttl=CONFIRM_TTL)\n',
      '            None, self._now(), ttl=CONFIRM_TTL)\n',
      'test_discord_dispatch_matrix.py'),
+    # K5: the sorting of a scheduled pass's updates is auto_select.select.
+    # Each gate below is driven through the real handle_autoupdates in
+    # test_scheduler_pass_core (GOLDEN, generated on 467d45d).
+    ("a scheduled pass reads each host's auto-update list and windows once",
+     "app/auto_select.py",
+     "        if h not in _state:\n",
+     "        if True:\n",
+     "test_scheduler_pass_core.py"),
+    ("every update that is no candidate is reported, not dropped",
+     "app/auto_select.py",
+     "    manual_updates = [u for u in updates if u not in auto_candidates]\n",
+     "    manual_updates = []\n",
+     "test_scheduler_pass_core.py"),
+    ("the update policy holds an auto-update back",
+     "app/auto_select.py",
+     "        if dec is not None:\n",
+     "        if False:\n",
+     "test_scheduler_pass_core.py"),
+    ("…and a closed window keeps its candidate out of the batch",
+     "app/auto_select.py",
+     "    auto_updates = [u for u in auto_candidates if u not in skipped_window]\n",
+     "    auto_updates = list(auto_candidates)\n",
+     "test_scheduler_pass_core.py"),
+    ("handle_autoupdates sorts each update by its own host's store",
+     "app/telegram_bot.py",
+     "            store_for=lambda h: host_store(self, h), host_of=_host_of,\n",
+     "            store_for=lambda h: self.store, host_of=_host_of,\n",
+     "test_scheduler_pass_core.py"),
+    ("…hands AUTO_UPDATE_ALL to the core",
+     "app/telegram_bot.py",
+     "            all_auto=getattr(self.config, \"auto_update_all\", False),\n",
+     "            all_auto=False,\n",
+     "test_auto_update_all.py"),
+    ("…asks its own policy gate",
+     "app/telegram_bot.py",
+     "            policy_of=lambda u: self._policy_decision(u, checker),\n",
+     "            policy_of=lambda u: None,\n",
+     "test_scheduler_pass_core.py"),
+    ("…and its own age gate",
+     "app/telegram_bot.py",
+     "            age_of=lambda u: self._age_decision(u, checker))\n",
+     "            age_of=lambda u: None)\n",
+     "test_scheduler_pass_core.py"),
+    # K5: the hosts a pass walks are targets_for's answer to a read.
+    ("the scheduled pass walks the hosts a read with no host named reaches",
+     "app/hosts.py",
+     "        targets, _fatal = container_flags.targets_for(\"read\", self, None)\n",
+     "        targets, _fatal = container_flags.targets_for(\"write\", self, None)\n",
+     "test_scheduler_pass_core.py"),
+    # K5: the cron minute is Scheduler._tick, both passes walk with
+    # _walk_hosts.
+    ("the cleanup after a pass counts what the pass auto-updated",
+     "app/scheduler.py",
+     "                        applied += done or 0\n",
+     "                        applied += 0\n",
+     "test_scheduler_pass_core.py"),
+    ("…and runs only when something was",
+     "app/scheduler.py",
+     "        if self.config.auto_cleanup and auto_updated > 0:\n",
+     "        if self.config.auto_cleanup and auto_updated >= 0:\n",
+     "test_scheduler_pass_core.py"),
+    ("the pass resumed after a self-update reports a dead host to nobody",
+     "app/scheduler.py",
+     "                if scheduled:\n"
+     "                    self._post(self._host_failed, host_name, e)\n",
+     "                if True:\n"
+     "                    self._post(self._host_failed, host_name, e)\n",
+     "test_scheduler_pass_core.py"),
+    ("…and asks check_all straight, without the memory of dead hosts",
+     "app/scheduler.py",
+     "                    self._walk_hosts(lambda c, _name: c.check_all(),\n",
+     "                    self._walk_hosts(self._check_host,\n",
+     "test_scheduler_pass_core.py"),
+    ("the cron pass checks through the memory of dead hosts",
+     "app/scheduler.py",
+     "        auto_updated = self._walk_hosts(self._check_host,\n",
+     "        auto_updated = self._walk_hosts(lambda c, _n: c.check_all(),\n",
+     "test_scheduler_pass_core.py"),
+    ("a cron minute in maintenance mode ends the round early",
+     "app/scheduler.py",
+     "            return TICK_MAINTENANCE\n",
+     "            return TICK_RAN\n",
+     "test_scheduler_pass_core.py"),
+    ("an applied self-update ends the pass before any host is checked",
+     "app/scheduler.py",
+     "                    return TICK_RESTARTING\n",
+     "                    pass  # MUTATION\n",
+     "test_scheduler_pass_core.py"),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

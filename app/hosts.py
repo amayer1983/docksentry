@@ -107,10 +107,15 @@ class HostRegistry:
         silently covers half an estate is worse than one that fails,
         because it answers.
 
+        Which hosts is `container_flags.targets_for`'s answer to a read
+        with no host named — every managed host, or on a single host the
+        pseudo-host None, which is the local one — so a scheduled pass
+        covers what /check covers in the chats, by the same rule (K5).
         """
-        if not self.is_multi:
-            return [(self.local.checker, "")]
-        return [(h.checker, h.name) for h in self.hosts]
+        import container_flags
+        targets, _fatal = container_flags.targets_for("read", self, None)
+        return [(self.local.checker, "") if h is None else (h.checker, h.name)
+                for h in targets]
 
     def get(self, name):
         """Resolve a host by name, case-insensitively. None if unknown."""

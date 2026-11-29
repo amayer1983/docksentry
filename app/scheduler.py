@@ -14,6 +14,14 @@ from errfmt import clip, human
 # get silently discarded.
 _DEFERRED_CHECK_TTL = timedelta(hours=1)
 
+#: What `Scheduler._tick` did with its cron minute, and so what `_run`
+#: does next: go on with the round, skip the rest of it (maintenance), or
+#: leave the loop (a self-update was applied and this process is about to
+#: be replaced).
+TICK_RAN = "ran"
+TICK_MAINTENANCE = "maintenance"
+TICK_RESTARTING = "restarting"
+
 
 def _dow_matches_seven(pattern):
     """Whether a day-of-week pattern matches Sunday written as `7`.
@@ -339,11 +347,48 @@ class Scheduler:
         that this class was the only thing in the process that knew how to
         walk every host — so the scheduled check covered a whole estate
         and the two manual ones covered the local machine and said
-        nothing. Kept as a method because the call sites below read better
-        for it, and because it is what the scheduler tests reach for.
+        nothing. Which hosts those are is `container_flags.targets_for`'s
+        answer to a read with no host named, the one /check gets in the
+        chats (`HostRegistry.checkers`). Kept as a method because the call
+        sites below read better for it, and because it is what the
+        scheduler tests reach for.
         """
         from hosts import host_checkers
         return host_checkers(self.hosts, self.checker)
+
+    def _walk_hosts(self, check, *, what, scheduled):
+        """`check(checker, host_name)` on every host of `_checkers()`, one
+        after the other, and each host's updates to `handle_autoupdates`
+        before the next host is checked. The walk of both passes: the
+        cron minute's (`_tick`) and the one resumed after a self-update.
+
+        One unreachable or misbehaving host must not stop the others from
+        being checked (#7): its error is logged as `what` and the walk
+        goes on down the list. `scheduled` is the cron pass: it counts
+        what was auto-updated (the return value, for the cleanup after
+        it) and tells the channels when a host drops out and when it is
+        back. The resumed pass only logs, as it always has.
+        """
+        applied = 0
+        for host_checker, host_name in self._checkers():
+            try:
+                updates = check(host_checker, host_name)
+                if updates:
+                    done = self.bot.handle_autoupdates(updates, host_checker)
+                    if scheduled:
+                        applied += done or 0
+                # If no updates, stay quiet (--quiet behavior)
+                if scheduled:
+                    self._post(self._host_recovered, host_name)
+            except Exception as e:
+                # One unreachable or misbehaving host must not stop the
+                # others from being checked (#7) — report it and carry
+                # on down the list.
+                where = f" on {host_name}" if host_name else ""
+                print(f"{what} error{where}: {e}")
+                if scheduled:
+                    self._post(self._host_failed, host_name, e)
+        return applied
 
     def start(self):
         self.running = True
@@ -435,15 +480,10 @@ class Scheduler:
                 # One status message over the hosts (UX6).
                 auto_pass = self._auto_pass_begin()
                 try:
-                    for host_checker, host_name in self._checkers():
-                        try:
-                            updates = host_checker.check_all()
-                            if updates:
-                                self.bot.handle_autoupdates(updates,
-                                                            host_checker)
-                        except Exception as e:
-                            where = f" on {host_name}" if host_name else ""
-                            print(f"Deferred check error{where}: {e}")
+                    # Straight `check_all`, not `_check_host`: this pass
+                    # never read or wrote the memory of dead hosts.
+                    self._walk_hosts(lambda c, _name: c.check_all(),
+                                     what="Deferred check", scheduled=False)
                 finally:
                     self._auto_pass_end(auto_pass)
                     if engine is not None:
@@ -542,74 +582,16 @@ class Scheduler:
 
                 if current_minute != last_check and self._matches_cron(now):
                     last_check = current_minute
-                    # Maintenance-mode short-circuit: skip the entire tick.
-                    # Disk-warning, weekly-report etc. all get skipped too —
-                    # the whole point of maintenance is "nothing autonomous".
-                    from maintenance import is_active as _maint_active
-                    if _maint_active(self.config):
-                        print(f"Scheduled check at {current_minute} skipped — maintenance mode active")
+                    ran = self._tick(current_minute)
+                    if ran == TICK_MAINTENANCE:
+                        # The rest of the round is skipped with it: disk
+                        # check, monitor and `_after_tick`.
                         time.sleep(30)
                         continue
-                    print(f"Scheduled check triggered at {current_minute}")
-                    # From here to `_after_tick` the pass claims and releases
-                    # the lock several times, and a queued update must not
-                    # take it in between (see `_hold_queue`).
-                    self._hold_queue()
-
-                    # Auto self-update FIRST. If a new image is available we
-                    # restart this process before running the container-update
-                    # check — that way the check itself runs on the new code
-                    # and the user gets one linear notification story rather
-                    # than "5 updates found" → bot dies mid-conversation →
-                    # silent restart. The deferred-check marker (handled in
-                    # _resume_deferred_check on next boot) carries the intent
-                    # across the restart.
-                    if self.config.auto_selfupdate:
-                        try:
-                            applied = self.bot.check_selfupdate_auto(defer_check=True)
-                            if applied:
-                                # The `finally` round the loop lets the
-                                # pass's hold go on the way out.
-                                # Helper container is about to stop us.
-                                # check_selfupdate_auto already wrote the
-                                # deferred-check marker, so the freshly-booted
-                                # process will run check_all() in our place.
-                                print("Self-update applied, exiting tick — check will resume after restart")
-                                return
-                        except Exception as e:
-                            print(f"Auto selfupdate error: {e}")
-
-                    auto_updated = 0
-                    # One status message in Telegram over every host
-                    # (UX6); closed below, after the last host.
-                    auto_pass = self._auto_pass_begin()
-                    for host_checker, host_name in self._checkers():
-                        try:
-                            updates = self._check_host(host_checker, host_name)
-                            if updates:
-                                auto_updated += self.bot.handle_autoupdates(
-                                    updates, host_checker) or 0
-                            # If no updates, stay quiet (--quiet behavior)
-                            self._post(self._host_recovered, host_name)
-                        except Exception as e:
-                            # One unreachable or misbehaving host must not stop
-                            # the others from being checked (#7) — report it and
-                            # carry on down the list.
-                            where = f" on {host_name}" if host_name else ""
-                            print(f"Scheduled check error{where}: {e}")
-                            self._post(self._host_failed, host_name, e)
-                    self._auto_pass_end(auto_pass)
-
-                    # Auto cleanup after successful auto-updates. The grace-hours
-                    # filter (default 24h) in cleanup_images() prevents removing
-                    # images we just pulled — the rollback safety-net stays
-                    # intact. With cleanup_backup_local_only enabled, locally-
-                    # built images are saved as tarballs first.
-                    if self.config.auto_cleanup and auto_updated > 0:
-                        try:
-                            self._auto_cleanup()
-                        except Exception as e:
-                            print(f"Auto cleanup error: {e}")
+                    if ran == TICK_RESTARTING:
+                        # The `finally` round the loop lets the pass's
+                        # hold go on the way out.
+                        return
 
                 # Disk monitoring on its OWN cadence — decoupled from the update
                 # cron. A disk can fill in minutes; tying the check to a once-a-day
@@ -654,6 +636,69 @@ class Scheduler:
                 time.sleep(30)
         finally:
             self._let_queue_go()
+
+    def _tick(self, minute):
+        """The scheduled pass of one cron minute (`minute` as `_run` keeps
+        it, "YYYY-MM-DD HH:MM"): the self-update first, then every host's
+        check and auto-updates, then the cleanup after them. Returns
+        TICK_RAN, TICK_MAINTENANCE or TICK_RESTARTING for `_run`, which
+        keeps the loop's own state (the minute already done, the disk and
+        monitor clocks, the monitors) and decides what the round does
+        next.
+        """
+        # Maintenance-mode short-circuit: skip the entire tick.
+        # Disk-warning, weekly-report etc. all get skipped too —
+        # the whole point of maintenance is "nothing autonomous".
+        from maintenance import is_active as _maint_active
+        if _maint_active(self.config):
+            print(f"Scheduled check at {minute} skipped — maintenance mode active")
+            return TICK_MAINTENANCE
+        print(f"Scheduled check triggered at {minute}")
+        # From here to `_after_tick` the pass claims and releases
+        # the lock several times, and a queued update must not
+        # take it in between (see `_hold_queue`).
+        self._hold_queue()
+
+        # Auto self-update FIRST. If a new image is available we
+        # restart this process before running the container-update
+        # check — that way the check itself runs on the new code
+        # and the user gets one linear notification story rather
+        # than "5 updates found" → bot dies mid-conversation →
+        # silent restart. The deferred-check marker (handled in
+        # _resume_deferred_check on next boot) carries the intent
+        # across the restart.
+        if self.config.auto_selfupdate:
+            try:
+                applied = self.bot.check_selfupdate_auto(defer_check=True)
+                if applied:
+                    # Helper container is about to stop us.
+                    # check_selfupdate_auto already wrote the
+                    # deferred-check marker, so the freshly-booted
+                    # process will run check_all() in our place.
+                    print("Self-update applied, exiting tick — check will resume after restart")
+                    return TICK_RESTARTING
+            except Exception as e:
+                print(f"Auto selfupdate error: {e}")
+
+        # One status message in Telegram over every host
+        # (UX6); closed below, after the last host.
+        auto_pass = self._auto_pass_begin()
+        auto_updated = self._walk_hosts(self._check_host,
+                                        what="Scheduled check",
+                                        scheduled=True)
+        self._auto_pass_end(auto_pass)
+
+        # Auto cleanup after successful auto-updates. The grace-hours
+        # filter (default 24h) in cleanup_images() prevents removing
+        # images we just pulled — the rollback safety-net stays
+        # intact. With cleanup_backup_local_only enabled, locally-
+        # built images are saved as tarballs first.
+        if self.config.auto_cleanup and auto_updated > 0:
+            try:
+                self._auto_cleanup()
+            except Exception as e:
+                print(f"Auto cleanup error: {e}")
+        return TICK_RAN
 
     def _auto_pass_begin(self):
         """Start one Telegram status message for a pass over several
