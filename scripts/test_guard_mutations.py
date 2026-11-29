@@ -11948,6 +11948,21 @@ GUARDED = [
      "    return String(s == null ? '' : s).replace(/[&<>\"']/g, function (c) {\n",
      "    return String(s == null ? '' : s).replace(/[&<>]/g, function (c) {\n",
      "test_js_escape.py"),
+    ("the webhook test sends only where the Connections page would save",
+     "app/web_ui.py",
+     "                elif not link_ok:\n",
+     "                elif False:\n",
+     "test_web_webhook_probe.py"),
+    ("…a Discord test only to a Discord host",
+     "app/web_ui.py",
+     '                    url, kind="discord" if kind == "discord" else "generic")\n',
+     '                    url, kind="generic")\n',
+     "test_web_webhook_probe.py"),
+    ("…and a refused test says why, in the Connections page's words",
+     "app/web_ui.py",
+     '                    response = {"ok": False, "error": link_err}\n',
+     '                    response = {"ok": False, "error": "refused"}\n',
+     "test_web_webhook_probe.py"),
 
 ]
 

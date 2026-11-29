@@ -3521,11 +3521,19 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 kind = params.get("kind", [""])[0].strip().lower()
                 url = params.get("url", [""])[0].strip()
 
+                # The same rule the Connections page applies before it
+                # saves a webhook: a test goes only where a saved one may
+                # go, and says why not in the same words.
+                link_ok, link_err = _validate_webhook_url(
+                    url, kind="discord" if kind == "discord" else "generic")
+
                 response = {"ok": False, "error": "unknown"}
                 if kind not in ("discord", "webhook"):
                     response = {"ok": False, "error": "invalid kind"}
                 elif not url:
                     response = {"ok": False, "error": "empty URL"}
+                elif not link_ok:
+                    response = {"ok": False, "error": link_err}
                 else:
                     # Build a one-off Notifier with the user-typed URL
                     # injected, leaving the rest of config untouched —

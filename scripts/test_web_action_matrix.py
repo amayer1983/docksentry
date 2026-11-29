@@ -1102,7 +1102,9 @@ def _rows():
             P("/api/test_channel", ("name", "webhook")))
     for kind, url in (("bogus", HOOK + "ok"), ("webhook", ""),
                       ("webhook", HOOK + "ok"), ("discord", HOOK + "ok"),
-                      ("webhook", HOOK + "404")):
+                      ("webhook", HOOK + "404"),
+                      ("webhook", "http://169.254.169.254/latest/meta-data/"),
+                      ("webhook", "file:///etc/hostname")):
         add(f"test_webhook: kind={kind} url={url}", P(
             "/api/test_webhook", ("kind", kind), ("url", url)))
     # ── /api/backup_import ──
@@ -1356,7 +1358,9 @@ BRANCH_NOTES = {
                            "appended; JSON answer.",
     "test_channel": ":2842, the saved settings of one channel, isolated; "
                     "the verdict is read off what the channel printed.",
-    "test_webhook": ":2941, the typed URL; ok unless something raises.",
+    "test_webhook": ":2941, the typed URL; ok unless something raises. "
+                    "Since S5 the URL goes through the Connections page's "
+                    "link check first (Discord: a Discord host).",
     "backup_import": ":3148. Declared length over cap + 8 KB → 413, body "
                      "over cap → 413, not JSON / no schema_version → 400, "
                      "else backup.restore.",
@@ -7660,7 +7664,9 @@ EXPECTED = {
                          '{"name": "webhook"}, "source": "web", "target": "webhook"}'],
                'backups': 1}},
     # ── test_webhook ────────────────────────────────────────────────
-    # :2941, the typed URL; ok unless something raises.
+    # :2941, the typed URL; ok unless something raises. Since S5 the URL
+    # goes through the Connections page's link check first (Discord: a
+    # Discord host).
     ('multi', 'test_webhook: kind=bogus url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=bogus&url=https://hook.invalid/ok',
                 'http': '200 | Content-Type: application/json | body: {"error": "invalid '
                         'kind", "ok": false}'}],
@@ -7734,27 +7740,27 @@ EXPECTED = {
                          '"web"}'],
                'backups': 1}},
     ('multi', 'test_webhook: kind=discord url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=discord&url=https://hook.invalid/ok',
-                'http': '200 | Content-Type: application/json | body: {"ok": true}',
-                'out': ['<webhook ok> {"content": "🧪 Docksentry test message from Web UI '
-                        '(discord)"}']}],
+                'http': '200 | Content-Type: application/json | body: {"error": "Discord '
+                        'webhook host must be discord.com (got hook.invalid)", "ok": '
+                        'false}'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
                          '{"kind": "discord", "url": "https://hook.invalid/ok"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('one', 'test_webhook: kind=discord url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=discord&url=https://hook.invalid/ok',
-                'http': '200 | Content-Type: application/json | body: {"ok": true}',
-                'out': ['<webhook ok> {"content": "🧪 Docksentry test message from Web UI '
-                        '(discord)"}']}],
+                'http': '200 | Content-Type: application/json | body: {"error": "Discord '
+                        'webhook host must be discord.com (got hook.invalid)", "ok": '
+                        'false}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
                          '{"kind": "discord", "url": "https://hook.invalid/ok"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('headless', 'test_webhook: kind=discord url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=discord&url=https://hook.invalid/ok',
-                'http': '200 | Content-Type: application/json | body: {"ok": true}',
-                'out': ['<webhook ok> {"content": "🧪 Docksentry test message from Web UI '
-                        '(discord)"}']}],
+                'http': '200 | Content-Type: application/json | body: {"error": "Discord '
+                        'webhook host must be discord.com (got hook.invalid)", "ok": '
+                        'false}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
                          '{"kind": "discord", "url": "https://hook.invalid/ok"}, "source": '
@@ -7789,6 +7795,60 @@ EXPECTED = {
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
                          '{"kind": "webhook", "url": "https://hook.invalid/404"}, '
                          '"source": "web"}'],
+               'backups': 1}},
+    ('multi', 'test_webhook: kind=webhook url=http://169.254.169.254/latest/meta-data/'): {'steps': [{'do': 'POST /api/test_webhook '
+                      'kind=webhook&url=http://169.254.169.254/latest/meta-data/',
+                'http': '200 | Content-Type: application/json | body: {"error": "Cloud '
+                        'metadata endpoint (169.254.169.254) is blocked", "ok": false}'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
+                         '{"kind": "webhook", "url": '
+                         '"http://169.254.169.254/latest/meta-data/"}, "source": "web"}'],
+               'backups': 1}},
+    ('one', 'test_webhook: kind=webhook url=http://169.254.169.254/latest/meta-data/'): {'steps': [{'do': 'POST /api/test_webhook '
+                      'kind=webhook&url=http://169.254.169.254/latest/meta-data/',
+                'http': '200 | Content-Type: application/json | body: {"error": "Cloud '
+                        'metadata endpoint (169.254.169.254) is blocked", "ok": false}'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
+                         '{"kind": "webhook", "url": '
+                         '"http://169.254.169.254/latest/meta-data/"}, "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'test_webhook: kind=webhook url=http://169.254.169.254/latest/meta-data/'): {'steps': [{'do': 'POST /api/test_webhook '
+                      'kind=webhook&url=http://169.254.169.254/latest/meta-data/',
+                'http': '200 | Content-Type: application/json | body: {"error": "Cloud '
+                        'metadata endpoint (169.254.169.254) is blocked", "ok": false}'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
+                         '{"kind": "webhook", "url": '
+                         '"http://169.254.169.254/latest/meta-data/"}, "source": "web"}'],
+               'backups': 1}},
+    ('multi', 'test_webhook: kind=webhook url=file:///etc/hostname'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=file:///etc/hostname',
+                'http': '200 | Content-Type: application/json | body: {"error": "Only '
+                        'http:// and https:// URLs are allowed (got \'file\')", "ok": '
+                        'false}'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
+                         '{"kind": "webhook", "url": "file:///etc/hostname"}, "source": '
+                         '"web"}'],
+               'backups': 1}},
+    ('one', 'test_webhook: kind=webhook url=file:///etc/hostname'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=file:///etc/hostname',
+                'http': '200 | Content-Type: application/json | body: {"error": "Only '
+                        'http:// and https:// URLs are allowed (got \'file\')", "ok": '
+                        'false}'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
+                         '{"kind": "webhook", "url": "file:///etc/hostname"}, "source": '
+                         '"web"}'],
+               'backups': 1}},
+    ('headless', 'test_webhook: kind=webhook url=file:///etc/hostname'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=file:///etc/hostname',
+                'http': '200 | Content-Type: application/json | body: {"error": "Only '
+                        'http:// and https:// URLs are allowed (got \'file\')", "ok": '
+                        'false}'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
+                         '{"kind": "webhook", "url": "file:///etc/hostname"}, "source": '
+                         '"web"}'],
                'backups': 1}},
     # ── backup_import ───────────────────────────────────────────────
     # :3148. Declared length over cap + 8 KB → 413, body over cap → 413, not
