@@ -1767,7 +1767,7 @@ class TelegramBot:
         from config import PERSISTENT_KEYS as _PK
         try:
             restored, errors, dropped = _backup.restore(
-                bundle, self.config, self.store, _PK)
+                bundle, self.config, self.store, _PK, t=self.t)
         except Exception as e:
             return self.t("restore_failed", error=str(e)[:150]), False
         return (self.t("restore_done",

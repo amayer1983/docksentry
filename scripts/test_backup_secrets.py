@@ -142,6 +142,16 @@ def as_json(resp):
         return None
 
 
+def said(items, key, code):
+    """Is one of `items` the sentence `key` in language `code`? Up to its
+    first placeholder; a key missing in that language never matches."""
+    text = w.lang(code).get(key)
+    if not text:
+        return False
+    head = text.split("{")[0]
+    return any(isinstance(i, str) and head in i for i in items or [])
+
+
 def error_of(resp):
     return unquote(resp.headers.get("location", "").partition("error=")[2])
 
@@ -364,8 +374,8 @@ restored, errors, _ = backup.restore(plain_bundle, dst.cfg,
 checks["restore without secrets keeps the ones set here"] = (
     {k: getattr(dst.cfg, k) for k in SECRETS} == _before
     and dst.cfg.language == "fr")
-checks["…and says the file had none"] = any(
-    "not in this file" in r_ for r_ in restored)
+checks["…and says the file had none"] = said(restored,
+                                              "restore_secrets_kept", "fr")
 # Onto a fresh instance: the missing ones are named.
 dst = instance(w.real_config())
 restored, errors, _ = backup.restore(plain_bundle, dst.cfg,
@@ -383,7 +393,7 @@ restored, errors, _ = backup.restore(old, dst.cfg, store_of(dst.cfg),
                                      config_mod.PERSISTENT_KEYS)
 checks["an older bundle with secrets restores them as before"] = all(
     getattr(dst.cfg, k) == v for k, v in SECRETS.items()) and not any(
-    "not in this file" in r_ for r_ in restored)
+    said(restored, "restore_secrets_kept", c) for c in ("en", "de", "fr"))
 
 # The sign-in, while a password is set: on all three doors.
 other = webauth.hash_password("someone-else")
@@ -398,7 +408,7 @@ restored, errors, _ = backup.restore(json.loads(json.dumps(signin)),
 checks["with a password set, a restore keeps the sign-in"] = (
     dst.cfg.web_password == _pw and dst.cfg.web_username == _user
     and dst.cfg.language == "fr")
-checks["…and says it kept it"] = any("sign-in" in r_ for r_ in restored)
+checks["…and says it kept it"] = said(restored, "restore_signin_kept", "fr")
 dst = full_install()
 _pw = dst.cfg.web_password
 r = dst.request("POST", "/api/backup_import",
@@ -408,8 +418,8 @@ r = dst.request("POST", "/api/backup_import",
 checks["…the Web import too"] = (
     r.status == 200 and dst.cfg.web_password == _pw
     and dst.cfg.web_username == _user
-    and any("sign-in" in r_ for r_ in (as_json(r) or {}).get(
-        "restored", [])))
+    and said((as_json(r) or {}).get("restored", []),
+             "restore_signin_kept", "de"))
 # Telegram and Discord go through the same backup.restore; their
 # confirmation step is driven in test_backup_channels and
 # test_restore_parity. Here: the bundle they apply.
@@ -582,9 +592,178 @@ _fn = _fn[:_fn.find("\nfunction ", 10)]
 checks["the browser's import shows the restore's warnings"] = (
     "data.errors.join(" in _fn and "dsToast('Restored: ' + keys" in _fn)
 
+# ── moving to a new machine ──────────────────────────────────────────
+# The normal export carries no password. Imported on a fresh instance it
+# would save settings without one, and an instance with saved settings
+# and no password is locked. So a fresh instance turns such a file away
+# before changing anything, and says what to do instead.
+src = full_install()
+_plain_text = get(src, "/api/backup_export").text
+dst = instance(w.real_config(saved_once=False))
+_code = web_ui.setup_code(dst.cfg) if hasattr(web_ui, "setup_code") else ""
+r = dst.request("POST", "/api/backup_import",
+                headers={"Content-Type": "application/json",
+                         "X-Setup-Code": _code},
+                body=_plain_text.encode())
+_ans = as_json(r) or {}
+checks["first run: the normal export is turned away, not imported"] = (
+    r.status == 409 and _ans.get("ok") is False
+    and _ans.get("error") == en.get("web_backup_import_needs_password",
+                                    "\0"))
+checks["…nothing was saved"] = (
+    not os.path.exists(dst.cfg.settings_file)
+    and not os.path.exists(dst.cfg.settings_seen_file)
+    and dst.cfg.language == "en" and not dst.cfg.smtp_host)
+checks["…the instance is not locked and still asks for the code"] = (
+    not web_ui.locked_without_password(dst.cfg)
+    and web_ui.needs_setup_code(dst.cfg)
+    and dst.request("GET", "/").status != 401)
+# The other direction: what brings a password or the "no password"
+# choice along is imported as before.
+r = post(src, "/api/backup_export", [("confirm", "on"),
+                                     ("web_password_current", PASSWORD)])
+dst = instance(w.real_config(saved_once=False))
+_code = web_ui.setup_code(dst.cfg) if hasattr(web_ui, "setup_code") else ""
+r2 = dst.request("POST", "/api/backup_import",
+                 headers={"Content-Type": "application/json",
+                          "X-Setup-Code": _code},
+                 body=r.text.encode())
+checks["…the export with passwords is imported and signs in"] = (
+    r2.status == 200 and bool(dst.cfg.web_password)
+    and not web_ui.locked_without_password(dst.cfg)
+    and dst.request("GET", "/", headers=w.basic(
+        "admin", PASSWORD)).status in (200, 302, 303))
+_open = full_install(password=False, open_choice=True)
+_open_text = get(_open, "/api/backup_export").text
+dst = instance(w.real_config(saved_once=False))
+_code = web_ui.setup_code(dst.cfg) if hasattr(web_ui, "setup_code") else ""
+r2 = dst.request("POST", "/api/backup_import",
+                 headers={"Content-Type": "application/json",
+                          "X-Setup-Code": _code},
+                 body=_open_text.encode())
+checks["…and so is one that chose no password"] = (
+    r2.status == 200 and web_ui.open_by_choice(dst.cfg)
+    and not web_ui.locked_without_password(dst.cfg))
+# Once a password is set, the normal export restores as it should.
+dst = instance(w.real_config(password=PASSWORD, username="admin"))
+r2 = dst.request("POST", "/api/backup_import",
+                 headers=dict(w.basic("admin", PASSWORD),
+                              **{"Content-Type": "application/json"}),
+                 body=_plain_text.encode())
+checks["…and with a password set here, the normal export restores"] = (
+    r2.status == 200 and dst.cfg.smtp_host == PLAIN["smtp_host"]
+    and dst.request("GET", "/", headers=w.basic(
+        "admin", PASSWORD)).status in (200, 302, 303))
+
+# ── every address, not only the named ones ───────────────────────────
+# An address with a credential is a secret under any name: the export
+# leaves it out where the audit hides it.
+_cred = "https://u:CREDSCAN@h.example/x"
+_strs = {k: (_cred if isinstance(v, str) else [_cred])
+         for k, v in config_mod.PERSISTENT_ENV_DEFAULTS.items()
+         if k in PK and (isinstance(v, str) or isinstance(v, list))}
+if ss is not None:
+    _kept, _omitted = ss.split_secrets(_strs)
+    _shown = sorted(k for k in _kept if "CREDSCAN" in json.dumps(_kept[k]))
+    checks["any setting holding an address with a credential is a secret"] = (
+        len(_strs) > 20 and not _shown)
+    if _shown:
+        print(f"    kept with a credential: {', '.join(_shown)}")
+    _strs = {k: ("https://h.example/x" if isinstance(v, str)
+                 else ["https://h.example/x"]) for k, v in _strs.items()}
+    _kept, _omitted = ss.split_secrets(_strs)
+    checks["…and the same address without one is kept"] = (
+        set(_omitted) == set(ss.SECRET_KEYS))
+inst = full_install()
+inst.cfg.ntfy_server = "https://alice:SRVSECRET@ntfy.example"
+inst.cfg.matrix_homeserver = "https://bob:MXSECRET@matrix.example"
+inst.cfg.registry_mirrors = ["https://u:MIRRORSECRET@mirror.example"]
+inst.cfg.save_persistent()
+_b = json.dumps(backup.build(inst.cfg, store_of(inst.cfg), "x"))
+checks["the export leaves out the ntfy server, Matrix homeserver and mirrors"] = (
+    not any(n in _b for n in ("SRVSECRET", "MXSECRET", "MIRRORSECRET")))
+page = get(inst, "/connections").text
+checks["…and Connections shows their credential as a mask"] = (
+    "SRVSECRET" not in page and "MXSECRET" not in page
+    and f'value="https://alice:{_mask}@ntfy.example"' in page
+    and f'value="https://bob:{_mask}@matrix.example"' in page)
+_srv, _mx = inst.cfg.ntfy_server, inst.cfg.matrix_homeserver
+r = post(inst, "/connections", [
+    ("ntfy_server", f"https://alice:{_mask}@ntfy.example"),
+    ("matrix_homeserver", f"https://bob:{_mask}@matrix2.example")])
+checks["…sent back with the mask, they keep it"] = (
+    inst.cfg.ntfy_server == _srv
+    and inst.cfg.matrix_homeserver == "https://bob:MXSECRET@matrix2.example")
+
+# ── the restore's own sentences ──────────────────────────────────────
+# They are part of a reply in the instance's language, not English
+# inside it.
+src = full_install()
+_pb = bundle_from(src, secrets=False)
+dst = instance(w.real_config())
+dst.cfg.language = "de"
+restored, errors, _ = backup.restore(json.loads(json.dumps(_pb)), dst.cfg,
+                                     store_of(dst.cfg),
+                                     config_mod.PERSISTENT_KEYS)
+checks["restore: the note about missing secrets is in the language"] = (
+    said(restored, "restore_secrets_kept", "de")
+    and said(errors, "restore_secrets_missing", "de")
+    and not said(restored, "restore_secrets_kept", "en")
+    and not said(errors, "restore_secrets_missing", "en"))
+dst = full_install()
+restored, errors, _ = backup.restore(json.loads(json.dumps(signin)),
+                                     dst.cfg, store_of(dst.cfg),
+                                     config_mod.PERSISTENT_KEYS,
+                                     **({"t": lambda k, **kw: f"<{k}>"}
+                                        if "t" in backup.restore.__code__
+                                        .co_varnames else {}))
+checks["…and the note about the sign-in, in the caller's language"] = (
+    "<restore_signin_kept>" in restored and not said(
+        restored, "restore_signin_kept", "en"))
+dst = full_install()
+tb = telegram_bot.TelegramBot.__new__(telegram_bot.TelegramBot)
+tb.config, tb.store = dst.cfg, store_of(dst.cfg)
+# Its own translator, in another language than the instance's: the
+# notes follow the reply, not the settings.
+tb.t = __import__("i18n").get_translator("fr")
+dst.cfg.web_ui = True
+tb._pending_restores = {"tok": {"bundle": json.loads(json.dumps(
+    bundle_from(full_install(), secrets=False))), "created": 9e18, "user": 1}}
+tb.STOP_CONFIRM_TTL = 9e18
+_txt, _ok = tb._do_restore("tok")
+checks["…Telegram's reply is in one language all through"] = (
+    _ok and w.lang("fr").get("restore_secrets_kept", "\0") in _txt
+    and w.lang("fr")["restore_done"].split("{")[0] in _txt
+    and w.lang("de").get("restore_secrets_kept", "\0") not in _txt
+    and w.lang("en")["restore_secrets_kept"] not in _txt)
+dst = full_install()
+db = discord_bot.DiscordBot.__new__(discord_bot.DiscordBot)
+db.config, db.store = dst.cfg, store_of(dst.cfg)
+_txt = db._run_restore({"bundle": json.loads(json.dumps(
+    bundle_from(full_install(), secrets=False)))})
+checks["…and Discord's reply too"] = (
+    w.lang("de").get("restore_secrets_kept", "\0") in _txt
+    and w.lang("en")["restore_secrets_kept"] not in _txt)
+
+# ── the mask, at its edges ───────────────────────────────────────────
+if ss is not None:
+    _r = "https://g.example/?a=1&a=2"
+    checks["a repeated query name keeps each of its values"] = ss.unmask_url(
+        ss.mask_url(_r).replace("g.example", "h.example"), _r) == (
+        "https://h.example/?a=1&a=2")
+    _bare = "https://g.example/?abc123"
+    checks["a bare query token is masked"] = (
+        "abc123" not in ss.mask_url(_bare) and _mask in ss.mask_url(_bare))
+    checks["…and sent back, it stays"] = (
+        ss.unmask_url(ss.mask_url(_bare), _bare) == _bare
+        and ss.unmask_url(ss.mask_url(_bare).replace("g.", "h."), _bare)
+        == "https://h.example/?abc123")
+
 # ── the words ────────────────────────────────────────────────────────
 NEW = ("web_backup_export_secrets", "web_backup_secrets_confirm",
-       "web_backup_secrets_unconfirmed", "web_backup_secrets_password")
+       "web_backup_secrets_unconfirmed", "web_backup_secrets_password",
+       "web_backup_import_needs_password", "restore_signin_kept",
+       "restore_secrets_kept", "restore_secrets_missing")
 _missing = [f"{c}:{k}" for c in sorted(
     f[:-5] for f in os.listdir(w.LANG) if f.endswith(".json"))
     for k in NEW if not w.lang(c).get(k)]

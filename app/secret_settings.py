@@ -13,7 +13,12 @@ Two kinds:
   * `SECRET_URL_KEYS` — an address that carries a credential only
     sometimes: `https://user:pass@ntfy.example/topic`, or a `?token=`
     in the query. Such a value is a secret when it carries one, and a
-    plain address when it does not.
+    plain address when it does not. These are the fields a form shows
+    with the credential masked.
+
+An address carrying a credential is a secret under any other name too
+(a registry mirror, say): the audit log has always hidden it whatever
+the field is called, and the export goes by the same rule.
 
 A new persistent key whose name looks like a credential has to be sorted
 in here; test_backup_secrets.py fails until it is.
@@ -37,8 +42,10 @@ SECRET_KEYS = (
 #: Persistent settings holding an address that may carry a credential.
 SECRET_URL_KEYS = (
     "ntfy_url",
+    "ntfy_server",
     "gotify_url",
     "apprise_url",
+    "matrix_homeserver",
 )
 
 #: What a form shows in place of a credential inside an address.
@@ -78,10 +85,13 @@ def url_has_secret(value):
 
 
 def is_secret(key, value):
-    """Is this setting's value a secret?"""
+    """Is this setting's value a secret? A key on `SECRET_KEYS`, or any
+    value that is (or, for a list, holds) an address with a credential."""
     if key in SECRET_KEYS:
         return True
-    return key in SECRET_URL_KEYS and url_has_secret(value)
+    if isinstance(value, (list, tuple)):
+        return any(url_has_secret(v) for v in value)
+    return url_has_secret(value)
 
 
 def split_secrets(settings):
@@ -100,9 +110,10 @@ def mask_url(value):
     """The address with its credential replaced by `MASK`, for a form.
 
     The user name stays (it says which account), the password goes; a
-    lone `token@` goes; every query value goes, the names stay. An
-    address without a credential comes back unchanged. (A webhook is a
-    secret as a whole and never shown, so it has no mask here.)"""
+    lone `token@` goes; every query value goes, the names stay, and a
+    query part without a name (`?abc123`) goes whole. An address
+    without a credential comes back unchanged. (A webhook is a secret
+    as a whole and never shown, so it has no mask here.)"""
     parts = _split(value)
     if parts is None or not url_has_secret(value):
         return value
@@ -112,7 +123,7 @@ def mask_url(value):
         userinfo = f"{user}:{MASK}" if colon else MASK
     if query:
         query = "&".join(
-            f"{name}={MASK}" if eq else name
+            f"{name}={MASK}" if eq else (MASK if name else name)
             for name, eq, _v in (p.partition("=") for p in query.split("&")))
     out = f"{scheme}://"
     if userinfo:
@@ -149,13 +160,32 @@ def unmask_url(sent, current):
         elif userinfo == MASK and old_user and not o_colon:
             userinfo = old_user
     if MASK in query:
+        # By position among the parts of the same name: the second `a=`
+        # gets the second old value back. A part without a name is
+        # matched among the parts without one.
         olds = {}
         for name, eq, v in (p.partition("=") for p in old_query.split("&")):
-            olds.setdefault(name, v)
-        query = "&".join(
-            f"{name}={olds[name]}" if eq and v == MASK and name in olds
-            else name + eq + v
-            for name, eq, v in (p.partition("=") for p in query.split("&")))
+            if eq:
+                olds.setdefault(("=", name), []).append(v)
+            elif name:
+                olds.setdefault(("", None), []).append(name)
+        seen = {}
+        out_parts = []
+        for name, eq, v in (p.partition("=") for p in query.split("&")):
+            slot = ("=", name) if eq else ("", None)
+            if not eq and not name:
+                out_parts.append("")
+                continue
+            n = seen.get(slot, 0)
+            seen[slot] = n + 1
+            old_vals = olds.get(slot, [])
+            if eq and v == MASK and n < len(old_vals):
+                out_parts.append(f"{name}={old_vals[n]}")
+            elif not eq and name == MASK and n < len(old_vals):
+                out_parts.append(old_vals[n])
+            else:
+                out_parts.append(name + eq + v)
+        query = "&".join(out_parts)
     out = f"{scheme}://"
     if userinfo:
         out += userinfo + "@"

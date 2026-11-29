@@ -3843,12 +3843,31 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
                     return self.wfile.write(payload)
+                # A first run takes no settings that leave it without a
+                # password: saved settings and no password is the locked
+                # state, and the normal export carries none. The file is
+                # turned away before anything is written, and the sentence
+                # says the two ways that work.
+                _bs = bundle.get("settings")
+                if (needs_setup_code(config) and isinstance(_bs, dict)
+                        and not (isinstance(_bs.get("web_password"), str)
+                                 and _bs.get("web_password"))
+                        and _bs.get("web_auth_disabled") is not True):
+                    payload = json.dumps(
+                        {"ok": False,
+                         "error": t("web_backup_import_needs_password")}
+                    ).encode()
+                    self.send_response(409)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    return self.wfile.write(payload)
                 # One implementation, two callers: Telegram restores from
                 # a file dropped into the chat and needs exactly this.
                 import backup as _backup
                 restored, errors, dropped_links = _backup.restore(
                     bundle, config, store, PERSISTENT_KEYS,
-                    open_choice=open_right_now(config))
+                    open_choice=open_right_now(config), t=t)
                 payload = json.dumps({
                     "ok": True,
                     "restored": restored,
@@ -7657,7 +7676,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
   <div class="grid">
     <div>
       <label>{t("web_ntfy_server")} {help_(t("web_ntfy_server_help"))}{env_("ntfy_server")}</label>
-      <input type="text" name="ntfy_server" value="{_e(config.ntfy_server)}" placeholder="https://ntfy.sh" form="conn-form">
+      <input type="text" name="ntfy_server" value="{_e(mask_url(config.ntfy_server))}" placeholder="https://ntfy.sh" form="conn-form">
     </div>
     <div>
       <label>{t("web_ntfy_topic")} {help_(t("web_ntfy_topic_help"))}{env_("ntfy_topic")}</label>
@@ -7688,7 +7707,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
   <div class="grid">
     <div>
       <label>{t("web_matrix_homeserver")} {help_(t("web_matrix_homeserver_help"))}{env_("matrix_homeserver")}</label>
-      <input type="text" name="matrix_homeserver" value="{_e(config.matrix_homeserver)}" placeholder="https://matrix.org" form="conn-form">
+      <input type="text" name="matrix_homeserver" value="{_e(mask_url(config.matrix_homeserver))}" placeholder="https://matrix.org" form="conn-form">
     </div>
     <div>
       <label>{t("web_matrix_room")} {help_(t("web_matrix_room_help"))}{env_("matrix_room")}</label>

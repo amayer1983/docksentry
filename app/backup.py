@@ -341,7 +341,8 @@ def bundle_hosts(bundle):
     return hosts
 
 
-def restore(bundle, config, store, persistent_keys, open_choice=False):
+def restore(bundle, config, store, persistent_keys, open_choice=False,
+            t=None):
     """Apply a backup bundle. Returns (restored, errors, dropped_links).
 
     Lifted verbatim out of the Web UI's import endpoint when Telegram
@@ -364,7 +365,18 @@ def restore(bundle, config, store, persistent_keys, open_choice=False):
     open right now (`web_ui.open_right_now`). The chats stay without it:
     a chat user is not behind the Web UI's lock and must not be able to
     open it with a file.
+
+    `t` is the caller's translator: the notes this adds to `restored`
+    and `errors` go into its reply, so they are in its language. Without
+    one, the instance's language at the time the note is written.
     """
+    def _say(key, **kw):
+        if t is not None:
+            return t(key, **kw)
+        from i18n import get_translator
+        return get_translator(getattr(config, "language", "en")
+                              or "en")(key, **kw)
+
     restored = []
     errors = []
     dropped_links = 0   # links rejected by is_safe_link (#52)
@@ -421,8 +433,7 @@ def restore(bundle, config, store, persistent_keys, open_choice=False):
             config.save_persistent()
             restored.append("settings")
             if signin_kept:
-                restored.append("Web UI sign-in kept as it is (change it "
-                                "under Settings, with the current password)")
+                restored.append(_say("restore_signin_kept"))
             # A bundle exported without its secrets leaves the ones set
             # here alone — nothing in it says to clear them. What is not
             # set here either is named, so nobody wonders later why a
@@ -432,11 +443,10 @@ def restore(bundle, config, store, persistent_keys, open_choice=False):
                 names = sorted({k for k in omitted
                                 if isinstance(k, str) and k in persistent_keys})
                 missing = [k for k in names if not getattr(config, k, None)]
-                restored.append("passwords and tokens were not in this file "
-                                "(the ones set here are kept)")
+                restored.append(_say("restore_secrets_kept"))
                 if missing:
-                    errors.append(f"not in this file and not set here: "
-                                  f"{', '.join(missing)} — enter them again")
+                    errors.append(_say("restore_secrets_missing",
+                                       keys=", ".join(missing)))
         except Exception as e:
             errors.append(f"settings: {str(e)[:100]}")
     # Lists — pinned, autoupdate, ask_major

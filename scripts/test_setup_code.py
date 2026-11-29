@@ -339,7 +339,10 @@ inst.cfg.discord_allowed_users = ["111"]
 r = import_(inst, bundle(discord_allowed_users=[]))
 checks["…and one that empties who may command the Discord bot"] = (
     r.status == 403 and inst.cfg.discord_allowed_users == ["111"])
-r = import_(inst, bundle(language="de"), code=code_of(inst.cfg))
+# With the code, a bundle that also brings a password: one without would
+# leave the first run locked, and is turned away (test_backup_secrets).
+r = import_(inst, bundle(language="de", web_password=_hash),
+            code=code_of(inst.cfg))
 checks["…which with the code is restored as before"] = (
     r.status == 200 and inst.cfg.language == "de")
 inst = unclaimed()
@@ -357,7 +360,7 @@ r = import_(inst, bundle(discord_guild_id="4242"))
 checks["…or only the server it answers in"] = (
     r.status == 403 and not inst.cfg.discord_guild_id)
 r = import_(inst, bundle(discord_bot_token="OWNER.TOKEN",
-                         discord_allowed_users=["111"]),
+                         discord_allowed_users=["111"], web_password=_hash),
             code=code_of(inst.cfg))
 checks["…with the code the bundle brings them"] = (
     r.status == 200 and inst.cfg.discord_bot_token == "OWNER.TOKEN"

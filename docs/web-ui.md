@@ -29,6 +29,11 @@ Connections (both have a field for it), a backup import, any button that
 changes something. Pages can be looked at without it. Neither the Telegram
 nor the Discord bot accepts `/restore` before that.
 
+Moving to a new machine: the normal backup has no password in it, so a new
+instance doesn't take it during setup. Set a password in the wizard first and
+restore the backup afterwards under Settings, or use the export with
+passwords and tokens.
+
 Every page carries the same small toolbar in the header: theme, sign out, and
 an arrow button that updates **Docksentry itself** — it pulls the latest image
 and recreates this container, behind a confirmation dialog. It is only there
