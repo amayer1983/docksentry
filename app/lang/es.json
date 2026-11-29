@@ -927,6 +927,7 @@
   "restore_left_out": "{section}: {n} entradas no se podían usar y se omitieron",
   "restore_settings_unusable": "ajustes omitidos porque no se podían usar: {keys}",
   "restore_settings_as_is": "listas de permitidos sin ninguna entrada utilizable, tomadas tal cual, porque una vacía dejaría entrar a todos — no dejan entrar a nadie hasta que las vuelvas a definir en Ajustes: {keys}",
+  "restore_check_failed": "No se restauró nada: no se pudo comprobar una parte de esta copia de seguridad. Todo está como antes; el registro indica dónde.",
   "restore_not_yours": "Solo quien envió este archivo puede restaurarlo.",
   "restart_now_btn": "🔄 Reiniciar ahora",
   "restart_running": "Reiniciando…",

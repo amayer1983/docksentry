@@ -927,6 +927,7 @@
   "restore_left_out": "{section}: 사용할 수 없는 항목 {n}개를 제외했습니다",
   "restore_settings_unusable": "사용할 수 없어 제외한 설정: {keys}",
   "restore_settings_as_is": "사용할 수 있는 항목이 하나도 없는 허용 목록을 그대로 가져왔습니다. 빈 목록은 모두를 들여보내기 때문입니다 — 설정에서 다시 지정할 때까지 아무도 들여보내지 않습니다: {keys}",
+  "restore_check_failed": "아무것도 복원되지 않았습니다: 이 백업의 일부를 확인할 수 없었습니다. 모든 것이 이전 그대로이며, 위치는 로그에 있습니다.",
   "restore_not_yours": "이 파일은 보낸 사람만 복원할 수 있습니다.",
   "restart_now_btn": "🔄 지금 재시작",
   "restart_running": "다시 시작하는 중…",

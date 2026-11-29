@@ -927,6 +927,7 @@
   "restore_left_out": "{section}：{n} 个条目无法使用，已略过",
   "restore_settings_unusable": "因无法使用而略过的设置：{keys}",
   "restore_settings_as_is": "没有任何可用条目的允许列表已按原样保留，因为空列表会让所有人进入——在“设置”中重新设置之前，它们不允许任何人进入：{keys}",
+  "restore_check_failed": "未恢复任何内容：此备份中有一部分无法检查。一切保持原样；日志中写明了位置。",
   "restore_not_yours": "只有发送这个文件的人才能还原它。",
   "restart_now_btn": "🔄 立即重启",
   "restart_running": "正在重启…",

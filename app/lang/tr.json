@@ -927,6 +927,7 @@
   "restore_left_out": "{section}: {n} kayıt kullanılamadığı için atlandı",
   "restore_settings_unusable": "kullanılamadığı için atlanan ayarlar: {keys}",
   "restore_settings_as_is": "kullanılabilir tek bir girdisi olmayan izin listeleri olduğu gibi alındı, çünkü boş bir liste herkesi içeri alırdı — Ayarlar'da yeniden belirleyene kadar kimseyi içeri almazlar: {keys}",
+  "restore_check_failed": "Hiçbir şey geri yüklenmedi: bu yedeğin bir kısmı denetlenemedi. Her şey eskisi gibi; yeri günlükte yazıyor.",
   "restore_not_yours": "Bu dosyayı yalnızca onu gönderen kişi geri yükleyebilir.",
   "restart_now_btn": "🔄 Şimdi yeniden başlat",
   "restart_running": "Yeniden başlatılıyor…",

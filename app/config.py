@@ -504,22 +504,32 @@ UNUSABLE = object()
 
 
 def _lets_everyone_in(current):
-    """True for an allow list with no entry in it — the gates read that
-    as "everyone"."""
-    return not [u for u in (current or []) if str(u).strip()]
+    """True for an allow list the gates read as "everyone": one with no
+    entry in it, or a value that is not a list and is empty (None, {},
+    0, False). A load lets more than lists through (see ACCESS_KEYS), so
+    anything else is only looked at, never iterated: a number or true
+    does not let everyone in."""
+    if not isinstance(current, list):
+        return not current
+    return not [u for u in current if str(u).strip()]
 
 
 def check_restored(key, value, current):
     """`check_setting` for a value coming back from a backup, given the
     value in force now. `(value, note, as_is)`.
 
-    A value that cannot be used is left out and the current one stays —
-    except an allow list whose current value is empty. Leaving it out
-    there would let everyone in, and at the start or on a new instance
-    the current list is the environment's, which usually is empty. So it
-    is taken as it is, the way a load takes it (see ACCESS_KEYS), and
-    `as_is` says so: it lets nobody in until it is set again.
+    A value that cannot be used is left out and the current one stays.
+    For an allow list that is anything that is not a list — None, {}, 0,
+    a number, true, text. A list of no names is the one exception, where
+    the current value lets everyone in (`_lets_everyone_in`): leaving it
+    out there would keep the gate open, and at the start or on a new
+    instance the current list is the environment's, which usually is
+    empty. So that list is taken as it is, the way a load takes it (see
+    ACCESS_KEYS), and `as_is` says so. Both gates refuse every user on
+    such a list until it is set again (test_allow_list_restore_matrix).
     """
+    if key in OPEN_WHEN_EMPTY and not isinstance(value, list):
+        return UNUSABLE, f"is a {type(value).__name__}, not a list", False
     got, note = check_setting(key, value)
     if (got is UNUSABLE and key in OPEN_WHEN_EMPTY
             and _lets_everyone_in(current)):

@@ -927,6 +927,7 @@
   "restore_left_out": "{section}: {n} items waren niet bruikbaar en zijn weggelaten",
   "restore_settings_unusable": "instellingen weggelaten omdat ze niet bruikbaar waren: {keys}",
   "restore_settings_as_is": "toegangslijsten zonder één bruikbare vermelding, overgenomen zoals ze zijn, omdat een lege lijst iedereen zou toelaten — ze laten niemand toe tot je ze opnieuw instelt onder Instellingen: {keys}",
+  "restore_check_failed": "Er is niets hersteld: een deel van deze back-up kon niet worden gecontroleerd. Alles is zoals het was; het logboek noemt de plek.",
   "restore_not_yours": "Alleen wie dit bestand heeft gestuurd, kan het terugzetten.",
   "restart_now_btn": "🔄 Nu herstarten",
   "restart_running": "Bezig met herstarten…",

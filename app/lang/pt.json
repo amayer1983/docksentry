@@ -927,6 +927,7 @@
   "restore_left_out": "{section}: {n} entradas não podiam ser usadas e foram deixadas de fora",
   "restore_settings_unusable": "configurações deixadas de fora por não poderem ser usadas: {keys}",
   "restore_settings_as_is": "listas de permissão sem nenhuma entrada utilizável, mantidas como estão, porque uma vazia deixaria todos entrar — não deixam ninguém entrar até que você as defina novamente em Configurações: {keys}",
+  "restore_check_failed": "Nada foi restaurado: não foi possível verificar uma parte deste backup. Tudo está como antes; o log indica onde.",
   "restore_not_yours": "Só quem enviou este ficheiro o pode restaurar.",
   "restart_now_btn": "🔄 Reiniciar agora",
   "restart_running": "A reiniciar…",

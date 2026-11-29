@@ -404,8 +404,11 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
     characters, a group's wait to 0–600, a container in one group, a
     window that `is_window_open` can read, a setting of the right type
     (`config.check_restored`) — and what cannot be used is left out and
-    counted in `errors`; only an allow list over an empty one comes in
-    as it is, since leaving it out would let everyone in. Then the files are written, under their locks.
+    counted in `errors`; only an allow list of no names over one that
+    lets everyone in comes in as it is, since leaving it out would keep
+    the gate open. Anything else the plan raises stops the restore as
+    `RestoreFailed` before a byte is written. Then the files are
+    written, under their locks.
     If one write fails, every file already written goes back to what it
     was, the settings in memory and on disk too, and `RestoreFailed`
     says which file. Before, the saves printed their OSError and carried
@@ -467,6 +470,7 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
     locks = [path_lock(p) for p in sorted({f for f in files if f})]
     for lock in locks:
         lock.acquire()
+    planned = False   # True from the first write on
     try:
         # ── plan ────────────────────────────────────────────────────
         settings_plan = None   # (values to set, signin_kept, open_choice)
@@ -671,6 +675,7 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
                     raise RestoreFailed(_say("restore_write_failed",
                                              file=os.path.basename(path)))
 
+        planned = True
         failed = None
         if settings_plan is not None:
             values, signin_kept, opened = settings_plan
@@ -732,6 +737,22 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
                                          file=failed,
                                          files=", ".join(not_back)))
             raise RestoreFailed(_say("restore_write_failed", file=failed))
+    except RestoreFailed:
+        raise
+    except Exception as exc:
+        if planned:
+            raise
+        # Up to here nothing is written. A value the plan did not expect
+        # stops the restore with a sentence, not with the exception —
+        # measured on 1e52ca1: a scalar allow list in force gave a
+        # TypeError, a group's wait of Infinity an OverflowError. The log
+        # gets the kind and the spot, not the value (it may be a secret).
+        import traceback
+        spot = traceback.extract_tb(exc.__traceback__)[-1]
+        print(f"Restore stopped while checking the backup: "
+              f"{type(exc).__name__} at {os.path.basename(spot.filename)}:"
+              f"{spot.lineno} — nothing written.", flush=True)
+        raise RestoreFailed(_say("restore_check_failed")) from exc
     finally:
         for lock in reversed(locks):
             lock.release()

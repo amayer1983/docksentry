@@ -927,6 +927,7 @@
   "restore_left_out": "{section}: {n} voci non utilizzabili sono state tralasciate",
   "restore_settings_unusable": "impostazioni tralasciate perché non utilizzabili: {keys}",
   "restore_settings_as_is": "liste di autorizzazione senza alcuna voce utilizzabile, riprese così come sono, perché una lista vuota farebbe entrare tutti — non fanno entrare nessuno finché non le reimposti nelle Impostazioni: {keys}",
+  "restore_check_failed": "Non è stato ripristinato nulla: non è stato possibile controllare una parte di questo backup. Tutto è com'era prima; il log indica il punto.",
   "restore_not_yours": "Solo chi ha inviato questo file può ripristinarlo.",
   "restart_now_btn": "🔄 Riavvia ora",
   "restart_running": "Riavvio in corso…",

@@ -927,6 +927,7 @@
   "restore_left_out": "{section}: {n} entries could not be used and were left out",
   "restore_settings_unusable": "settings left out because they could not be used: {keys}",
   "restore_settings_as_is": "allow lists without a single usable entry, taken as they are, because an empty one would let everyone in — they let nobody in until you set them again under Settings: {keys}",
+  "restore_check_failed": "Nothing was restored: part of this backup could not be checked. Everything is as it was before; the log names the spot.",
   "restore_not_yours": "Only the person who sent this file can restore it.",
   "restart_now_btn": "🔄 Restart now",
   "restart_running": "Restarting…",

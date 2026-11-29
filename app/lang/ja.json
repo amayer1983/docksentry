@@ -927,6 +927,7 @@
   "restore_left_out": "{section}: 使えない {n} 件の項目を除外しました",
   "restore_settings_unusable": "使えないため除外した設定: {keys}",
   "restore_settings_as_is": "使えるエントリが一つもない許可リストをそのまま取り込みました。空のリストは全員を通してしまうためです — 設定で設定し直すまで、誰も通しません: {keys}",
+  "restore_check_failed": "何も復元されませんでした: このバックアップの一部を確認できませんでした。すべて元のままです。場所はログに記録されています。",
   "restore_not_yours": "このファイルを復元できるのは、送った本人だけです。",
   "restart_now_btn": "🔄 今すぐ再起動",
   "restart_running": "再起動中…",
