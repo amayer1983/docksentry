@@ -75,12 +75,15 @@ def shape(lines):
     heading names it). Several: each section that has lines, under a
     line naming its host, the lines without the marker. `raw` is every
     line as it came, marker and all: a failure said in a message of its
-    own has no heading to name the host."""
+    own has no heading to name the host. As it came means the line
+    itself, its `Result` with it (`failures` reads it): a host that did
+    not answer is one failure line that starts with UX5's ⚠️, not ❌
+    (F1)."""
     lines = list(lines or ())
     if not lines or not all(isinstance(x, tuple) and len(x) == 2
                             for x in lines):
-        return [str(x) for x in lines], [str(x) for x in lines]
-    raw = [str(x) for _h, ls in lines for x in ls]
+        return [str(x) for x in lines], list(lines)
+    raw = [x for _h, ls in lines for x in ls]
     if len(lines) == 1:
         host, ls = lines[0]
         return [strip_host(x, host) for x in ls], raw

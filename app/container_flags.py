@@ -548,7 +548,7 @@ HostCheck = namedtuple("HostCheck", "host updates error hint checker")
 
 def check_on_hosts(targets, *, checker_for, only_for=None, debug_sink=None,
                    hint=False, on_host=None, raise_alone=True,
-                   use_cache=False, t):
+                   use_cache=False, ask_dead=False, t):
     """`check_all` on each of `targets`, one after the other, in order.
 
     `on_host(HostCheck)` runs for each host before the next host's
@@ -588,13 +588,19 @@ def check_on_hosts(targets, *, checker_for, only_for=None, debug_sink=None,
     memory: that daemon answered, and a /status a moment later must still
     ask it. Without the cache nobody is skipped or marked dead. A host
     that checked fine is forgotten either way.
+
+    `ask_dead=True` (with `use_cache`) asks a host in its cooldown all the
+    same and leaves its outcome in the memory as above: the scheduled
+    pass, which decides a host's updates for the day on that answer
+    (F1, A86).
     """
     import hosts as _hosts
     walk = list(targets) if targets else [None]
     alone = len(walk) == 1 and walk[0] is None
     out = []
     for host in walk:
-        dead = _hosts.remembered_dead(host) if use_cache else None
+        dead = (_hosts.remembered_dead(host)
+                if use_cache and not ask_dead else None)
         if dead is not None:
             answer = HostCheck(host, None, _hosts.StillUnreachable(
                 _hosts.skipped_words(*dead, t=t), *dead),

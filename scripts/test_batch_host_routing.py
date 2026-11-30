@@ -314,9 +314,12 @@ batches, sent, removed, _w = run_update_all(MIXED[:2], lc, rc)
 # The stand-in send answers no message id, so the batch's status is not
 # live (UX1): a failure is not said on its own, the summary lists it, and
 # the counts below are the opening and the summary, as before UX1.
+# Since F1 the host is one line (`update_host_dead`, the stand-in `t`
+# answers keys), its entries not tried, the host asked once.
 checks["a remote host that stops answering fails its own entry only"] = (
     len(sent) == 2 and "✅ web: OK on local" in sent[-1]
-    and "❌ llama-server:" in sent[-1] and "timed out" in sent[-1])
+    and "update_host_dead" in sent[-1]
+    and rc.netns_asked == ["llama-server"])
 checks["…nothing is recreated there"] = rc.updated == []
 checks["…and Update all still clears the snapshot from pending"] = (
     sorted(removed) == [("dock8520", "llama-server"), ("local", "web")])
@@ -324,17 +327,17 @@ checks["…and Update all still clears the snapshot from pending"] = (
 # The same guard holds for the local daemon, so a single-host install
 # sees it too. Measured before Q12: a hung local daemon during the netns
 # snapshot raised out of "Update all" — no summary after "Updating…",
-# nothing taken off the list. Now each container gets its failure line,
-# nothing is recreated, and the snapshot leaves pending like every other
-# outcome of "Update all".
+# nothing taken off the list. Now the daemon is one failure line (F1: it
+# is asked once, not once per container), nothing is recreated, and the
+# snapshot leaves pending like every other outcome of "Update all".
 lc, rc = RecChecker("local", dead=True), RecChecker("dock8520")
 batches, sent, removed, _w = run_update_all(
     [{"name": "web", "image": "nginx:1", "host": "local"},
      {"name": "db", "image": "pg:16", "host": "local"}], lc, rc)
 checks["a local daemon that hangs in the snapshot still gets a summary"] = (
     len(sent) == 2 and sent[-1].startswith("update_result")
-    and "❌ web:" in sent[-1] and "❌ db:" in sent[-1]
-    and sent[-1].count("timed out") == 2)
+    and sent[-1].count("update_host_dead") == 1
+    and lc.netns_asked == ["web"])
 checks["…nothing is recreated on it"] = lc.updated == []
 checks["…and the snapshot leaves pending"] = (
     sorted(removed) == [("local", "db"), ("local", "web")])
@@ -352,7 +355,7 @@ batches, sent, removed, _w = run_update_all(None, lc, rc,
 checks["/update <pattern> on a host that stops answering ends with a "
        "summary"] = (
     len(sent) == 2 and sent[-1].startswith("update_result")
-    and "❌ llama-server:" in sent[-1] and "timed out" in sent[-1])
+    and "update_host_dead" in sent[-1])
 checks["…nothing is recreated there, and the entry leaves pending"] = (
     rc.updated == [] and removed == [("dock8520", "llama-server")])
 lc, rc = RecChecker("local"), RecChecker("dock8520", dead=True)

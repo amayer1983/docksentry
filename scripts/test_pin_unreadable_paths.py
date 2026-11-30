@@ -414,7 +414,8 @@ class _Engine:
         self._queued_at = {}
         self._updating = {}
 
-    def _process_update_batch(self, updates, checker, *, auto, held=None):
+    def _process_update_batch(self, updates, checker, *, auto, held=None,
+                              snapshot_fails_entry=False):
         self.batches.append([u["name"] for u in updates])
         for u in updates:
             checker.update_container(u["name"], u["image"])

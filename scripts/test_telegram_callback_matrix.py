@@ -1811,10 +1811,10 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '*Update Result:* 2 updated'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10',
-                          'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10',
+                          'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web', 'update_container@nas:web'],
                 'raised': None}],
      'state': {'pending': None,
@@ -1839,8 +1839,8 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '*Update Result:* 1 updated'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web'],
                 'raised': None}],
      'state': {'pending': None,
@@ -1877,8 +1877,8 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '*Update Result* · `local`: 1 updated'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web'],
                 'raised': None}],
      'state': {'pending': ['web@nas'],
@@ -1915,8 +1915,8 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '*Update Result:* 1 updated'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web'],
                 'raised': None}],
      'state': {'pending': None,
@@ -1980,10 +1980,10 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '*Update Result:* 2 updated'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10',
-                          'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10',
+                          'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web', 'update_container@nas:web'],
                 'raised': None}],
      'state': {'pending': None,
@@ -2020,8 +2020,8 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '*Update Result:* 1 updated'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web'],
                 'raised': None}],
      'state': {'pending': None,
@@ -2094,10 +2094,10 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '*Update Result:* 2 updated'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10',
-                          'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10 ×2, restart t=30'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10',
+                          'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10 ×2, restart t=30'},
                 'events': ['update_container@nas:web',
                            'wait_healthy@nas:web max=30',
                            'update_container@local:web'],
@@ -2147,8 +2147,8 @@ EXPECTED = {
                         '❌ `web` dependents: 1 FAILED\n'
                         '   • `media`: Error: No such container: media',
                         '*Update Result:* 1 updated · 1 failed'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10 ×4, restart t=30'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10 ×4, restart t=30'},
                 'events': ['update_container@local:web', 'wait_healthy@local:web max=30'],
                 'raised': None}],
      'state': {'pending': None,
@@ -2226,12 +2226,10 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '🖥 `dead`\n'
-                        "❌ [web](https://hub.docker.com/_/nginx): Command '['docker', "
-                        "'-H', 'ssh://dead', 'inspect', '--format', "
-                        "'{{.HostConfig.NetworkMode}}', 'web']' timed out after 30 seconds",
-                        '❌ [web](https://hub.docker.com/_/nginx) @dead: Command '
-                        "'['docker', '-H', 'ssh://dead', 'inspect', '--format', "
-                        "'{{.HostConfig.NetworkMode}}', 'web']' timed out after 30 seconds",
+                        '⚠️ `dead` unreachable (Docker is not answering) — not tried: '
+                        '`web`',
+                        '⚠️ `dead` unreachable (Docker is not answering) — not tried: '
+                        '`web`',
                         '<edit> *Update Result:*\n'
                         '\n'
                         '🖥 `local`\n'
@@ -2241,16 +2239,14 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '🖥 `dead`\n'
-                        "❌ [web](https://hub.docker.com/_/nginx): Command '['docker', "
-                        "'-H', 'ssh://dead', 'inspect', '--format', "
-                        "'{{.HostConfig.NetworkMode}}', 'web']' timed out after 30 seconds",
+                        '⚠️ `dead` unreachable (Docker is not answering) — not tried: '
+                        '`web`',
                         '*Update Result:* 2 updated · 1 failed'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10',
-                          'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10',
-                          'dead': 'inspect --format t=10, inspect --format t=5 ×2, inspect '
-                                  '--format'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10',
+                          'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10',
+                          'dead': 'inspect --format'},
                 'events': ['update_container@local:web', 'update_container@nas:web'],
                 'raised': None}],
      'state': {'pending': None,
@@ -2313,9 +2309,9 @@ EXPECTED = {
                         'host `dead` is not managed any more — skipped rather than acting '
                         'on the wrong machine',
                         '*Update Result:* 1 updated · 1 failed'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10 ×2, inspect --format '
-                                   't=5, inspect --format'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10, inspect --format, '
+                                   'inspect --format t=10, inspect --format t=5'},
                 'events': ['update_container@local:web'],
                 'raised': None}],
      'state': {'pending': None,
@@ -2412,11 +2408,11 @@ EXPECTED = {
                         '`gone` is not managed any more — skipped rather than acting on '
                         'the wrong machine',
                         '*Update Result:* 2 updated · 1 failed'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10 ×2, inspect --format '
-                                   't=5, inspect --format',
-                          'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10, inspect --format, '
+                                   'inspect --format t=10, inspect --format t=5',
+                          'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web', 'update_container@nas:web'],
                 'raised': None}],
      'state': {'pending': None,
@@ -2479,9 +2475,9 @@ EXPECTED = {
                         'host `gone` is not managed any more — skipped rather than acting '
                         'on the wrong machine',
                         '*Update Result:* 1 updated · 1 failed'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10 ×2, inspect --format '
-                                   't=5, inspect --format'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10, inspect --format, '
+                                   'inspect --format t=10, inspect --format t=5'},
                 'events': ['update_container@local:web'],
                 'raised': None}],
      'state': {'pending': None,
@@ -3265,10 +3261,10 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '*Update Result:* 2 updated'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10',
-                          'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10',
+                          'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web', 'update_container@nas:web'],
                 'raised': None}],
      'state': {'pending': 'unreadable: b\'[{"name": "web", "image": "nginx:1.25", "ho\'',
@@ -3310,8 +3306,8 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '*Update Result:* 1 updated'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web'],
                 'raised': None}],
      'state': {'pending': 'unreadable: b\'[{"name": "web", "image": "nginx:1.25", "ho\'',

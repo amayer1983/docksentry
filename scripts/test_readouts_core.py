@@ -948,12 +948,16 @@ GOLDEN = {
                  '• `flaky` — ssh://flaky  []'],
          'raised': None},
     ('discord', 'multi', 'empty', '/hosts check:nas'):
+        # Changed on purpose in F1: a managed host's name dials its
+        # endpoint, as Telegram's /hosts check does (A04).
         {'escapes': [],
-         'events': ["RemoteBackend('nas')", "hostcheck.preflight('nas')"],
+         'events': ["RemoteBackend('ssh://nas')",
+                    "hostcheck.preflight('ssh://nas')"],
          'hosts': {},
          'out': ['<ack deferred ephemeral>',
-                 '<edit> 🔎 **Pre-flight for** `nas`\n'
-                 '• Nothing answered at `nas` — stand-in: not dialled  []'],
+                 '<edit> 🔎 **Pre-flight for** `ssh://nas`\n'
+                 '• Nothing answered at `ssh://nas` — stand-in: not dialled  '
+                 '[]'],
          'raised': None},
     ('discord', 'multi', 'empty', '/hosts check:ssh://y'):
         {'escapes': [],
@@ -1935,12 +1939,16 @@ GOLDEN = {
                  '• `flaky` — ssh://flaky  []'],
          'raised': None},
     ('discord', 'multi', 'full', '/hosts check:nas'):
+        # Changed on purpose in F1: a managed host's name dials its
+        # endpoint, as Telegram's /hosts check does (A04).
         {'escapes': [],
-         'events': ["RemoteBackend('nas')", "hostcheck.preflight('nas')"],
+         'events': ["RemoteBackend('ssh://nas')",
+                    "hostcheck.preflight('ssh://nas')"],
          'hosts': {},
          'out': ['<ack deferred ephemeral>',
-                 '<edit> 🔎 **Pre-flight for** `nas`\n'
-                 '• Nothing answered at `nas` — stand-in: not dialled  []'],
+                 '<edit> 🔎 **Pre-flight for** `ssh://nas`\n'
+                 '• Nothing answered at `ssh://nas` — stand-in: not dialled  '
+                 '[]'],
          'raised': None},
     ('discord', 'multi', 'full', '/hosts check:ssh://y'):
         {'escapes': [],

@@ -1,0 +1,739 @@
+#!/usr/bin/env python3
+"""A dead host is said and handled the same way everywhere (F1).
+
+The 3.0 audit found a host that stops answering treated six different
+ways, depending on where somebody met it (A03–A07, A12, A17, A20, A78,
+A86, each reproduced on 0af5304 before this file was written):
+
+  * Discord's /status and /check quoted the CLI's words — Python's argv
+    for a timeout — where Telegram says one classified sentence (UX5);
+  * that sentence points at `/hosts check <name>` when it cannot say
+    why, and Discord's /hosts check took the name as an endpoint and
+    answered "not an endpoint I speak";
+  * a dead host in a Discord /updateall or a Web bulk update ended the
+    whole request: the hosts after it were never updated, Discord said
+    "Something went wrong" with the argv, the Web said nothing at all;
+  * in Telegram's "Update all" it cost a timeout per entry in the netns
+    snapshot (and three label reads per entry before that), and then a
+    failure message that notifies per entry, each with the argv;
+  * an update whose link broke after the rename, with a rollback that
+    could not reach the host either, deleted the journal: the container
+    stayed stopped as `<name>_old` with nothing to bring it back, and
+    the message did not say so;
+  * a host that did not answer when Docksentry started was reported as
+    "could not be restored automatically, it needs a hand" although
+    nothing had been tried and the next start tries again;
+  * the scheduled pass skipped a host because some read had found it
+    dead a moment ago, and reported it as down although it answered.
+
+What is real here: the Telegram and Discord command fixtures of the
+matrices (real bots, real engine, real registry, real link resolver;
+only the CLI and the transports are stood in), the real batch,
+`TelegramBot.run_updates` with a real `live_status.BatchStatus`, the
+real `_update_standalone` with its real rollback and journal, the real
+`recovery`, the real scheduler's `_check_host` and the real dead-host
+memory. Every promise is checked in both directions.
+
+Exits non-zero on any failure.
+"""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "app"))
+
+import test_discord_dispatch_matrix as d                    # noqa: E402
+import test_web_action_matrix as w                          # noqa: E402
+
+m = d.m
+
+import hosts as hostslib                                    # noqa: E402
+import readouts                                             # noqa: E402
+from i18n import get_translator                             # noqa: E402
+
+checks = {}
+en = get_translator("en")
+
+
+def check(label, ok, why=""):
+    checks[label] = bool(ok)
+    if not ok and why:
+        print(f"      → {label}: {why}")
+
+
+def dead(host, kind, seconds=None, t=en, key="host_dead"):
+    """The UX5 sentence for `host`."""
+    why = t(f"host_dead_{kind}", host=host)
+    if seconds:
+        return t(key + "_retry", host=host, why=why, seconds=seconds)
+    return t(key, host=host, why=why)
+
+
+def raw_free(text):
+    return ("Command '[" not in text and "ssh: connect" not in text
+            and "could not list containers" not in text)
+
+
+m._TMP_ROOT = tempfile.mkdtemp(prefix="f1-dead-")
+try:
+    # ── 1. Discord /hosts check <managed host> (A04, A06, A07) ──────────
+    # The sentence for a kind nobody named says "details: `/hosts check
+    # nas`". On Discord that has to dial nas's endpoint, as Telegram's
+    # does (`readouts.hostcheck_target`).
+    hostslib.forget_unreachable()
+    row = d.Row("multi")
+    dialed = []
+    row.bot._hostcheck_text = lambda ep: dialed.append(ep) or f"probe {ep}"
+    managed = list(row.bot.hosts)
+    nas_ep = readouts.hostcheck_target(managed, "nas")
+    sink = io.StringIO()
+    with contextlib.redirect_stdout(sink):
+        for typed in ("nas", "NAS", "tcp://192.0.2.9:2375", "local"):
+            try:
+                row.bot._cmd_hosts({"check": typed})
+            except Exception as e:                          # noqa: BLE001
+                dialed.append(f"raised {type(e).__name__}")
+    shutil.rmtree(row.data, ignore_errors=True)
+    check("Discord /hosts check nas dials nas's endpoint, as Telegram does",
+          "://" in nas_ep and dialed[:1] == [nas_ep], f"dialed {dialed!r}")
+    check("…in any case", dialed[1:2] == [nas_ep], f"dialed {dialed!r}")
+    check("…an endpoint goes as typed",
+          dialed[2:3] == ["tcp://192.0.2.9:2375"], f"dialed {dialed!r}")
+    check("…and the local host, which has no endpoint, as typed too",
+          dialed[3:4] == ["local"], f"dialed {dialed!r}")
+
+    # ── 2. Discord /status and /check say the UX5 sentence (A05) ─────────
+    # The matrix's `multi`: `dead` times out, `refused` exits 255 with
+    # ssh's "Connection refused", `flaky` answers but its registry fails.
+    # A read remembers a dead host, so its sentence has the next try (60 s
+    # on the matrix's frozen clock) — Telegram's /status and /check say
+    # exactly that (test_dead_host_line).
+    rec, esc = d.run_scenario("multi", [d._c("status")])
+    text = d.STEP_TEXT[0] if d.STEP_TEXT else ""
+    lines = text.split("\n")
+    check("Discord /status: a host that timed out is the UX5 sentence",
+          not esc and dead("dead", "timeout", 60) in lines,
+          f"text {text!r}")
+    check("…a refused one says it was refused",
+          dead("refused", "refused", 60) in lines, f"text {text!r}")
+    check("…the CLI's words are not in the answer", raw_free(text),
+          f"text {text!r}")
+    check("…the hosts that answered are listed as before",
+          any(ln.endswith("@nas") or "@nas" in ln for ln in lines
+              if ln.startswith(("🟢", "🔴", "🟡", "⚪", "⏹"))),
+          f"text {text!r}")
+
+    rec, esc = d.run_scenario("multi", [d._c("check")])
+    text = d.STEP_TEXT[0] if d.STEP_TEXT else ""
+    lines = text.split("\n")
+    check("Discord /check: a host that timed out is the UX5 sentence",
+          not esc and dead("dead", "timeout", 60) in lines,
+          f"text {text!r}")
+    check("…a refused one says it was refused",
+          dead("refused", "refused", 60) in lines, f"text {text!r}")
+    check("…a host whose daemon answered keeps its own words",
+          any(ln.startswith("⚠️ Host `flaky` could not be checked:")
+              for ln in lines), f"text {text!r}")
+    check("…and no argv or ssh line in the answer", raw_free(text),
+          f"text {text!r}")
+
+    # Asked again while the memory holds them: the same sentence, the
+    # seconds from the memory (Telegram's `_dead_line`).
+    rec, esc = d.run_scenario("multi", [d._c("check"), d._c("status")])
+    text = d.STEP_TEXT[1] if len(d.STEP_TEXT) > 1 else ""
+    check("Discord /status after /check: the remembered hosts say the "
+          "same sentence, not the remembered words",
+          not esc and dead("dead", "timeout", 60) in text.split("\n")
+          and raw_free(text), f"text {text!r}")
+
+    # A host whose daemon answered and something else failed keeps its
+    # own words in /check, cut to 80 characters as before.
+    import discord_bot                                      # noqa: E402
+    _long = "manifest unknown: " + "x" * 200
+    _said = discord_bot.DiscordBot._check_error(None, RuntimeError(_long))
+    check("…its words cut to 80 characters", _said == _long[:80],
+          f"said {_said!r}")
+
+    # ── 3. Discord /updateall over a dead host (A03) ─────────────────────
+    # local and nas have `web` pending; two more on `dead`, which times out
+    # on every call, and one on `flaky`, the host after it.
+    steps = [("add_pending", "app", "img:1", "dead"),
+             ("add_pending", "app2", "img:2", "dead"),
+             ("add_pending", "cache", "redis:7", "flaky"),
+             d._c("updateall", ("host", "all")), ("press", "updateall")]
+    rec, esc = d.run_scenario("multi", steps)
+    press = rec["steps"][-1] if rec["steps"] else {}
+    out = press.get("out", [])
+    final = d.STEP_TEXT[-1] if d.STEP_TEXT else ""
+    events = press.get("events", [])
+    check("Discord /updateall: a dead host ends nothing — the others are "
+          "updated", not esc and "update_container@local:web" in events
+          and "update_container@nas:web" in events
+          and "update_container@flaky:cache" in events, f"events {events!r}")
+    check("…no 'Something went wrong', no handler error",
+          not any("Something went wrong" in o or "component error" in o
+                  for o in out), f"out {out!r}")
+    _names = "`app`, `app2`"
+    _line = en("update_host_dead", line=dead("dead", "timeout"),
+               names=_names)
+    check("…one line for the dead host, naming what was not tried",
+          final.split("\n").count(_line) == 1
+          and final.count("`app`") == 1, f"final {final!r}")
+    check("…the successes are in the same answer",
+          final.count("✅") == 3, f"final {final!r}")
+    check("…the argv is not", raw_free(final), f"final {final!r}")
+    check("…and the dead host is asked once — one netns read, no label "
+          "read per entry", press.get("hosts", {}).get("dead")
+          == "inspect --format", f"hosts {press.get('hosts')!r}")
+    cards = [o for o in out if "Update FAILED" in o]
+    check("…one failure card for the dead host on the other channels, "
+          "not one per entry", len(cards) == 1 and "dead" in cards[0],
+          f"cards {cards!r}")
+
+    # The other direction: without a dead host the answer has no such line.
+    rec, esc = d.run_scenario("multi", [d._c("updateall", ("host", "all")),
+                                        ("press", "updateall")])
+    final = d.STEP_TEXT[-1] if d.STEP_TEXT else ""
+    check("…and without a dead host, no such line",
+          not esc and "not tried" not in final and final.count("✅") == 2,
+          f"final {final!r}")
+
+    # Discord /update <name> over every host: the same, one job per host.
+    rec, esc = d.run_scenario("multi", [
+        ("add_pending", "web", "nginx:1.25", "dead"),
+        d._c("update", ("container", "web"), ("host", "all"))])
+    step = rec["steps"][-1] if rec["steps"] else {}
+    final = d.STEP_TEXT[-1] if d.STEP_TEXT else ""
+    check("Discord /update web host:all: a dead host is one line, the "
+          "others are updated",
+          not esc and "update_container@local:web" in step.get("events", [])
+          and "update_container@nas:web" in step.get("events", [])
+          and en("update_host_dead", line=dead("dead", "timeout"),
+                 names="`web`") in final.split("\n")
+          and "Something went wrong" not in final,
+          f"final {final!r}, events {step.get('events')!r}")
+
+    # ── 4. Web bulk update over a dead host (A03) ────────────────────────
+    P = w.P
+    rec, esc = w.run_scenario("multi", [
+        ("add_pending", "app", "img:1", "dead"),
+        ("add_pending", "app2", "img:2", "dead"),
+        P("/api/bulk", ("action", "update"),
+          ("names", "dead/app,dead/app2,web,nas/web"))])
+    step = rec["steps"][-1] if rec["steps"] else {}
+    out = step.get("out", [])
+    told = "\n".join(o for o in out if "telegram" in o or "Update" in o)
+    check("Web bulk update: a dead host first in the list ends nothing — "
+          "local and nas are updated",
+          not esc and not any("Web UI update error" in o for o in out)
+          and "web@local" not in (rec["state"].get("pending") or [])
+          and "web@nas" not in (rec["state"].get("pending") or []),
+          f"out {out!r}, pending {rec['state'].get('pending')!r}")
+    check("…the result reaches Telegram with one line for the dead host",
+          any(en("update_host_dead", line=dead("dead", "timeout"),
+                 names=_names) in o for o in out), f"out {out!r}")
+    check("…the dead host is asked once",
+          step.get("hosts", {}).get("dead") == "inspect --format",
+          f"hosts {step.get('hosts')!r}")
+    check("…and no argv in what anyone is told", raw_free(told),
+          f"told {told!r}")
+finally:
+    shutil.rmtree(m._TMP_ROOT, ignore_errors=True)
+    hostslib.forget_unreachable()
+
+
+# ── 5. Telegram "Update all" with a dead host (A20) ─────────────────────
+from telegram_bot import TelegramBot                        # noqa: E402
+from update_engine import UpdateEngine                      # noqa: E402
+
+
+class Ck:
+    """One host's checker: `dead` times out on every read."""
+
+    def __init__(self, label, dead=False):
+        self.label, self.dead = label, dead
+        self.netns_asked, self.updated = [], []
+        self.backend = types.SimpleNamespace(name=label)
+
+    def netns_target_name(self, name):
+        self.netns_asked.append(name)
+        if self.dead:
+            raise subprocess.TimeoutExpired(
+                ["docker", "-H", f"ssh://{self.label}", "inspect", name], 30)
+        return None
+
+    def update_container(self, name, image, **kw):
+        self.updated.append(name)
+        return True, "OK"
+
+    def image_version_label(self, image):
+        return ""
+
+
+class Host:
+    def __init__(self, name, checker, local=False):
+        self.name, self.checker, self.is_local = name, checker, local
+        self.endpoint = "" if local else f"ssh://{name}"
+        self.store = types.SimpleNamespace(
+            get_groups=lambda: {}, get_cooldown=lambda n: 0,
+            get_ask_before_major=lambda: [],
+            add_pending_major=lambda *a, **k: None)
+
+
+class Registry(list):
+    is_multi = True
+
+    def get(self, name):
+        return next((h for h in self if h.name == name), None)
+
+
+class OneHost(Registry):
+    """A single-host install: the local host and nothing else."""
+    is_multi = False
+
+
+def update_all(entries, lc, nc, one=False):
+    """`TelegramBot.run_updates(local checker, entries)` as "Update all"
+    calls it, with a status that is live (the sends answer a message id).
+    `one`: a single-host install (only `lc`). Returns (sends, edits,
+    enriched, removed, cards)."""
+    reg = (OneHost([Host("local", lc, local=True)]) if one else
+           Registry([Host("local", lc, local=True), Host("nas", nc)]))
+    e = UpdateEngine.__new__(UpdateEngine)
+    e._update_lock = threading.Lock()
+    e._update_queue, e._update_queue_lock = [], threading.Lock()
+    e._queued_selfupdate, e._updating, e._swap_in_flight = None, {}, False
+    e.hosts = reg
+    e.config = types.SimpleNamespace(pending_file="/nonexistent",
+                                     auto_update_all=False)
+    e.store = reg[0].store
+    e.store.get_pinned = lambda: []
+    e.store.get_autoupdate = lambda: []
+    e._is_major_bump = lambda u, c: (False, "", "")
+    e._display_name = lambda u: f"`{u['name']}`"
+    e._t = en
+    e._sleep = lambda s: None
+    enriched, cards = [], []
+    e._enrich_with_source_url = lambda ups: enriched.extend(
+        (u.get("host"), u["name"]) for u in ups)
+    e.notifier = types.SimpleNamespace(
+        send_update_result=lambda name, *a, **k: cards.append(name))
+    sends, edits, removed = [], [], []
+
+    def send(text, *a, **k):
+        sends.append((text, k))
+        return {"ok": True, "result": {"message_id": len(sends)}}
+    bot = types.SimpleNamespace(
+        engine=e, hosts=reg, config=e.config, t=en,
+        send_message=send,
+        edit_message_text=lambda mid, text, *a, **k: edits.append(text)
+        or True,
+        _display_name=e._display_name,
+        _process_update_batch=e._process_update_batch,
+        _remove_from_pending=removed.extend,
+        _run_queued_selfupdate=lambda: None)
+    sink = io.StringIO()
+    with contextlib.redirect_stdout(sink):
+        try:
+            TelegramBot.run_updates(bot, lc,
+                                    updates=[dict(u) for u in entries])
+        except Exception as ex:                             # noqa: BLE001
+            sends.append((f"raised {type(ex).__name__}: {ex}", {}))
+    return sends, edits, enriched, removed, cards
+
+
+NAS20 = [{"name": f"svc{i}", "image": f"img{i}:1", "host": "nas"}
+         for i in range(20)]
+lc, nc = Ck("local"), Ck("nas", dead=True)
+sends, edits, enriched, removed, cards = update_all(NAS20, lc, nc)
+alerts = [t for t, k in sends if k.get("once")]
+everything = "\n".join([t for t, _k in sends] + edits)
+check("Telegram Update all, 20 entries on a dead host: one netns read, "
+      "not 20", nc.netns_asked == ["svc0"], f"asked {nc.netns_asked!r}")
+check("…the dead host's entries are not handed to the link resolver",
+      [n for h, n in enriched if h == "nas"] == [], f"enriched {enriched!r}")
+check("…three messages that notify: the opening, one alert, the result",
+      len(sends) == 3 and len(alerts) == 1,
+      f"{len(sends)} sends, {len(alerts)} alerts: "
+      f"{[t[:60] for t, _k in sends]!r}")
+_all = ", ".join(f"`svc{i}`" for i in range(20))
+_nas_line = en("update_host_dead", line=dead("nas", "timeout"), names=_all)
+check("…the alert is the host's one line, naming all 20",
+      alerts == [_nas_line], f"alerts {alerts!r}")
+check("…the closing count says 20 failed",
+      en("sum_failed", n=20) in sends[-1][0] if sends else False,
+      f"last {sends[-1][0] if sends else None!r}")
+check("…no argv anywhere", raw_free(everything), f"{everything[:300]!r}")
+check("…one card for the other channels, not 20",
+      cards == ["nas"], f"cards {cards!r}")
+check("…nothing recreated there", nc.updated == [], f"{nc.updated!r}")
+
+# A single-host install whose own daemon hangs: the same, one alert.
+LOCAL3 = [{"name": f"app{i}", "image": f"img{i}:1"} for i in range(3)]
+lc = Ck("local", dead=True)
+sends, edits, enriched, removed, cards = update_all(LOCAL3, lc, None,
+                                                    one=True)
+alerts = [t for t, k in sends if k.get("once")]
+check("a single-host install whose daemon hangs: asked once, one alert "
+      "naming the three",
+      lc.netns_asked == ["app0"] and len(alerts) == 1
+      and "`app0`, `app1`, `app2`" in alerts[0] and len(sends) == 3,
+      f"asked {lc.netns_asked!r}, sends {[t[:60] for t, _k in sends]!r}")
+
+MIXED = ([{"name": "web", "image": "nginx:1", "host": "local"}]
+         + NAS20[:3] + [{"name": "db", "image": "pg:16", "host": "local"}])
+lc, nc = Ck("local"), Ck("nas", dead=True)
+sends, edits, enriched, removed, cards = update_all(MIXED, lc, nc)
+check("Telegram Update all over local and a dead nas: local is updated",
+      lc.updated == ["web", "db"], f"local {lc.updated!r}")
+check("…and its entries are enriched as before",
+      ("local", "web") in enriched and ("local", "db") in enriched,
+      f"enriched {enriched!r}")
+check("…nas costs one read",
+      nc.netns_asked == ["svc0"], f"asked {nc.netns_asked!r}")
+check("…and the snapshot leaves pending as every Update all does",
+      sorted(removed) == sorted([("local", "web"), ("local", "db")]
+                                + [("nas", f"svc{i}") for i in range(3)]),
+      f"removed {removed!r}")
+
+# The other direction: a host that answers is read per entry, as before.
+lc, nc = Ck("local"), Ck("nas")
+sends, edits, enriched, removed, cards = update_all(NAS20[:3], lc, nc)
+check("…and a host that answers has every entry read and updated",
+      nc.netns_asked == ["svc0", "svc1", "svc2"]
+      and nc.updated == ["svc0", "svc1", "svc2"]
+      and not [t for t, k in sends if k.get("once")],
+      f"asked {nc.netns_asked!r}, updated {nc.updated!r}")
+
+
+# A failure that is not the host's (an inspect the daemon refused for
+# one container) does not stop the others on that host being read.
+class OneBad(Ck):
+    def netns_target_name(self, name):
+        self.netns_asked.append(name)
+        if name == "svc0":
+            raise RuntimeError("Error: No such object: svc0")
+        return None
+
+
+lc, nc = Ck("local"), OneBad("nas")
+sends, edits, enriched, removed, cards = update_all(NAS20[:3], lc, nc)
+check("…and one container's own failure does not take its host down",
+      nc.netns_asked == ["svc0", "svc1", "svc2"]
+      and nc.updated == ["svc1", "svc2"], f"asked {nc.netns_asked!r}, "
+      f"updated {nc.updated!r}")
+
+
+# ── 6. The link breaks after the rename (A17) ───────────────────────────
+import update_checker                                       # noqa: E402
+from update_checker import UpdateChecker                    # noqa: E402
+
+R = lambda rc=0, out="", err="": types.SimpleNamespace(     # noqa: E731
+    returncode=rc, stdout=out, stderr=err)
+
+
+class Link:
+    """nas over SSH: answers until `web` is renamed, then (`cut`) every
+    call times out."""
+    name = "nas"
+
+    def __init__(self, cut=True, fail_run=None, refuse_back=False):
+        self.cut, self.fail_run = cut, fail_run
+        self.refuse_back = refuse_back
+        self.down = False
+        self.names = {"web"}
+
+    def _gone(self, what):
+        if self.down:
+            raise subprocess.TimeoutExpired(
+                ["docker", "-H", "ssh://nas", what], 30)
+
+    def rename(self, src, dst, timeout=None):
+        self._gone("rename")
+        if self.refuse_back and src.endswith("_old"):
+            return R(1, "", "Error: name already in use")
+        self.names.discard(src)
+        self.names.add(dst)
+        if self.cut:
+            self.down = True
+        return R()
+
+    def run(self, args, timeout=None):
+        self._gone(args[0] if args else "?")
+        if args[:1] == ["run"] and self.fail_run is not None:
+            raise self.fail_run
+        if args[:1] == ["inspect"] and "--format" in args:
+            return R(0 if args[-1] in self.names else 1, "id")
+        if args[:1] == ["inspect"]:
+            return R(0, json.dumps([{
+                "Name": "/web", "Config": {"Image": "nginx:1.25", "Env": [],
+                                           "Labels": {}},
+                "HostConfig": {"RestartPolicy": {"Name": "no"},
+                               "Binds": [], "PortBindings": {}},
+                "Mounts": []}]))
+        return R()
+
+    def __getattr__(self, verb):
+        if verb.startswith("_"):
+            raise AttributeError(verb)
+
+        def call(*a, **k):
+            self._gone(verb)
+            if verb == "rm" and a:
+                self.names.discard(a[0])
+            if verb == "start" and a:
+                return R(0 if a[0] in self.names else 1)
+            return R()
+        return call
+
+
+def standalone(link, data):
+    c = UpdateChecker.__new__(UpdateChecker)
+    c.config = types.SimpleNamespace(
+        docker_stop_timeout=10, container_cli="docker", debug=False,
+        inflight_file=os.path.join(data, "update_inflight.json"))
+    c._backend = link
+    for n in ("_debug", "_trace", "_save_history"):
+        setattr(c, n, lambda *a, **k: None)
+    c._lifecycle_timeout = lambda: 30
+    c._stop_container = lambda n, inspect_config=None: (True, "")
+    c._get_image_defaults = lambda img: {}
+    c._image_config = lambda img: {}
+    c._cgroup_version = lambda backend: 2
+    c._build_run_args = lambda *a, **k: ["docker", "run", "-d", "web"]
+    c._before_ref = lambda n, i: i
+    c._layer_farewell = lambda n: ""
+    c._tail_logs = lambda n, lines=10: ""
+    c._health_output = lambda n: ""
+    c._verify_running_image = lambda n, i: (True, "")
+    c._wait_healthy = lambda name, **kw: ("healthy", "running", "healthy")
+    c._get_image_created = lambda img: ""
+    c._get_image_size = lambda img: 0
+    c._get_image_version_label = lambda img: ""
+    c._format_version_arrow = lambda a, b: ""
+    c._compose_files = lambda cf, wd: []
+    c._audit_inspect_coverage = lambda config: None
+    journal = os.path.join(data, "update_inflight.nas.json")
+    sleep = update_checker.time.sleep
+    update_checker.time.sleep = lambda s: None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            ok, msg = c._update_standalone("web", "nginx:1.26")
+    except Exception as e:                                  # noqa: BLE001
+        ok, msg = None, f"raised {type(e).__name__}: {e}"
+    finally:
+        update_checker.time.sleep = sleep
+    return ok, str(msg), os.path.exists(journal)
+
+
+_data = tempfile.mkdtemp(prefix="f1-a17-")
+try:
+    ok, msg, kept = standalone(Link(), _data)
+    check("the link breaks after the rename and the rollback cannot reach "
+          "the host: the journal stays for the next start",
+          ok is False and kept, f"ok {ok!r}, kept {kept}, msg {msg!r}")
+    check("…and the message says the container is stopped as web_old",
+          "`web` is left stopped as `web_old`" in msg, f"msg {msg!r}")
+    _data2 = tempfile.mkdtemp(prefix="f1-a17-", dir=_data)
+    import recovery                                          # noqa: E402
+    cfg = types.SimpleNamespace(
+        inflight_file=os.path.join(_data, "update_inflight.json"))
+    back = types.SimpleNamespace(
+        ps=lambda **k: R(0, "web_old\n"),
+        rename=lambda a, b, **k: R(),
+        run=lambda *a, **k: R(), rm=lambda *a, **k: R())
+    said = recovery.recover_interrupted_update(cfg, back, en, host="nas")
+    check("…which the next start then restores",
+          said == en("recovery_restored", name="web @nas"), f"{said!r}")
+
+    # The other direction: the rollback reached the host — no journal left,
+    # no such clause.
+    ok, msg, kept = standalone(
+        Link(cut=False, fail_run=subprocess.TimeoutExpired(["run"], 120)),
+        _data2)
+    check("…and when the rollback did reach the host, the journal goes and "
+          "the message has no such clause",
+          ok is False and not kept and "left stopped" not in msg,
+          f"ok {ok!r}, kept {kept}, msg {msg!r}")
+    # A host that answers and refuses the rename back: not this case. The
+    # journal goes as before — kept, the next start would find whatever
+    # holds `web` and remove the backup.
+    _data3 = tempfile.mkdtemp(prefix="f1-a17-", dir=_data)
+    ok, msg, kept = standalone(
+        Link(cut=False, fail_run=RuntimeError("no such image"),
+             refuse_back=True), _data3)
+    check("…and a host that answers but refuses the rename back keeps the "
+          "old way: no journal left, no such clause",
+          ok is False and not kept and "left stopped" not in msg
+          and "stopped, as" not in msg,
+          f"ok {ok!r}, kept {kept}, msg {msg!r}")
+finally:
+    shutil.rmtree(_data, ignore_errors=True)
+
+
+# ── 7. A host that does not answer at start (A12) ───────────────────────
+import recovery                                             # noqa: E402
+
+_data = tempfile.mkdtemp(prefix="f1-a12-")
+try:
+    cfg = types.SimpleNamespace(
+        inflight_file=os.path.join(_data, "update_inflight.json"))
+    import time as _time
+    journal = recovery.inflight_path(cfg, "nas")
+    with open(journal, "w", encoding="utf-8") as f:
+        json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+                   "ts": _time.time()}, f)
+    deaf = types.SimpleNamespace(ps=lambda **k: R(1, "", "ssh: refused"))
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        said = recovery.recover_interrupted_update(cfg, deaf, en, host="nas")
+    check("a host that does not answer at start: the message says nothing "
+          "was tried and the next start tries again",
+          said == en("recovery_host_unreachable", name="web @nas",
+                     old="web_old"), f"said {said!r}")
+    check("…not that it needs a hand",
+          en("recovery_failed", name="web @nas", old="web_old") not in said,
+          f"said {said!r}")
+    check("…the journal stays", os.path.exists(journal))
+    check("…and the CLI's words go to the log", "could not list" in
+          log.getvalue(), f"log {log.getvalue()!r}")
+    # The other direction: a rename that was tried and failed still says
+    # it needs a hand.
+    refuse = types.SimpleNamespace(
+        ps=lambda **k: R(0, "web_old\n"),
+        rename=lambda a, b, **k: R(1, "", "no"))
+    said = recovery.recover_interrupted_update(cfg, refuse, en, host="nas")
+    check("…and a rename that was tried and failed still says it needs a "
+          "hand", said == en("recovery_failed", name="web @nas",
+                             old="web_old"), f"said {said!r}")
+    langs = sorted(f[:-5] for f in os.listdir(
+        os.path.join(HERE, "..", "app", "lang")) if f.endswith(".json"))
+    missing = []
+    for lang in langs:
+        with open(os.path.join(HERE, "..", "app", "lang", f"{lang}.json"),
+                  encoding="utf-8") as f:
+            table = json.load(f)
+        for key, holes in (("recovery_host_unreachable", ("{name}", "{old}")),
+                           ("update_host_dead", ("{line}", "{names}"))):
+            v = table.get(key, "")
+            if not v or any(h not in v for h in holes):
+                missing.append(f"{lang}:{key}")
+    check(f"…both new sentences in all {len(langs)} languages, with their "
+          "placeholders", len(langs) == 16 and not missing,
+          f"missing {missing!r}")
+finally:
+    shutil.rmtree(_data, ignore_errors=True)
+
+
+# ── 8. The scheduled pass asks every host itself (A78, A86) ─────────────
+import scheduler                                            # noqa: E402
+
+
+class Clock:
+    t = 50000.0
+
+    @classmethod
+    def monotonic(cls):
+        return cls.t
+
+
+class PassChecker:
+    def __init__(self, fail=None):
+        self.fail, self.checks = fail, 0
+
+    def check_all(self, **k):
+        self.checks += 1
+        if self.fail is not None:
+            raise self.fail
+        return []
+
+
+_real_time = hostslib.time
+hostslib.time = Clock
+try:
+    nas = types.SimpleNamespace(name="nas", is_local=False,
+                                endpoint="ssh://nas")
+    s = scheduler.Scheduler.__new__(scheduler.Scheduler)
+    s.hosts = types.SimpleNamespace(get=lambda n: nas if n == "nas" else None)
+    s.bot = types.SimpleNamespace(t=en)
+    TIMEOUT = subprocess.TimeoutExpired(["docker", "-H", "ssh://nas", "ps"],
+                                        30)
+
+    hostslib.forget_unreachable()
+    hostslib.remember(nas, "timed out")     # a read found it dead just now
+    ck = PassChecker()
+    try:
+        s._check_host(ck, "nas")
+        raised = None
+    except Exception as e:                                  # noqa: BLE001
+        raised = e
+    check("the scheduled pass asks a host a read found dead a moment ago",
+          ck.checks == 1 and raised is None,
+          f"checks {ck.checks}, raised {raised!r}")
+    check("…and its answer clears the memory for everyone",
+          hostslib.remembered_dead(nas) is None)
+
+    hostslib.forget_unreachable()
+    ck = PassChecker(fail=TIMEOUT)
+    try:
+        s._check_host(ck, "nas")
+        raised = None
+    except Exception as e:                                  # noqa: BLE001
+        raised = e
+    check("…a fresh failure is raised for the pass to report",
+          ck.checks == 1 and isinstance(raised, subprocess.TimeoutExpired),
+          f"raised {raised!r}")
+    check("…and remembered as before, for the chats and the Web",
+          hostslib.remembered_dead(nas) is not None)
+    ck2 = PassChecker()
+    try:
+        s._check_host(ck2, "nas")
+    except Exception:                                       # noqa: BLE001
+        pass
+    check("…and the next pass asks again, in the cooldown too",
+          ck2.checks == 1, f"checks {ck2.checks}")
+    # A read still skips it (the other direction: the memory itself is
+    # unchanged for the chats).
+    hostslib.forget_unreachable()
+    hostslib.remember(nas, "timed out")
+    import container_flags                                  # noqa: E402
+    ck3 = PassChecker()
+    walk = container_flags.check_on_hosts(
+        [nas], checker_for=lambda h: ck3, use_cache=True, t=en)
+    check("…while a chat's read still skips it in its cooldown",
+          ck3.checks == 0
+          and isinstance(walk[0].error, hostslib.StillUnreachable))
+finally:
+    hostslib.time = _real_time
+    hostslib.forget_unreachable()
+
+
+# ── 9. What a skipped host's words still say ────────────────────────────
+# Since F1 neither chat shows a skipped host's remembered words — both
+# say UX5's sentence. They still reach the Web's status page and a
+# `StillUnreachable`'s text, through `hosts.skipped_words`.
+_argv = ("Command '['docker', '-H', 'ssh://nas', 'ps', '-q']' timed out "
+         "after 30 seconds")
+check("a skipped host's remembered argv is said as the timeout, with the "
+      "seconds until the next try",
+      hostslib.skipped_words(_argv, 60, t=en)
+      == "no answer within 30 seconds (from the last try, not asked again "
+         "for 60s)", f"{hostslib.skipped_words(_argv, 60, t=en)!r}")
+
+
+failed = [k for k, v in checks.items() if not v]
+for k, v in checks.items():
+    print(f"  {'✅' if v else '❌'} {k}")
+print(f"\n{len(checks) - len(failed)}/{len(checks)} passed")
+print("FAIL" if failed else "PASS")
+sys.exit(1 if failed else 0)

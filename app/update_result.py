@@ -80,7 +80,10 @@ class Result:
     * `change` — the numbers behind `detail`, when the checker measured
       them (a `Detail`'s change);
     * `why` and `params` — what the engine decided, for a renderer to
-      word: `"raised"`; `"host_gone"` (host); `"group_aborted"` (group);
+      word: `"raised"`; `"host_gone"` (host); `"host_dead"` (names: a
+      host that did not answer, one `FAILED` for all of its entries,
+      none of them tried — `detail` is the clipped error, `name` empty);
+      `"group_aborted"` (group);
       `"major"` (old, new); for `KEPT` the answer `held_back` gave; for a
       `NOTE` `"cleanup_enospc"` (host, message), `"cleanup_between_updates"`
       (pct, threshold, message), `"cleanup_attempt_failed"` (error),
@@ -100,6 +103,15 @@ class Result:
 
     def param(self, key):
         return dict(self.params).get(key)
+
+    @property
+    def weight(self):
+        """How many containers this line is about in the closing count:
+        every entry a host that did not answer stands for, one for any
+        other line."""
+        if self.why == "host_dead":
+            return len(self.param("names") or ()) or 1
+        return 1
 
     @property
     def counted(self):
@@ -164,5 +176,7 @@ def count(lines):
     for line in lines or ():
         key = outcome(line)
         if key:
-            counts[key] = counts.get(key, 0) + 1
+            r = getattr(line, "result", None)
+            counts[key] = counts.get(key, 0) + (
+                r.weight if r is not None else 1)
     return counts

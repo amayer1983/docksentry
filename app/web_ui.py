@@ -8264,10 +8264,16 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # `held`: what the batch kept from running right before
                 # its update, pinned or excluded since the entry was
                 # written (Q16g). Those stay pending.
+                # `snapshot_fails_entry`: a host that stopped answering
+                # is one line in the result, and the hosts after it still
+                # run (F1). Measured on 0af5304: the timeout left the
+                # loop, nothing after it ran and nobody was told — only
+                # the log line below.
                 results, held = [], {}
                 for hname, hchecker, entries in batches:
                     r, _sc, _mp = engine._process_update_batch(
-                        entries, hchecker, auto=False, held=held)
+                        entries, hchecker, auto=False, held=held,
+                        snapshot_fails_entry=True)
                     results.extend(r)
                 # Drop the processed containers from pending (atomic); the file
                 # may hold others this action didn't touch — including another

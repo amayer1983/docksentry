@@ -154,11 +154,18 @@ def main():
         def ps(self, **kw):
             return types.SimpleNamespace(returncode=1, stdout="")
 
-    # The reason is appended on this path — it is the one message where a
-    # technical detail earns its place, because somebody has to go and look.
-    out = recover_interrupted_update(cfg, Broken())
-    checks["an unreadable daemon is survived"] = out.startswith("recovery_failed")
-    checks["…and says what went wrong"] = "could not list" in out
+    # Nothing was tried on this path, and the next start tries again — so
+    # it says that, not "needs a hand" (F1, A12). The reason went into the
+    # message until F1; it goes to the log now, as for every dead host.
+    import contextlib
+    import io
+    _log = io.StringIO()
+    with contextlib.redirect_stdout(_log):
+        out = recover_interrupted_update(cfg, Broken())
+    checks["an unreadable daemon is survived"] = (
+        out == "recovery_host_unreachable")
+    checks["…and the log says what went wrong"] = (
+        "could not list" in _log.getvalue())
 
     # ── the hard-kill discriminator ──────────────────────────────
     # This is the whole reason it can be reported at all now.
@@ -176,7 +183,8 @@ def main():
     for lang in available_languages():
         t = get_translator(lang)
         for key in ("startup_hard_kill", "recovery_restored", "recovery_stale",
-                    "recovery_failed", "recovery_gone"):
+                    "recovery_failed", "recovery_gone",
+                    "recovery_host_unreachable"):
             out = t(key, name="web", old="web_old")
             if out == key or "{" in out:
                 bad.append(f"{lang}/{key}")

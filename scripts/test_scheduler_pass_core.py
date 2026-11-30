@@ -941,6 +941,12 @@ GOLDEN = {
         'hold',
         'pass begin',
         'check local',
+        # Changed on purpose in F1: the second pass asks nas although
+        # the first one found it dead a minute ago (A86). It answers, so
+        # its update runs and it is reported back; until F1 it was
+        # skipped, logged again and left in the memory.
+        'check nas',
+        'handle media on nas',
         'check pve',
         'handle dns on pve',
         'pass end PASS',
@@ -951,6 +957,7 @@ GOLDEN = {
         'told tell ⚠️ `nas` unreachable (Docker is not answering) | others ⚠️ Host `nas` could not be checked: no answer within N seconds',
         'told tell ⚠️ Host `pve` could not be checked: batch broke',
         "told send ✅ cleaned 1 image [('auto', True)]",
+        'told tell ✅ Host `nas` is reachable again — it is back in the scheduled check.',
         'told tell ✅ Host `pve` is reachable again — it is back in the scheduled check.',
         "told send ✅ cleaned 1 image [('auto', True)]",
         'log Scheduler started with schedule: * * * * *',
@@ -959,12 +966,7 @@ GOLDEN = {
         'log Scheduled check error on pve: batch broke',
         'log Auto cleanup: ✅ cleaned 1 image',
         'log Scheduled check triggered at 2026-11-20 03:01',
-        # The one line changed on purpose since 467d45d (should-fix batch,
-        # 29.11.): a host skipped in its cooldown is logged with its raw
-        # words, without a read's "not asked again for N s".
-        "log Scheduled check error on nas: Command '['docker', '-H', 'ssh://nas', 'ps']' timed out after N seconds",
         'log Auto cleanup: ✅ cleaned 1 image',
-        "memory nas: Command '['docker', '-H', 'ssh://nas', 'ps']' timed out after N seconds",
     ],
     'pass: three hosts, a broken daemon is asked again': [
         'hold',

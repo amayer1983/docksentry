@@ -1316,11 +1316,14 @@ class DiscordBot:
         # the core, so this says the same as Telegram about the same
         # endpoint.
         #
-        # The endpoint goes out as typed: unlike Telegram's, a managed
-        # host's name is not looked up here (`readouts.hostcheck_target`).
+        # A managed host's name stands for its endpoint, as in Telegram
+        # (`readouts.hostcheck_target`): the dead-host sentence points
+        # here by name when it cannot say why (UX5), and until F1 this
+        # answered that name with "not an endpoint I speak".
         _ep = ((opts or {}).get("check") or "").strip()
         if _ep:
-            return self._hostcheck_text(_ep)
+            return self._hostcheck_text(
+                readouts.hostcheck_target(self.hosts, _ep))
         rows = readouts.host_rows(self.hosts)
         if rows is None:
             return self.t("hosts_single")
@@ -1405,13 +1408,19 @@ class DiscordBot:
         overview = status_render.collect_overview(
             targets, backend_for=self._backend_for, t=self.t,
             use_cache=True)
-        gone = dict(overview.unreachable)
+        gone = {g.name: g for g in overview.unreachable}
         lines = []
         for host in targets:
             host_name = getattr(host, "name", "") or LOCAL_HOST
             if host_name in gone:
-                lines.append(self.t("host_unreachable_short",
-                                    host=host_name, error=gone[host_name]))
+                # Telegram's sentence (UX5, F1): why in a few words, the
+                # next try from the memory, the SSH hint under it; the
+                # CLI's words go to the log. No "not counted above":
+                # this overview has no count.
+                _g = gone[host_name]
+                lines.append(self._dead_line(_g.host or host,
+                                             _g.raw or _g.why)
+                             + ("\n" + _g.hint if _g.hint else ""))
                 continue
             tag = self._label(host)
             for seen_on, cfg in overview.inspected:
@@ -1458,6 +1467,12 @@ class DiscordBot:
                 raise_alone=False, use_cache=True,
                 t=self.t) if walk else ():
             if hc.error is not None:
+                # A host that did not answer: Telegram's sentence (UX5,
+                # F1). One whose daemon answered and something else
+                # failed (the registry) keeps its own words.
+                if container_flags.host_lost(hc.error):
+                    found.append(self._dead_line(hc.host, hc.error))
+                    continue
                 found.append(self.t("host_check_failed",
                                     host=getattr(hc.host, "name", "local"),
                                     error=self._check_error(hc.error)))
@@ -1477,22 +1492,20 @@ class DiscordBot:
             return self.t("chan_all_up_to_date")
         return self._clip("**Updates available**\n" + "\n".join(found))
 
-    def _check_error(self, error):
-        """A failed host's words for /check, cut to 80 characters. For a
-        host skipped because its last try failed, the cut is made on its
-        words and the clause saying so comes after whole: cut at 80, the
-        seconds until the next try would be the part that goes. The
-        words are made a person's first, so the cut cannot hide that
-        Python's argv was a timeout. A cut there ends in an ellipsis:
-        with the clause behind it, "…port 22: Con (from the last try…"
-        read the stub as a word."""
-        import errfmt
+    def _dead_line(self, host, error):
+        """The one sentence for a host that did not answer, as Telegram's
+        `_dead_line` says it for a read: the seconds until it is asked
+        again come from the dead-host memory (`hosts.dead_words`)."""
         import hosts as hostslib
-        if isinstance(error, hostslib.StillUnreachable):
-            words = errfmt.human(error.reason or "", self.t)
-            if len(words) > 80:
-                words = words[:79].rstrip() + "…"
-            return hostslib.skipped_words(words, error.retry_in, t=self.t)
+        dead = hostslib.remembered_dead(host)
+        return hostslib.dead_words(host, error, self.t,
+                                   retry_in=dead[1] if dead else 0)
+
+    def _check_error(self, error):
+        """A failed host's words for /check, cut to 80 characters: a host
+        whose daemon answered and something else failed (the registry).
+        A host that did not answer, or was skipped because its last try
+        did not, is `_dead_line` since F1 and never gets here."""
         return str(error)[:80]
 
     def _cmd_updates(self, *, aim=None):
@@ -2544,9 +2557,13 @@ class DiscordBot:
                 # differently from the other two.
                 # `held`: pinned or excluded right before the update
                 # (Q16g). Its line says so, and its entry stays pending.
+                # `snapshot_fails_entry`: a host that stopped answering
+                # is its own entry's failure, not the end of the command
+                # for the hosts after it (F1).
                 held = {}
                 results, _ok, _major = self.engine._process_update_batch(
-                    [target], checker, auto=False, held=held)
+                    [target], checker, auto=False, held=held,
+                    snapshot_fails_entry=True)
                 lines.extend(self._result_lines(results))
                 key = (host_name_of(host), target["name"])
                 if key not in held:
@@ -2667,9 +2684,16 @@ class DiscordBot:
                 # from each entry's `host` key, but the checker that
                 # actually recreates is a single parameter — a batch must
                 # not mix hosts.
+                # `snapshot_fails_entry`: a host that stopped answering
+                # is one line, and the hosts after it still run (F1).
+                # Measured on 0af5304: the timeout left the loop, the
+                # reply was "Something went wrong" with Python's argv,
+                # the hosts after it were never updated and the results
+                # of the ones before were not said.
                 held = {}
                 results, _ok, _major = self.engine._process_update_batch(
-                    entries, checker, auto=False, held=held)
+                    entries, checker, auto=False, held=held,
+                    snapshot_fails_entry=True)
                 lines.extend(self._result_lines(results))
                 self._drop_pending([(host_name_of(host), u["name"])
                                     for u in entries

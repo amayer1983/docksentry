@@ -2658,7 +2658,11 @@ class UpdateChecker:
              start it.
 
         Returns True when the old container was restored and started.
+        `self._rollback_left` is `old_name` afterwards when the backup is
+        still under that name because the rename back did not happen (or
+        could not be confirmed), None otherwise.
         """
+        self._rollback_left = None
         if not self._container_exists(old_name):
             self._debug(f"  Rollback: no {old_name} backup to restore — "
                         f"leaving {name} untouched")
@@ -2683,6 +2687,7 @@ class UpdateChecker:
                         f"trying the rename anyway")
         if not self._rename_container(old_name, name):
             self._debug(f"  Rollback: could not restore {old_name} → {name}")
+            self._rollback_left = old_name
             return False
         try:
             start = self.backend.start(name,
@@ -5318,6 +5323,10 @@ class UpdateChecker:
 
         layer_note = self._layer_farewell(name)
 
+        # Whether this run wrote the journal, and whether its rename to
+        # `<name>_old` is known to have happened: the `except` below
+        # keeps the journal when the rollback could not undo that (F1).
+        journaled = renamed = False
         # Recreate container: stop, rename old, create new with same config, start, remove old
         try:
             # Get full container config for recreation
@@ -5453,6 +5462,7 @@ class UpdateChecker:
             # named that way and renaming theirs would be worse than the
             # bug.
             self._mark_inflight(name, old_name, image)
+            journaled = True
             rename = self.backend.rename(name, old_name, timeout=self._lifecycle_timeout())
             if getattr(rename, "returncode", 0) != 0:
                 # Never proceed on an unverified backup: the recreate below
@@ -5464,6 +5474,7 @@ class UpdateChecker:
                 msg = f"Couldn't back up the container before recreating: {err}"
                 self._save_history(name, image, False, msg)
                 return False, msg
+            renamed = True
             self._debug(f"  Renamed to: {old_name}")
 
             # Build docker run command from inspect config — single
@@ -5621,7 +5632,33 @@ class UpdateChecker:
             # leaves `name` untouched when no "<name>_old" backup exists —
             # so if the exception happened before we ever stopped/renamed
             # the original, the user's still-running container is safe.
+            self._rollback_left = None
             self._rollback_to_old(name, f"{name}_old")
+            left = getattr(self, "_rollback_left", None)
+            from container_flags import host_lost
+            if journaled and left and host_lost(e):
+                # The rollback could not put the backup back, and what
+                # failed was the host not answering — the link broke after
+                # the rename and every call times out. Only then: with a
+                # host that answers, the next start would find whatever
+                # holds `<name>` and remove the backup. Measured on 0af5304: the journal was
+                # deleted here anyway, the container stayed stopped as
+                # `<name>_old` with nothing to bring it back, and the
+                # message was only the timeout. The journal stays for the
+                # next start (`recovery`), and the message says where the
+                # container is.
+                if renamed:
+                    where = (f"`{name}` is left stopped as `{left}`; the "
+                             f"next start of Docksentry tries to bring it "
+                             f"back")
+                else:
+                    where = (f"`{name}` is stopped, as `{name}` or as "
+                             f"`{left}` — the host did not answer to say "
+                             f"which; the next start of Docksentry looks "
+                             f"again")
+                msg = f"Error: {clip(e)} — {where}"
+                self._save_history(name, image, False, msg)
+                return False, msg
             self._save_history(name, image, False, clip(e))
             self._clear_inflight()
             return False, f"Error: {clip(e)}"

@@ -2562,7 +2562,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1 · `local`\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result* · `local`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `local`: 1 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@local only=['web']", 'update_container@local:web'],
         raised=None),
     ('single', '/update web'): dict(
@@ -2573,7 +2573,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result:* 1 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@local only=['web']", 'update_container@local:web'],
         raised=None),
     ('multi', '/update web*'): dict(
@@ -2584,7 +2584,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1 · `local`\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result* · `local`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `local`: 1 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@local only=['web', 'webdav']", 'update_container@local:web'],
         raised=None),
     ('single', '/update web*'): dict(
@@ -2595,7 +2595,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result:* 1 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@local only=['web', 'webdav']", 'update_container@local:web'],
         raised=None),
     ('multi', '/update web @nas'): dict(
@@ -2607,7 +2607,7 @@ EXPECTED = {
              '<edit> *Update Result* · `nas`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `nas`: 1 updated'],
         hosts={'local': 'inspect --format t=5',
-               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@nas only=['web']", 'update_container@nas:web'],
         raised=None),
     ('single', '/update web @nas'): dict(
@@ -2627,8 +2627,8 @@ EXPECTED = {
              '<edit> ⏳ Updating · 2/2\n\n🖥 `local`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n🖥 `nas`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result:*\n\n🖥 `local`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n🖥 `nas`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result:* 2 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=5, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10',
-               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10',
+        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=5, inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10',
+               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10',
                'dead': 'ps -a --format',
                'refused': 'ps -a --format',
                'flaky': 'ps -a --format'},
@@ -2701,8 +2701,8 @@ EXPECTED = {
              '<edit> ⏳ Updating · 2/2\n\n🖥 `local`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n🖥 `nas`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result:*\n\n🖥 `local`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n🖥 `nas`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result:* 2 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=5, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10',
-               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10',
+        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=5, inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10',
+               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10',
                'dead': 'ps -a --format',
                'refused': 'ps -a --format',
                'flaky': 'ps -a --format'},
@@ -2762,7 +2762,7 @@ EXPECTED = {
              '<edit> *Update Result* · `nas`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `nas`: 1 updated'],
         hosts={'local': 'inspect --format t=5',
-               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@nas only=['web']", 'update_container@nas:web'],
         raised=None),
     ('single', '/update @NAS web'): dict(
@@ -2778,7 +2778,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1 · `local`\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result* · `local`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `local`: 1 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@local only=['web']", 'update_container@local:web'],
         raised=None),
     ('single', '/update web\t @local  '): dict(
@@ -5594,7 +5594,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1 · `local`\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result* · `local`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `local`: 1 updated'],
-        hosts={'local': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        hosts={'local': 'inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=['update_container@local:web'],
         raised=None),
     ('single', '/updateall'): dict(
@@ -5604,7 +5604,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result:* 1 updated'],
-        hosts={'local': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        hosts={'local': 'inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=['update_container@local:web'],
         raised=None),
     ('multi', '/updateall web'): dict(
@@ -5664,7 +5664,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1 · `nas`\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result* · `nas`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `nas`: 1 updated'],
-        hosts={'nas': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        hosts={'nas': 'inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=['update_container@nas:web'],
         raised=None),
     ('single', '/updateall @nas'): dict(
@@ -5681,8 +5681,8 @@ EXPECTED = {
              '<edit> ⏳ Updating · 2/2\n\n🖥 `local`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n🖥 `nas`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result:*\n\n🖥 `local`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n🖥 `nas`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result:* 2 updated'],
-        hosts={'local': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10',
-               'nas': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        hosts={'local': 'inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10',
+               'nas': 'inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=['update_container@local:web', 'update_container@nas:web'],
         raised=None),
     ('single', '/updateall @all'): dict(
@@ -5707,7 +5707,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1 · `local`\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result* · `local`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `local`: 1 updated'],
-        hosts={'local': 'inspect --format t=10, inspect --format t=5, inspect --format, inspect --format t=10'},
+        hosts={'local': 'inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=['update_container@local:web'],
         raised=None),
     ('single', '/updateall @local'): dict(

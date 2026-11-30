@@ -125,7 +125,13 @@ def recover_interrupted_update(config, backend, t=None, host=None):
         # Docksentry after a power cut. Nothing was touched, so the note
         # stays for the next boot. Until the P1 review it was deleted
         # here, and no later boot looked again (measured on c896381).
-        return _t("recovery_failed", name=label, old=old_name) + f" ({e})"[:120]
+        # Said as what happened (F1): nothing tried, the host did not
+        # answer, the next start tries again. It used to share "could
+        # not be restored automatically, it needs a hand" with a rename
+        # that was tried and failed. The CLI's words go to the log.
+        print(f"Recovery of {label}: the host did not answer, the note "
+              f"stays for the next start ({str(e)[:200]})")
+        return _t("recovery_host_unreachable", name=label, old=old_name)
 
     try:
         live = name in present

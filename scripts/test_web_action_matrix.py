@@ -2556,8 +2556,8 @@ EXPECTED = {
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': ['web@nas'],
                'audit': ['{"action": "/connections", "actor": "admin", "detail": '
@@ -2576,8 +2576,8 @@ EXPECTED = {
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/connections", "actor": "admin", "detail": '
@@ -2596,8 +2596,8 @@ EXPECTED = {
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/connections", "actor": "admin", "detail": '
@@ -2631,8 +2631,8 @@ EXPECTED = {
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': ['web@nas'],
                'audit': ['{"action": "/api/update", "actor": "admin", "detail": {"name": '
@@ -2648,8 +2648,8 @@ EXPECTED = {
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/update", "actor": "admin", "detail": {"name": '
@@ -2661,8 +2661,8 @@ EXPECTED = {
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/update", "actor": "admin", "detail": {"name": '
@@ -2678,8 +2678,8 @@ EXPECTED = {
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest) @nas: '
                         'updated (stand-in)'],
-                'hosts': {'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10'},
+                'hosts': {'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10'},
                 'events': ['update_container@nas:web']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/update", "actor": "admin", "detail": {"name": '
@@ -2750,13 +2750,20 @@ EXPECTED = {
     ('multi', 'update: dead/web pending'): {'steps': [{'do': 'add_pending web nginx:1.25 dead'},
                {'do': 'POST /api/update name=dead/web',
                 'http': '303 | Location: /?update=started',
-                'out': ["<log> Web UI update error: Command '['docker', '-H', "
-                        "'ssh://dead', 'inspect', '--format', "
+                'out': ['<log> Host dead did not answer during the update, not tried: web '
+                        "(Command '['docker', '-H', 'ssh://dead', 'inspect', '--format', "
                         "'{{.HostConfig.NetworkMode}}', 'web']' timed out after 30 "
-                        'seconds'],
-                'hosts': {'dead': 'inspect --format t=10, inspect --format t=5 ×2, inspect '
-                                  '--format'}}],
-     'state': {'pending': ['web@local', 'web@nas', 'web@dead'],
+                        'seconds)',
+                        '<webhook ok> {"container": "web", "detail": "Not tried: the host '
+                        'did not answer (no answer within 30 seconds)", "event": '
+                        '"update_result", "image": "nginx:1.25", "source_url": "", '
+                        '"success": false}',
+                        '<telegram> *Update Result:*\n'
+                        '\n'
+                        '⚠️ `dead` unreachable (Docker is not answering) — not tried: '
+                        '`web`'],
+                'hosts': {'dead': 'inspect --format'}}],
+     'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/update", "actor": "admin", "detail": {"name": '
                          '"dead/web"}, "source": "web", "target": "dead/web"}'],
                'backups': 1}},
@@ -3032,8 +3039,8 @@ EXPECTED = {
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=gone'}],
@@ -3053,8 +3060,8 @@ EXPECTED = {
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=gone'}],
@@ -3070,8 +3077,8 @@ EXPECTED = {
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=gone'}],
@@ -3101,8 +3108,8 @@ EXPECTED = {
                         'self-update...',
                         '<webhook ok> {"event": "message", "text": "🚀 Container updates '
                         'finished — starting the queued self-update..."}'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web', 'selfupdate.run target=None']}],
      'state': {'pending': ['web@nas'],
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": "web"}',
@@ -3129,8 +3136,8 @@ EXPECTED = {
                         'self-update...',
                         '<webhook ok> {"event": "message", "text": "🚀 Container updates '
                         'finished — starting the queued self-update..."}'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web', 'selfupdate.run target=None']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": "web"}',
@@ -3150,8 +3157,8 @@ EXPECTED = {
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": "web"}',
@@ -3416,10 +3423,10 @@ EXPECTED = {
                         '(stand-in)\n'
                         '✅ [web](https://github.com/example/web/releases/latest) @nas: '
                         'updated (stand-in)'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10',
-                          'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10',
+                          'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web', 'update_container@nas:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
@@ -3436,8 +3443,8 @@ EXPECTED = {
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
@@ -3450,8 +3457,8 @@ EXPECTED = {
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
@@ -3467,8 +3474,8 @@ EXPECTED = {
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': ['web@nas'],
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
@@ -3484,8 +3491,8 @@ EXPECTED = {
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
@@ -3497,8 +3504,8 @@ EXPECTED = {
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
@@ -3829,9 +3836,9 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=5 ×2, inspect '
-                                   '--format ×2, inspect --format t=10 ×2'},
+                'hosts': {'local': 'inspect --format ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10, inspect --format '
+                                   't=5 ×2, inspect --format t=10 ×2'},
                 'events': ['update_container@local:web', 'update_container@local:db']}],
      'state': {'pending': ['web@nas'],
                'audit': ['{"action": "/api/group_save", "actor": "admin", "detail": '
@@ -3861,9 +3868,9 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=5 ×2, inspect '
-                                   '--format ×2, inspect --format t=10 ×2'},
+                'hosts': {'local': 'inspect --format ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10, inspect --format '
+                                   't=5 ×2, inspect --format t=10 ×2'},
                 'events': ['update_container@local:web', 'update_container@local:db']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/group_save", "actor": "admin", "detail": '
@@ -3888,9 +3895,9 @@ EXPECTED = {
                         '<webhook ok> {"container": "db", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "postgres:16", "source_url": '
                         '"https://hub.docker.com/_/postgres", "success": true}'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=5 ×2, inspect '
-                                   '--format ×2, inspect --format t=10 ×2'},
+                'hosts': {'local': 'inspect --format ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10, inspect --format '
+                                   't=5 ×2, inspect --format t=10 ×2'},
                 'events': ['update_container@local:web', 'update_container@local:db']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/group_save", "actor": "admin", "detail": '

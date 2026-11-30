@@ -842,10 +842,10 @@ checks["…and the queued local web ran after it"] = (
 checks["…both entries are out of the file"] = (row._pending() == [])
 _done(row)
 
-# The batch's side of it, with two entries on the dead host: a failure
-# per container when asked for it (what run_keys asks), and the raise it
-# has always been without (Update all, the scheduler, the Web UI; T5
-# pins the Web UI's answer).
+# The batch's side of it, with two entries on the dead host: asked for
+# it (what run_keys, every manual batch and since F1 Discord and the Web
+# UI ask), the host is asked once and is one failure line naming both,
+# one card; without it (the scheduler) the raise it has always been.
 row, rec = _world()
 row.backends["nas"].mode = "dead"
 _nas_ck = next(h.checker for h in row.bot.engine.hosts if h.name == "nas")
@@ -866,12 +866,15 @@ def _dead_batch(**kw):
 
 
 _lines, _ok = _dead_batch(snapshot_fails_entry=True)
-checks["dead host, batch asked to: one failure line per container"] = (
-    len(_lines) == 2 and all(ln.startswith("❌") and "timed out" in ln
-                             for ln in _lines) and _ok == 0)
-checks["…and a failure card for each"] = (
-    [(r[0], r[2]) for r in rec.results]
-    == [("web", False), ("media", False)])
+_line = getattr(_lines[0], "result", None) if len(_lines) == 1 else None
+checks["dead host, batch asked to: one failure line for the host, naming "
+       "both (F1)"] = (
+    _line is not None and _line.why == "host_dead"
+    and _line.kind == "failed"
+    and set(_line.param("names") or ()) == {"web", "media"}
+    and "timed out" in _line.detail and _ok == 0)
+checks["…and one failure card for the host"] = (
+    [(r[0], r[2]) for r in rec.results] == [("nas", False)])
 del rec.results[:]
 checks["…and without it the batch raises, as it always has"] = (
     _dead_batch() == (["raised TimeoutExpired"], None) and rec.results == [])

@@ -1097,11 +1097,12 @@ GUARDED = [
      '                self.send_message("x")',
      "test_hostcheck.py"),
 
-    ("…and the Discord option reaches it too",
-     "app/discord_bot.py",
-     "        if _ep:\n            return self._hostcheck_text(_ep)\n",
-     '        if _ep:\n            return "x"\n',
-     "test_hostcheck.py"),
+    ('…and the Discord option reaches it too',
+     'app/discord_bot.py',
+     '            return self._hostcheck_text(\n'
+     '                readouts.hostcheck_target(self.hosts, _ep))\n',
+     '            return "x"\n',
+     'test_hostcheck.py'),
     ("EXCLUDE_CONTAINERS keeps a container out of every run",
      "app/update_checker.py",
      '            if name_matches(name, self.config.exclude_containers):',
@@ -2034,10 +2035,11 @@ GUARDED = [
     # Q11c review: a host that stops answering, and a link lookup that
     # raises, on the single update.
     ("A netns snapshot that raises is that container's failure, not the batch's",
-     "app/update_engine.py",
-     '                snapshot_failed[(_host_of(u), u["name"])] = e\n                continue\n',
+     'app/update_engine.py',
+     '                snapshot_failed[(_host_of(u), u["name"])] = e\n'
+     '                from container_flags import host_lost\n',
      '                raise  # MUTATION: the snapshot takes the batch with it\n',
-     "test_single_update_report.py"),
+     'test_single_update_report.py'),
 
     ("…and only when asked: without it the batch raises, as it always has",
      "app/update_engine.py",
@@ -2051,11 +2053,11 @@ GUARDED = [
      "                    proactive_cleanup=False,\n                    held=held)\n",
      "test_single_update_report.py"),
 
-    ("…and nothing is recreated after it",
-     "app/update_engine.py",
+    ('…and nothing is recreated after it',
+     'app/update_engine.py',
      '                    raise snapshot_failed[(u_host, u["name"])]\n',
-     '                    pass  # MUTATION: runs without the owner\'s name\n',
-     "test_single_update_report.py"),
+     "                    pass  # MUTATION: runs without the owner's name\n",
+     'test_dead_host_everywhere.py'),
 
     ("A single update looks up its link before 'Updating …' is said",
      "app/update_engine.py",
@@ -2207,8 +2209,8 @@ GUARDED = [
 
     ('…without the result line a second time',
      'app/update_engine.py',
-     '                        if line not in said:\n',
-     '                        if True:\n',
+     '                        if line not in said and getattr(getattr(\n',
+     '                        if True or getattr(getattr(\n',
      'test_single_update_report.py'),
 
     ("Telegram's drain finds a queued container's group",
@@ -4553,16 +4555,14 @@ GUARDED = [
      "                    raise RuntimeError(err)\n",
      "test_discord_dispatch_matrix.py"),
 
-    ("Discord /status: a host that does not answer the overview is named "
-     "unreachable",
-     "app/discord_bot.py",
-     "            if host_name in gone:\n"
-     "                lines.append(self.t(\"host_unreachable_short\",\n"
-     "                                    host=host_name, error=gone[host_name]))\n"
-     "                continue\n",
-     "            if host_name in gone:\n"
-     "                continue\n",
-     "test_discord_dispatch_matrix.py"),
+    ('Discord /status: a host that does not answer the overview is named unreachable',
+     'app/discord_bot.py',
+     '                _g = gone[host_name]\n'
+     '                lines.append(self._dead_line(_g.host or host,\n'
+     '                                             _g.raw or _g.why)\n'
+     '                             + ("\\n" + _g.hint if _g.hint else ""))\n',
+     '                pass\n',
+     'test_discord_dispatch_matrix.py'),
 
     # W4: Telegram's glob /status, /check and /update go through
     # find_on_hosts too, so a dead or refused host is named instead of
@@ -4782,8 +4782,8 @@ GUARDED = [
 
     ("Discord /status puts the SSH hint under an unreachable host's line",
      'app/discord_bot.py',
-     'host=host_name, error=gone[host_name]))',
-     'host=host_name, error=gone[host_name].split("\\n")[0]))',
+     '                             + ("\\n" + _g.hint if _g.hint else ""))\n',
+     '                             )\n',
      'test_discord_dispatch_matrix.py'),
 
     ("Discord /status <name> that does not resolve still narrows the overview",
@@ -4981,7 +4981,7 @@ GUARDED = [
      'app/discord_bot.py',
      '        return str(error)[:80]\n',
      '        return str(error)\n',
-     'test_discord_dispatch_matrix.py'),
+     'test_dead_host_everywhere.py'),
 
     ("Discord /check names the host that could not be checked",
      'app/discord_bot.py',
@@ -5009,35 +5009,6 @@ GUARDED = [
      'app/discord_bot.py',
      '                raise_alone=False, use_cache=True,\n',
      '                raise_alone=False, use_cache=False,\n',
-     'test_discord_dispatch_matrix.py'),
-
-    ("Discord /check keeps a skipped host's clause whole after the cut",
-     'app/discord_bot.py',
-     '            return hostslib.skipped_words(words, error.retry_in, t=self.t)\n',
-     '            return str(error)[:80]\n',
-     'test_discord_dispatch_matrix.py'),
-
-    ("…and cuts the skipped host's words to 80, as a fresh failure's",
-     'app/discord_bot.py',
-     '            if len(words) > 80:\n'
-     '                words = words[:79].rstrip() + "…"\n',
-     '            if False:\n'
-     '                words = words[:79].rstrip() + "…"\n',
-     'test_discord_dispatch_matrix.py'),
-
-    ("…with an ellipsis at the cut, so the stub before the clause is not "
-     "read as a word",
-     'app/discord_bot.py',
-     '                words = words[:79].rstrip() + "…"\n',
-     '                words = words[:80]\n',
-     'test_discord_dispatch_matrix.py'),
-
-    ("…after making them a person's, so the cut cannot leave the argv",
-     'app/discord_bot.py',
-     '            words = errfmt.human(error.reason or "", self.t)\n'
-     '            if len(words) > 80:\n',
-     '            words = error.reason or ""\n'
-     '            if len(words) > 80:\n',
      'test_discord_dispatch_matrix.py'),
 
     ("Discord /status <container> does not ask a remembered host for the name",
@@ -5170,18 +5141,20 @@ GUARDED = [
     # remote lookup ten seconds; /update never does. Every mutation was
     # applied by hand in a scratch copy and turned its procedure red
     # without a traceback.
-    ("a chat command does not wait 30 s on a host found dead a moment ago",
+    ('a chat command does not wait 30 s on a host found dead a moment ago',
      'app/container_flags.py',
      '    for host in walk:\n'
-     '        dead = _hosts.remembered_dead(host) if use_cache else None\n',
+     '        dead = (_hosts.remembered_dead(host)\n'
+     '                if use_cache and not ask_dead else None)\n',
      '    for host in walk:\n'
      '        dead = None\n',
      'test_check_on_hosts.py'),
 
-    ("…and /status then /check on Telegram does not ask the dead host again",
+    ('…and /status then /check on Telegram does not ask the dead host again',
      'app/container_flags.py',
      '    for host in walk:\n'
-     '        dead = _hosts.remembered_dead(host) if use_cache else None\n',
+     '        dead = (_hosts.remembered_dead(host)\n'
+     '                if use_cache and not ask_dead else None)\n',
      '    for host in walk:\n'
      '        dead = None\n',
      'test_telegram_dispatch_matrix.py'),
@@ -5568,9 +5541,7 @@ GUARDED = [
      '        reason = errfmt.human(reason or "", t)\n',
      '    try:\n'
      '        reason = reason or ""\n',
-     # Since UX5 Telegram says a skipped host in its own sentence;
-     # Discord still says the remembered words.
-     'test_discord_dispatch_matrix.py'),
+     'test_dead_host_everywhere.py'),
 
     ("a Telegram read's failure moves the backoff the Web page sees",
      'app/hosts.py',
@@ -5614,7 +5585,7 @@ GUARDED = [
      'app/lang/en.json',
      '"host_skipped_retry": "{error} (from the last try, not asked again for {seconds}s)"',
      '"host_skipped_retry": "{error} (from a moment ago, not asked again for {seconds}s)"',
-     'test_discord_dispatch_matrix.py'),
+     'test_dead_host_everywhere.py'),
 
     ("Telegram /status takes the cache",
      'app/telegram_bot.py',
@@ -8486,11 +8457,9 @@ GUARDED = [
     # c896381).
     ('a host unreachable at boot keeps its journal for the next boot',
      'app/recovery.py',
-     '        # here, and no later boot looked again (measured on c896381).\n'
-     '        return _t(',
-     '        # here, and no later boot looked again (measured on c896381).\n'
+     '        print(f"Recovery of {label}: the host did not answer, the note "\n',
      '        clear_inflight(config, host)\n'
-     '        return _t(',
+     '        print(f"Recovery of {label}: the host did not answer, the note "\n',
      'test_parallel_hosts.py'),
 
     ('…and the recovery message names the host',
@@ -12845,16 +12814,6 @@ GUARDED = [
      '        finally:\n            self._auto_pass_end(auto_pass)\n\n',
      '        except BaseException:\n            raise\n        self._auto_pass_end(auto_pass)\n\n',
      'test_scheduler_pass_core.py'),
-    ("a host skipped in its cooldown is reported without a read's next try",
-     'app/scheduler.py',
-     '        raw = (err.reason if isinstance(err, hostslib.StillUnreachable)\n               else err)\n',
-     '        raw = err\n',
-     'test_scheduler_dead_hosts.py'),
-    ("…and logged without it",
-     'app/scheduler.py',
-     '                said = (e.reason if isinstance(e, hostslib.StillUnreachable)\n                        else e)\n',
-     '                said = e\n',
-     'test_scheduler_dead_hosts.py'),
     ("the swap hands the helper the log path quoted",
      'app/selfupdate.py',
      '        run_script = logged_script(update_script, ctx.config.data_dir)\n',
@@ -12910,10 +12869,10 @@ GUARDED = [
      '            box.drain(self.STOP_GRACE)\n',
      '            pass\n',
      'test_scheduler_offthread.py'),
-    ('the scheduled check skips a remote host in its cooldown',
+    ('the scheduled check asks a host in its cooldown all the same (F1)',
      'app/scheduler.py',
-     '            checker_for=lambda _h: checker, use_cache=True,\n',
-     '            checker_for=lambda _h: checker, use_cache=False,\n',
+     '            checker_for=lambda _h: checker, use_cache=True, ask_dead=True,\n',
+     '            checker_for=lambda _h: checker, use_cache=True, ask_dead=False,\n',
      'test_scheduler_dead_hosts.py'),
     ("…it finds the host behind a check's name",
      'app/scheduler.py',
@@ -13479,16 +13438,20 @@ GUARDED = [
     # ── K3: the channels render from the data ──
     ("Discord /update renders the batch's lines itself",
      'app/discord_bot.py',
-     '                    [target], checker, auto=False, held=held)\n'
+     '                    [target], checker, auto=False, held=held,\n'
+     '                    snapshot_fails_entry=True)\n'
      '                lines.extend(self._result_lines(results))\n',
-     '                    [target], checker, auto=False, held=held)\n'
+     '                    [target], checker, auto=False, held=held,\n'
+     '                    snapshot_fails_entry=True)\n'
      '                lines.extend(r + "." for r in results)\n',
      'test_result_lines.py'),
     ("Discord /updateall renders the batch's lines itself",
      'app/discord_bot.py',
-     '                    entries, checker, auto=False, held=held)\n'
+     '                    entries, checker, auto=False, held=held,\n'
+     '                    snapshot_fails_entry=True)\n'
      '                lines.extend(self._result_lines(results))\n',
-     '                    entries, checker, auto=False, held=held)\n'
+     '                    entries, checker, auto=False, held=held,\n'
+     '                    snapshot_fails_entry=True)\n'
      '                lines.extend(r + "." for r in results)\n',
      'test_result_lines.py'),
     ("…from each line's Result",
@@ -13773,11 +13736,11 @@ GUARDED = [
      "                    self._walk_hosts(lambda c, _name: c.check_all(),\n",
      "                    self._walk_hosts(self._check_host,\n",
      "test_scheduler_pass_core.py"),
-    ("the cron pass checks through the memory of dead hosts",
-     "app/scheduler.py",
-     "        auto_updated = self._walk_hosts(self._check_host,\n",
-     "        auto_updated = self._walk_hosts(lambda c, _n: c.check_all(),\n",
-     "test_scheduler_pass_core.py"),
+    ("the cron pass leaves a host's failure in the memory of dead hosts",
+     'app/scheduler.py',
+     '        auto_updated = self._walk_hosts(self._check_host,\n',
+     '        auto_updated = self._walk_hosts(lambda c, _n: c.check_all(),\n',
+     'test_scheduler_dead_hosts.py'),
     ("a cron minute in maintenance mode ends the round early",
      "app/scheduler.py",
      "            return TICK_MAINTENANCE\n",
@@ -14099,6 +14062,167 @@ GUARDED = [
      '                                        + ("1" if no_pw else "password"))\n',
      '                                        + "1")\n',
      'test_write_failed_says_so.py'),
+
+    # F1: a dead host, said and handled the same everywhere.
+    ("Discord /hosts check dials a managed host's endpoint, as Telegram's does",
+     'app/discord_bot.py',
+     '                readouts.hostcheck_target(self.hosts, _ep))\n',
+     '                _ep)\n',
+     'test_dead_host_everywhere.py'),
+    ("Discord /status says a host that did not answer in UX5's sentence",
+     'app/discord_bot.py',
+     '                lines.append(self._dead_line(_g.host or host,\n'
+     '                                             _g.raw or _g.why)\n',
+     '                lines.append(self.t("host_unreachable_short",\n'
+     '                                    host=host_name, error=_g.why)\n',
+     'test_dead_host_everywhere.py'),
+    ("Discord /check says a host that did not answer in UX5's sentence",
+     'app/discord_bot.py',
+     '                if container_flags.host_lost(hc.error):\n'
+     '                    found.append(self._dead_line(hc.host, hc.error))\n',
+     '                if False:\n'
+     '                    found.append(self._dead_line(hc.host, hc.error))\n',
+     'test_dead_host_everywhere.py'),
+    ('…with the seconds until a read asks again, from the memory',
+     'app/discord_bot.py',
+     '                                   retry_in=dead[1] if dead else 0)\n',
+     '                                   retry_in=0)\n',
+     'test_dead_host_everywhere.py'),
+    ('Discord /updateall: a dead host is one line and the hosts after it run',
+     'app/discord_bot.py',
+     '                    entries, checker, auto=False, held=held,\n'
+     '                    snapshot_fails_entry=True)\n',
+     '                    entries, checker, auto=False, held=held,\n'
+     '                    snapshot_fails_entry=False)\n',
+     'test_dead_host_everywhere.py'),
+    ('Discord /update over several hosts: a dead one does not end it',
+     'app/discord_bot.py',
+     '                    [target], checker, auto=False, held=held,\n'
+     '                    snapshot_fails_entry=True)\n',
+     '                    [target], checker, auto=False, held=held,\n'
+     '                    snapshot_fails_entry=False)\n',
+     'test_dead_host_everywhere.py'),
+    ('Web bulk update: a dead host is one line and the hosts after it run',
+     'app/web_ui.py',
+     '                        entries, hchecker, auto=False, held=held,\n'
+     '                        snapshot_fails_entry=True)\n',
+     '                        entries, hchecker, auto=False, held=held,\n'
+     '                        snapshot_fails_entry=False)\n',
+     'test_dead_host_everywhere.py'),
+    ('a host that did not answer is asked once per batch, not per entry',
+     'app/update_engine.py',
+     '            if _host_of(u) in dead_hosts:\n',
+     '            if False:\n',
+     'test_dead_host_everywhere.py'),
+    ("…only for a host that did not answer, not one container's failure",
+     'app/update_engine.py',
+     '                if host_lost(e):\n'
+     '                    dead_hosts[_host_of(u)] = e\n',
+     '                if True:\n'
+     '                    dead_hosts[_host_of(u)] = e\n',
+     'test_dead_host_everywhere.py'),
+    ('…and a timeout makes it so',
+     'app/update_engine.py',
+     '                if host_lost(e):\n'
+     '                    dead_hosts[_host_of(u)] = e\n',
+     '                if False:\n'
+     '                    dead_hosts[_host_of(u)] = e\n',
+     'test_dead_host_everywhere.py'),
+    ('…its entries are not handed to the link resolver',
+     'app/update_engine.py',
+     '            if dead_hosts else updates)\n',
+     '            if False else updates)\n',
+     'test_dead_host_everywhere.py'),
+    ('…none of its entries is tried or said on its own',
+     'app/update_engine.py',
+     '                if u_host in dead_hosts:\n',
+     '                if False:\n',
+     'test_dead_host_everywhere.py'),
+    ('…the batch says one line for the host',
+     'app/update_engine.py',
+     '            _say(update_result.Result(\n',
+     '            (update_result.Result(\n',
+     'test_dead_host_everywhere.py'),
+    ("…one card for a host's many entries",
+     'app/update_engine.py',
+     '            if len(entries) == 1:\n',
+     '            if True:\n',
+     'test_dead_host_everywhere.py'),
+    ('…and a single entry keeps its own card',
+     'app/update_engine.py',
+     '            if len(entries) == 1:\n',
+     '            if False:\n',
+     'test_single_update_report.py'),
+    ('…counted as every entry it stands for',
+     'app/update_result.py',
+     '            return len(self.param("names") or ()) or 1\n',
+     '            return 1\n',
+     'test_dead_host_everywhere.py'),
+    ("…worded as UX5's sentence and the names not tried",
+     'app/result_render.py',
+     '    if r.why == "host_dead":\n',
+     '    if False:\n',
+     'test_dead_host_everywhere.py'),
+    ('…and alerted once, though it does not start with ❌',
+     'app/live_status.py',
+     '    raw = [x for _h, ls in lines for x in ls]\n',
+     '    raw = [str(x) for _h, ls in lines for x in ls]\n',
+     'test_dead_host_everywhere.py'),
+    ('…on a single-host install too',
+     'app/live_status.py',
+     '        return [str(x) for x in lines], list(lines)\n',
+     '        return [str(x) for x in lines], [str(x) for x in lines]\n',
+     'test_dead_host_everywhere.py'),
+    ('the link breaks after the rename: the journal stays for the next start',
+     'app/update_checker.py',
+     '            if journaled and left and host_lost(e):\n',
+     '            if False:\n',
+     'test_dead_host_everywhere.py'),
+    ('…only when the host did not answer',
+     'app/update_checker.py',
+     '            if journaled and left and host_lost(e):\n',
+     '            if journaled and left:\n',
+     'test_dead_host_everywhere.py'),
+    ('…when the rollback could not put the backup back',
+     'app/update_checker.py',
+     '            self._rollback_left = old_name\n',
+     '            pass\n',
+     'test_dead_host_everywhere.py'),
+    ('…and the message says it is stopped as <name>_old',
+     'app/update_checker.py',
+     '            renamed = True\n',
+     '            renamed = False\n',
+     'test_dead_host_everywhere.py'),
+    ('a host that does not answer at start: nothing was tried, the next start tries again',
+     'app/recovery.py',
+     '        return _t("recovery_host_unreachable", name=label, old=old_name)\n',
+     '        return _t("recovery_failed", name=label, old=old_name)\n',
+     'test_dead_host_everywhere.py'),
+    ('…and the scheduled check still remembers a fresh failure for the others',
+     'app/scheduler.py',
+     '            checker_for=lambda _h: checker, use_cache=True, ask_dead=True,\n',
+     '            checker_for=lambda _h: checker, use_cache=False, ask_dead=True,\n',
+     'test_scheduler_dead_hosts.py'),
+    ("…and a chat's read still skips a host in its cooldown",
+     'app/container_flags.py',
+     '                if use_cache and not ask_dead else None)\n',
+     '                if False else None)\n',
+     'test_dead_host_everywhere.py'),
+    ('…while the scheduled pass asks it',
+     'app/container_flags.py',
+     '                if use_cache and not ask_dead else None)\n',
+     '                if use_cache else None)\n',
+     'test_dead_host_everywhere.py'),
+    ("the dead host's sentence names what was not tried, in every language",
+     'app/lang/de.json',
+     '"update_host_dead": "{line} — nicht versucht: {names}",',
+     '"update_host_dead": "{line} — nicht versucht",',
+     'test_dead_host_everywhere.py'),
+    ("…and the start's sentence too",
+     'app/lang/fr.json',
+     '`{old}` reste tel quel ; le prochain',
+     '`x` reste tel quel ; le prochain',
+     'test_dead_host_everywhere.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The scheduler asks the memory of hosts that just failed.
+"""The scheduler writes the memory of hosts that just failed.
 
 `hosts.remembered_dead` is one memory for every read: a remote host that
 did not answer is not asked again until its cooldown is over, 60 s
@@ -16,10 +16,12 @@ clock and sleep, the memory's clock (`hosts.time`), and the docker
 reads — a backend whose `ps` times out like an unreachable SSH host,
 or answers. What is counted is whether the host was asked.
 
-Both directions every time: a host in its cooldown is not asked, and
-without the cooldown it is; the local host is asked whatever happens;
-a host that answers is forgotten, so its next failure starts the
-backoff from the beginning.
+Both directions every time: a host in its cooldown is not asked by the
+monitor, and without the cooldown it is; the scheduled check asks it
+all the same since F1 (its answer decides the host's updates until the
+next cron match) and still leaves a fresh failure in the memory; the
+local host is asked whatever happens; a host that answers is
+forgotten, so its next failure starts the backoff from the beginning.
 
 Exits non-zero on any failure.
 """
@@ -352,8 +354,11 @@ s = scheduler.Scheduler(_config(cron_schedule="* * * * *"), local_chk, bot,
                         hosts=reg)
 crashed = drive(s, 3)
 # Rounds at 03:00:00, 03:00:30 (same minute, no check) and 03:01:00.
-check("a remote host that timed out in the scheduled check is not asked "
-      "again in its cooldown", crashed is None and nas_chk.checks == 1,
+# Since F1 the pass asks a host in its cooldown all the same: its answer
+# decides the host's updates until the next cron match (A86).
+check("a remote host that timed out in the scheduled check is asked again "
+      "by the next pass, in its cooldown too",
+      crashed is None and nas_chk.checks == 2,
       f"nas checks {nas_chk.checks}, crashed {crashed!r}")
 check("…while the local host is checked on every pass",
       local_chk.checks == 2, f"local checks {local_chk.checks}")
@@ -371,7 +376,9 @@ crashed = drive(s, 3)
 check("without a cooldown the remote host is checked on every pass",
       crashed is None and nas_chk.checks == 2, f"nas checks {nas_chk.checks}")
 
-# Found dead by a chat a moment ago: the pass does not ask.
+# Found dead by a chat a moment ago, answering again at cron time: the
+# pass asks it (F1). Until F1 it did not, and reported a host that
+# answers as down (A86, measured on 0af5304).
 fresh()
 hosts.mark_unreachable("nas", str(TIMEOUT))
 nas_chk = Checker(Backend())
@@ -380,19 +387,32 @@ bot = Bot()
 s = scheduler.Scheduler(_config(cron_schedule="* * * * *"),
                         reg.get("local").checker, bot, hosts=reg)
 crashed = drive(s, 1)
-check("a host a chat just found dead is not asked by the scheduled pass",
-      crashed is None and nas_chk.checks == 0, f"nas checks {nas_chk.checks}")
-check("…and the pass says it could not be checked",
-      any("nas" in x for x in bot.told), f"told {bot.told!r}")
-# The words a read would add ("not asked again for 60s") are a read's
-# next try, not the scheduler's: its next try is its next pass.
+check("a host a chat just found dead is asked by the scheduled pass",
+      crashed is None and nas_chk.checks == 1, f"nas checks {nas_chk.checks}")
+check("…and, answering, is not reported as down",
+      not any("nas" in x for x in bot.told), f"told {bot.told!r}")
+check("…and is forgotten for the chats too",
+      hosts.remembered_dead(reg.get("nas")) is None,
+      f"{hosts.remembered_dead(reg.get('nas'))!r}")
+
+# The same, still dead: a fresh failure, reported with its own words.
+fresh()
+hosts.mark_unreachable("nas", "earlier words")
+nas_chk = Checker(Backend(), fail=TIMEOUT)
+reg = registry(Checker(Backend()), nas_chk)
+bot = Bot()
+s = scheduler.Scheduler(_config(cron_schedule="* * * * *"),
+                        reg.get("local").checker, bot, hosts=reg)
+crashed = drive(s, 1)
 import errfmt                                               # noqa: E402
-check("…the other channels get the reason without a read's next try",
-      bot.others == [T("host_check_failed", host="nas",
-                       error=errfmt.human(str(TIMEOUT), T))],
-      f"others {bot.others!r}")
+check("a host still dead at cron time is asked and reported with this "
+      "try's words", crashed is None and nas_chk.checks == 1
+      and bot.others == [T("host_check_failed", host="nas",
+                           error=errfmt.human(str(TIMEOUT), T))],
+      f"checks {nas_chk.checks}, others {bot.others!r}")
 check("…and so does the log line",
       "Scheduled check error on nas" in LOG.getvalue()
+      and "earlier words" not in LOG.getvalue()
       and "not asked again" not in LOG.getvalue(),
       f"log {LOG.getvalue()!r}")
 

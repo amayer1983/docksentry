@@ -1077,13 +1077,16 @@ def w3d_checks():
                f"or escaped", clean)
         yield (f"[{setup}] W3d /status {label}: names "
                f"{', '.join(named)} as unreachable, once each",
-               all(text.count(f"⚠ `{h}` unreachable: ") == 1
+               all(text.count(f"⚠️ `{h}` unreachable (") == 1
                    for h in named))
         yield (f"[{setup}] W3d /status {label}: never says 'not found'",
                bool(text) and "not found" not in text.lower())
         if refused:
-            yield (f"[{setup}] W3d /status {label}: shows what ssh said",
-                   refused in text)
+            # Since F1 UX5's sentence, as Telegram: why in a few words,
+            # what ssh said in the log.
+            yield (f"[{setup}] W3d /status {label}: says why in a few "
+                   f"words, not what ssh said",
+                   refused not in text and "unreachable (" in text)
     # Pinned as measured, not judged: found on a later host, the answer
     # is that host's detail, and the dead and refused hosts the lookup
     # passed on the way are not mentioned — the same first-host-wins rule
@@ -1248,11 +1251,12 @@ def w5d_checks():
         hostdiag._home_ssh = real_home
     hint = get_translator("en")("hostdiag_ssh_no_dir", dir=m._NO_SSH_DIR)
     yield ("[multi] W5d /status: the SSH hint stands under the refused "
-           "host's line", f"⚠ `refused` unreachable: {denied}\n{hint}" in dc)
+           "host's line",
+           f"{_w7d_dead('refused', 'ssh_login')}\n{hint}" in dc)
     yield ("[multi] W5d /status: …the hint Telegram shows for it",
            hint in tg and dc.count(hint) == 1)
     yield ("[multi] W5d /status: the dead host is named once, without a "
-           "hint of its own", dc.count("⚠ `dead` unreachable: ") == 1
+           "hint of its own", dc.count("⚠️ `dead` unreachable (") == 1
            and dc.count(hint) == 1)
     # The version label (@NotRetarded's ollama) stays on every line now
     # that the inspect comes from the shared walk.
@@ -1268,8 +1272,8 @@ def w5d_checks():
 #: first failure's cooldown is the full 60 s. A read that finds a remote
 #: host dead or refused leaves it in the memory; the next read within the
 #: cooldown does not ask it — not its `ps`, not its check, not its
-#: `ps -a` for a name — and names it with the words it gave and the
-#: seconds left. The name lookup of /status <container> gives a remote
+#: `ps -a` for a name — and names it with the seconds left (since F1 in
+#: UX5's sentence, as Telegram; the words it gave until then). The name lookup of /status <container> gives a remote
 #: host ten seconds, like Telegram's, and what it learns is what the
 #: overview after it says. Autocomplete gives every host three seconds
 #: (Discord drops a later answer), skips a remembered host, and marks
@@ -1277,11 +1281,6 @@ def w5d_checks():
 #: that waits ten. A check failure the daemon answered (flaky: its
 #: registry) is not remembered. Writes ask anew; the local host is never
 #: skipped.
-_W7D_LATER = " (from the last try, not asked again for 60s)"
-_W7D_DEAD_PS = ("Command '['docker', '-H', 'ssh://dead', 'ps', '-q']' "
-                "timed out after 10 seconds")
-_W7D_REFUSED = "ssh: connect to host 192.0.2.30 port 22: Connection refused"
-_W7D_REFUSED_CHECK = "could not list containers (rc=255): " + _W7D_REFUSED
 
 
 def _w7d_seq(setup, steps, modes=None):
@@ -1308,12 +1307,21 @@ def _w7d_ok(steps, texts, esc, n):
                         for s in steps))
 
 
-def _w7d_gone(host, words):
-    return f"⚠ `{host}` unreachable: {words}"
+#: Why each of the matrix's broken hosts did not answer, in UX5's words.
+_DEAD_KIND = {"dead": "timeout", "refused": "refused"}
 
 
-def _w7d_failed(host, words):
-    return f"⚠️ Host `{host}` could not be checked: {words}"
+def _w7d_dead(host, kind=None, seconds=60):
+    """UX5's sentence for a host that did not answer, as both chats say
+    it since F1 (Discord said the CLI's words until then): why in a few
+    words and, for a read, the seconds the memory still skips it — the
+    full 60 on the frozen clock."""
+    from i18n import get_translator
+    t = get_translator("en")
+    why = t(f"host_dead_{kind or _DEAD_KIND[host]}", host=host)
+    if seconds:
+        return t("host_dead_retry", host=host, why=why, seconds=seconds)
+    return t("host_dead", host=host, why=why)
 
 
 def _w7d_auto(steps, i):
@@ -1337,14 +1345,13 @@ def w7d_checks():
     # /status, then /status: dead and refused are not asked again.
     steps, texts, esc = _w7d_seq("multi", [_c("status"), _c("status")])
     ok = _w7d_ok(steps, texts, esc, 2)
-    want = texts[0].replace(
-        _w7d_gone("dead", _W7D_DEAD_PS),
-        _w7d_gone("dead", "no answer within 10 seconds" + _W7D_LATER)).replace(
-        _w7d_gone("refused", _W7D_REFUSED),
-        _w7d_gone("refused", _W7D_REFUSED + _W7D_LATER)) if ok else None
+    # Since F1 both answers say UX5's sentence, the seconds from the
+    # memory: on the frozen clock the second is the first, word for word.
     yield ("[multi] W7d /status then /status: dead and refused named with "
-           "their words and the seconds left, the rest as before",
-           ok and want != texts[0] and texts[1] == want)
+           "the sentence and the seconds left, the rest as before",
+           ok and _w7d_dead("dead") in texts[0].split("\n")
+           and _w7d_dead("refused") in texts[0].split("\n")
+           and texts[1] == texts[0])
     yield ("[multi] W7d /status then /status: …neither is asked, every "
            "other host as the first time",
            ok and steps[1].get("hosts") == {
@@ -1355,11 +1362,9 @@ def w7d_checks():
     steps, texts, esc = _w7d_seq("multi", [_c("status"), _c("check")])
     ok = _w7d_ok(steps, texts, esc, 2)
     yield ("[multi] W7d /status then /check: dead and refused say the "
-           "remembered words, the clause whole",
-           ok and _w7d_failed("dead", "no answer within 10 seconds"
-                              + _W7D_LATER) in texts[1].split("\n")
-           and _w7d_failed("refused", _W7D_REFUSED + _W7D_LATER)
-           in texts[1].split("\n"))
+           "sentence with the seconds left",
+           ok and _w7d_dead("dead") in texts[1].split("\n")
+           and _w7d_dead("refused") in texts[1].split("\n"))
     yield ("[multi] W7d /status then /check: …neither is asked or checked, "
            "the others are",
            ok and asked(steps[1], "dead") is None
@@ -1370,11 +1375,10 @@ def w7d_checks():
     # /check, then /status: what the check learnt; flaky is asked.
     steps, texts, esc = _w7d_seq("multi", [_c("check"), _c("status")])
     ok = _w7d_ok(steps, texts, esc, 2)
-    yield ("[multi] W7d /check then /status: the check's words, remembered",
-           ok and _w7d_gone("dead", "no answer within 30 seconds"
-                            + _W7D_LATER) in texts[1]
-           and _w7d_gone("refused", _W7D_REFUSED_CHECK + _W7D_LATER)
-           in texts[1])
+    yield ("[multi] W7d /check then /status: what the check learnt, said "
+           "as the sentence",
+           ok and _w7d_dead("dead") in texts[1].split("\n")
+           and _w7d_dead("refused") in texts[1].split("\n"))
     yield ("[multi] W7d /check then /status: …dead and refused not asked, "
            "flaky (its registry failed, not its daemon) asked",
            ok and asked(steps[1], "dead") is None
@@ -1387,14 +1391,11 @@ def w7d_checks():
     lines = texts[1].split("\n") if ok else []
     flaky = [ln for ln in (texts[0].split("\n") if ok else [])
              if ln.startswith("⚠️ Host `flaky`")]
-    # The cut is marked: "…port 22: Con (from the last try…" read the
-    # stub as a word, since the clause follows it.
-    yield ("[multi] W7d /check then /check: the words cut to 80 with an "
-           "ellipsis at the cut, then the clause whole",
-           ok and _w7d_failed("dead", "no answer within 30 seconds"
-                              + _W7D_LATER) in lines
-           and _w7d_failed("refused", _W7D_REFUSED_CHECK[:79] + "…"
-                           + _W7D_LATER) in lines)
+    yield ("[multi] W7d /check then /check: dead and refused say the "
+           "sentence, nothing of the CLI's words",
+           ok and _w7d_dead("dead") in lines
+           and _w7d_dead("refused") in lines
+           and "Command '[" not in texts[1] and "ssh:" not in texts[1])
     yield ("[multi] W7d /check then /check: …dead and refused not asked, "
            "flaky checked again and said as the first time",
            ok and asked(steps[1], "dead") is None
@@ -1403,9 +1404,7 @@ def w7d_checks():
            and len(flaky) == 1 and flaky[0] in lines)
 
     # /status <container>: the lookup's short probe, and its memory.
-    for host, words, fresh in (
-            ("dead", "no answer within 10 seconds", "dead"),
-            ("refused", _W7D_REFUSED, "refused")):
+    for host, fresh in (("dead", "dead"), ("refused", "refused")):
         steps, texts, esc = _w7d_seq(
             "multi", [_c("status", ("container", "web"), ("host", host))])
         ok = _w7d_ok(steps, texts, esc, 1)
@@ -1413,7 +1412,7 @@ def w7d_checks():
                f"asks once, ten seconds, and the overview says what it "
                f"learnt",
                ok and asked(steps[0], fresh) == "ps -a --format t=10"
-               and texts[0] == _w7d_gone(host, words + _W7D_LATER))
+               and texts[0] == _w7d_dead(host))
         steps, texts, esc = _w7d_seq(
             "multi", [_c("status"),
                       _c("status", ("container", "web"), ("host", host))])
@@ -1421,8 +1420,7 @@ def w7d_checks():
         yield (f"[multi] W7d /status then /status container:web host:{host}:"
                f" not asked at all",
                ok and asked(steps[1], host) is None
-               and texts[1].startswith(_w7d_gone(host, ""))
-               and texts[1].endswith(_W7D_LATER))
+               and texts[1] == _w7d_dead(host))
     steps, texts, esc = _w7d_seq(
         "multi", [_c("status"), _c("status", ("container", "cache"))])
     ok = _w7d_ok(steps, texts, esc, 2)
@@ -1499,23 +1497,26 @@ def w7d_checks():
            and (asked(steps[2], "nas") or "").startswith("ps -a --format t=10")
            and left == [60.0])
 
-    # A skipped host's check line: the words made a person's BEFORE the
-    # cut, so a long host name cannot leave the reader Python's argv.
+    # A skipped host's check line, remembered as a long argv: since F1
+    # UX5's sentence, so the reader never gets Python's argv (until F1
+    # the words were made a person's before an 80-character cut).
     import types
     import discord_bot
     from i18n import get_translator
     argv = ("Command '['docker', '-H', 'ssh://backup-server.internal."
             "example', 'ps', '--format', '{{.Names}}|{{.Image}}']' timed "
             "out after 30 seconds")
+    _bk = types.SimpleNamespace(name="backup", is_local=False)
     try:
-        said = discord_bot.DiscordBot._check_error(
-            types.SimpleNamespace(t=get_translator("en")),
-            hostslib.StillUnreachable("x", argv, 60))
+        with contextlib.redirect_stdout(io.StringIO()):
+            said = discord_bot.DiscordBot._dead_line(
+                types.SimpleNamespace(t=get_translator("en")), _bk,
+                hostslib.StillUnreachable("x", argv, 60))
     except Exception as e:                              # noqa: BLE001
         said = f"raised {type(e).__name__}: {e}"
     yield ("[multi] W7d /check, a skipped host remembered as a long argv: "
            "says the timeout, not the argv",
-           said == "no answer within 30 seconds" + _W7D_LATER)
+           said == _w7d_dead("backup", "timeout", seconds=0))
 
     # A write asks anew: /stop after a /status that found dead and refused
     # is the fresh /stop, call for call.
@@ -1896,8 +1897,9 @@ EXPECTED = {
                         '⚪ `db` — `postgres:16` — ⏱ ?\n'
                         '🟢 `web` @nas — `nginx:1.25` — ⏱ ?\n'
                         '⚪ `media` @nas — `jellyfin/jellyfin:10.9` — ⏱ ?\n'
-                        "⚠ `dead` unreachable: Command '['docker', '-H', 'ssh://dead', "
-                        "'ps', '-q']' timed out after 10 seconds…#20d73b0bc5  []"],
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's\n'
+                        '⚠️ `refused` unreachable (connecti…#15327e66e8  []'],
                 'hosts': {'local': 'ps -q t=10, inspect t=10, image inspect --format t=10 '
                                    '×3',
                           'nas': 'ps -q t=10, inspect t=10, image inspect --format t=10 ×2',
@@ -1940,8 +1942,9 @@ EXPECTED = {
                         '⚪ `db` — `postgres:16` — ⏱ ?\n'
                         '🟢 `web` @nas — `nginx:1.25` — ⏱ ?\n'
                         '⚪ `media` @nas — `jellyfin/jellyfin:10.9` — ⏱ ?\n'
-                        "⚠ `dead` unreachable: Command '['docker', '-H', 'ssh://dead', "
-                        "'ps', '-q']' timed out after 10 seconds…#20d73b0bc5  []"],
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's\n'
+                        '⚠️ `refused` unreachable (connecti…#15327e66e8  []'],
                 'hosts': {'local': 'ps -q t=10, inspect t=10, image inspect --format t=10 '
                                    '×3',
                           'nas': 'ps -q t=10, inspect t=10, image inspect --format t=10 ×2',
@@ -2054,10 +2057,9 @@ EXPECTED = {
                          '"web", "host": "zzz"}, "source": "discord"}']}},
     ('multi', '/status container:web*'): {'steps': [{'do': "cmd /status container:'web*'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> ⚠ `dead` unreachable: no answer within 10 seconds (from '
-                        'the last try, not asked again for 60s)\n'
-                        '⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: '
-                        'Connection refused (from the last try, not asked again for 60s)  '
+                        '<edit> ⚠️ `dead` unreachable (Docker is not answering) · next try '
+                        'in 60 s\n'
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s  '
                         '[]'],
                 'hosts': {'local': 'ps -a --format, ps -q t=10, inspect t=10',
                           'nas': 'ps -a --format t=10, ps -q t=10, inspect t=10',
@@ -2087,10 +2089,9 @@ EXPECTED = {
                          '"web*", "host": "nas"}, "source": "discord"}']}},
     ('multi', '/status container:web* host:all'): {'steps': [{'do': "cmd /status container:'web*' host:'all'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> ⚠ `dead` unreachable: no answer within 10 seconds (from '
-                        'the last try, not asked again for 60s)\n'
-                        '⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: '
-                        'Connection refused (from the last try, not asked again for 60s)  '
+                        '<edit> ⚠️ `dead` unreachable (Docker is not answering) · next try '
+                        'in 60 s\n'
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s  '
                         '[]'],
                 'hosts': {'local': 'ps -a --format, ps -q t=10, inspect t=10',
                           'nas': 'ps -a --format t=10, ps -q t=10, inspect t=10',
@@ -2121,10 +2122,9 @@ EXPECTED = {
                          '"web*", "host": "zzz"}, "source": "discord"}']}},
     ('multi', '/status container:nosuch'): {'steps': [{'do': "cmd /status container:'nosuch'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> ⚠ `dead` unreachable: no answer within 10 seconds (from '
-                        'the last try, not asked again for 60s)\n'
-                        '⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: '
-                        'Connection refused (from the last try, not asked again for 60s)  '
+                        '<edit> ⚠️ `dead` unreachable (Docker is not answering) · next try '
+                        'in 60 s\n'
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s  '
                         '[]'],
                 'hosts': {'local': 'ps -a --format, ps -q t=10, inspect t=10',
                           'nas': 'ps -a --format t=10, ps -q t=10, inspect t=10',
@@ -2154,10 +2154,9 @@ EXPECTED = {
                          '"nosuch", "host": "nas"}, "source": "discord"}']}},
     ('multi', '/status container:nosuch host:all'): {'steps': [{'do': "cmd /status container:'nosuch' host:'all'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> ⚠ `dead` unreachable: no answer within 10 seconds (from '
-                        'the last try, not asked again for 60s)\n'
-                        '⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 port 22: '
-                        'Connection refused (from the last try, not asked again for 60s)  '
+                        '<edit> ⚠️ `dead` unreachable (Docker is not answering) · next try '
+                        'in 60 s\n'
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s  '
                         '[]'],
                 'hosts': {'local': 'ps -a --format, ps -q t=10, inspect t=10',
                           'nas': 'ps -a --format t=10, ps -q t=10, inspect t=10',
@@ -3631,10 +3630,9 @@ EXPECTED = {
                         '<edit> **Updates available**\n'
                         '• `web` — nginx:1.25\n'
                         '• `web` @nas — nginx:1.25\n'
-                        "⚠️ Host `dead` could not be checked: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '--format', '{{.Names}}|{{.Image}}\n"
-                        '⚠️ Host `refused` could not be checked: could not list containers '
-                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Con\n'
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's\n'
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s\n'
                         '⚠️ Host `flaky` could not be checked: registry did not answer in '
                         '15s  []'],
                 'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
@@ -3679,10 +3677,9 @@ EXPECTED = {
                         '<edit> **Updates available**\n'
                         '• `web` — nginx:1.25\n'
                         '• `web` @nas — nginx:1.25\n'
-                        "⚠️ Host `dead` could not be checked: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '--format', '{{.Names}}|{{.Image}}\n"
-                        '⚠️ Host `refused` could not be checked: could not list containers '
-                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Con\n'
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's\n'
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s\n'
                         '⚠️ Host `flaky` could not be checked: registry did not answer in '
                         '15s  []'],
                 'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
@@ -5416,8 +5413,8 @@ EXPECTED = {
                         '<edit> **Update**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': ['web@nas'],
                'audit': ['{"action": "/update", "actor": "u7", "detail": {"container": '
@@ -5434,8 +5431,8 @@ EXPECTED = {
                         '<edit> **Update**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/update", "actor": "u7", "detail": {"container": '
@@ -5452,8 +5449,8 @@ EXPECTED = {
                         '<edit> **Update**\n'
                         '✅ [web](https://github.com/example/web/releases/latest) @nas: '
                         'updated (stand-in)  []'],
-                'hosts': {'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10'},
+                'hosts': {'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10'},
                 'events': ['update_container@nas:web']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/update", "actor": "u7", "detail": {"container": '
@@ -5470,8 +5467,8 @@ EXPECTED = {
                         '<edit> **Update**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/update", "actor": "u7", "detail": {"container": '
@@ -5497,10 +5494,10 @@ EXPECTED = {
                         '(stand-in)\n'
                         '✅ [web](https://github.com/example/web/releases/latest) @nas: '
                         'updated (stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10',
-                          'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10',
+                          'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web', 'update_container@nas:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/update", "actor": "u7", "detail": {"container": '
@@ -5517,8 +5514,8 @@ EXPECTED = {
                         '<edit> **Update**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/update", "actor": "u7", "detail": {"container": '
@@ -5545,8 +5542,8 @@ EXPECTED = {
                         '<edit> **Update**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/update", "actor": "u7", "detail": {"container": '
@@ -7163,8 +7160,8 @@ EXPECTED = {
                          '"we"}, "source": "discord"}']}},
     ('multi', '/status host:dead'): {'steps': [{'do': "cmd /status host:'dead'",
                 'out': ['<ack deferred ephemeral>',
-                        "<edit> ⚠ `dead` unreachable: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-q']' timed out after 10 seconds  []"],
+                        '<edit> ⚠️ `dead` unreachable (Docker is not answering) · next try '
+                        'in 60 s  []'],
                 'hosts': {'dead': 'ps -q t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/status", "actor": "u7", "detail": {"host": "dead"}, '
@@ -7177,8 +7174,8 @@ EXPECTED = {
                          '"source": "discord"}']}},
     ('multi', '/status host:refused'): {'steps': [{'do': "cmd /status host:'refused'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> ⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 '
-                        'port 22: Connection refused  []'],
+                        '<edit> ⚠️ `refused` unreachable (connection refused) · next try '
+                        'in 60 s  []'],
                 'hosts': {'refused': 'ps -q t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/status", "actor": "u7", "detail": {"host": '
@@ -7191,8 +7188,8 @@ EXPECTED = {
                          '"refused"}, "source": "discord"}']}},
     ('multi', '/status container:web host:dead'): {'steps': [{'do': "cmd /status container:'web' host:'dead'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> ⚠ `dead` unreachable: no answer within 10 seconds (from '
-                        'the last try, not asked again for 60s)  []'],
+                        '<edit> ⚠️ `dead` unreachable (Docker is not answering) · next try '
+                        'in 60 s  []'],
                 'hosts': {'dead': 'ps -a --format t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/status", "actor": "u7", "detail": {"container": '
@@ -7205,9 +7202,8 @@ EXPECTED = {
                          '"web", "host": "dead"}, "source": "discord"}']}},
     ('multi', '/status container:web host:refused'): {'steps': [{'do': "cmd /status container:'web' host:'refused'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> ⚠ `refused` unreachable: ssh: connect to host 192.0.2.30 '
-                        'port 22: Connection refused (from the last try, not asked again '
-                        'for 60s)  []'],
+                        '<edit> ⚠️ `refused` unreachable (connection refused) · next try '
+                        'in 60 s  []'],
                 'hosts': {'refused': 'ps -a --format t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/status", "actor": "u7", "detail": {"container": '
@@ -7221,8 +7217,8 @@ EXPECTED = {
     ('multi', '/check host:dead'): {'steps': [{'do': "cmd /check host:'dead'",
                 'out': ['<ack deferred ephemeral>',
                         '<edit> **Updates available**\n'
-                        "⚠️ Host `dead` could not be checked: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '--format', '{{.Names}}|{{.Image}}  []"],
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's  []'],
                 'hosts': {'dead': 'ps --format'},
                 'events': ['check_all@dead']}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -7237,8 +7233,8 @@ EXPECTED = {
     ('multi', '/check host:refused'): {'steps': [{'do': "cmd /check host:'refused'",
                 'out': ['<ack deferred ephemeral>',
                         '<edit> **Updates available**\n'
-                        '⚠️ Host `refused` could not be checked: could not list containers '
-                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Con  []'],
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s  '
+                        '[]'],
                 'hosts': {'refused': 'ps --format'},
                 'events': ['check_all@refused']}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -7896,12 +7892,12 @@ EXPECTED = {
                         'updated (stand-in)\n'
                         '✅ [web](https://github.com/example/web/releases/latest) @flaky: '
                         'updated (stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10',
-                          'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10',
-                          'flaky': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10',
+                          'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10',
+                          'flaky': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web',
                            'update_container@nas:web',
                            'update_container@flaky:web']}],
@@ -7921,8 +7917,8 @@ EXPECTED = {
                         '<edit> **Update**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': ['web@flaky'],
                'audit': ['{"action": "/update", "actor": "u7", "detail": {"container": '
@@ -8037,8 +8033,8 @@ EXPECTED = {
                         '<edit> **Update**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web', 'selfupdate.run target=None']}],
      'state': {'pending': ['web@nas'],
                'audit': ['{"action": "/selfupdate", "actor": "u7", "source": "discord"}',
@@ -8070,8 +8066,8 @@ EXPECTED = {
                         '<edit> **Update**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web', 'selfupdate.run target=None']}],
      'state': {'pending': None,
                'audit': ['{"action": "/selfupdate", "actor": "u7", "source": "discord"}',
@@ -8085,8 +8081,9 @@ EXPECTED = {
                         '⚪ `db` — `postgres:16` — ⏱ ?\n'
                         '🟢 `web` @nas — `nginx:1.25` — ⏱ ?\n'
                         '⚪ `media` @nas — `jellyfin/jellyfin:10.9` — ⏱ ?\n'
-                        "⚠ `dead` unreachable: Command '['docker', '-H', 'ssh://dead', "
-                        "'ps', '-q']' timed out after 10 seconds…#20d73b0bc5  []"],
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's\n'
+                        '⚠️ `refused` unreachable (connecti…#15327e66e8  []'],
                 'hosts': {'local': 'ps -q t=10, inspect t=10, image inspect --format t=10 '
                                    '×3',
                           'nas': 'ps -q t=10, inspect t=10, image inspect --format t=10 ×2',
@@ -8102,9 +8099,9 @@ EXPECTED = {
                         '⚪ `db` — `postgres:16` — ⏱ ?\n'
                         '🟢 `web` @nas — `nginx:1.25` — ⏱ ?\n'
                         '⚪ `media` @nas — `jellyfin/jellyfin:10.9` — ⏱ ?\n'
-                        '⚠ `dead` unreachable: no answer within 10 seconds (from the last '
-                        'try, not asked again for 60s)\n'
-                        '⚠ `ref…#e77fa6c0d5  []'],
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's\n'
+                        '⚠️ `refused` unreachable (connecti…#15327e66e8  []'],
                 'hosts': {'local': 'ps -q t=10, inspect t=10, image inspect --format t=10 '
                                    '×3',
                           'nas': 'ps -q t=10, inspect t=10, image inspect --format t=10 ×2',
@@ -8137,10 +8134,9 @@ EXPECTED = {
                         '<edit> **Updates available**\n'
                         '• `web` — nginx:1.25\n'
                         '• `web` @nas — nginx:1.25\n'
-                        "⚠️ Host `dead` could not be checked: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '--format', '{{.Names}}|{{.Image}}\n"
-                        '⚠️ Host `refused` could not be checked: could not list containers '
-                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Con\n'
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's\n'
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s\n'
                         '⚠️ Host `flaky` could not be checked: registry did not answer in '
                         '15s  []'],
                 'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
@@ -8159,11 +8155,11 @@ EXPECTED = {
                         '<edit> **Updates available**\n'
                         '• `web` — nginx:1.25\n'
                         '• `web` @nas — nginx:1.25\n'
-                        '⚠️ Host `dead` could not be checked: no answer within 30 seconds '
-                        '(from the last try, not asked again for 60s)\n'
-                        '⚠️ Host `refused` could not be checked: could not list containers '
-                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Co… '
-                        '…#3c4ace7fa8  []'],
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's\n'
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s\n'
+                        '⚠️ Host `flaky` could not be checked: registry did not answer in '
+                        '15s  []'],
                 'hosts': {'local': 'ps --format, inspect t=60, inspect --format ×2',
                           'nas': 'ps --format, inspect t=60, inspect --format ×2'},
                 'events': ['check_all@local', 'check_all@nas', 'check_all@flaky']}],
@@ -8654,8 +8650,8 @@ EXPECTED = {
                         '<edit> **Update all**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']},
                {'do': 'press updateall',
                 'out': ['<ack deferred ephemeral>',
@@ -8690,8 +8686,8 @@ EXPECTED = {
                         '<edit> **Update all**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']},
                {'do': 'press updateall',
                 'out': ['<ack deferred ephemeral>',
@@ -8726,8 +8722,8 @@ EXPECTED = {
                         '<edit> **Update all**\n'
                         '✅ [web](https://github.com/example/web/releases/latest) @nas: '
                         'updated (stand-in)  []'],
-                'hosts': {'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10'},
+                'hosts': {'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10'},
                 'events': ['update_container@nas:web']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/updateall", "actor": "u7", "detail": {"host": '
@@ -8756,8 +8752,8 @@ EXPECTED = {
                         '<edit> **Update all**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/updateall", "actor": "u7", "detail": {"host": '
@@ -8793,10 +8789,10 @@ EXPECTED = {
                         '(stand-in)\n'
                         '✅ [web](https://github.com/example/web/releases/latest) @nas: '
                         'updated (stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10',
-                          'nas': 'inspect --format t=10, inspect --format t=5, inspect '
-                                 '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10',
+                          'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web', 'update_container@nas:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/updateall", "actor": "u7", "detail": {"host": '
@@ -8825,8 +8821,8 @@ EXPECTED = {
                         '<edit> **Update all**\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': None,
                'audit': ['{"action": "/updateall", "actor": "u7", "detail": {"host": '
@@ -9033,8 +9029,8 @@ EXPECTED = {
                         'were NOT updated — run `/updateall` again for those.\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': ['web@nas', 'db@local'],
                'audit': ['{"action": "/updateall", "actor": "u7", "source": "discord"}']}},
@@ -9065,8 +9061,8 @@ EXPECTED = {
                         'were NOT updated — run `/updateall` again for those.\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)  []'],
-                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
                 'events': ['update_container@local:web']}],
      'state': {'pending': ['db@local'],
                'audit': ['{"action": "/updateall", "actor": "u7", "source": "discord"}']}},

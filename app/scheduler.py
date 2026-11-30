@@ -264,14 +264,10 @@ class Scheduler:
         # this message is the one somebody reads at 18:00 when nothing
         # updated, and "Permission denied (publickey)" is right and
         # useless on its own (#2).
-        # A host this pass skipped because it is still in its cooldown
-        # (`_check_host`) is said with the words it failed with, not with
-        # a read's "not asked again for N s": the scheduler's next try is
-        # its next pass.
-        import hosts as hostslib
-        raw = (err.reason if isinstance(err, hostslib.StillUnreachable)
-               else err)
-        detail = human(raw, self.bot.t)
+        # Every failure here is a fresh one: since F1 the pass asks every
+        # host, also one in its cooldown (`_check_host`), so there are no
+        # remembered words to tell apart from a read's next try.
+        detail = human(err, self.bot.t)
         host = None
         try:
             import hostdiag
@@ -299,6 +295,7 @@ class Scheduler:
         import container_flags
         if container_flags.host_lost(err):
             import types
+            import hosts as hostslib
             who = host if host is not None else types.SimpleNamespace(
                 name=host_name or "local", is_local=not host_name)
             self._tell(hostslib.dead_words(who, err, self.bot.t, log=False)
@@ -391,12 +388,7 @@ class Scheduler:
                 # others from being checked (#7) — report it and carry
                 # on down the list.
                 where = f" on {host_name}" if host_name else ""
-                # A host skipped in its cooldown: its last words, without
-                # a read's next try (see `_host_failed`).
-                import hosts as hostslib
-                said = (e.reason if isinstance(e, hostslib.StillUnreachable)
-                        else e)
-                print(f"{what} error{where}: {said}")
+                print(f"{what} error{where}: {e}")
                 if scheduled:
                     self._post(self._host_failed, host_name, e)
         return applied
@@ -817,24 +809,26 @@ class Scheduler:
             return None
 
     def _check_host(self, checker, host_name):
-        """`check_all` on one host of the scheduled pass, through the
-        memory of hosts that just failed (S8).
+        """`check_all` on one host of the scheduled pass, writing the
+        memory of hosts that just failed (S8) but not reading it (F1).
 
-        A remote host still in its cooldown is not asked: its last try —
-        by this pass, the monitor, a chat or the Web — found it dead, and
-        asking again costs the full timeout on this thread. It comes back
-        as a `hosts.StillUnreachable` with the words it failed with,
-        which `_host_failed` reports once per outage like any other
-        failure. A host that could not list its containers is remembered
-        for the others; one that answered is forgotten. The same walk the
-        chats' reads use (`container_flags.check_on_hosts`), so the
-        memory says the same everywhere. The local host is never
-        skipped, and a single-host install raises as before."""
+        Every host is asked, also one still in its cooldown: this answer
+        decides the host's auto-updates until the next cron match, and a
+        single failed read a minute earlier — by the monitor, a chat or
+        the Web — kept a host that answers again out of the night's pass
+        and reported it as down (A86, A78, measured on 0af5304). That
+        revises S8's decision for this pass; the monitor and the chats'
+        reads still skip a host in its cooldown. A host that could not
+        list its containers is remembered for the others, and
+        `_host_failed` reports it once per outage; one that answered is
+        forgotten. The same walk the chats' reads use
+        (`container_flags.check_on_hosts`). A single-host install raises
+        as before."""
         import container_flags
         host = self._host_named(host_name)
         walk = container_flags.check_on_hosts(
             [host] if host is not None else None,
-            checker_for=lambda _h: checker, use_cache=True,
+            checker_for=lambda _h: checker, use_cache=True, ask_dead=True,
             t=getattr(self.bot, "t", None))
         if walk and walk[0].error is not None:
             raise walk[0].error

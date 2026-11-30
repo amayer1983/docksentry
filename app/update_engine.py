@@ -2472,7 +2472,11 @@ class UpdateEngine:
                         self, update_result.of_update(entry, ok, m))
                         for ok, m in outcome}
                     for line in lines:
-                        if line not in said:
+                        # A host that did not answer: the tap's own result
+                        # line says it (F1), not a second line beside it.
+                        if line not in said and getattr(getattr(
+                                line, "result", None), "why",
+                                "") != "host_dead":
                             note(key, line)
                 # Matched on (host, name): another host's same-named
                 # entry must survive. Read again and written under the
@@ -2913,7 +2917,8 @@ class UpdateEngine:
           registry lookup below; None still refuses it;
         * `on_result(u, success, msg)` is called once a container's
           outcome is reported to the other channels, in both the
-          returned and the raising case;
+          returned and the raising case, and for each entry of a host
+          that did not answer (whose one card goes out at the end);
         * `marks=False` leaves the in-flight mark to the caller, who set
           it already and takes it away after its own last word;
         * `proactive_cleanup=False` leaves out the once-per-batch prune
@@ -2926,13 +2931,17 @@ class UpdateEngine:
         * `snapshot_fails_entry=True` makes a netns snapshot that raises
           (a host that stops answering: TimeoutExpired from a remote
           backend) that container's failure, reported like a raising
-          update, with nothing recreated. Without it the error leaves
-          the batch before any container's guard, as it always has for
-          the scheduler, the Web UI and Discord (T5 pins the Web UI's
-          log line and the entry it leaves). Telegram's `run_updates`
+          update, with nothing recreated. A raise that says the host
+          itself did not answer (`container_flags.host_lost`) makes all
+          of that host's entries one line instead (`"host_dead"`), none
+          of them tried, the host asked once (F1). Without it the error
+          leaves the batch before any container's guard, as it always
+          has for the scheduler. Telegram's `run_updates`
           ("Update all", and /update <pattern> per host) asks for it
           since Q12, when its snapshot started reaching the remote
-          host. For `run_keys` it
+          host; Discord's /update and /updateall and the Web UI's
+          worker since F1 (until then a dead host ended the request
+          there, measured on 0af5304). For `run_keys` it
           left the tap at "Updating …" with nothing after it and the
           queue stuck (Q11c review, measured); before Q11c the single
           update took no snapshot and the same timeout came up inside
@@ -2960,8 +2969,6 @@ class UpdateEngine:
         The scheduled pass is left out: its check read the same pins and
         labels moments before, and its own gates follow.
         """
-        (enrich or self._enrich_with_source_url)(updates)
-
         _host_of = entry_host
         _stores = {}
         _checkers = {}
@@ -3043,17 +3050,44 @@ class UpdateEngine:
         # becomes that container's failure below, in its own guard. Not
         # "no netns name and go on": a sidecar recreated without its
         # owner's name is the #2 breakage.
+        #
+        # A raise that says the host itself did not answer (a timeout,
+        # `container_flags.host_lost`) is that host's for the rest of the
+        # batch (F1): its other entries are not asked again, not handed
+        # to the link resolver below and not tried, and the batch says
+        # one line for the host instead of one per entry. Measured on
+        # 0af5304: 20 entries on a host that had stopped answering cost
+        # 20 snapshot timeouts (and three label reads each in the link
+        # resolver before that), then 20 failure messages that notify,
+        # each quoting Python's argv.
         snapshot_failed = {}
+        dead_hosts = {}
         for u in updates:
+            if _host_of(u) in dead_hosts:
+                snapshot_failed[(_host_of(u), u["name"])] = \
+                    dead_hosts[_host_of(u)]
+                continue
             try:
                 tn = checker.netns_target_name(u["name"])
             except Exception as e:
                 if not snapshot_fails_entry:
                     raise
                 snapshot_failed[(_host_of(u), u["name"])] = e
+                from container_flags import host_lost
+                if host_lost(e):
+                    dead_hosts[_host_of(u)] = e
                 continue
             if tn:
                 u["netns_name"] = tn
+
+        # The release links, after the snapshot (F1), so a host that just
+        # did not answer is not asked for its labels once per entry.
+        (enrich or self._enrich_with_source_url)(
+            [u for u in updates if _host_of(u) not in dead_hosts]
+            if dead_hosts else updates)
+        #: The entries of a host that did not answer, by host: one line
+        #: for each such host at the end.
+        lost = {}
 
         _ask_cache = {}
 
@@ -3160,6 +3194,15 @@ class UpdateEngine:
                         if held is not None:
                             held[(u_host, u["name"])] = why
                         continue
+                if u_host in dead_hosts:
+                    # Its host did not answer (F1): nothing is tried,
+                    # and the host's one line below names it. No group
+                    # abort, no cooldown, no `_last_recreate`: nothing
+                    # ran on that host.
+                    lost.setdefault(u_host, []).append(u)
+                    if on_result is not None:
+                        on_result(u, False, clip(dead_hosts[u_host]))
+                    continue
                 if (u_host, u["name"]) in snapshot_failed:
                     # Its netns snapshot raised: reported, carded and
                     # group-aborted by the except below, as a raising
@@ -3303,6 +3346,26 @@ class UpdateEngine:
             _tick(None, updates[idx + 1:])
             self._maybe_cooldown(u["name"], more_remaining=idx < len(updates) - 1,
                                  host=u_host)
+
+        for h, entries in lost.items():
+            # One line and one card per host that did not answer (F1),
+            # the CLI's words once in the log.
+            names = tuple(u["name"] for u in entries)
+            err = clip(dead_hosts[h])
+            print(f"Host {h or LOCAL_HOST} did not answer during the update, "
+                  f"not tried: {', '.join(names)} ({err})")
+            _say(update_result.Result(
+                kind=update_result.FAILED, host=h, detail=err,
+                why="host_dead", params=(("names", names),)))
+            from errfmt import human
+            why = f"Not tried: the host did not answer ({human(dead_hosts[h])})"
+            if len(entries) == 1:
+                # One container: its own card, as before F1.
+                _report_result(self, names[0], entries[0].get("image", "?"),
+                               False, why, entries[0].get("source_url", ""))
+            else:
+                _report_result(self, h or LOCAL_HOST, ", ".join(names),
+                               False, why)
 
         _tick(None, [])
         _forget_jobs(self, {_host_of(u) for u in updates})

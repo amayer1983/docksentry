@@ -838,7 +838,8 @@ checks["…and the next boot brings it back on that host, not on this one"] = (
 # Docksentry after a power cut. Its journal was deleted with the "could
 # not be restored" message, so no later boot looked again, and the
 # message said `web` on an install where every host may have one (P1
-# review, measured on c896381). Kept now, and the host named.
+# review, measured on c896381). Kept now, and the host named; since F1
+# the message says nothing was tried rather than "needs a hand".
 class _Down(_Backend):
     def ps(self, all=False, fmt="", timeout=30):
         self.calls.append("ps")
@@ -855,7 +856,7 @@ _ok_d, _msg_d = attempt(getattr(recovery, "recover_interrupted_updates",
                         _reg7d, t=lambda k, **kw: f"{k} {kw}")
 _kept_d = _ok_d and recovery.read_inflight(cfg, "nas") is not None
 checks["a host unreachable at boot keeps its journal for the next boot"] = (
-    _kept_d and str(_msg_d).startswith("recovery_failed")
+    _kept_d and str(_msg_d).startswith("recovery_host_unreachable")
     and not any(c.startswith(("rename", "rm")) for c in _bd.calls))
 checks["…and the message names the host"] = (
     _ok_d and "web @nas" in str(_msg_d))

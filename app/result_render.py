@@ -47,6 +47,18 @@ def telegram(r, t, display=None):
         if r.why == "rollback":
             return "🔁 head rollback — dependents kicked: " + r.text
         return r.text
+    if r.why == "host_dead":
+        # One line for a host that did not answer (F1): UX5's sentence
+        # and the containers that were not tried. The CLI's words went to
+        # the log when the batch found it.
+        import types
+        import hosts as _hosts
+        host = types.SimpleNamespace(
+            name=r.host or LOCAL_HOST,
+            is_local=r.host in (None, "", LOCAL_HOST))
+        return t("update_host_dead",
+                 line=_hosts.dead_words(host, r.detail, t, log=False),
+                 names=", ".join(f"`{n}`" for n in r.param("names") or ()))
     name = _named(r, display)
     if r.kind == R.KEPT:
         return t(f"update_held_{r.why}", name=name)
