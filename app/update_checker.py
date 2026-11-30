@@ -2377,7 +2377,8 @@ class UpdateChecker:
                 out.append(name)
         return out
 
-    def _mark_inflight(self, name, old_name, image, ran=None):
+    def _mark_inflight(self, name, old_name, image, ran=None,
+                       rename_sent=None):
         """Record that this container is between its two names.
 
         Best-effort: a failed write must never stop the update it was
@@ -2388,6 +2389,11 @@ class UpdateChecker:
         of the inspect the update started from). A kept note that finds
         only `<name>`, stopped, starts it again only when this is True
         (`recovery`, F1 Nachtrag).
+
+        `rename_sent=False`: the note of an update cut off at or right
+        after the stop, before any rename was sent. A `<name>_old` the
+        next start finds then is not this update's backup, but one left
+        from an earlier run (review of af4aff3).
         """
         try:
             from container_store import atomic_write_json
@@ -2400,6 +2406,8 @@ class UpdateChecker:
                 }
                 if ran is not None:
                     rec["ran"] = bool(ran)
+                if rename_sent is not None:
+                    rec["rename_sent"] = bool(rename_sent)
                 atomic_write_json(path, rec)
         except Exception as e:
             self._debug(f"  Could not journal the in-flight update: {e}")
@@ -2430,6 +2438,26 @@ class UpdateChecker:
                 os.replace(src, dst)
         except OSError as e:
             self._debug(f"  Could not keep the in-flight note: {e}")
+
+    def _drop_kept(self, name):
+        """Remove the note an earlier, cut-off update kept for `name` on
+        this host (`_keep_inflight`), once this update has read `name`
+        from the daemon.
+
+        From there on, what this update does and says describes `name`;
+        where it is cut off itself, it keeps a note of its own. Left in
+        place, the old note outlived updates that went through: a `web`
+        the user stopped afterwards was started again at the next start,
+        "cut off when its host stopped answering" (review of af4aff3,
+        measured with the stand-in daemon)."""
+        try:
+            from recovery import kept_path
+            path = kept_path(self.config, getattr(
+                getattr(self, "backend", None), "name", None), name)
+            if path and os.path.exists(path):
+                os.unlink(path)
+        except OSError as e:
+            self._debug(f"  Could not drop the kept note: {e}")
 
     def _clear_inflight(self):
         """The swap landed, one way or the other."""
@@ -5381,6 +5409,7 @@ class UpdateChecker:
 
             config = json.loads(inspect_raw.stdout)[0]
             ran = bool((config.get("State") or {}).get("Running"))
+            self._drop_kept(name)
             self._debug(f"  Recreating container: {name}")
 
             # v1.19.0: surface any inspect keys we don't restore so
@@ -5480,7 +5509,8 @@ class UpdateChecker:
                     # stand-in that does the stop and loses the answer),
                     # and nothing ever looked again. A note for the next
                     # start, which starts it if it is stopped.
-                    self._mark_inflight(name, f"{name}_old", image, ran=ran)
+                    self._mark_inflight(name, f"{name}_old", image, ran=ran,
+                                        rename_sent=False)
                     self._keep_inflight(name)
                     return False, (
                         f"Couldn't stop container: {stop_detail} — the "
@@ -5688,8 +5718,17 @@ class UpdateChecker:
             # leaves `name` untouched when no "<name>_old" backup exists —
             # so if the exception happened before we ever stopped/renamed
             # the original, the user's still-running container is safe.
+            #
+            # Only once this run journaled, which it does right before
+            # its rename: until then nothing of this run is under
+            # "<name>_old", and one found there is an earlier run's. On a
+            # flapping link the rollback took an unanswered
+            # `inspect web_old` for "there" and removed the user's only
+            # `web` (review of af4aff3, measured with a stand-in where
+            # only `rm web` got through).
             self._rollback_left = None
-            self._rollback_to_old(name, f"{name}_old")
+            if journaled:
+                self._rollback_to_old(name, f"{name}_old")
             left = getattr(self, "_rollback_left", None)
             from container_flags import host_lost
             if stopped and not journaled and host_lost(e):
@@ -5698,7 +5737,8 @@ class UpdateChecker:
                 # timeout alone and nothing looked again, so `name` stayed
                 # stopped (measured with a stand-in). A note for the next
                 # start, which starts it again.
-                self._mark_inflight(name, f"{name}_old", image, ran=ran)
+                self._mark_inflight(name, f"{name}_old", image, ran=ran,
+                                    rename_sent=False)
                 self._keep_inflight(name)
                 msg = (f"Error: {clip(e)} — `{name}` is stopped — the host "
                        f"stopped answering right after the stop; a restart "

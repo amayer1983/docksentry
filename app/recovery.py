@@ -208,7 +208,13 @@ def recover_interrupted_update(config, backend, t=None, host=None,
 
     try:
         live = name in present
-        backup = old_name in present
+        # An update cut off at or right after the stop never sent its
+        # rename (`rename_sent` False): a `<name>_old` there is an earlier
+        # run's, not this one's backup. Counted as one, it made the start
+        # say "the new one may never have started" where no new one
+        # existed and `<name>` was the user's current container (review
+        # of af4aff3, measured). It is left alone either way.
+        backup = old_name in present and rec.get("rename_sent") is not False
 
         if live and backup and path:
             # A kept note: the host stopped answering mid-update, and
@@ -276,8 +282,11 @@ def recover_interrupted_update(config, backend, t=None, host=None,
 
 
 def _kept_alone(config, backend, rec, age, label, _t, host, path):
-    """A kept note, and only `<name>` there: the rename never reached the
-    daemon, or the stop was the last thing it heard.
+    """A kept note, and only `<name>` there (or an earlier run's
+    `<name>_old` beside it, `rename_sent` False): the update was cut off
+    before its rename reached the daemon — at the rename, right after the
+    stop, at the stop, or before the stop arrived, with `<name>` still
+    running.
 
     The update message promised that a restart looks again. This used to
     fall into "the swap completed": the note went without a word and
@@ -286,8 +295,9 @@ def _kept_alone(config, backend, rec, age, label, _t, host, path):
     before the update by the note, it is started again within a day and
     that is said; otherwise it is said that it needs a hand.
 
-    A host that stops answering in here keeps the note, as at the
-    listing."""
+    A host that stops answering in here keeps the note: at the inspect
+    that is said as at the listing, at the start that a start was sent
+    and got no answer."""
     name = rec.get("name") or ""
     try:
         r = backend.run(["inspect", "--format", "{{.State.Running}}", name],
@@ -296,15 +306,23 @@ def _kept_alone(config, backend, rec, age, label, _t, host, path):
                 and (getattr(r, "stdout", "") or "").strip() == "true"):
             clear_inflight(config, host, path)
             return ""
-        if rec.get("ran") is True and age <= INFLIGHT_TRUST_SECONDS:
-            r = backend.run(["start", name], timeout=60)
-            if getattr(r, "returncode", 1) == 0:
-                clear_inflight(config, host, path)
-                return _t("recovery_kept_started", name=label)
     except subprocess.TimeoutExpired as e:
         print(f"Recovery of {label}: the host stopped answering, the note "
               f"stays for the next start ({str(e)[:200]})")
         return _t("recovery_host_unreachable", name=label)
+    if rec.get("ran") is True and age <= INFLIGHT_TRUST_SECONDS:
+        try:
+            r = backend.run(["start", name], timeout=60)
+        except subprocess.TimeoutExpired as e:
+            # The start was sent and may have reached the daemon, so not
+            # "nothing was tried" (review of af4aff3). The note stays; the
+            # next start finds it running and drops it, or tries again.
+            print(f"Recovery of {label}: the start got no answer, the note "
+                  f"stays for the next start ({str(e)[:200]})")
+            return _t("recovery_kept_start_unanswered", name=label)
+        if getattr(r, "returncode", 1) == 0:
+            clear_inflight(config, host, path)
+            return _t("recovery_kept_started", name=label)
     clear_inflight(config, host, path)
     return _t("recovery_kept_stopped", name=label)
 

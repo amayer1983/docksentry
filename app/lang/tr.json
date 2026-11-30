@@ -678,6 +678,7 @@
   "recovery_kept_both": "⚠️ {name} güncellemesi, sunucusu yanıt vermeyi bıraktığında yarıda kaldı ve şimdi hem konteyner hem de `{old}` duruyor. İkisi de olduğu gibi kalıyor — yenisi hiç başlamamış olabilir. Hangisini tutacağını kontrol et ve diğerini kaldır.",
   "recovery_kept_started": "🔧 {name} güncellemesi, sunucusu yanıt vermeyi bıraktığında yarıda kaldı ve konteyner durmuş halde kaldı. Yeniden başlatıldı.",
   "recovery_kept_stopped": "⚠️ {name} güncellemesi, sunucusu yanıt vermeyi bıraktığında yarıda kaldı ve konteyner duruyor. Yeniden başlatılmadı — elle müdahale gerekiyor.",
+  "recovery_kept_start_unanswered": "⚠️ {name} güncellemesi, sunucusu yanıt vermeyi bıraktığında yarıda kaldı ve konteyner durmuş halde bulundu. Başlatma komutu gönderildi ama sunucu yanıt vermedi, bu yüzden çalışıp çalışmadığı bilinmiyor. Docksentry'nin bir sonraki başlangıcı yeniden bakacak.",
   "web_badge_newer_tt": "{current} sürümüne sabitlenmiş. Registry'de {newer} var — Docksentry ona geçmez, çünkü sabitlediğiniz etiket neyse onu çalıştırmayı sürdürür. Geçmek için compose dosyanızdaki etiketi değiştirin.",
   "web_discord_bot_title": "Discord botu (eğik çizgi komutları)",
   "web_discord_bot_intro": "İsteğe bağlı ve yukarıdaki webhook'tan ayrı. Bot belirteci, Docksentry'nin yalnızca bildirim göndermek yerine Discord'da komut almasını sağlar — /status, /update, /logs ve 19 tane daha. Uygulamayı discord.com/developers/applications adresinde oluşturun.",

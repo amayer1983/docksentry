@@ -678,6 +678,7 @@
   "recovery_kept_both": "⚠️ {name} 업데이트가 호스트가 응답을 멈추면서 끊겼고, 지금은 컨테이너와 `{old}`이(가) 모두 있습니다. 둘 다 그대로 둡니다 — 새 컨테이너는 한 번도 시작되지 않았을 수 있습니다. 어느 쪽을 남길지 확인하고 다른 쪽을 제거하세요.",
   "recovery_kept_started": "🔧 {name} 업데이트가 호스트가 응답을 멈추면서 끊겼고, 컨테이너가 중지된 채 남아 있었습니다. 다시 시작했습니다.",
   "recovery_kept_stopped": "⚠️ {name} 업데이트가 호스트가 응답을 멈추면서 끊겼고, 컨테이너가 중지되어 있습니다. 다시 시작하지 않았습니다 — 직접 손을 봐야 합니다.",
+  "recovery_kept_start_unanswered": "⚠️ {name} 업데이트가 호스트가 응답을 멈추면서 끊겼고, 컨테이너가 중지되어 있었습니다. 시작 명령을 보냈지만 호스트가 응답하지 않아 실행 중인지 알 수 없습니다. Docksentry를 다음에 시작할 때 다시 확인합니다.",
   "web_badge_newer_tt": "{current}에 고정되어 있습니다. 레지스트리에 {newer} 버전이 있지만 Docksentry는 그쪽으로 옮기지 않습니다. 고정한 태그를 계속 실행하기 때문입니다. 옮기려면 compose 파일의 태그를 바꾸세요.",
   "web_discord_bot_title": "디스코드 봇 (슬래시 명령)",
   "web_discord_bot_intro": "선택 사항이며 위의 웹후크와는 별개입니다. 봇 토큰이 있으면 Docksentry가 알림만 보내는 대신 디스코드에서 명령을 받습니다 — /status, /update, /logs 외 19개. 애플리케이션은 discord.com/developers/applications에서 만듭니다.",

@@ -678,6 +678,7 @@
   "recovery_kept_both": "⚠️ Een update van {name} brak af toen de host niet meer antwoordde, en nu staan zowel de container als `{old}` er. Beide blijven zoals ze zijn — de nieuwe is misschien nooit gestart. Kijk welke je wilt houden en verwijder de andere.",
   "recovery_kept_started": "🔧 Een update van {name} brak af toen de host niet meer antwoordde, en de container bleef gestopt. Hij is weer gestart.",
   "recovery_kept_stopped": "⚠️ Een update van {name} brak af toen de host niet meer antwoordde, en de container is gestopt. Hij is niet weer gestart — hier moet je zelf naar kijken.",
+  "recovery_kept_start_unanswered": "⚠️ Een update van {name} brak af toen de host niet meer antwoordde, en de container was gestopt. Er is een start verstuurd, maar de host antwoordde niet, dus of hij draait is niet bekend. De volgende start van Docksentry kijkt opnieuw.",
   "web_badge_newer_tt": "Vastgezet op {current}. Versie {newer} bestaat in het register — Docksentry stapt daar niet op over, want de tag die je vastzette is wat hij blijft draaien. Wijzig de tag in je compose-bestand om mee te gaan.",
   "web_discord_bot_title": "Discord-bot (slash-opdrachten)",
   "web_discord_bot_intro": "Optioneel en los van de webhook hierboven. Met een bottoken ontvangt Docksentry opdrachten in Discord — /status, /update, /logs en nog 19 — in plaats van alleen meldingen te sturen. Maak de applicatie aan op discord.com/developers/applications.",

@@ -678,6 +678,7 @@
   "recovery_kept_both": "⚠️ Une mise à jour de {name} a été coupée quand son hôte a cessé de répondre, et le conteneur comme `{old}` sont maintenant là. Les deux restent tels quels — le nouveau n'a peut-être jamais démarré. Vérifiez lequel garder et supprimez l'autre.",
   "recovery_kept_started": "🔧 Une mise à jour de {name} a été coupée quand son hôte a cessé de répondre, et le conteneur est resté arrêté. Il a été redémarré.",
   "recovery_kept_stopped": "⚠️ Une mise à jour de {name} a été coupée quand son hôte a cessé de répondre, et le conteneur est arrêté. Il n'a pas été redémarré — une intervention est nécessaire.",
+  "recovery_kept_start_unanswered": "⚠️ Une mise à jour de {name} a été coupée quand son hôte a cessé de répondre, et le conteneur était arrêté. Un démarrage a été envoyé, mais l'hôte n'y a pas répondu, on ne sait donc pas s'il tourne. Le prochain démarrage de Docksentry revérifie.",
   "web_badge_newer_tt": "Épinglé sur {current}. La version {newer} existe sur le registre — Docksentry n'y basculera pas, car c'est le tag que vous avez épinglé qu'il continue d'exécuter. Modifiez le tag dans votre fichier compose pour changer.",
   "web_discord_bot_title": "Bot Discord (commandes slash)",
   "web_discord_bot_intro": "Facultatif, et distinct du webhook ci-dessus. Un jeton de bot permet à Docksentry de recevoir des commandes dans Discord — /status, /update, /logs et 19 autres — au lieu de seulement envoyer des notifications. Créez l'application sur discord.com/developers/applications.",

@@ -678,6 +678,7 @@
   "recovery_kept_both": "⚠️ Aktualizacja {name} urwała się, gdy jej host przestał odpowiadać, i teraz istnieją zarówno kontener, jak i `{old}`. Oba zostają bez zmian — nowy mógł nigdy nie wystartować. Sprawdź, który zostawić, i usuń drugi.",
   "recovery_kept_started": "🔧 Aktualizacja {name} urwała się, gdy jej host przestał odpowiadać, i kontener został zatrzymany. Uruchomiono go ponownie.",
   "recovery_kept_stopped": "⚠️ Aktualizacja {name} urwała się, gdy jej host przestał odpowiadać, i kontener jest zatrzymany. Nie uruchomiono go ponownie — potrzebna ręka.",
+  "recovery_kept_start_unanswered": "⚠️ Aktualizacja {name} urwała się, gdy jej host przestał odpowiadać, i kontener był zatrzymany. Wysłano start, ale host nie odpowiedział, więc nie wiadomo, czy działa. Następny start Docksentry sprawdzi to ponownie.",
   "web_badge_newer_tt": "Przypięty do {current}. W rejestrze istnieje wersja {newer} — Docksentry na nią nie przejdzie, bo trzyma dokładnie ten tag, który przypiąłeś. Aby ruszyć dalej, zmień tag w pliku compose.",
   "web_discord_bot_title": "Bot Discord (polecenia ukośnikowe)",
   "web_discord_bot_intro": "Opcjonalne i niezależne od webhooka powyżej. Token bota pozwala Docksentry odbierać polecenia w Discordzie — /status, /update, /logs i 19 innych — zamiast tylko wysyłać powiadomienia. Aplikację tworzy się na discord.com/developers/applications.",

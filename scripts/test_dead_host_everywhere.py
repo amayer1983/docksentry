@@ -758,9 +758,12 @@ class Daemon:
     cleared — the host back at the next start."""
     name = "nas"
 
-    def __init__(self, cut, ran=True, refuse_start=False):
+    def __init__(self, cut, ran=True, refuse_start=False, stale=False):
         self.cut = cut
         self.state = {"web": "running" if ran else "exited"}
+        if stale:
+            # A `web_old` from some earlier run, not this one's backup.
+            self.state["web_old"] = "exited"
         self.down = False
         self.refuse_start = refuse_start
 
@@ -861,49 +864,63 @@ class Daemon:
         return self._do(verb, act)
 
 
-def cell(cut, dead_at_start, ran=True, refuse_start=False, age=0):
+def update_on(d, data):
+    """The real `_update_standalone` of `web` against daemon `d`, notes
+    under `data`. Like `standalone`, but with the real `_stop_container`:
+    the stop is one of the places the link can drop."""
+    c = UpdateChecker.__new__(UpdateChecker)
+    c.config = types.SimpleNamespace(
+        docker_stop_timeout=10, container_cli="docker", debug=False,
+        inflight_file=os.path.join(data, "update_inflight.json"))
+    c._backend = d
+    for n in ("_debug", "_trace", "_save_history"):
+        setattr(c, n, lambda *a, **k: None)
+    c._lifecycle_timeout = lambda: 30
+    c._get_image_defaults = lambda img: {}
+    c._image_config = lambda img: {}
+    c._cgroup_version = lambda backend: 2
+    c._build_run_args = lambda *a, **k: ["docker", "run", "-d",
+                                         "web"]
+    c._before_ref = lambda n, i: i
+    c._layer_farewell = lambda n: ""
+    c._tail_logs = lambda n, lines=10: ""
+    c._health_output = lambda n: ""
+    c._verify_running_image = lambda n, i: (True, "")
+    c._wait_healthy = lambda name, **kw: ("healthy", "running",
+                                          "healthy")
+    c._format_version_arrow = lambda a, b: ""
+    c._audit_inspect_coverage = lambda config: None
+    sleep = update_checker.time.sleep
+    update_checker.time.sleep = lambda s: None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return c._update_standalone("web", "nginx:1.26")
+    except Exception as e:                          # noqa: BLE001
+        return None, f"raised {type(e).__name__}: {e}"
+    finally:
+        update_checker.time.sleep = sleep
+
+
+def start_on(d, data):
+    """The next start of Docksentry, on daemon `d`, notes under `data`."""
+    cfg = types.SimpleNamespace(
+        inflight_file=os.path.join(data, "update_inflight.json"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        return recovery.recover_interrupted_updates(
+            cfg, [types.SimpleNamespace(name="nas", backend=d)], en)
+
+
+def cell(cut, dead_at_start, ran=True, refuse_start=False, age=0,
+         stale=False, daemon=None):
     """One cell: the update with the link dropping at `cut`, then the next
     start with the host back or still dead. Returns a dict of what was
-    said and what runs."""
+    said and what runs. `stale`: an old `web_old` is there before the
+    update; `daemon`: a `Daemon` subclass."""
     data = tempfile.mkdtemp(prefix="f1-cell-")
     try:
-        d = Daemon(cut, ran=ran, refuse_start=refuse_start)
-
-        # Like `standalone`, but with the real `_stop_container`: the
-        # stop is one of the places the link can drop.
-        def run_update():
-            c = UpdateChecker.__new__(UpdateChecker)
-            c.config = types.SimpleNamespace(
-                docker_stop_timeout=10, container_cli="docker", debug=False,
-                inflight_file=os.path.join(data, "update_inflight.json"))
-            c._backend = d
-            for n in ("_debug", "_trace", "_save_history"):
-                setattr(c, n, lambda *a, **k: None)
-            c._lifecycle_timeout = lambda: 30
-            c._get_image_defaults = lambda img: {}
-            c._image_config = lambda img: {}
-            c._cgroup_version = lambda backend: 2
-            c._build_run_args = lambda *a, **k: ["docker", "run", "-d",
-                                                 "web"]
-            c._before_ref = lambda n, i: i
-            c._layer_farewell = lambda n: ""
-            c._tail_logs = lambda n, lines=10: ""
-            c._health_output = lambda n: ""
-            c._verify_running_image = lambda n, i: (True, "")
-            c._wait_healthy = lambda name, **kw: ("healthy", "running",
-                                                  "healthy")
-            c._format_version_arrow = lambda a, b: ""
-            c._audit_inspect_coverage = lambda config: None
-            sleep = update_checker.time.sleep
-            update_checker.time.sleep = lambda s: None
-            try:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    return c._update_standalone("web", "nginx:1.26")
-            except Exception as e:                          # noqa: BLE001
-                return None, f"raised {type(e).__name__}: {e}"
-            finally:
-                update_checker.time.sleep = sleep
-        ok, msg = run_update()
+        d = (daemon or Daemon)(cut, ran=ran, refuse_start=refuse_start,
+                               stale=stale)
+        ok, msg = update_on(d, data)
         msg = str(msg)
         kept = "web" in notes(data)
         after_update = d.running()
@@ -1051,6 +1068,133 @@ try:
 finally:
     shutil.rmtree(_data, ignore_errors=True)
 
+# Review of af4aff3, each measured there with the reviewer's probes.
+#
+# (a) A note kept by a cut-off update, then a later update of `web` that
+# went through: the note stayed, and a `web` the user stopped after that
+# was started again at the next start, "the update was cut off".
+for _label, _cut in (("before the stop", ("stop", "lost")),
+                     ("the rename not received", ("rename", "lost"))):
+    _data = tempfile.mkdtemp(prefix="f1-cell-")
+    try:
+        _d = Daemon(_cut)
+        update_on(_d, _data)
+        _kept = "web" in notes(_data)
+        _d.down = False
+        _d.cut = None
+        _ok, _msg = update_on(_d, _data)
+        _left = "web" in notes(_data)
+        _d.state["web"] = "exited"          # the user stops it, on purpose
+        _said = start_on(_d, _data)
+        check(f"cut {_label}, then an update of `web` that went through: "
+              "its note goes with it",
+              _kept and _ok is True and not _left,
+              f"kept {_kept}, ok {_ok} {str(_msg)[:80]!r}, left {_left}")
+        check(f"…and a `web` the user stopped after that stays stopped, "
+              f"nothing said at start ({_label})",
+              _said == "" and _d.running() == [],
+              f"said {_said!r}, running {_d.running()}")
+    finally:
+        shutil.rmtree(_data, ignore_errors=True)
+# …but a later update that never got to read `web` (the host still dead)
+# leaves the note where it was.
+_data = tempfile.mkdtemp(prefix="f1-cell-")
+try:
+    _d = Daemon(("rename", "lost"))
+    update_on(_d, _data)
+    update_on(_d, _data)
+    _left = "web" in notes(_data)
+    _d.down = False
+    _said = start_on(_d, _data)
+    check("cut, then an update that never reached `web`: the note stays "
+          "and the start brings `web` back",
+          _left and _said == SAID["kept_started"]
+          and _d.running() == ["web"],
+          f"left {_left}, said {_said!r}, running {_d.running()}")
+finally:
+    shutil.rmtree(_data, ignore_errors=True)
+
+# (b) An old `web_old` from some earlier run, and the link drops at or
+# right after the stop: nothing of this run is under `web_old`. The start
+# said "both are there, the new one may never have started" — there was
+# no new one, and removing "the other" could remove the current `web`.
+# `web` is looked at alone, as without the old one; `web_old` is not
+# touched.
+STALE = [
+    # (label, cut, said at the next start, running)
+    ("before the stop", ("stop", "lost"), "", ["web"]),
+    ("the stop received, its answer lost", ("stop", "reply"),
+     "kept_started", ["web"]),
+    ("after the stop", ("stop", "after"), "kept_started", ["web"]),
+    ("clearing it not received", ("rm", "lost"), "kept_started", ["web"]),
+]
+for _label, _cut, _said, _running in STALE:
+    _c = cell(_cut, False, stale=True)
+    check(f"an old `web_old`, cut {_label}: the start says "
+          f"{_said or 'nothing'}, runs {_running}, the old one stays",
+          _c["said"] == SAID[_said] and _c["running"] == _running
+          and "web_old" in _c["names"] and not _c["left"],
+          f"said {_c['said']!r}, running {_c['running']}, names "
+          f"{_c['names']}, left {_c['left']}")
+
+
+# (c) The link drops right after the stop and flaps: only `rm web` gets
+# through. The rollback ran although nothing of this run was under
+# `web_old`, took the unanswered `inspect web_old` for "there", and
+# removed the user's only `web`; the start then said both were gone.
+class Flap(Daemon):
+    """Once the link is down, `rm web` still gets through."""
+
+    def rm(self, n, **k):
+        if self.down and n == "web":
+            self.state.pop(n, None)
+            return R()
+        return super().rm(n, **k)
+
+
+for _label, _cut, _stale in (("after the stop", ("stop", "after"), False),
+                             ("clearing an old `web_old`", ("rm", "lost"),
+                              True)):
+    _c = cell(_cut, False, stale=_stale, daemon=Flap)
+    check(f"a flapping link, cut {_label}: `web` is not removed, and the "
+          "start brings it back",
+          _c["said"] == SAID["kept_started"]
+          and _c["running"] == ["web"],
+          f"msg {_c['msg'][-80:]!r}, said {_c['said']!r}, names "
+          f"{_c['names']}, running {_c['running']}")
+
+# (d) A kept note, `web` stopped, and the start sent to it gets no answer:
+# a start was tried, and may have reached the daemon. It used to say
+# "nothing was tried yet". The note stays; the start after that finds
+# `web` running (or not) and acts on that.
+for _how in ("lost", "reply"):
+    _data = tempfile.mkdtemp(prefix="f1-cell-")
+    try:
+        _cfg = types.SimpleNamespace(
+            inflight_file=os.path.join(_data, "update_inflight.json"))
+        with open(recovery.kept_path(_cfg, "nas", "web"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+                       "ran": True, "ts": __import__("time").time()}, f)
+        _d = Daemon(("start", _how))
+        _d.state["web"] = "exited"
+        _said = start_on(_d, _data)
+        _left = "web" in notes(_data)
+        _d.down = False
+        _then = start_on(_d, _data)
+        _want = en("recovery_kept_start_unanswered", name="web @nas")
+        check(f"a kept note, the start sent and its answer {_how}: said so, "
+              "not 'nothing was tried', and the note stays",
+              _said == _want and _said != DEAF and _left,
+              f"said {_said!r}, left {_left}")
+        check(f"…the start after that acts on what it finds ({_how})",
+              _then == ("" if _how == "reply" else SAID["kept_started"])
+              and _d.running() == ["web"] and "web" not in notes(_data),
+              f"then {_then!r}, running {_d.running()}, "
+              f"notes {notes(_data)}")
+    finally:
+        shutil.rmtree(_data, ignore_errors=True)
+
 
 # ── 7. A host that does not answer at start (A12) ───────────────────────
 import recovery                                             # noqa: E402
@@ -1147,6 +1291,8 @@ try:
                            ("recovery_kept_both", ("{name}", "{old}")),
                            ("recovery_kept_started", ("{name}",)),
                            ("recovery_kept_stopped", ("{name}",)),
+                           ("recovery_kept_start_unanswered",
+                            ("{name}",)),
                            ("update_host_dead", ("{line}", "{names}"))):
             v = table.get(key, "")
             if not v or any(h not in v for h in holes):

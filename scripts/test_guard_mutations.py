@@ -14349,22 +14349,22 @@ GUARDED = [
      'test_dead_host_everywhere.py'),
     ('…started again only when it ran before the update',
      'app/recovery.py',
-     '        if rec.get("ran") is True and age <= INFLIGHT_TRUST_SECONDS:\n',
-     '        if age <= INFLIGHT_TRUST_SECONDS:\n',
+     '    if rec.get("ran") is True and age <= INFLIGHT_TRUST_SECONDS:\n',
+     '    if age <= INFLIGHT_TRUST_SECONDS:\n',
      'test_dead_host_everywhere.py'),
     ('…and within a day, as the update message said',
      'app/recovery.py',
-     '        if rec.get("ran") is True and age <= INFLIGHT_TRUST_SECONDS:\n',
-     '        if rec.get("ran") is True:\n',
+     '    if rec.get("ran") is True and age <= INFLIGHT_TRUST_SECONDS:\n',
+     '    if rec.get("ran") is True:\n',
      'test_dead_host_everywhere.py'),
     ('…a start that fails says it needs a hand',
      'app/recovery.py',
-     '            if getattr(r, "returncode", 1) == 0:\n'
-     '                clear_inflight(config, host, path)\n'
-     '                return _t("recovery_kept_started", name=label)\n',
-     '            if True:\n'
-     '                clear_inflight(config, host, path)\n'
-     '                return _t("recovery_kept_started", name=label)\n',
+     '        if getattr(r, "returncode", 1) == 0:\n'
+     '            clear_inflight(config, host, path)\n'
+     '            return _t("recovery_kept_started", name=label)\n',
+     '        if True:\n'
+     '            clear_inflight(config, host, path)\n'
+     '            return _t("recovery_kept_started", name=label)\n',
      'test_dead_host_everywhere.py'),
     ('…a host quiet after the listing keeps the note',
      'app/recovery.py',
@@ -14381,6 +14381,73 @@ GUARDED = [
      'app/lang/tr.json',
      '"recovery_kept_started": "🔧 {name} güncellemesi',
      '"recovery_kept_started": "🔧 güncellemesi',
+     'test_dead_host_everywhere.py'),
+    # Review of af4aff3: a later update that read `<name>` drops the old
+    # note; a stop-cell note says no rename was sent, so an earlier
+    # `<name>_old` is not taken for this run's backup; no rollback before
+    # this run journaled; a start without an answer is said as such.
+    ('a later update that read <name> drops the note an earlier cut-off update kept',
+     'app/update_checker.py',
+     '            self._drop_kept(name)\n',
+     '            pass\n',
+     'test_dead_host_everywhere.py'),
+    ('…the note it drops is that container\'s kept note',
+     'app/update_checker.py',
+     '"name", None), name)\n'
+     '            if path and os.path.exists(path):\n',
+     '"name", None), name)\n'
+     '            if False:\n',
+     'test_dead_host_everywhere.py'),
+    ('…and only once the update read <name>, not before',
+     'app/update_checker.py',
+     '        self._debug(f"Updating: {name} ({image})...")\n',
+     '        self._debug(f"Updating: {name} ({image})...")\n'
+     '        self._drop_kept(name)\n',
+     'test_dead_host_everywhere.py'),
+    ('a note kept at the stop says no rename was sent',
+     'app/update_checker.py',
+     '                    rec["rename_sent"] = bool(rename_sent)\n',
+     '                    pass\n',
+     'test_dead_host_everywhere.py'),
+    ('…written by the stop that got no answer',
+     'app/update_checker.py',
+     '                    self._mark_inflight(name, f"{name}_old", image, ran=ran,\n'
+     '                                        rename_sent=False)\n',
+     '                    self._mark_inflight(name, f"{name}_old", image, ran=ran)\n',
+     'test_dead_host_everywhere.py'),
+    ('…and by the host lost right after the stop',
+     'app/update_checker.py',
+     '                self._mark_inflight(name, f"{name}_old", image, ran=ran,\n'
+     '                                    rename_sent=False)\n',
+     '                self._mark_inflight(name, f"{name}_old", image, ran=ran)\n',
+     'test_dead_host_everywhere.py'),
+    ('an earlier <name>_old is not taken for the backup of an update that sent no rename',
+     'app/recovery.py',
+     '        backup = old_name in present and rec.get("rename_sent") is not False\n',
+     '        backup = old_name in present\n',
+     'test_dead_host_everywhere.py'),
+    ('no rollback before this run journaled: nothing of it is under <name>_old',
+     'app/update_checker.py',
+     '            if journaled:\n'
+     '                self._rollback_to_old(name, f"{name}_old")\n',
+     '            if True:\n'
+     '                self._rollback_to_old(name, f"{name}_old")\n',
+     'test_dead_host_everywhere.py'),
+    ('a start sent at recovery without an answer is said as tried, not as nothing tried',
+     'app/recovery.py',
+     '            return _t("recovery_kept_start_unanswered", name=label)\n',
+     '            return _t("recovery_host_unreachable", name=label)\n',
+     'test_dead_host_everywhere.py'),
+    ('…and keeps the note',
+     'app/recovery.py',
+     '            return _t("recovery_kept_start_unanswered", name=label)\n',
+     '            clear_inflight(config, host, path)\n'
+     '            return _t("recovery_kept_start_unanswered", name=label)\n',
+     'test_dead_host_everywhere.py'),
+    ('…in every language',
+     'app/lang/pl.json',
+     '"recovery_kept_start_unanswered": "⚠️ Aktualizacja {name}',
+     '"recovery_kept_start_unanswered": "⚠️ Aktualizacja',
      'test_dead_host_everywhere.py'),
 ]
 
