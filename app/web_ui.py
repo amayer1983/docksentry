@@ -1361,7 +1361,19 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             wants_html = "text/html" in (self.headers.get("Accept") or "")
             api = path.startswith(("/api/", "/metrics"))
             if wants_html and not api:
-                nxt = quote(path or "/", safe="/?=&")
+                # The query comes along. Callers pass the bare path, and
+                # without the rest the login sent people back to plain
+                # /settings after a save that couldn't be written, where
+                # a new password had just made the page ask for a login.
+                # The message saying the password holds only until the
+                # next restart was in the query, and it was gone.
+                # Everything is escaped (`?`, `&`, `%` too), so the login
+                # page reads back exactly the address that was asked for.
+                target = path or "/"
+                query = urlparse(getattr(self, "path", "") or "").query
+                if query and "?" not in target:
+                    target += "?" + query
+                nxt = quote(target, safe="/")
                 self.send_response(302)
                 self.send_header("Location", f"/login?next={nxt}")
                 self.send_header("Content-Length", "0")
@@ -3055,8 +3067,22 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         if sessions is not None:
                             sessions.clear()
 
-                # Persist all changes
-                config.save_persistent()
+                # Persist all changes. A save that never reached the
+                # disk used to answer "saved" too. With the data
+                # directory not writable, a password set here on an
+                # instance open by choice protected it only until the
+                # next start, and then it came back open while its
+                # owner believed it closed. Nothing can be written
+                # then, so the page at least says how things stand.
+                # A code, not the text: the page renders the box itself
+                # (`_save_failed_html`), so it stays where a toast went
+                # after four seconds, and nobody can put words of their
+                # own into it with a link.
+                if config.save_persistent() is False:
+                    _what = ("password" if params.get("web_password", [""])[0]
+                             else "1")
+                    self._send_redirect("/settings?save_failed=" + _what)
+                    return
 
                 self._send_redirect("/settings?saved=1")
             elif path == "/connections":
@@ -3794,7 +3820,14 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # advanced default.
                 config.ui_mode = "simple"
                 config.web_setup_done = True
-                config.save_persistent()
+                # Not "saved" when settings.json couldn't be written. The
+                # wizard holds until the next start, which is back before
+                # it, open to whoever finishes /setup first. The box on
+                # Settings says so, the password included.
+                if config.save_persistent() is False:
+                    self._send_redirect("/settings?save_failed="
+                                        + ("1" if no_pw else "password"))
+                    return
                 self._send_redirect("/?saved=1")
             elif path == "/api/backup_export":
                 # The export WITH passwords, tokens and webhook addresses.
@@ -3980,10 +4013,28 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     self.end_headers()
                     self.wfile.write(payload)
                     return
+                # An import that leaves the instance locked says so, and
+                # how to get in. A backup with neither a password nor the
+                # "no password" choice did that to a fresh instance (one
+                # exported before 2.19.3 from an instance that ran open):
+                # the answer said "ok" and the reload was the lock, with
+                # nothing in between. A fresh instance turns such a file
+                # away now (above); this stays for any restore that still
+                # ends locked. Locked is right then, the file proves no
+                # choice.
+                _locked_now = locked_without_password(config)
+                # In the language the import just set, which is the one
+                # the page reloads into.
+                _t_now = _web_translator(config.language)
+                _notice = []
+                if _locked_now:
+                    _notice.append(_t_now("web_import_locked"))
                 payload = json.dumps({
                     "ok": True,
                     "restored": restored,
                     "errors": errors,
+                    "locked": _locked_now,
+                    "notice": "\n\n".join(_notice),
                     # Machine-readable twin of the note in `restored` —
                     # 0 when the bundle had no links section at all.
                     "links_dropped": dropped_links,
@@ -6978,6 +7029,26 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                    t("web_env_override_tt", var=o["var"], value=o["env"]))
             return f' <span class="env-mark" title="{_e(tip)}">env</span>'
 
+        def _save_failed_html(self, t):
+            """The box on Settings after a save that never reached the disk.
+
+            Rendered with the page, not a toast: this one says a password
+            just set protects the instance only until the next restart,
+            and a toast is gone after four seconds. Only the fixed text,
+            picked by `?save_failed=`; nothing from the address is shown.
+            The words come from the language files, in the page's `t`.
+            """
+            query = urlparse(getattr(self, "path", "") or "").query
+            what = parse_qs(query).get("save_failed", [""])[0]
+            if what not in ("1", "password"):
+                return ""
+            text = t("web_save_failed_text")
+            if what == "password":
+                text += " " + t("web_save_failed_password")
+            return (f'<div class="card card-warn" role="alert">'
+                    f'<h2>{_e(t("web_save_failed_title"))}</h2>'
+                    f'<p>{_e(text)}</p></div>\n')
+
         def _page_settings(self):
             from i18n import available_languages
             from version import VERSION
@@ -7065,7 +7136,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             _cl_confirm = _asked[0] if _asked else t("web_confirm_cleanup")
             _cl_field = _asked[1] if _asked else ""
 
-            content = f"""{self._cleanup_banner(t)}
+            content = self._save_failed_html(t) + f"""{self._cleanup_banner(t)}
 <div class="card">
 <h2>{t("web_settings")}</h2>
 <p class="card-intro">{t("web_settings_intro")}</p>

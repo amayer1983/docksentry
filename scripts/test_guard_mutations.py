@@ -3668,8 +3668,8 @@ GUARDED = [
 
     ('…the Settings page shows that banner',
      'app/web_ui.py',
-     '            content = f"""{self._cleanup_banner(t)}\n',
-     '            content = f"""\n',
+     '            content = self._save_failed_html(t) + f"""{self._cleanup_banner(t)}\n',
+     '            content = self._save_failed_html(t) + f"""\n',
      'test_web_cleanup_hosts.py'),
 
     ('…which shows the result once the run is done',
@@ -11862,8 +11862,8 @@ GUARDED = [
      'test_backup_secrets.py'),
     ("the browser's import shows what a restore could not bring along",
      'app/static/app.js',
-     "                if (data.errors && data.errors.length) keys += ' ⚠ ' + data.errors.join('; ');\n",
-     '\n',
+     '                var said = [data.notice].concat(data.errors || [])\n',
+     '                var said = [data.notice].concat([])\n',
      'test_backup_secrets.py'),
     ("the export's refusals are in every language",
      'app/lang/de.json',
@@ -13910,6 +13910,190 @@ GUARDED = [
      "            if ! TAG_LIST=\"$(git ls-remote --tags --refs origin 'v*')\"; then\n",
      "            if ! TAG_LIST=\"$(git ls-remote --tags --refs origin 'v*' || true)\"; then\n",
      "test_selfupdate_major_jump.py"),
+
+    # ── 2.20.0-beta.3 from main: a save, an import or the wizard that
+    # couldn't write says so; the login keeps the address; the locked
+    # import says how to get in. Re-anchored where core-split moved it. ──
+    ('a Settings save that can\'t be written does not answer "saved"',
+     'app/web_ui.py',
+     '                if config.save_persistent() is False:\n'
+     '                    _what = ("password"',
+     '                if config.save_persistent() is False and False:\n'
+     '                    _what = ("password"',
+     'test_wizard_no_password.py'),
+    ('…because save_persistent says when the write failed',
+     'app/config.py',
+     '            return False\n'
+     '        return True\n',
+     '            pass\n'
+     '        return True\n',
+     'test_wizard_no_password.py'),
+    ('…and a save that reached the disk still says saved',
+     'app/config.py',
+     '            return False\n'
+     '        return True\n',
+     '            return False\n'
+     '        return False\n',
+     'test_wizard_no_password.py'),
+    ('…it says the new password only holds until the next restart',
+     'app/web_ui.py',
+     '                    _what = ("password" if params.get("web_password", [""])[0]\n',
+     '                    _what = ("1" if params.get("web_password", [""])[0]\n',
+     'test_wizard_no_password.py'),
+    ('…and only mentions a password when one was set',
+     'app/web_ui.py',
+     '                             else "1")\n',
+     '                             else "password")\n',
+     'test_wizard_no_password.py'),
+    ('…in a box rendered with the Settings page, not only a toast',
+     'app/web_ui.py',
+     '            content = self._save_failed_html(t) + f"""{self._cleanup_banner(t)}\n',
+     '            content = f"""{self._cleanup_banner(t)}\n',
+     'test_wizard_no_password.py'),
+    ("…in the page's language, not fixed English",
+     'app/web_ui.py',
+     '            content = self._save_failed_html(t) + f"""{self._cleanup_banner(t)}\n',
+     '            content = self._save_failed_html(_web_translator("en")) + f"""{self._cleanup_banner(t)}\n',
+     'test_wizard_no_password.py'),
+    ('…its title too',
+     'app/web_ui.py',
+     '                    f\'<h2>{_e(t("web_save_failed_title"))}</h2>\'\n',
+     "                    f'<h2>Settings not saved</h2>'\n",
+     'test_wizard_no_password.py'),
+    ('…and the sentence about the new password',
+     'app/web_ui.py',
+     '                text += " " + t("web_save_failed_password")\n',
+     '                text += (" That goes for the new password too: after a "\n'
+     '                         "restart the Web UI is back to how it was before.")\n',
+     'test_wizard_no_password.py'),
+    ('…the box shows only after a failed save',
+     'app/web_ui.py',
+     '            if what not in ("1", "password"):\n'
+     '                return ""\n',
+     '            if False:\n'
+     '                return ""\n',
+     'test_wizard_no_password.py'),
+    ('after the login a browser comes back to the address it asked for, query and all',
+     'app/web_ui.py',
+     '                if query and "?" not in target:\n',
+     '                if False:\n',
+     'test_wizard_no_password.py'),
+    ('…escaped whole, so a second parameter does not fall off',
+     'app/web_ui.py',
+     '                nxt = quote(target, safe="/")\n',
+     '                nxt = quote(target, safe="/?=&")\n',
+     'test_web_login.py'),
+    ('a Web import that leaves the instance locked says so in its answer',
+     'app/web_ui.py',
+     '                _locked_now = locked_without_password(config)\n',
+     '                _locked_now = False\n',
+     'test_wizard_no_password.py'),
+    ('…and one that leaves it open carries no such notice',
+     'app/web_ui.py',
+     '                if _locked_now:\n'
+     '                    _notice.append(_t_now("web_import_locked"))\n',
+     '                _notice.append(_t_now("web_import_locked"))\n',
+     'test_wizard_no_password.py'),
+    ('…and the page shows that notice in a box that waits for the reader',
+     'app/static/app.js',
+     "                    alert(['Restored: ' + keys].concat(said).join('\\n\\n'));\n",
+     "                    dsToast(said.join(' '), 'warning');\n",
+     'test_wizard_no_password.py'),
+    ('WEB_PASSWORD that cannot clear the open choice from a read-only disk says so at start',
+     'app/config.py',
+     '            print("Web UI: WEB_PASSWORD is set, but settings.json still "\n'
+     '                  "holds the setup wizard\'s \\"no password\\" choice and it "\n'
+     '                  f"couldn\'t be removed ({e}). The password is in force "\n'
+     '                  "now. Without WEB_PASSWORD the Web UI would be open "\n'
+     '                  "again after a restart; make the data directory "\n'
+     '                  "writable, or free up space on it if it\'s full, and "\n'
+     '                  "restart once to clear it.")\n',
+     '            print(f"Failed to save settings: {e}")\n',
+     'test_wizard_no_password.py'),
+    ('…and on a full disk it says to free up space, not only to make the directory writable',
+     'app/config.py',
+     '                  "writable, or free up space on it if it\'s full, and "\n',
+     '                  "writable and "\n',
+     'test_write_failed_says_so.py'),
+    ("a backup import that couldn't write settings.json doesn't list it as restored: it stops and names the file",
+     'app/backup.py',
+     '            if config.save_persistent() is False:\n'
+     '                failed = os.path.basename(settings_file) or "settings.json"\n',
+     '            if False:\n'
+     '                failed = os.path.basename(settings_file) or "settings.json"\n',
+     'test_write_failed_says_so.py'),
+    ("…and every other section it couldn't write too",
+     'app/backup.py',
+     '            if save() is False:\n'
+     '                failed = os.path.basename(path or label)\n',
+     '            if False:\n'
+     '                failed = os.path.basename(path or label)\n',
+     'test_write_failed_says_so.py'),
+    ("…which the store reports for a list file it couldn't write",
+     'app/container_store.py',
+     "                # else's leftover.\n"
+     '                print(f"Failed to save {path}: {e}")\n'
+     '                return False\n',
+     "                # else's leftover.\n"
+     '                print(f"Failed to save {path}: {e}")\n',
+     'test_write_failed_says_so.py'),
+    ('…and for a dict file',
+     'app/container_store.py',
+     '                # See `_save` — the temp file cleans itself up now.\n'
+     '                print(f"Failed to save {path}: {e}")\n'
+     '                return False\n',
+     '                # See `_save` — the temp file cleans itself up now.\n'
+     '                print(f"Failed to save {path}: {e}")\n',
+     'test_write_failed_says_so.py'),
+    ('…and save_pinned passes that on',
+     'app/container_store.py',
+     '        return self._save(self.pinned_file, names)\n',
+     '        self._save(self.pinned_file, names)\n',
+     'test_write_failed_says_so.py'),
+    ('…and save_autoupdate too',
+     'app/container_store.py',
+     '        return self._save(self.autoupdate_file, names)\n',
+     '        self._save(self.autoupdate_file, names)\n',
+     'test_write_failed_says_so.py'),
+    ("a Web import that couldn't write says it restored nothing, naming the file, instead of ok",
+     'app/web_ui.py',
+     '                    payload = json.dumps(\n'
+     '                        {"ok": False, "error": str(e)}).encode()\n'
+     '                    self.send_response(500)\n',
+     '                    payload = json.dumps(\n'
+     '                        {"ok": True, "restored": [], "errors": [str(e)]}).encode()\n'
+     '                    self.send_response(500)\n',
+     'test_write_failed_says_so.py'),
+    ('…and the password from the backup is not in force either: the settings in memory go back too',
+     'app/backup.py',
+     '                else:\n'
+     '                    setattr(config, key, value)\n'
+     '            not_back',
+     '                else:\n'
+     '                    pass\n'
+     '            not_back',
+     'test_write_failed_says_so.py'),
+    ("the import's notice comes in the language the import just set",
+     'app/web_ui.py',
+     '                _t_now = _web_translator(config.language)\n',
+     '                _t_now = _web_translator("en")\n',
+     'test_wizard_no_password.py'),
+    ('…and the import page shows every error in the box that waits',
+     'app/static/app.js',
+     '                var said = [data.notice].concat(data.errors || [])\n',
+     '                var said = [data.notice]\n',
+     'test_write_failed_says_so.py'),
+    ("the setup wizard that couldn't write settings doesn't say saved",
+     'app/web_ui.py',
+     '                    self._send_redirect("/settings?save_failed="\n'
+     '                                        + ("1" if no_pw else "password"))\n',
+     '                    self._send_redirect("/?saved=1")\n',
+     'test_write_failed_says_so.py'),
+    ('…and with a password its box says the password holds only until a restart',
+     'app/web_ui.py',
+     '                                        + ("1" if no_pw else "password"))\n',
+     '                                        + "1")\n',
+     'test_write_failed_says_so.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

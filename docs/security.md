@@ -224,8 +224,9 @@ the secret in access logs — prefer the header where you can.
 
 **Without `API_TOKENS` set, these endpoints follow the same rule as every
 other page**: behind the Web UI password if there is one, open if you
-ticked "no password" in the setup wizard. An instance that was set up
-once and has neither stays locked. If your Web UI is reachable from
+ticked "no password" in the setup wizard, and open on a new instance
+until the setup wizard has run. An instance that was set up once and
+has neither stays locked. If your Web UI is reachable from
 anywhere untrusted, set a password;
 the metrics carry your container names.
 

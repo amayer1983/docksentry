@@ -1487,7 +1487,8 @@ class Config:
         after the variable is removed would open the Web UI to whoever
         comes first, which is exactly what the lock is there to stop.
         So it comes off the disk here, and nothing else in the file is
-        touched.
+        touched. On a read-only data directory it stays there, and the
+        start says so rather than a bare "Failed to save settings".
         """
         self.web_auth_disabled = saved.get("web_auth_disabled") is True
         if "web_auth_disabled" not in saved:
@@ -1502,7 +1503,17 @@ class Config:
                                if k != "web_auth_disabled"}, indent=2)
             self._restrict_settings_perms()
         except OSError as e:
-            print(f"Failed to save settings: {e}")
+            # Then the file keeps saying "open", and the start after the
+            # variable is removed opens the Web UI. Nothing here can
+            # change that without a writable disk, so the log has to say
+            # it in so many words; "Failed to save settings" didn't.
+            print("Web UI: WEB_PASSWORD is set, but settings.json still "
+                  "holds the setup wizard's \"no password\" choice and it "
+                  f"couldn't be removed ({e}). The password is in force "
+                  "now. Without WEB_PASSWORD the Web UI would be open "
+                  "again after a restart; make the data directory "
+                  "writable, or free up space on it if it's full, and "
+                  "restart once to clear it.")
 
     def _quarantine_settings(self, why):
         """Move a damaged settings.json aside, loudly, and carry on.
@@ -1593,6 +1604,9 @@ class Config:
         Atomic write via the shared ``atomic_write_json`` helper —
         see its docstring for the rationale. v1.22.1 refactored this
         to share the helper with every other JSON write in the codebase.
+
+        Returns False when the file could not be written, True when it
+        was. The Settings page asks: it used to say "saved" either way.
         """
         from container_store import atomic_write_json
         # Only what differs from what the environment produced.

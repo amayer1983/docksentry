@@ -31,6 +31,7 @@ import os
 import re
 import sys
 import types
+from urllib.parse import parse_qs, urlparse
 
 import srcslice
 
@@ -318,12 +319,14 @@ checks["…and it keeps working if the migration fails"] = (
 # tab open overnight, the session expired, and the Settings page's
 # /api/cron_preview call on load asked for a password in the browser's
 # voice. A fetch sends `Accept: */*`, so it had taken the script branch.
-def auth_required(headers, path="/api/cron_preview"):
+def auth_required(headers, path="/api/cron_preview", target=None):
     hc = web_ui.create_handler(
         types.SimpleNamespace(web_username="", web_password="x", language="en"),
         checker=None, bot=types.SimpleNamespace(t=None), store=None)
     h = hc.__new__(hc)
     h.headers = headers
+    if target is not None:
+        h.path = target
     cap = {"headers": {}, "status": None}
     h.send_response = lambda s: cap.__setitem__("status", s)
     h.send_header = lambda k, v: cap["headers"].__setitem__(k, v)
@@ -347,6 +350,17 @@ cap = auth_required({"Accept": "text/html", "Sec-Fetch-Mode": "navigate"},
 checks["a browser navigation still goes to the login page"] = (
     cap["status"] == 302
     and cap["headers"].get("Location") == "/login?next=/settings")
+# The query comes along to the login page and back. Settings answers a
+# save that couldn't be written with `/settings?save_failed=…`, and a new
+# password set there makes that very page ask for a login. Without the
+# query the person landed on plain /settings, which looks like "saved".
+# `&`, `=` and an escaped `%` included, or a second parameter falls off.
+_target = "/settings?save_failed=password&x=a%26b%3D1"
+cap = auth_required({"Accept": "text/html"}, path="/settings",
+                    target=_target)
+_nxt = parse_qs(urlparse(cap["headers"].get("Location", "")).query)
+checks["the login page is sent the whole address, query and all"] = (
+    cap["status"] == 302 and _nxt.get("next") == [_target])
 # /api paths are never redirected, whatever they claim to accept — a
 # scraper that sets Accept: text/html must not get an HTML form.
 cap = auth_required({"Accept": "text/html"}, path="/api/status")

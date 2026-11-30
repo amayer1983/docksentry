@@ -791,7 +791,8 @@ class ContainerStore:
     def _save_dict(path, data):
         """Atomic dict write — see module-level atomic_write_json for
         the rationale. Refactored in v1.22.1 to share the helper with
-        every other JSON write in the codebase.
+        every other JSON write in the codebase. Returns what `_save`
+        returns.
         """
         with path_lock(path):
             try:
@@ -957,8 +958,9 @@ class HostScopedStore:
 
     @guarded("store.pinned_file")
     def save_pinned(self, names):
-        self.store.save_pinned(self._foreign(self.store.get_pinned())
-                               + [self._k(n) for n in names])
+        return self.store.save_pinned(
+            self._foreign(self.store.get_pinned())
+            + [self._k(n) for n in names])
 
     def is_pinned(self, name):
         return self.store.is_pinned(self._k(name))
@@ -975,8 +977,9 @@ class HostScopedStore:
 
     @guarded("store.autoupdate_file")
     def save_autoupdate(self, names):
-        self.store.save_autoupdate(self._foreign(self.store.get_autoupdate())
-                                   + [self._k(n) for n in names])
+        return self.store.save_autoupdate(
+            self._foreign(self.store.get_autoupdate())
+            + [self._k(n) for n in names])
 
     def is_auto(self, name):
         return self.store.is_auto(self._k(name))

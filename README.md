@@ -375,7 +375,7 @@ These are the ones worth knowing on the first day. **[Every variable, with its d
 |----------|---------|----------------|
 | `WEB_UI` | `false` | Turn the web interface on. Set this and you can do everything from a browser. |
 | `WEB_PORT` | `8080` | Port it listens on. |
-| `WEB_PASSWORD` | | Password for the web interface. You can set one in the setup wizard instead. No login at all only if you tick "no password" there — fine on a trusted LAN, not otherwise. Without that tick, an instance that was set up once and has no password stays locked. |
+| `WEB_PASSWORD` | | Password for the web interface. You can set one in the setup wizard instead. Until the wizard has run, nothing asks for a login, only for the setup code from the container's log before a change. After that, no login only if you ticked "no password" there — fine on a trusted LAN, not otherwise. Without that tick, an instance that was set up once and has no password stays locked. |
 | `TZ` | `Europe/Berlin` | Your timezone. Worth setting: every time Docksentry prints is this clock. |
 | `CRON_SCHEDULE` | `0 18 * * *` | When it checks for updates. |
 | `LANGUAGE` | `en` | One of 16. |

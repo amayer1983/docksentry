@@ -460,9 +460,18 @@ function dsBackupImport(input) {
         .then(function(data) {
             if (data.ok) {
                 var keys = (data.restored || []).join(', ') || 'nothing';
-                // What the bundle could not bring along — a credential
-                // that was not in the file and is not set here either.
-                if (data.errors && data.errors.length) keys += ' ⚠ ' + data.errors.join('; ');
+                // Restored, but the instance is locked now (the backup
+                // carried no password and no "no password" choice), or
+                // something couldn't be written. Say so in a box that
+                // waits for the reader, with every error, before the
+                // reload.
+                var said = [data.notice].concat(data.errors || [])
+                    .filter(function(s) { return s; });
+                if (said.length) {
+                    alert(['Restored: ' + keys].concat(said).join('\n\n'));
+                    location.reload();
+                    return;
+                }
                 dsToast('Restored: ' + keys, 'success');
                 setTimeout(function() { location.reload(); }, 1200);
             } else {
