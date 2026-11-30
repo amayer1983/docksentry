@@ -535,6 +535,47 @@ try:
             _c.close()
         except Exception as e:                              # noqa: BLE001
             _answers.append((type(e).__name__, False))
+    # The race above is how a user meets it, but it does not lose every
+    # time: on a busy machine all 20 answers can arrive without the drain
+    # (the ratchet run of 30.11. kept that mutation green). This asks the
+    # order itself: headers and the first 64 kB, then nothing — an answer
+    # before the rest is on the wire means the body was not read first.
+    import socket as _socket  # noqa: E402
+
+    def _json_or_none(raw):
+        try:
+            return json.loads(raw).get("error")
+        except Exception:                                   # noqa: BLE001
+            return None
+    _payload = _big
+    _head = (
+        f"POST /api/backup_import HTTP/1.1\r\nHost: 127.0.0.1:{_port}\r\n"
+        f"Origin: http://127.0.0.1:{_port}\r\nContent-Type: multipart/"
+        f"form-data; boundary={_b}\r\nContent-Length: {len(_big)}\r\n"
+        f"Connection: close\r\n\r\n").encode()
+    _s = None
+    try:
+        _s = _socket.create_connection(("127.0.0.1", _port), timeout=10)
+        _s.sendall(_head + _payload[:64 * 1024])
+        _s.settimeout(1.5)
+        try:
+            _early = _s.recv(1)
+        except _socket.timeout:
+            _early = b""
+        _s.settimeout(10)
+        _late = b""
+        if not _early:
+            _s.sendall(_payload[64 * 1024:])
+            while True:
+                _chunk = _s.recv(65536)
+                if not _chunk:
+                    break
+                _late += _chunk
+    except OSError as e:
+        _early, _late = f"{type(e).__name__}".encode(), b""
+    finally:
+        if _s is not None:
+            _s.close()
 finally:
     _srv.shutdown()
     _srv.server_close()
@@ -542,6 +583,12 @@ checks["a 1.9 MB import without the code: the refusal arrives, 20 of 20"] = (
     _answers == [(403, True)] * 20)
 if _answers != [(403, True)] * 20:
     print(f"      → answers {sorted(set(map(str, _answers)))}")
+checks["…no answer before the whole upload is in, and then the refusal"] = (
+    _early == b"" and _late.startswith(b"HTTP/1.") and b" 403 " in
+    _late.split(b"\r\n", 1)[0]
+    and _json_or_none(_late.partition(b"\r\n\r\n")[2]) == WRONG)
+if _early:
+    print(f"      → answered after 64 kB of {len(_big)} bytes")
 
 checks["the bots' refusal is in every language"] = all(
     w.lang(c.split(".")[0]).get("restore_needs_setup")

@@ -211,6 +211,12 @@ def run_loop(passes, spy_tick=False, flush=_flush_rec, cfg=None,
         with contextlib.redirect_stdout(log if log is not None
                                         else io.StringIO()):
             s._run()
+            # What the last pass handed to the outbox, before the stand-ins
+            # go: a flush posted on the way out (no sleep behind it) was
+            # otherwise a race with this `finally`, and the ratchet run of
+            # 30.11. once kept "self-update leaves without _after_tick"
+            # green with _after_tick put back on that exit.
+            _settle(s)
     except Exception as e:
         crashed = e
     finally:
