@@ -737,6 +737,321 @@ finally:
     shutil.rmtree(_data, ignore_errors=True)
 
 
+# ── 6b. The kept note as a matrix (F1 Nachtrag) ─────────────────────────
+# Wherever the link drops during a standalone update, what the update
+# message promises the next start must hold there, with the host back
+# and with it still dead. A note is only dropped without a word when
+# `web` runs under its own name in the end. Before this, a rename that
+# never reached the daemon left `web` stopped, the message promised that
+# a restart looks again, and that restart dropped the note in silence
+# (last review of a1c6a85, measured): `web` stayed down.
+import recovery                                             # noqa: E402
+
+
+class Daemon:
+    """nas, where `web` runs (`ran`), and the link drops at one call:
+    `cut` = (verb, how). `how` is "lost" (the call never reached the
+    daemon), "reply" (the daemon did it, the answer was lost), "after"
+    (it answered, the link drops right after) or, for `run` only,
+    "created" (the daemon created `web` and the link dropped before it
+    started it). Once dropped every call times out until `down` is
+    cleared — the host back at the next start."""
+    name = "nas"
+
+    def __init__(self, cut, ran=True, refuse_start=False):
+        self.cut = cut
+        self.state = {"web": "running" if ran else "exited"}
+        self.down = False
+        self.refuse_start = refuse_start
+
+    def _do(self, verb, act):
+        if self.down:
+            raise subprocess.TimeoutExpired(
+                ["docker", "-H", "ssh://nas", verb], 30)
+        how = self.cut[1] if self.cut and self.cut[0] == verb else None
+        if how:
+            self.cut = None
+        if how == "lost":
+            self.down = True
+            raise subprocess.TimeoutExpired(
+                ["docker", "-H", "ssh://nas", verb], 30)
+        r = act(how)
+        if how in ("reply", "created"):
+            self.down = True
+            raise subprocess.TimeoutExpired(
+                ["docker", "-H", "ssh://nas", verb], 30)
+        if how == "after":
+            self.down = True
+        return r
+
+    def running(self):
+        return sorted(n for n, s in self.state.items() if s == "running")
+
+    def _set(self, n, s):
+        if n not in self.state:
+            return R(1, "", f"Error: No such container: {n}")
+        self.state[n] = s
+        return R()
+
+    def stop(self, n, **k):
+        return self._do("stop", lambda how: self._set(n, "exited"))
+
+    def kill(self, n, **k):
+        return self._do("kill", lambda how: self._set(n, "exited"))
+
+    def _start(self, n):
+        if self.refuse_start:
+            return R(1, "", "Error: cannot start")
+        return self._set(n, "running")
+
+    def start(self, n, **k):
+        return self._do("start", lambda how: self._start(n))
+
+    def pull(self, *a, **k):
+        return self._do("pull", lambda how: R())
+
+    def ps(self, **k):
+        return self._do("ps", lambda how: R(
+            0, "\n".join(sorted(self.state)) + "\n"))
+
+    def rm(self, n, **k):
+        def act(how):
+            self.state.pop(n, None)
+            return R()
+        return self._do("rm", act)
+
+    def rename(self, src, dst, **k):
+        def act(how):
+            if src not in self.state or dst in self.state:
+                return R(1, "", "Error: name in use or missing")
+            self.state[dst] = self.state.pop(src)
+            return R()
+        return self._do("rename", act)
+
+    def run(self, args, timeout=None):
+        verb = args[0] if args else "?"
+
+        def act(how):
+            if verb == "run":
+                self.state[args[-1]] = ("created" if how == "created"
+                                        else "running")
+                return R()
+            if verb == "start":
+                return self._start(args[-1])
+            if verb == "inspect" and "--format" in args:
+                n, fmt = args[-1], args[args.index("--format") + 1]
+                if n not in self.state:
+                    return R(1, "", f"Error: No such object: {n}")
+                if fmt == "{{.State.Running}}":
+                    return R(0, "true\n" if self.state[n] == "running"
+                             else "false\n")
+                if fmt == "{{.State.ExitCode}}":
+                    return R(0, "0\n")
+                return R(0, "id\n")
+            if verb == "inspect":
+                return R(0, json.dumps([{
+                    "Name": "/web",
+                    "State": {"Running": self.state.get("web") == "running"},
+                    "Config": {"Image": "nginx:1.25", "Env": [],
+                               "Labels": {}},
+                    "HostConfig": {"RestartPolicy": {"Name": "no"},
+                                   "Binds": [], "PortBindings": {}},
+                    "Mounts": []}]))
+            return R()
+        return self._do(verb, act)
+
+
+def cell(cut, dead_at_start, ran=True, refuse_start=False, age=0):
+    """One cell: the update with the link dropping at `cut`, then the next
+    start with the host back or still dead. Returns a dict of what was
+    said and what runs."""
+    data = tempfile.mkdtemp(prefix="f1-cell-")
+    try:
+        d = Daemon(cut, ran=ran, refuse_start=refuse_start)
+
+        # Like `standalone`, but with the real `_stop_container`: the
+        # stop is one of the places the link can drop.
+        def run_update():
+            c = UpdateChecker.__new__(UpdateChecker)
+            c.config = types.SimpleNamespace(
+                docker_stop_timeout=10, container_cli="docker", debug=False,
+                inflight_file=os.path.join(data, "update_inflight.json"))
+            c._backend = d
+            for n in ("_debug", "_trace", "_save_history"):
+                setattr(c, n, lambda *a, **k: None)
+            c._lifecycle_timeout = lambda: 30
+            c._get_image_defaults = lambda img: {}
+            c._image_config = lambda img: {}
+            c._cgroup_version = lambda backend: 2
+            c._build_run_args = lambda *a, **k: ["docker", "run", "-d",
+                                                 "web"]
+            c._before_ref = lambda n, i: i
+            c._layer_farewell = lambda n: ""
+            c._tail_logs = lambda n, lines=10: ""
+            c._health_output = lambda n: ""
+            c._verify_running_image = lambda n, i: (True, "")
+            c._wait_healthy = lambda name, **kw: ("healthy", "running",
+                                                  "healthy")
+            c._format_version_arrow = lambda a, b: ""
+            c._audit_inspect_coverage = lambda config: None
+            sleep = update_checker.time.sleep
+            update_checker.time.sleep = lambda s: None
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return c._update_standalone("web", "nginx:1.26")
+            except Exception as e:                          # noqa: BLE001
+                return None, f"raised {type(e).__name__}: {e}"
+            finally:
+                update_checker.time.sleep = sleep
+        ok, msg = run_update()
+        msg = str(msg)
+        kept = "web" in notes(data)
+        after_update = d.running()
+        if age and kept:
+            p = os.path.join(data, notes(data)["web"])
+            with open(p, encoding="utf-8") as f:
+                rec = json.load(f)
+            rec["ts"] = rec.get("ts", 0) - age
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(rec, f)
+        cfg = types.SimpleNamespace(
+            inflight_file=os.path.join(data, "update_inflight.json"))
+        hs = [types.SimpleNamespace(name="nas", backend=d)]
+        d.cut = None
+        d.down = dead_at_start
+        with contextlib.redirect_stdout(io.StringIO()):
+            said = recovery.recover_interrupted_updates(cfg, hs, en)
+        out = {"ok": ok, "msg": msg, "kept": kept,
+               "after_update": after_update, "said": said,
+               "running": d.running(), "names": sorted(d.state),
+               "left": "web" in notes(data)}
+        if dead_at_start:
+            # …and the start after that, with the host back.
+            d.down = False
+            with contextlib.redirect_stdout(io.StringIO()):
+                out["then"] = recovery.recover_interrupted_updates(
+                    cfg, hs, en)
+            out["then_running"] = d.running()
+            out["then_left"] = "web" in notes(data)
+        return out
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+
+PROMISE = "a restart of Docksentry within a day looks again"
+ABORTS = [
+    # (label, cut, the message says, at the next start with the host
+    #  back: said, running)
+    ("before the stop", ("stop", "lost"),
+     "may be stopped or still running", "", ["web"]),
+    ("the stop received, its answer lost", ("stop", "reply"),
+     "may be stopped or still running", "kept_started", ["web"]),
+    ("after the stop", ("stop", "after"),
+     "`web` is stopped", "kept_started", ["web"]),
+    ("the rename not received", ("rename", "lost"),
+     "`web` is stopped, as `web` or as `web_old`", "kept_started", ["web"]),
+    ("the rename received, its answer lost", ("rename", "reply"),
+     "`web` is stopped, as `web` or as `web_old`", "restored", ["web"]),
+    ("the rename confirmed", ("rename", "after"),
+     "renamed to `web_old`", "restored", ["web"]),
+    ("the new container created, not started", ("run", "created"),
+     "renamed to `web_old`", "kept_both", []),
+    ("the new container started", ("run", "reply"),
+     "renamed to `web_old`", "kept_both", ["web"]),
+]
+SAID = {
+    "": "",
+    "kept_started": en("recovery_kept_started", name="web @nas"),
+    "restored": en("recovery_restored", name="web @nas"),
+    "kept_both": en("recovery_kept_both", name="web @nas", old="web_old"),
+}
+DEAF = en("recovery_host_unreachable", name="web @nas", old="web_old")
+_matrix = []
+for label, cut, says, back_said, back_running in ABORTS:
+    back = cell(cut, dead_at_start=False)
+    dead_ = cell(cut, dead_at_start=True)
+    _matrix.append((label, back, dead_))
+    promised = PROMISE in back["msg"]
+    check(f"matrix, {label}: the update message says what is known "
+          f"({says!r}) and promises the restart's look",
+          back["ok"] is False and says in back["msg"] and promised,
+          f"msg {back['msg']!r}")
+    check(f"matrix, {label}: the note is kept for that restart",
+          back["kept"] and dead_["kept"],
+          f"kept {back['kept']}/{dead_['kept']}")
+    check(f"matrix, {label} × host back: the start says "
+          f"{back_said or 'nothing'}, runs {back_running}, the note goes",
+          back["said"] == SAID[back_said]
+          and back["running"] == back_running and not back["left"],
+          f"said {back['said']!r}, running {back['running']}, "
+          f"names {back['names']}, note left {back['left']}")
+    check(f"matrix, {label} × host back: dropped without a word only "
+          f"when `web` runs under its name",
+          back["said"] or "web" in back["running"],
+          f"said {back['said']!r}, running {back['running']}")
+    check(f"matrix, {label} × host still dead: the start says nothing was "
+          "tried, nothing moves, the note stays",
+          dead_["said"] == DEAF and dead_["left"]
+          and dead_["running"] == dead_["after_update"],
+          f"said {dead_['said']!r}, left {dead_['left']}, running "
+          f"{dead_['running']} after update {dead_['after_update']}")
+    check(f"matrix, {label} × host still dead: the start after that, with "
+          "the host back, does what the start with the host back does",
+          dead_["then"] == back["said"]
+          and dead_["then_running"] == back["running"]
+          and not dead_["then_left"],
+          f"then {dead_['then']!r}, running {dead_['then_running']}, "
+          f"left {dead_['then_left']}")
+if os.environ.get("F1_MATRIX"):
+    for label, back, dead_ in _matrix:
+        print(f"{label}\n  update: {back['msg']!r}\n  kept {back['kept']}"
+              f", running after update {back['after_update']}\n"
+              f"  back: said {back['said']!r} running {back['running']} "
+              f"note left {back['left']}\n  dead: said {dead_['said']!r} "
+              f"left {dead_['left']} then {dead_['then']!r} "
+              f"{dead_['then_running']}")
+
+# The edges of the new branch: `web` stopped under its name.
+_c = cell(("rename", "lost"), False, ran=False)
+check("the rename not received, `web` stopped before the update: not "
+      "started, and said, the note goes",
+      _c["said"] == en("recovery_kept_stopped", name="web @nas")
+      and _c["running"] == [] and not _c["left"],
+      f"said {_c['said']!r}, running {_c['running']}, left {_c['left']}")
+_c = cell(("rename", "lost"), False, refuse_start=True)
+check("the rename not received, the start refused: said it needs a hand",
+      _c["said"] == en("recovery_kept_stopped", name="web @nas")
+      and _c["running"] == [] and not _c["left"],
+      f"said {_c['said']!r}, running {_c['running']}, left {_c['left']}")
+_c = cell(("rename", "lost"), False,
+          age=recovery.INFLIGHT_TRUST_SECONDS + 60)
+check("the rename not received, the note older than a day: not started, "
+      "said it needs a hand (the message said so)",
+      _c["said"] == en("recovery_kept_stopped", name="web @nas")
+      and _c["running"] == [] and not _c["left"],
+      f"said {_c['said']!r}, running {_c['running']}, left {_c['left']}")
+# The host answers the listing and goes quiet at the next question: the
+# note stays, as when the listing itself gets no answer.
+_data = tempfile.mkdtemp(prefix="f1-cell-")
+try:
+    _cfg = types.SimpleNamespace(
+        inflight_file=os.path.join(_data, "update_inflight.json"))
+    with open(recovery.kept_path(_cfg, "nas", "web"), "w",
+              encoding="utf-8") as f:
+        json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+                   "ran": True, "ts": __import__("time").time()}, f)
+    _d = Daemon(("inspect", "lost"))
+    _d.state["web"] = "exited"
+    with contextlib.redirect_stdout(io.StringIO()):
+        said = recovery.recover_interrupted_updates(
+            _cfg, [types.SimpleNamespace(name="nas", backend=_d)], en)
+    check("a kept note, the host quiet after the listing: nothing was "
+          "tried, the note stays", said == DEAF and "web" in notes(_data),
+          f"said {said!r}, notes {notes(_data)}")
+finally:
+    shutil.rmtree(_data, ignore_errors=True)
+
+
 # ── 7. A host that does not answer at start (A12) ───────────────────────
 import recovery                                             # noqa: E402
 
@@ -828,12 +1143,18 @@ try:
         with open(os.path.join(HERE, "..", "app", "lang", f"{lang}.json"),
                   encoding="utf-8") as f:
             table = json.load(f)
-        for key, holes in (("recovery_host_unreachable", ("{name}", "{old}")),
+        for key, holes in (("recovery_host_unreachable", ("{name}",)),
                            ("recovery_kept_both", ("{name}", "{old}")),
+                           ("recovery_kept_started", ("{name}",)),
+                           ("recovery_kept_stopped", ("{name}",)),
                            ("update_host_dead", ("{line}", "{names}"))):
             v = table.get(key, "")
             if not v or any(h not in v for h in holes):
                 missing.append(f"{lang}:{key}")
+        # It names no backup: at a stop that got no answer there is none
+        # (F1 Nachtrag, the matrix's stop rows).
+        if "{old}" in table.get("recovery_host_unreachable", "{old}"):
+            missing.append(f"{lang}:recovery_host_unreachable names {{old}}")
     check(f"…the new sentences in all {len(langs)} languages, with their "
           "placeholders", len(langs) == 16 and not missing,
           f"missing {missing!r}")

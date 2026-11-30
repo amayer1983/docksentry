@@ -24,6 +24,7 @@ exit marker beside it is a hard kill, provably.
 
 import json
 import os
+import subprocess
 import time
 
 #: Older than this and we no longer trust the journal to describe the
@@ -221,6 +222,10 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             clear_inflight(config, host, path)
             return _t("recovery_kept_both", name=label, old=old_name)
 
+        if live and not backup and path:
+            return _kept_alone(config, backend, rec, age, label, _t,
+                               host, path)
+
         if live:
             # The swap completed; we died afterwards, or the container was
             # restored by hand. Nothing to repair.
@@ -268,6 +273,40 @@ def recover_interrupted_update(config, backend, t=None, host=None,
     except Exception as e:                                  # pragma: no cover
         clear_inflight(config, host, path)
         return _t("recovery_failed", name=label, old=old_name) + f" ({e})"[:120]
+
+
+def _kept_alone(config, backend, rec, age, label, _t, host, path):
+    """A kept note, and only `<name>` there: the rename never reached the
+    daemon, or the stop was the last thing it heard.
+
+    The update message promised that a restart looks again. This used to
+    fall into "the swap completed": the note went without a word and
+    `<name>` stayed stopped (last F1 review, measured on a1c6a85). Now the
+    note goes in silence only when `<name>` runs. Stopped, and running
+    before the update by the note, it is started again within a day and
+    that is said; otherwise it is said that it needs a hand.
+
+    A host that stops answering in here keeps the note, as at the
+    listing."""
+    name = rec.get("name") or ""
+    try:
+        r = backend.run(["inspect", "--format", "{{.State.Running}}", name],
+                        timeout=30)
+        if (getattr(r, "returncode", 1) == 0
+                and (getattr(r, "stdout", "") or "").strip() == "true"):
+            clear_inflight(config, host, path)
+            return ""
+        if rec.get("ran") is True and age <= INFLIGHT_TRUST_SECONDS:
+            r = backend.run(["start", name], timeout=60)
+            if getattr(r, "returncode", 1) == 0:
+                clear_inflight(config, host, path)
+                return _t("recovery_kept_started", name=label)
+    except subprocess.TimeoutExpired as e:
+        print(f"Recovery of {label}: the host stopped answering, the note "
+              f"stays for the next start ({str(e)[:200]})")
+        return _t("recovery_host_unreachable", name=label)
+    clear_inflight(config, host, path)
+    return _t("recovery_kept_stopped", name=label)
 
 
 def _names(backend):

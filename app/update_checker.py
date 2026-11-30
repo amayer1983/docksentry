@@ -2377,22 +2377,30 @@ class UpdateChecker:
                 out.append(name)
         return out
 
-    def _mark_inflight(self, name, old_name, image):
+    def _mark_inflight(self, name, old_name, image, ran=None):
         """Record that this container is between its two names.
 
         Best-effort: a failed write must never stop the update it was
         describing. The window it covers is short but real — stop, rename,
         build the run arguments (which touches the registry), run.
+
+        `ran`: whether it was running before the update (`State.Running`
+        of the inspect the update started from). A kept note that finds
+        only `<name>`, stopped, starts it again only when this is True
+        (`recovery`, F1 Nachtrag).
         """
         try:
             from container_store import atomic_write_json
             path = self._inflight_path()
             if path:
-                atomic_write_json(path, {
+                rec = {
                     "name": name, "old_name": old_name, "image": image,
                     "host": getattr(getattr(self, "backend", None), "name", ""),
                     "ts": time.time(),
-                })
+                }
+                if ran is not None:
+                    rec["ran"] = bool(ran)
+                atomic_write_json(path, rec)
         except Exception as e:
             self._debug(f"  Could not journal the in-flight update: {e}")
 
@@ -2858,8 +2866,12 @@ class UpdateChecker:
         because we gave up too early was the previous failure mode
         (homarr-style slow shutdowns, reported in #11).
 
-        Returns (ok: bool, detail: str).
+        Returns (ok: bool, detail: str). `self._stop_lost` is the
+        exception when the kill got no answer at all, None otherwise: the
+        stop may then have reached the daemon or not, and `_update_standalone`
+        says so instead of "couldn't stop" (F1 Nachtrag).
         """
+        self._stop_lost = None
         # Per-container stop timeout in seconds. Default to Docker's own
         # default (10s) when the field is missing.
         stop_timeout = 10
@@ -2918,6 +2930,7 @@ class UpdateChecker:
                 return True, "killed after stop timeout"
             return False, f"stop+kill both failed: {(kill.stderr or '').strip()[:120]}"
         except subprocess.SubprocessError as e:
+            self._stop_lost = e
             return False, f"kill failed: {e}"
 
     def _container_exit_code(self, name):
@@ -5346,6 +5359,10 @@ class UpdateChecker:
         # `<name>_old` is known to have happened: the `except` below
         # keeps the journal when the rollback could not undo that (F1).
         journaled = renamed = False
+        # Whether the stop answered, so the `except` knows `name` is
+        # stopped and not renamed yet; and whether it ran before (F1
+        # Nachtrag).
+        stopped = ran = False
         # Recreate container: stop, rename old, create new with same config, start, remove old
         try:
             # Get full container config for recreation
@@ -5363,6 +5380,7 @@ class UpdateChecker:
                                f"{clip(getattr(inspect_raw, 'stderr', '') or 'no details')}")
 
             config = json.loads(inspect_raw.stdout)[0]
+            ran = bool((config.get("State") or {}).get("Running"))
             self._debug(f"  Recreating container: {name}")
 
             # v1.19.0: surface any inspect keys we don't restore so
@@ -5452,7 +5470,26 @@ class UpdateChecker:
             # Container still exists. If the stop itself failed, leave it
             # alone — same as before.
             if not stop_ok:
+                from container_flags import host_lost
+                lost = getattr(self, "_stop_lost", None)
+                if lost is not None and host_lost(lost):
+                    # Neither the stop nor the kill got an answer: the
+                    # host is gone, and the stop may have reached it
+                    # before it went. "Couldn't stop" read as "still
+                    # running" while it was stopped (measured with a
+                    # stand-in that does the stop and loses the answer),
+                    # and nothing ever looked again. A note for the next
+                    # start, which starts it if it is stopped.
+                    self._mark_inflight(name, f"{name}_old", image, ran=ran)
+                    self._keep_inflight(name)
+                    return False, (
+                        f"Couldn't stop container: {stop_detail} — the "
+                        f"host stopped answering, so `{name}` may be "
+                        f"stopped or still running; a restart of "
+                        f"Docksentry within a day looks again, after that "
+                        f"it needs a look by hand")
                 return False, f"Couldn't stop container: {stop_detail}"
+            stopped = True
 
             # Rename old container
             old_name = f"{name}_old"
@@ -5480,7 +5517,7 @@ class UpdateChecker:
             # suffix, because a user may legitimately have a container
             # named that way and renaming theirs would be worse than the
             # bug.
-            self._mark_inflight(name, old_name, image)
+            self._mark_inflight(name, old_name, image, ran=ran)
             journaled = True
             rename = self.backend.rename(name, old_name, timeout=self._lifecycle_timeout())
             if getattr(rename, "returncode", 0) != 0:
@@ -5655,6 +5692,20 @@ class UpdateChecker:
             self._rollback_to_old(name, f"{name}_old")
             left = getattr(self, "_rollback_left", None)
             from container_flags import host_lost
+            if stopped and not journaled and host_lost(e):
+                # Stopped, not renamed: the host went quiet in between
+                # (clearing an old `<name>_old`). The message was the
+                # timeout alone and nothing looked again, so `name` stayed
+                # stopped (measured with a stand-in). A note for the next
+                # start, which starts it again.
+                self._mark_inflight(name, f"{name}_old", image, ran=ran)
+                self._keep_inflight(name)
+                msg = (f"Error: {clip(e)} — `{name}` is stopped — the host "
+                       f"stopped answering right after the stop; a restart "
+                       f"of Docksentry within a day looks again, after that "
+                       f"it needs a look by hand")
+                self._save_history(name, image, False, msg)
+                return False, msg
             if journaled and left and host_lost(e):
                 # The rollback could not put the backup back, and what
                 # failed was the host not answering — the link broke after
