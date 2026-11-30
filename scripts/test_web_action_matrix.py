@@ -2756,8 +2756,8 @@ EXPECTED = {
                         'seconds)',
                         '<webhook ok> {"container": "web", "detail": "Not tried: the host '
                         'did not answer (no answer within 30 seconds)", "event": '
-                        '"update_result", "image": "nginx:1.25", "source_url": "", '
-                        '"success": false}',
+                        '"update_result", "image": "nginx:1.25", "source_url": '
+                        '"https://hub.docker.com/_/nginx", "success": false}',
                         '<telegram> *Update Result:*\n'
                         '\n'
                         '⚠️ `dead` unreachable (Docker is not answering) — not tried: '

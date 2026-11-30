@@ -233,12 +233,16 @@ try:
     step = rec["steps"][-1] if rec["steps"] else {}
     out = step.get("out", [])
     told = "\n".join(o for o in out if "telegram" in o or "Update" in o)
+    # Asserted on the updates that ran, not on pending: since F1 the
+    # worker drops every target from pending whether it ran or not, so a
+    # pending check passed with local and nas never tried (review of
+    # 8d996d6, measured with a `break` after the dead host's batch).
     check("Web bulk update: a dead host first in the list ends nothing — "
           "local and nas are updated",
           not esc and not any("Web UI update error" in o for o in out)
-          and "web@local" not in (rec["state"].get("pending") or [])
-          and "web@nas" not in (rec["state"].get("pending") or []),
-          f"out {out!r}, pending {rec['state'].get('pending')!r}")
+          and "update_container@local:web" in step.get("events", [])
+          and "update_container@nas:web" in step.get("events", []),
+          f"out {out!r}, events {step.get('events')!r}")
     check("…the result reaches Telegram with one line for the dead host",
           any(en("update_host_dead", line=dead("dead", "timeout"),
                  names=_names) in o for o in out), f"out {out!r}")
@@ -302,7 +306,7 @@ class OneHost(Registry):
     is_multi = False
 
 
-def update_all(entries, lc, nc, one=False):
+def update_all(entries, lc, nc, one=False, links=None, urls=None):
     """`TelegramBot.run_updates(local checker, entries)` as "Update all"
     calls it, with a status that is live (the sends answer a message id).
     `one`: a single-host install (only `lc`). Returns (sends, edits,
@@ -326,8 +330,14 @@ def update_all(entries, lc, nc, one=False):
     enriched, cards = [], []
     e._enrich_with_source_url = lambda ups: enriched.extend(
         (u.get("host"), u["name"]) for u in ups)
-    e.notifier = types.SimpleNamespace(
-        send_update_result=lambda name, *a, **k: cards.append(name))
+    if links is not None:
+        e.link_resolver = links
+
+    def card(name, *a, **k):
+        cards.append(name)
+        if urls is not None:
+            urls.append(k.get("source_url"))
+    e.notifier = types.SimpleNamespace(send_update_result=card)
     sends, edits, removed = [], [], []
 
     def send(text, *a, **k):
@@ -377,6 +387,30 @@ check("…no argv anywhere", raw_free(everything), f"{everything[:300]!r}")
 check("…one card for the other channels, not 20",
       cards == ["nas"], f"cards {cards!r}")
 check("…nothing recreated there", nc.updated == [], f"{nc.updated!r}")
+
+# One entry on a dead host keeps its own card, and with it the link that
+# needs nothing from the host: a manual one, else the registry's page.
+# Since F1 the dead host's entries skip the link resolver, and the card
+# went out without one (review of 8d996d6).
+from link_resolver import LinkResolver                      # noqa: E402
+from container_store import host_key                        # noqa: E402
+_manual = {host_key("nas", "web"): "https://example.org/web/changes"}
+_links = LinkResolver(types.SimpleNamespace(get_link=_manual.get), None)
+_urls = []
+lc, nc = Ck("local"), Ck("nas", dead=True)
+update_all([{"name": "web", "image": "nginx:1.25", "host": "nas"}], lc, nc,
+           links=_links, urls=_urls)
+check("one entry on a dead host: its card keeps the manual link",
+      _urls == ["https://example.org/web/changes"], f"urls {_urls!r}")
+_urls = []
+lc, nc = Ck("local"), Ck("nas", dead=True)
+update_all([{"name": "app", "image": "lscr.io/linuxserver/sonarr:4",
+             "host": "nas"}], lc, nc, links=_links, urls=_urls)
+_guess = LinkResolver.guess_registry_overview_url(
+    "lscr.io/linuxserver/sonarr:4")
+check("…and without one, the registry's page",
+      bool(_guess) and _urls == [_guess] and nc.netns_asked == ["app"],
+      f"urls {_urls!r}, guess {_guess!r}, asked {nc.netns_asked!r}")
 
 # A single-host install whose own daemon hangs: the same, one alert.
 LOCAL3 = [{"name": f"app{i}", "image": f"img{i}:1"} for i in range(3)]
@@ -468,6 +502,10 @@ class Link:
             self.down = True
         return R()
 
+    def ps(self, **k):
+        self._gone("ps")
+        return R(0, "\n".join(sorted(self.names)) + "\n")
+
     def run(self, args, timeout=None):
         self._gone(args[0] if args else "?")
         if args[:1] == ["run"] and self.fail_run is not None:
@@ -497,7 +535,22 @@ class Link:
         return call
 
 
-def standalone(link, data):
+def notes(data):
+    """Every journal note under `data`, by the container it names —
+    wherever it is kept."""
+    out = {}
+    for f in sorted(os.listdir(data)):
+        p = os.path.join(data, f)
+        if f.startswith("update_inflight") and os.path.isfile(p):
+            try:
+                with open(p, encoding="utf-8") as fh:
+                    out[json.load(fh).get("name")] = f
+            except ValueError:
+                pass
+    return out
+
+
+def standalone(link, data, name="web"):
     c = UpdateChecker.__new__(UpdateChecker)
     c.config = types.SimpleNamespace(
         docker_stop_timeout=10, container_cli="docker", debug=False,
@@ -510,7 +563,7 @@ def standalone(link, data):
     c._get_image_defaults = lambda img: {}
     c._image_config = lambda img: {}
     c._cgroup_version = lambda backend: 2
-    c._build_run_args = lambda *a, **k: ["docker", "run", "-d", "web"]
+    c._build_run_args = lambda *a, **k: ["docker", "run", "-d", name]
     c._before_ref = lambda n, i: i
     c._layer_farewell = lambda n: ""
     c._tail_logs = lambda n, lines=10: ""
@@ -523,17 +576,16 @@ def standalone(link, data):
     c._format_version_arrow = lambda a, b: ""
     c._compose_files = lambda cf, wd: []
     c._audit_inspect_coverage = lambda config: None
-    journal = os.path.join(data, "update_inflight.nas.json")
     sleep = update_checker.time.sleep
     update_checker.time.sleep = lambda s: None
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            ok, msg = c._update_standalone("web", "nginx:1.26")
+            ok, msg = c._update_standalone(name, "nginx:1.26")
     except Exception as e:                                  # noqa: BLE001
         ok, msg = None, f"raised {type(e).__name__}: {e}"
     finally:
         update_checker.time.sleep = sleep
-    return ok, str(msg), os.path.exists(journal)
+    return ok, str(msg), name in notes(data)
 
 
 _data = tempfile.mkdtemp(prefix="f1-a17-")
@@ -552,9 +604,47 @@ try:
         ps=lambda **k: R(0, "web_old\n"),
         rename=lambda a, b, **k: R(),
         run=lambda *a, **k: R(), rm=lambda *a, **k: R())
-    said = recovery.recover_interrupted_update(cfg, back, en, host="nas")
+    said = recovery.recover_interrupted_updates(
+        cfg, [types.SimpleNamespace(name="nas", backend=back)], en)
     check("…which the next start then restores",
           said == en("recovery_restored", name="web @nas"), f"{said!r}")
+
+    # The note has to live until that start. The next update of another
+    # container on the same host — the next pass, a tap, "Update all" once
+    # the link is back — used to write over the one journal file of the
+    # host and then delete it (review of 8d996d6, measured): `web` stayed
+    # `web_old` and nothing ever brought it back.
+    _data4 = tempfile.mkdtemp(prefix="f1-a17-", dir=_data)
+    link = Link()
+    standalone(link, _data4)
+    link.down = link.cut = False
+    link.names.add("db")
+    ok_db, msg_db, _k = standalone(link, _data4, "db")
+    check("…a later update of another container on that host leaves "
+          "web's note alone",
+          ok_db is True and "web" in notes(_data4),
+          f"db {ok_db!r} {msg_db!r}, notes {notes(_data4)}")
+    link.names.add("cache")
+    link.fail_run = subprocess.TimeoutExpired(["run"], 120)
+    ok_c, msg_c, _k = standalone(link, _data4, "cache")
+    check("…and so does one that fails and rolls back",
+          ok_c is False and "web" in notes(_data4),
+          f"cache {ok_c!r} {msg_c!r}, notes {notes(_data4)}")
+    link.fail_run = None
+    cfg4 = types.SimpleNamespace(
+        inflight_file=os.path.join(_data4, "update_inflight.json"))
+    # The local host first, with no `web` of its own: nas's note is not
+    # its to act on (it would say "gone" and delete it).
+    here = types.SimpleNamespace(ps=lambda **k: R(0, ""))
+    said = recovery.recover_interrupted_updates(
+        cfg4, [types.SimpleNamespace(name="local", backend=here),
+               types.SimpleNamespace(name="nas", backend=link)], en)
+    check("…and the next start, after those, brings web back",
+          said == en("recovery_restored", name="web @nas")
+          and "web" in link.names and "web_old" not in link.names,
+          f"said {said!r}, names {sorted(link.names)}")
+    check("…and the note is gone after that", notes(_data4) == {},
+          f"notes {notes(_data4)}")
 
     # The other direction: the rollback reached the host — no journal left,
     # no such clause.

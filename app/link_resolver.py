@@ -204,6 +204,19 @@ class LinkResolver:
                 return guess, "registry"
         return "", "none"
 
+    def link_without_host(self, name, image="", host=None):
+        """The link that needs nothing from the container's host: a manual
+        override (`/setlink`), else the registry's overview page; "" when
+        neither. For a container whose host did not answer (F1): its card
+        keeps the link it had before F1 without the label reads that
+        would only time out again."""
+        from container_store import host_key
+        manual = self.store.get_link(host_key(host, name))
+        if manual:
+            return manual
+        return (self.guess_registry_overview_url(image) if image else "") \
+            or ""
+
     def container_source_url(self, name, checker=None):
         """Look up the upstream source URL for a container from its OCI
         labels. Returns (url, kind) where kind is:

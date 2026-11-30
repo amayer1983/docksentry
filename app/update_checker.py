@@ -2404,6 +2404,25 @@ class UpdateChecker:
         return inflight_path(self.config, getattr(
             getattr(self, "backend", None), "name", None))
 
+    def _keep_inflight(self, name):
+        """Move this update's journal to a file of its own
+        (`recovery.kept_path`), so the next start still finds it.
+
+        Left in the host's journal, the next recreate on that host wrote
+        over it and then deleted it — the next pass, a tap, "Update all"
+        once the link is back, all long before a restart. Measured on
+        8d996d6: `web` stayed stopped as `web_old`, no note left. If the
+        move fails the note stays where it was, which is no worse."""
+        try:
+            from recovery import kept_path
+            src = self._inflight_path()
+            dst = kept_path(self.config, getattr(
+                getattr(self, "backend", None), "name", None), name)
+            if src and dst and os.path.exists(src):
+                os.replace(src, dst)
+        except OSError as e:
+            self._debug(f"  Could not keep the in-flight note: {e}")
+
     def _clear_inflight(self):
         """The swap landed, one way or the other."""
         try:
@@ -5657,6 +5676,7 @@ class UpdateChecker:
                              f"which; the next start of Docksentry looks "
                              f"again")
                 msg = f"Error: {clip(e)} — {where}"
+                self._keep_inflight(name)
                 self._save_history(name, image, False, msg)
                 return False, msg
             self._save_history(name, image, False, clip(e))

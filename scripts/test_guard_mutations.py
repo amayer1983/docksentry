@@ -14223,6 +14223,47 @@ GUARDED = [
      '`{old}` reste tel quel ; le prochain',
      '`x` reste tel quel ; le prochain',
      'test_dead_host_everywhere.py'),
+    # F1 review: the kept note lives until the start, the Web bulk check
+    # asserts what ran, a dead host's single card keeps its link.
+    ("…and the kept note outlives the next update on that host",
+     'app/update_checker.py',
+     '                self._keep_inflight(name)\n',
+     '                pass\n',
+     'test_dead_host_everywhere.py'),
+    ("…which the next start reads",
+     'app/recovery.py',
+     '        for path in [None] + kept_paths(config, h.name):\n',
+     '        for path in [None]:\n',
+     'test_dead_host_everywhere.py'),
+    ("…for the host it names, not every host",
+     'app/recovery.py',
+     '        if (rec.get("host") or "local") == want:\n',
+     '        if True:\n',
+     'test_dead_host_everywhere.py'),
+    ('Web bulk update: the hosts after a dead one are updated',
+     'app/web_ui.py',
+     '                    results.extend(r)\n',
+     '                    results.extend(r)\n'
+     '                    if any(getattr(getattr(x, "result", None), "why",'
+     ' "") == "host_dead" for x in r):\n'
+     '                        break\n',
+     'test_dead_host_everywhere.py'),
+    ("one entry on a dead host: its card keeps the link that needs no host",
+     'app/update_engine.py',
+     '            if _host_of(u) in dead_hosts and not u.get("source_url"):\n',
+     '            if False:\n',
+     'test_dead_host_everywhere.py'),
+    ("…a manual one first",
+     'app/link_resolver.py',
+     '        manual = self.store.get_link(host_key(host, name))\n'
+     '        if manual:\n'
+     '            return manual\n'
+     '        return (self.guess_registry_overview_url(image) if image else "") \\\n',
+     '        manual = self.store.get_link(host_key(host, name))\n'
+     '        if False:\n'
+     '            return manual\n'
+     '        return (self.guess_registry_overview_url(image) if image else "") \\\n',
+     'test_dead_host_everywhere.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

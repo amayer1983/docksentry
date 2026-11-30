@@ -3085,6 +3085,17 @@ class UpdateEngine:
         (enrich or self._enrich_with_source_url)(
             [u for u in updates if _host_of(u) not in dead_hosts]
             if dead_hosts else updates)
+        # Its entries still get the link that needs no host (a manual
+        # one, the registry's page), so the card of a single entry
+        # carries the link it had before F1 (review of 8d996d6).
+        _links = getattr(self, "link_resolver", None)
+        for u in (updates if dead_hosts and _links is not None else ()):
+            if _host_of(u) in dead_hosts and not u.get("source_url"):
+                try:
+                    u["source_url"] = _links.link_without_host(
+                        u["name"], u.get("image", ""), host=u.get("host"))
+                except Exception as e:                      # noqa: BLE001
+                    print(f"Link for {u['name']} not resolved: {e}")
         #: The entries of a host that did not answer, by host: one line
         #: for each such host at the end.
         lost = {}
