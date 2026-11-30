@@ -176,7 +176,13 @@ _AUTH_FIELDS = ("auth", "identitytoken", "registrytoken", "password")
 # published image and a wrong password: under this key the pull failed
 # with "incorrect username or password"; under "docker.io",
 # "index.docker.io" and "registry-1.docker.io" it went through
-# anonymously, as with an empty file.
+# anonymously, as with an empty file. "registry.hub.docker.com" and
+# "https://registry.hub.docker.com" measured the same way on 30.11.2026:
+# with the host's CLI (29.5.3) twice like the empty file (through, while
+# this key failed); in the published image (CLI 29.9.3) Docker Hub was
+# answering with its unauthenticated pull rate limit by then, and both
+# got that answer, as the empty file did, while this key still got
+# "incorrect username or password".
 _HUB_KEY = "https://index.docker.io/v1/"
 
 

@@ -649,7 +649,8 @@ checks["a status sent again leaves the supergroup notice for the next "
 def _notice_while_down(answers):
     """send_message("next") with the notice pending, through the real
     api_call; `answers(method)` raises or returns per call. Returns the
-    calls (text, timeout), the sleeps and what was held."""
+    calls (text, timeout), the sleeps and what was held, then whether
+    the notice is still pending, the later calls and what "next" logged."""
     import urllib.error
     import urllib.request
     import urllib.parse
@@ -670,15 +671,18 @@ def _notice_while_down(answers):
     urllib.request.urlopen = urlopen
     time.sleep = slept.append
     notify_retry.remember = lambda ch, text, fn, *a, **k: held.append(text)
+    log = io.StringIO()
     try:
-        quiet(bot.send_message, "next")
+        with contextlib.redirect_stdout(log):
+            bot.send_message("next")
         pending = bot._migration_notice_pending
         n, k, h = len(calls), len(slept), len(held)
         quiet(bot.send_message, "later")
     finally:
         (urllib.request.urlopen, time.sleep,
          notify_retry.remember) = saved
-    return calls[:n], slept[:k], held[:h], pending, calls[n:]
+    return (calls[:n], slept[:k], held[:h], pending, calls[n:],
+            log.getvalue())
 
 
 def _down(_n):
@@ -694,7 +698,7 @@ def _down_then_up(n, _id=[300]):
                              "result": {"message_id": _id[0]}}).encode())
 
 
-_c, _sl, _h, _pend, _later = _notice_while_down(_down)
+_c, _sl, _h, _pend, _later, _log = _notice_while_down(_down)
 _notice = [c for c in _c if "-1009" in c[0]]
 checks["Telegram down with the supergroup notice pending: the notice is "
        "one attempt of at most 15 s"] = (
@@ -704,10 +708,47 @@ checks["…the message behind it keeps its own retries, and only it is "
     [c[0] for c in _c if "-1009" not in c[0]] == ["next"] * 3
     and _sl == [2, 4] and _h == ["next"])
 checks["…and the notice is still pending for the next message"] = _pend
-_c, _sl, _h, _pend, _later = _notice_while_down(_down_then_up)
+# The log says that of the notice, not the status line's "the batch's
+# result follows on its own" (measured on 2cc245d: that line, for a
+# notice that is no status and has no batch behind it).
+checks["…and the log says the notice comes with the next message, not "
+       "the status message's line"] = (
+    "status message not sent again" not in _log
+    and "Telegram: the supergroup notice did not go out (no answer or a "
+        "temporary status) — it goes out with the next message" in _log)
+_c, _sl, _h, _pend, _later, _log = _notice_while_down(_down_then_up)
 checks["…which takes it once Telegram is back, before itself"] = (
     [("-1009" in t, t == "later") for t, _to in _later]
     == [(True, False), (False, True)])
+
+
+# A notice Telegram refuses, also without Markdown, is dropped once, as
+# it was on dc152ce: only "no answer" keeps it pending. Measured on
+# 2cc245d with this driver: it stayed pending and cost two refused calls
+# in front of every later message.
+def _notice_refused(n, _id=[400]):
+    if n <= 2:
+        return _Resp(json.dumps({"ok": False, "error_code": 400,
+                                 "description": "Bad Request: no"}).encode())
+    _id[0] += 1
+    return _Resp(json.dumps({"ok": True,
+                             "result": {"message_id": _id[0]}}).encode())
+
+
+_c, _sl, _h, _pend, _later, _log = _notice_while_down(_notice_refused)
+checks["a supergroup notice Telegram refuses twice is not pending "
+       "afterwards; the message behind it goes out once"] = (
+    [("-1009" in t, to) for t, to in _c]
+    == [(True, 15), (True, 15), (False, 60)]
+    and _c[-1][0] == "next" and _sl == [] and _h == [] and not _pend)
+checks["…the next message goes out without it"] = (
+    [t for t, _to in _later] == ["later"])
+checks["…and the log says it is refused and not sent again, with the "
+       "new CHAT_ID"] = (
+    "Telegram send failed: Bad Request: no" in _log
+    and "status message not sent again" not in _log
+    and "Telegram: the supergroup notice was refused, so it is not sent "
+        "again — set CHAT_ID=-1009" in _log)
 
 # ═════ 4. a message that cannot be edited ══════════════════════════════
 bot, eng, w, tg, pl, reg, cfg = build(NINE, ids=False)

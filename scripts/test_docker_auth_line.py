@@ -169,8 +169,10 @@ checks["…which the update check's reader confirms: no \"auth\", nothing"] = (
     and checker_reads(hub, "ghcr.io") == SECRET)
 
 # Docker Hub under any other key than https://index.docker.io/v1/ is not
-# read by docker pull (measured in the published image, 29.11.2026).
-for key in ("docker.io", "index.docker.io", "registry-1.docker.io"):
+# read by docker pull (measured in the published image, 29.11.2026; the
+# two registry.hub.docker.com keys on 30.11.2026, see _HUB_KEY).
+for key in ("docker.io", "index.docker.io", "registry-1.docker.io",
+            "registry.hub.docker.com", "https://registry.hub.docker.com"):
     out, _ = startup({"config.json": json.dumps(
         {"auths": {key: {"auth": SECRET}}})})
     lines = auth_lines(out)

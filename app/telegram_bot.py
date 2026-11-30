@@ -1405,7 +1405,7 @@ class TelegramBot:
                 return None
 
     def send_message(self, text, reply_markup=None, auto=False, _held=False,
-                     silent=False, once=False, single=False):
+                     silent=False, once=False, single=False, _notice=False):
         """Send a Telegram message.
 
         auto=False (default) — treats this as a direct response to the user
@@ -1433,6 +1433,9 @@ class TelegramBot:
         alert could fail to arrive with nothing saying so (#66).
         `_last_send_problem` says which: `"network"` (try again),
         `"rejected"`, `"taken"` (see `_redeliver`) or "".
+
+        `_notice` is the supergroup notice going out on its own (with
+        `once`): its log lines say so instead of the status message's.
 
         `_held` is the retry queue coming back with a message it kept —
         quiet hours, the label and the supergroup notice were settled when
@@ -1497,15 +1500,19 @@ class TelegramBot:
         # One attempt of at most 15 s, nothing held (`once`): while
         # Telegram cannot be reached it would otherwise be a full send of
         # its own in front of this one, two send cycles and two messages
-        # held (measured on dc152ce, test_live_status). What does not go
-        # out stays pending for the next message.
+        # held (measured on dc152ce, test_live_status). What gets no
+        # answer stays pending for the next message. What Telegram refuses
+        # is dropped, as it was on dc152ce: kept pending, it cost two
+        # refused calls in front of every later message (measured on
+        # 2cc245d, test_live_status).
         if (not _held and not once
                 and getattr(self, "_migration_notice_pending", False)):
             self._migration_notice_pending = False
-            if not self.send_message(self.t("chat_migrated",
-                                            old=self.config.chat_id,
-                                            new=self._migrated_chat_id),
-                                     once=True):
+            self.send_message(self.t("chat_migrated",
+                                     old=self.config.chat_id,
+                                     new=self._migrated_chat_id),
+                              once=True, _notice=True)
+            if self._last_send_problem == "network":
                 self._migration_notice_pending = True
 
         # Over Telegram's limit the whole message is rejected and lost —
@@ -1578,10 +1585,19 @@ class TelegramBot:
             print("Telegram send failed: the redelivery was answered 504 "
                   "too — it may have arrived already, so it is dropped "
                   "rather than sent again")
-        if unsent and once and not _held:
+        if unsent and once and not _held and _notice:
+            print("Telegram: the supergroup notice did not go out (no "
+                  "answer or a temporary status) — it goes out with the "
+                  "next message")
+        elif unsent and once and not _held:
             print("Telegram status message not sent again: no answer or "
                   "a temporary status — not held, the batch's result "
                   "follows on its own")
+        elif rejected and _notice:
+            print(f"Telegram: the supergroup notice was refused, so it is "
+                  f"not sent again — set CHAT_ID="
+                  f"{getattr(self, '_migrated_chat_id', '')} (Settings › "
+                  f"Telegram, or your compose file)")
         if unsent and not _held and not once:
             for part, code in unsent:
                 if code == 504:
