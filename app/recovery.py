@@ -71,7 +71,11 @@ def kept_path(config, host, name):
 
 def kept_paths(config, host=None):
     """The kept notes (`kept_path`) that name `host`, read from their
-    content: a file name cannot tell host `a` from host `a.b`."""
+    content: a file name cannot tell host `a` from host `a.b`.
+
+    Never the host's own journal. A host named `kept` journals to
+    `update_inflight.kept.json`, which starts like a kept note, and was
+    read twice at start (F1 review, read)."""
     path = getattr(config, "inflight_file", "")
     if not path:
         return []
@@ -82,11 +86,14 @@ def kept_paths(config, host=None):
     except OSError:
         return []
     want = host or "local"
+    journal = inflight_path(config, want)
     out = []
     for f in files:
         if not (f.startswith(prefix) and f.endswith(ext)):
             continue
         p = os.path.join(folder, f)
+        if journal and os.path.abspath(p) == os.path.abspath(journal):
+            continue
         rec = read_inflight(config, path=p) or {}
         if (rec.get("host") or "local") == want:
             out.append(p)
@@ -119,12 +126,28 @@ def recover_interrupted_updates(config, hosts, t=None):
     per line; "" when there is nothing to say. Never raises."""
     out = []
     for h in hosts or ():
+        # One wait per host that does not answer, not one per note: each
+        # note listed the host again, so a dead host with k kept notes
+        # cost k+1 timeouts at start (F1 review). Only the failure is
+        # remembered; a host that answers is listed afresh for each note,
+        # because the one before may have renamed or removed something.
+        lost = []
+
+        def names(backend=h.backend, lost=lost):
+            if lost:
+                raise lost[0]
+            try:
+                return _names(backend)
+            except Exception as e:                          # noqa: BLE001
+                lost.append(e)
+                raise
         # The host's journal first, then each note a failed update kept
         # for this start (`kept_path`).
         for path in [None] + kept_paths(config, h.name):
             try:
                 msg = recover_interrupted_update(config, h.backend, t,
-                                                 host=h.name, path=path)
+                                                 host=h.name, path=path,
+                                                 names=names)
             except Exception as e:                          # pragma: no cover
                 msg = ""
                 print(f"Recovery check for {getattr(h, 'name', '?')} "
@@ -135,13 +158,15 @@ def recover_interrupted_updates(config, hosts, t=None):
 
 
 def recover_interrupted_update(config, backend, t=None, host=None,
-                               path=None):
+                               path=None, names=None):
     """Finish or report an update that was cut off mid-swap.
 
     `host` names whose journal to read (`inflight_path`), `path` a
-    kept note instead (`kept_path`); `backend` must be that host's. Returns a user-facing message, or "" when there is
-    nothing to say. Never raises: this runs on the startup path and a
-    failure here must not stop Docksentry from coming up.
+    kept note instead (`kept_path`); `backend` must be that host's.
+    `names` lists its containers (default: ask `backend`). Returns a
+    user-facing message, or "" when there is nothing to say. Never
+    raises: this runs on the startup path and a failure here must not
+    stop Docksentry from coming up.
     """
     rec = read_inflight(config, host, path)
     if not rec:
@@ -166,7 +191,7 @@ def recover_interrupted_update(config, backend, t=None, host=None,
     label = name if host in (None, "", "local") else f"{name} @{host}"
 
     try:
-        present = _names(backend)
+        present = names() if names else _names(backend)
     except Exception as e:                                  # noqa: BLE001
         # The host does not answer yet — a NAS coming up slower than
         # Docksentry after a power cut. Nothing was touched, so the note
@@ -183,6 +208,18 @@ def recover_interrupted_update(config, backend, t=None, host=None,
     try:
         live = name in present
         backup = old_name in present
+
+        if live and backup and path:
+            # A kept note: the host stopped answering mid-update, and
+            # `docker run` may have reached the daemon before it did —
+            # Docker carries on after we stop waiting. So `name` holding
+            # the name proves nothing here: it may be a new container that
+            # was created and never started, and the backup the only copy
+            # that ran. The branch below deleted it without a word (F1
+            # review, measured with a stand-in that creates `name` and then
+            # drops the link). Both stay; the user picks.
+            clear_inflight(config, host, path)
+            return _t("recovery_kept_both", name=label, old=old_name)
 
         if live:
             # The swap completed; we died afterwards, or the container was

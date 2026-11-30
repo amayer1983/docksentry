@@ -675,6 +675,7 @@
   "recovery_failed": "⚠️ Ein Update von {name} wurde unterbrochen und `{old}` liess sich nicht automatisch zurückholen. Das braucht einen Handgriff.",
   "recovery_gone": "⚠️ Ein Update von {name} wurde unterbrochen; weder der Container noch seine Sicherung sind noch da.",
   "recovery_host_unreachable": "⚠️ Ein Update von {name} wurde unterbrochen, und sein Host hat bei diesem Start nicht geantwortet, also wurde noch nichts versucht. `{old}` bleibt, wie es ist; der nächste Start von Docksentry versucht es wieder.",
+  "recovery_kept_both": "⚠️ Ein Update von {name} brach ab, als sein Host nicht mehr antwortete, und jetzt sind sowohl der Container als auch `{old}` da. Beide bleiben, wie sie sind — der neue ist vielleicht nie gestartet. Bitte prüfen, welcher bleiben soll, und den anderen entfernen.",
   "web_badge_newer_tt": "Auf {current} festgelegt. In der Registry gibt es {newer} — Docksentry wechselt nicht dorthin, weil der festgelegte Tag gilt. Zum Wechseln den Tag in der Compose-Datei ändern.",
   "web_discord_bot_title": "Discord-Bot (Slash-Befehle)",
   "web_discord_bot_intro": "Optional und unabhängig vom Webhook darüber. Mit einem Bot-Token nimmt Docksentry Befehle in Discord entgegen — /status, /update, /logs und 32 weitere — statt nur Meldungen zu senden. Die Anwendung wird unter discord.com/developers/applications angelegt.",

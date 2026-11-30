@@ -675,6 +675,7 @@
   "recovery_failed": "⚠️ An update to {name} was interrupted and `{old}` could not be restored automatically. It needs a hand.",
   "recovery_gone": "⚠️ An update to {name} was interrupted and neither the container nor its backup is there any more.",
   "recovery_host_unreachable": "⚠️ An update to {name} was interrupted, and its host did not answer at this start, so nothing was tried yet. `{old}` stays as it is; the next start of Docksentry tries again.",
+  "recovery_kept_both": "⚠️ An update to {name} was cut off when its host stopped answering, and now both the container and `{old}` are there. Both stay as they are — the new one may never have started. Check which one to keep and remove the other.",
   "web_badge_newer_tt": "Pinned to {current}. Version {newer} exists on the registry — Docksentry will not switch to it, because the tag you pinned is what it keeps running. Change the tag in your compose file to move.",
   "web_discord_bot_title": "Discord bot (slash commands)",
   "web_discord_bot_intro": "Optional, and separate from the webhook above. A bot token lets Docksentry receive commands in Discord — /status, /update, /logs and 32 more — instead of only sending notifications. Create the application at discord.com/developers/applications.",

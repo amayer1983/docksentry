@@ -14264,6 +14264,44 @@ GUARDED = [
      '            return manual\n'
      '        return (self.guess_registry_overview_url(image) if image else "") \\\n',
      'test_dead_host_everywhere.py'),
+    # Second F1 review: a kept note whose `docker run` reached the daemon
+    # before the link dropped deleted the backup at the next start; the
+    # message promised a start with no time limit; a dead host cost one
+    # listing per note; a host named `kept` had its journal read twice.
+    ('a kept note where both names are there removes neither',
+     'app/recovery.py',
+     '        if live and backup and path:\n',
+     '        if False:\n',
+     'test_dead_host_everywhere.py'),
+    ('…and the update message says the next start helps only within a day',
+     'app/update_checker.py',
+     '                             f"within a day looks again, after that it "\n',
+     '                             f"looks again, after that it "\n',
+     'test_dead_host_everywhere.py'),
+    ('a dead host is listed once at start, not once per note',
+     'app/recovery.py',
+     '            if lost:\n'
+     '                raise lost[0]\n',
+     '            if False:\n'
+     '                raise lost[0]\n',
+     'test_dead_host_everywhere.py'),
+    ('…by the shared listing',
+     'app/recovery.py',
+     '        present = names() if names else _names(backend)\n',
+     '        present = _names(backend)\n',
+     'test_dead_host_everywhere.py'),
+    ('…and a host named `kept` has its journal read once',
+     'app/recovery.py',
+     '        if journal and os.path.abspath(p) == os.path.abspath(journal):\n'
+     '            continue\n',
+     '        if False:\n'
+     '            continue\n',
+     'test_dead_host_everywhere.py'),
+    ('…and the both-names sentence in every language',
+     'app/lang/ja.json',
+     'コンテナと `{old}` の両方があります',
+     'コンテナの両方があります',
+     'test_dead_host_everywhere.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

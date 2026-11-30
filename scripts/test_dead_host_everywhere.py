@@ -594,8 +594,18 @@ try:
     check("the link breaks after the rename and the rollback cannot reach "
           "the host: the journal stays for the next start",
           ok is False and kept, f"ok {ok!r}, kept {kept}, msg {msg!r}")
-    check("…and the message says the container is stopped as web_old",
-          "`web` is left stopped as `web_old`" in msg, f"msg {msg!r}")
+    check("…and the message says web was renamed to web_old before the "
+          "host went quiet",
+          "the host stopped answering after `web` was renamed to `web_old`"
+          in msg, f"msg {msg!r}")
+    # The next start only acts on a note younger than a day
+    # (`recovery.INFLIGHT_TRUST_SECONDS`); after that it says "not touched".
+    # The message promised "the next start tries to bring it back" with no
+    # such limit (review of ca5bf8e).
+    check("…and says the next start helps only within a day, after that "
+          "it is a hand's job",
+          "within a day" in msg and "by hand" in msg
+          and "tries to bring it back" not in msg, f"msg {msg!r}")
     _data2 = tempfile.mkdtemp(prefix="f1-a17-", dir=_data)
     import recovery                                          # noqa: E402
     cfg = types.SimpleNamespace(
@@ -608,6 +618,61 @@ try:
         cfg, [types.SimpleNamespace(name="nas", backend=back)], en)
     check("…which the next start then restores",
           said == en("recovery_restored", name="web @nas"), f"{said!r}")
+
+    # The `docker run` that timed out may have reached the daemon before
+    # the link dropped: Docker carries on after we stop waiting. Then both
+    # `web` and `web_old` are there at the next start, and the new `web`
+    # may never have started. The note's "the swap completed, remove the
+    # backup" branch deleted `web_old` without a word (review of ca5bf8e,
+    # measured): on 0af5304 the journal went and `web_old` stayed.
+    class CreatedThenCut(Link):
+        def run(self, args, timeout=None):
+            self._gone(args[0] if args else "?")
+            if args[:1] == ["run"]:
+                self.names.add("web")
+                self.down = True
+                raise subprocess.TimeoutExpired(
+                    ["docker", "-H", "ssh://nas", "run"], 120)
+            return Link.run(self, args, timeout)
+
+    _data5 = tempfile.mkdtemp(prefix="f1-a17-", dir=_data)
+    link = CreatedThenCut(cut=False)
+    ok, msg, kept = standalone(link, _data5)
+    check("`docker run` reaches the daemon, then the link drops: the note "
+          "is kept", ok is False and kept and
+          sorted(link.names) == ["web", "web_old"],
+          f"ok {ok!r}, kept {kept}, names {sorted(link.names)}, msg {msg!r}")
+    link.down = False
+    removed = []
+    _rm = link.rm
+
+    def _track_rm(n, **k):
+        removed.append(n)
+        return _rm(n, **k)
+    link.rm = _track_rm
+    cfg5 = types.SimpleNamespace(
+        inflight_file=os.path.join(_data5, "update_inflight.json"))
+    said = recovery.recover_interrupted_updates(
+        cfg5, [types.SimpleNamespace(name="nas", backend=link)], en)
+    check("…the next start finds both names and removes neither",
+          removed == [] and sorted(link.names) == ["web", "web_old"],
+          f"removed {removed}, names {sorted(link.names)}")
+    check("…and says both are there, for a hand to pick",
+          said == en("recovery_kept_both", name="web @nas", old="web_old"),
+          f"said {said!r}")
+    check("…once: the note is gone after saying it", notes(_data5) == {},
+          f"notes {notes(_data5)}")
+    # The host's own journal (a kill, not a broken link) keeps the old
+    # way: `web` holds the name, so the swap finished, the backup goes.
+    with open(recovery.inflight_path(cfg5, "nas"), "w",
+              encoding="utf-8") as f:
+        json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+                   "ts": __import__("time").time()}, f)
+    said = recovery.recover_interrupted_updates(
+        cfg5, [types.SimpleNamespace(name="nas", backend=link)], en)
+    check("…while the host's own journal still removes the backup when "
+          "web holds the name", said == "" and removed == ["web_old"],
+          f"said {said!r}, removed {removed}")
 
     # The note has to live until that start. The next update of another
     # container on the same host — the next pass, a tap, "Update all" once
@@ -653,7 +718,8 @@ try:
         _data2)
     check("…and when the rollback did reach the host, the journal goes and "
           "the message has no such clause",
-          ok is False and not kept and "left stopped" not in msg,
+          ok is False and not kept and "renamed to" not in msg
+          and "within a day" not in msg,
           f"ok {ok!r}, kept {kept}, msg {msg!r}")
     # A host that answers and refuses the rename back: not this case. The
     # journal goes as before — kept, the next start would find whatever
@@ -664,8 +730,8 @@ try:
              refuse_back=True), _data3)
     check("…and a host that answers but refuses the rename back keeps the "
           "old way: no journal left, no such clause",
-          ok is False and not kept and "left stopped" not in msg
-          and "stopped, as" not in msg,
+          ok is False and not kept and "renamed to" not in msg
+          and "stopped, as" not in msg and "within a day" not in msg,
           f"ok {ok!r}, kept {kept}, msg {msg!r}")
 finally:
     shutil.rmtree(_data, ignore_errors=True)
@@ -706,6 +772,55 @@ try:
     check("…and a rename that was tried and failed still says it needs a "
           "hand", said == en("recovery_failed", name="web @nas",
                              old="web_old"), f"said {said!r}")
+    # Three notes on a host that does not answer at start: one listing,
+    # one wait. Each note used to list the host again, so k kept notes cost
+    # k+1 timeouts (review of ca5bf8e, read).
+    with open(journal, "w", encoding="utf-8") as f:
+        json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+                   "ts": _time.time()}, f)
+    for n in ("db", "cache"):
+        with open(recovery.kept_path(cfg, "nas", n), "w",
+                  encoding="utf-8") as f:
+            json.dump({"name": n, "old_name": f"{n}_old", "host": "nas",
+                       "ts": _time.time()}, f)
+    asked = []
+
+    def _slow_ps(**k):
+        asked.append(1)
+        raise subprocess.TimeoutExpired(["docker", "ps"], 30)
+    with contextlib.redirect_stdout(io.StringIO()):
+        said = recovery.recover_interrupted_updates(
+            cfg, [types.SimpleNamespace(
+                name="nas", backend=types.SimpleNamespace(ps=_slow_ps))], en)
+    check("a dead host with its journal and two kept notes is asked once "
+          "at start", len(asked) == 1, f"asked {len(asked)}×")
+    check("…and each note still gets its line",
+          said.split("\n") == [
+              en("recovery_host_unreachable", name=f"{n} @nas",
+                 old=f"{n}_old") for n in ("web", "cache", "db")],
+          f"said {said!r}")
+    check("…and every note stays", sorted(notes(_data)) ==
+          ["cache", "db", "web"], f"notes {notes(_data)}")
+    # A host literally named `kept`: its journal is
+    # `update_inflight.kept.json`, which starts like a kept note. It was
+    # read twice — once as the host's journal, once as a kept note.
+    journal_k = recovery.inflight_path(cfg, "kept")
+    with open(journal_k, "w", encoding="utf-8") as f:
+        json.dump({"name": "web", "old_name": "web_old", "host": "kept",
+                   "ts": _time.time()}, f)
+    asked.clear()
+    with contextlib.redirect_stdout(io.StringIO()):
+        said = recovery.recover_interrupted_updates(
+            cfg, [types.SimpleNamespace(
+                name="kept", backend=types.SimpleNamespace(ps=_slow_ps))], en)
+    check("a host named `kept`: its journal is read once, not also as a "
+          "kept note",
+          said == en("recovery_host_unreachable", name="web @kept",
+                     old="web_old"),
+          f"said {said!r}")
+    check("…and kept_paths does not list it",
+          recovery.kept_paths(cfg, "kept") == [],
+          f"{recovery.kept_paths(cfg, 'kept')}")
     langs = sorted(f[:-5] for f in os.listdir(
         os.path.join(HERE, "..", "app", "lang")) if f.endswith(".json"))
     missing = []
@@ -714,11 +829,12 @@ try:
                   encoding="utf-8") as f:
             table = json.load(f)
         for key, holes in (("recovery_host_unreachable", ("{name}", "{old}")),
+                           ("recovery_kept_both", ("{name}", "{old}")),
                            ("update_host_dead", ("{line}", "{names}"))):
             v = table.get(key, "")
             if not v or any(h not in v for h in holes):
                 missing.append(f"{lang}:{key}")
-    check(f"…both new sentences in all {len(langs)} languages, with their "
+    check(f"…the new sentences in all {len(langs)} languages, with their "
           "placeholders", len(langs) == 16 and not missing,
           f"missing {missing!r}")
 finally:

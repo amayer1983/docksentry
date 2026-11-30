@@ -5658,23 +5658,31 @@ class UpdateChecker:
             if journaled and left and host_lost(e):
                 # The rollback could not put the backup back, and what
                 # failed was the host not answering — the link broke after
-                # the rename and every call times out. Only then: with a
-                # host that answers, the next start would find whatever
-                # holds `<name>` and remove the backup. Measured on 0af5304: the journal was
-                # deleted here anyway, the container stayed stopped as
-                # `<name>_old` with nothing to bring it back, and the
-                # message was only the timeout. The journal stays for the
-                # next start (`recovery`), and the message says where the
-                # container is.
+                # the rename and every call times out. A host that answered
+                # and refused keeps the old way: the journal goes. Measured
+                # on 0af5304: the journal was deleted here anyway, the
+                # container stayed stopped as `<name>_old` with nothing to
+                # bring it back, and the message was only the timeout. The
+                # journal stays for the next start (`recovery`), and the
+                # message says what is known.
+                #
+                # Not where the container is: a `docker run` that timed out
+                # may still have reached the daemon, so `<name>` can exist
+                # too (measured with a stand-in that creates it and then
+                # drops the link). And the next start only acts on a note
+                # younger than a day (`recovery.INFLIGHT_TRUST_SECONDS`).
                 if renamed:
-                    where = (f"`{name}` is left stopped as `{left}`; the "
-                             f"next start of Docksentry tries to bring it "
-                             f"back")
+                    where = (f"the host stopped answering after `{name}` was "
+                             f"renamed to `{left}`, so it may be stopped "
+                             f"under that name; a restart of Docksentry "
+                             f"within a day looks again, after that it "
+                             f"needs renaming back by hand")
                 else:
                     where = (f"`{name}` is stopped, as `{name}` or as "
                              f"`{left}` — the host did not answer to say "
-                             f"which; the next start of Docksentry looks "
-                             f"again")
+                             f"which; a restart of Docksentry within a day "
+                             f"looks again, after that it needs a look by "
+                             f"hand")
                 msg = f"Error: {clip(e)} — {where}"
                 self._keep_inflight(name)
                 self._save_history(name, image, False, msg)
