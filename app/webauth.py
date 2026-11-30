@@ -234,6 +234,13 @@ class SignInGuard:
     widget took the single try that opened and paused everybody again.
     Measured on 1dacd8a: 0 of 110 sign-ins of the owner got in.
 
+    That helps a slow poller only. A fast one uses up the five free
+    tries within seconds after each pause, and the next pause can last
+    15 minutes. Measured on this guard with a stepped clock, 4 h, the
+    owner trying once a minute: 229 of 230 in with a widget every 60 s,
+    227 every 30 s, 104 every 10 s, 56 every 5 s, 2 every second. Past
+    that it is the widget's password that has to be fixed.
+
     Keyed by whatever the caller passes, which is the client's address.
     Behind a reverse proxy every visitor shares the proxy's address, so
     a stranger's failures pause everybody's sign-in there — the signed-in
