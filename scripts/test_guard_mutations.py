@@ -1827,15 +1827,24 @@ GUARDED = [
 
     ("an API token is compared in constant time",
      "app/web_ui.py",
-     "                if _hmac.compare_digest(token.strip(), supplied):",
-     "                if token.strip() == supplied:",
+     "                if _hmac.compare_digest(webauth.utf8_bytes(token.strip()),\n"
+     "                                        webauth.utf8_bytes(supplied)):\n",
+     "                if token.strip() == supplied:\n",
      "test_metrics_api.py"),
 
     ("…and not by its prefix",
      "app/web_ui.py",
-     "                if _hmac.compare_digest(token.strip(), supplied):",
-     "                if supplied.startswith(token.strip()[:6]):",
+     "                if _hmac.compare_digest(webauth.utf8_bytes(token.strip()),\n"
+     "                                        webauth.utf8_bytes(supplied)):\n",
+     "                if supplied.startswith(token.strip()[:6]):\n",
      "test_metrics_api.py"),
+
+    ("…as UTF-8 bytes: a token with an umlaut is refused, not a crash",
+     "app/web_ui.py",
+     "                if _hmac.compare_digest(webauth.utf8_bytes(token.strip()),\n"
+     "                                        webauth.utf8_bytes(supplied)):\n",
+     "                if _hmac.compare_digest(token.strip(), supplied):\n",
+     "test_web_signin_bytes.py"),
 
     ("a compose recreate waits longer than the grace it grants",
      "app/update_checker.py",
@@ -10951,6 +10960,29 @@ GUARDED = [
      '            if False:\n'
      '                return self._send_paused(wait)\n',
      'test_web_signin_guard.py'),
+    ('a malformed Basic Auth header is a failure that decides its try',
+     'app/web_ui.py',
+     '            except Exception:\n'
+     '                user, pw = "", None\n',
+     '            except Exception:\n'
+     '                return False\n',
+     'test_web_signin_guard.py'),
+    ('a plaintext password is compared as UTF-8 bytes',
+     'app/webauth.py',
+     '        return hmac.compare_digest(utf8_bytes(password), utf8_bytes(stored))\n',
+     '        return hmac.compare_digest(str(password), str(stored))\n',
+     'test_web_signin_bytes.py'),
+    ('…and the username too',
+     'app/webauth.py',
+     '    return hmac.compare_digest(utf8_bytes(str(submitted or "").strip()),\n'
+     '                               utf8_bytes(want))\n',
+     '    return hmac.compare_digest(str(submitted or "").strip(), want)\n',
+     'test_web_signin_bytes.py'),
+    ('…and a lone surrogate is encoded, not an error',
+     'app/webauth.py',
+     '    return str(value).encode("utf-8", "surrogatepass")\n',
+     '    return str(value).encode("utf-8")\n',
+     'test_web_signin_bytes.py'),
     ('a wrong Basic Auth password counts as a failed sign-in',
      'app/web_ui.py',
      '            self._signin_failed(key, user, quiet=True)\n'
@@ -10976,10 +11008,29 @@ GUARDED = [
      '                self.signin_guard.succeeded(key)\n'
      '                return True\n',
      'test_web_signin_guard.py'),
-    ('every failure after a pause doubles it',
+    ('each sign-in pause is twice the one before',
      'app/webauth.py',
      '                pause = min(self.max_pause, self.first_pause * (2 ** over))\n',
      '                pause = min(self.max_pause, self.first_pause)\n',
+     'test_web_signin_guard.py'),
+    ('…counted per pause, not per failure',
+     'app/webauth.py',
+     '                entry[3] += 1\n',
+     '',
+     'test_web_signin_guard.py'),
+    ('after a sign-in pause the count starts again',
+     'app/webauth.py',
+     '        if entry[2] and entry[2] <= now:\n'
+     '            entry[0] = 0\n',
+     '        if False:\n'
+     '            entry[0] = 0\n',
+     'test_web_signin_guard.py'),
+    ('…and a failure decided during a pause neither counts nor lengthens it',
+     'app/webauth.py',
+     '            if entry is not None and entry[2] > now:\n'
+     '                return 0\n',
+     '            if False:\n'
+     '                return 0\n',
      'test_web_signin_guard.py'),
     ('…up to 15 minutes',
      'app/webauth.py',
@@ -11008,7 +11059,7 @@ GUARDED = [
      '                if busy < max(1, self.free - failures):\n',
      '                if True:\n',
      'test_web_signin_guard.py'),
-    ('…and after a pause only one try at a time is open',
+    ('…and with four failures behind it only one try at a time is open',
      'app/webauth.py',
      '                if busy < max(1, self.free - failures):\n',
      '                if busy < max(self.free, self.free - failures):\n',

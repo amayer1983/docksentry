@@ -68,6 +68,19 @@ def hash_password(password, salt=None):
     return f"{_PREFIX}{_N}${_R}${_P}${b64(salt)}${b64(dk)}"
 
 
+def utf8_bytes(value):
+    """`value` as UTF-8 bytes, for `hmac.compare_digest`.
+
+    On two `str` values compare_digest raises TypeError as soon as one
+    of them has a character outside ASCII, so an umlaut in a password
+    or a name ended the request instead of answering it (measured on
+    1dacd8a). Bytes compare whatever they hold. `surrogatepass`
+    encodes a lone surrogate as it is instead of raising, so nothing a
+    client sends makes this throw.
+    """
+    return str(value).encode("utf-8", "surrogatepass")
+
+
 def verify(password, stored):
     """Does `password` match `stored`, in either form?
 
@@ -78,7 +91,7 @@ def verify(password, stored):
     if not stored:
         return False
     if not is_hashed(stored):
-        return hmac.compare_digest(str(password), str(stored))
+        return hmac.compare_digest(utf8_bytes(password), utf8_bytes(stored))
     try:
         _, n, r, p, salt_b64, hash_b64 = stored.split("$")
         salt = base64.b64decode(salt_b64)
@@ -105,7 +118,8 @@ def username_matches(submitted, configured):
     want = (configured or "").strip()
     if not want:
         return True
-    return hmac.compare_digest(str(submitted or "").strip(), want)
+    return hmac.compare_digest(utf8_bytes(str(submitted or "").strip()),
+                               utf8_bytes(want))
 
 
 class SessionStore:
@@ -205,10 +219,20 @@ class SignInGuard:
     """Failed sign-ins per client address, and the pause they earn.
 
     Five failures in a row are free — people mistype. The fifth starts a
-    pause of `first_pause` seconds, and each failure after a pause
-    doubles it, up to `max_pause`. During a pause no password is tried
+    pause of `first_pause` seconds. During a pause no password is tried
     at all: refusing only the wrong guesses would still tell a guesser
-    which one was right. An hour without a failure forgets the address.
+    which one was right, and those tries neither count nor lengthen it.
+    The pause ends on its own: once it is over the count starts again
+    with five free tries, and the pause the fifth of them starts is
+    twice the one before, up to `max_pause`. An hour without a failure
+    forgets the address, the length of its pauses with it.
+
+    Counting again after a pause is what lets the right password in at
+    an address where something keeps failing: a dashboard widget with
+    an old password, every 30 s, kept the owner out for as long as it
+    ran when each failure after a pause started the next one — the
+    widget took the single try that opened and paused everybody again.
+    Measured on 1dacd8a: 0 of 110 sign-ins of the owner got in.
 
     Keyed by whatever the caller passes, which is the client's address.
     Behind a reverse proxy every visitor shares the proxy's address, so
@@ -229,7 +253,8 @@ class SignInGuard:
         self.max_pause = int(max_pause)
         self.forget = int(forget)
         self.limit = int(limit)
-        #: {key: [failures, last failure, paused until]}
+        #: {key: [failures since the last pause, last failure,
+        #:        paused until, pauses so far]}
         self._seen = {}
         #: {key: tries reserved by `begin` and not yet decided}
         self._busy = {}
@@ -239,15 +264,28 @@ class SignInGuard:
     def _now(self):
         return time.monotonic()
 
+    def _entry_locked(self, key, now):
+        """`key`'s record as it stands at `now`, or None. Caller holds
+        the lock. An hour without a failure forgets it; a pause that is
+        over leaves only the number of pauses behind, so the count
+        starts again."""
+        entry = self._seen.get(key)
+        if entry is None:
+            return None
+        if now - entry[1] > self.forget:
+            self._seen.pop(key, None)
+            return None
+        if entry[2] and entry[2] <= now:
+            entry[0] = 0
+            entry[2] = 0.0
+        return entry
+
     def wait(self, key):
         """Whole seconds `key` still has to wait; 0 when it may try."""
         now = self._now()
         with self._lock:
-            entry = self._seen.get(key)
+            entry = self._entry_locked(key, now)
             if entry is None:
-                return 0
-            if now - entry[1] > self.forget:
-                self._seen.pop(key, None)
                 return 0
             left = entry[2] - now
         return max(0, math.ceil(left))
@@ -261,9 +299,9 @@ class SignInGuard:
 
         `wait()` before the check and `failed()` after it are not enough
         on a threaded server, where requests run side by side: a try in
-        flight has to count against the free ones already. After a pause
-        only one try at a time is open, since its failure starts the
-        next pause.
+        flight has to count against the free ones already. With four
+        failures behind it only one try at a time is open, since its
+        failure starts the pause.
 
         A request beyond that is not refused; it waits until the tries
         ahead of it are decided — a browser fires several requests at
@@ -275,10 +313,7 @@ class SignInGuard:
         with self._turn:
             while True:
                 now = self._now()
-                entry = self._seen.get(key)
-                if entry is not None and now - entry[1] > self.forget:
-                    self._seen.pop(key, None)
-                    entry = None
+                entry = self._entry_locked(key, now)
                 if entry is not None and entry[2] > now:
                     return max(1, math.ceil(entry[2] - now))
                 failures = entry[0] if entry is not None else 0
@@ -309,20 +344,27 @@ class SignInGuard:
 
     def failed(self, key):
         """Count one failure for `key`. Returns the pause it started, in
-        seconds, or 0 while the free tries last."""
+        seconds, or 0 while the free tries last.
+
+        A try reserved before a pause started and decided while it runs
+        is not counted: tries during a pause neither count nor lengthen
+        it."""
         now = self._now()
         with self._lock:
             self._settle_locked(key)
-            entry = self._seen.get(key)
-            if entry is None or now - entry[1] > self.forget:
-                entry = [0, now, 0.0]
+            entry = self._entry_locked(key, now)
+            if entry is not None and entry[2] > now:
+                return 0
+            if entry is None:
+                entry = [0, now, 0.0, 0]
             entry[0] += 1
             entry[1] = now
             pause = 0
             if entry[0] >= self.free:
-                over = min(entry[0] - self.free, 20)
+                over = min(entry[3], 20)
                 pause = min(self.max_pause, self.first_pause * (2 ** over))
                 entry[2] = now + pause
+                entry[3] += 1
             self._seen[key] = entry
             if len(self._seen) > self.limit:
                 self._trim_locked(now)
@@ -336,7 +378,7 @@ class SignInGuard:
 
     def _trim_locked(self, now):
         """Back under the limit. Caller holds the lock."""
-        for key, (_n, last, until) in list(self._seen.items()):
+        for key, (_n, last, until, _pauses) in list(self._seen.items()):
             if until <= now or now - last > self.forget:
                 self._seen.pop(key, None)
         if len(self._seen) > self.limit:

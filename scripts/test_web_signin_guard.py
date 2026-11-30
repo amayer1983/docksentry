@@ -4,8 +4,16 @@
 What holds, per client address (an IPv6 address counts by its /64,
 since one machine gets a whole one):
 
-  * five failures in a row are free; the fifth starts a pause of 60 s,
-    and every failure after a pause doubles it, up to 15 minutes;
+  * five failures in a row are free; the fifth starts a pause of 60 s;
+  * the pause ends on its own: tries during it neither count nor
+    lengthen it, and once it is over the count starts again — five
+    more are free, and the pause the fifth of them starts is twice the
+    one before, up to 15 minutes. So a script that keeps sending an old
+    password from the same address (a dashboard widget behind the same
+    proxy) cannot keep the owner out for good: after every pause the
+    right password gets its turn;
+  * a malformed Basic Auth header is a failure like a wrong password,
+    and leaves no try reserved;
   * during the pause no password is tried at all — the right one is
     refused like any other (429, with Retry-After), because a pause
     that lets the right guess through still answers the guess;
@@ -21,8 +29,8 @@ since one machine gets a whole one):
   * an action through a session is audited under the session's name,
     not as "web";
   * a try in flight counts: a burst of requests at once on the threaded
-    server gets the five free checks and no more, the burst after a
-    pause gets one — while a burst of right passwords all get in, one
+    server gets the five free checks and no more, with four failures
+    behind it one — while a burst of right passwords all get in, one
     at a time near the limit rather than refused;
   * a paused address is told so on the login page itself (429).
 
@@ -127,25 +135,147 @@ checks["…and the right one after them waits (429)"] = r.status == 429
 r = inst.login("admin", "hunter2", addr=H)
 checks["…on the form too: one count for both ways in"] = r.status == 429
 
-# ── the pause grows, and has a ceiling ───────────────────────────────
+# ── after a pause the count starts again; the next pause is longer ───
 D = "10.0.0.9"
 fail_login(inst, 5, D)
 inst.clock[0] += 61
-fail_login(inst, 1, D)
+after = fail_login(inst, 1, D)
 r = inst.login("admin", "hunter2", addr=D)
-checks["a failure right after a pause doubles it (120 s)"] = (
-    r.status == 429 and r.headers.get("retry-after") == "120")
+checks["after a pause a failure is free again, and the right password "
+       "then gets in"] = after == [401] and r.status == 302
+if r.status != 302:
+    print(f"      → after the pause: {after}, then {r.status} "
+          f"Retry-After {r.headers.get('retry-after')}")
+D2 = "10.0.0.16"
+fail_login(inst, 5, D2)
+inst.clock[0] += 61
+after = fail_login(inst, 5, D2)
+r = inst.login("admin", "hunter2", addr=D2)
+checks["…five free tries, and the fifth starts a pause twice as long "
+       "(120 s)"] = (after == [401] * 5 and r.status == 429
+                     and r.headers.get("retry-after") == "120")
+if after != [401] * 5:
+    print(f"      → the round after the pause: {after}")
 E = "10.0.0.10"
 waits = []
-for _ in range(12):
-    fail_login(inst, 5 if not waits else 1, E)
+for _ in range(8):
+    fail_login(inst, 5, E)
     r = inst.login("admin", "hunter2", addr=E)
     waits.append(int(r.headers.get("retry-after") or 0))
     inst.clock[0] += waits[-1] + 1
-checks["…up to 15 minutes, no longer"] = (
-    max(waits, default=0) == 900 and waits[-1] == 900)
-if max(waits, default=0) != 900:
+checks["…each pause twice the one before, up to 15 minutes, no longer"] = (
+    waits == [60, 120, 240, 480, 900, 900, 900, 900])
+if waits != [60, 120, 240, 480, 900, 900, 900, 900]:
     print(f"      → pauses: {waits}")
+inst.clock[0] += 3601
+fail_login(inst, 5, E)
+r = inst.login("admin", "hunter2", addr=E)
+checks["…and an hour without a failure starts again at a minute"] = (
+    r.status == 429 and r.headers.get("retry-after") == "60")
+
+# ── a pause ends on its own, also with a client that keeps failing ───
+# A dashboard widget still sending the old password every 30 s, from
+# the address the owner's browser shares with it (bridge gateway, a
+# reverse proxy, rootless Podman). From minute 10 the owner signs in
+# on the form once a minute, 30 s after the widget. Measured on
+# 1dacd8a: 0 of 110 sign-ins got in — after each pause exactly one try
+# opened, the widget took it and doubled the pause.
+#
+# A request that takes longer than two real seconds ends the run: it
+# sat out the guard's patience, which means a try was left reserved,
+# and 300 more of those would take the better part of an hour.
+
+
+def quick(send):
+    """`send()`'s status, or "stuck" if it waited out the patience."""
+    t = time.monotonic()
+    st = send().status
+    return st if time.monotonic() - t < 2 else "stuck"
+
+
+own = w.Instance(w.real_config(password="hunter2"))
+K = "172.18.0.1"
+t0 = own.clock[0]
+owner = []
+for s in range(0, 120 * 60, 30):
+    own.clock[0] = t0 + s
+    if quick(lambda: own.basic_get("admin", "old-password",
+                                   addr=K)) == "stuck":
+        owner.append((s, "stuck"))
+        break
+    if s >= 600 and s % 60 == 30:
+        owner.append((s, quick(lambda: own.login("admin", "hunter2",
+                                                  addr=K))))
+        if owner[-1][1] == "stuck":
+            break
+# Measured with this fix: the owner's first three tries fall into the
+# third pause (240 s, minutes 9–13), the fourth gets in, and from then on
+# the widget never gets five failures in a row again — each sign-in of
+# the owner forgets them.
+statuses = [st for _s, st in owner]
+checks["a widget failing every 30 s does not lock the owner out: "
+       "refused only until the pause running then is over"] = (
+    len(statuses) == 110 and statuses[:3] == [429] * 3
+    and statuses[3] == 302)
+checks["…and in on every try after that"] = (
+    statuses[3:] == [302] * 107)
+if statuses[3:] != [302] * 107 or statuses[:3] != [429] * 3:
+    print(f"      → owner: {statuses}")
+own = w.Instance(w.real_config(password="hunter2"))
+K = "10.0.2.100"
+owner = []
+for m in range(60):
+    own.clock[0] = t0 + m * 60
+    if quick(lambda: own.basic_get("admin", "old-password",
+                                   addr=K)) == "stuck":
+        owner.append("stuck")
+        break
+    if m >= 20:
+        own.clock[0] += 30
+        owner.append(quick(lambda: own.login("admin", "hunter2", addr=K)))
+        if owner[-1] == "stuck":
+            break
+checks["…nor one failing once a minute: every try of the owner gets "
+       "in"] = owner == [302] * 40
+if owner != [302] * 40:
+    print(f"      → owner once a minute: {owner}")
+
+# A try decided while a pause runs — it was reserved before the pause
+# started — is not a failure on top: it neither counts nor lengthens it.
+g = webauth.SignInGuard()
+_t = [0.0]
+g._now = lambda: _t[0]
+for _ in range(5):
+    g.begin("k")
+    g.failed("k")
+before = g.wait("k")
+late = g.failed("k")
+checks["a failure decided during a pause neither counts nor lengthens "
+       "it"] = before == 60 and late == 0 and g.wait("k") == 60
+_t[0] = 61
+checks["…and after it the first failure is free again"] = (
+    g.begin("k") == 0 and g.failed("k") == 0 and g.wait("k") == 0)
+
+# ── a malformed Basic Auth header ────────────────────────────────────
+# It counts like a wrong password, and its reserved try is decided. A
+# try left reserved would hold every later request from the address —
+# the right password too — until the patience runs out.
+M = "10.0.0.40"
+bad = {"Authorization": "Basic !!!"}
+r = inst.request("GET", "/favicon.ico", headers=bad, addr=M)
+checks["a malformed Basic Auth header is refused (401) and leaves no "
+       "try reserved"] = (
+    r.status == 401 and not getattr(inst.guard, "_busy", {}).get(M))
+for _ in range(4):
+    inst.request("GET", "/favicon.ico", headers=bad, addr=M)
+t1 = time.monotonic()
+r = inst.basic_get("admin", "hunter2", addr=M)
+checks["…five of them are five failures: the address waits the first "
+       "pause (Retry-After 60)"] = (
+    r.status == 429 and r.headers.get("retry-after") == "60"
+    and time.monotonic() - t1 < 2)
+if r.headers.get("retry-after") != "60":
+    print(f"      → after five malformed headers: {r!r}")
 
 # ── tries during a pause do not count ────────────────────────────────
 I = "10.0.0.11"
@@ -350,11 +480,21 @@ if got != {401: 5, 429: N - 5} or checked != 5:
     print(f"      → Basic burst: {got}, {checked} checked")
 fast.clock[0] += 61
 got, checked, retry = burst(fast, N, "wrong")
-checks["…and the burst after the pause gets one, which doubles it"] = (
-    checked == 1 and got == {401: 1, 429: N - 1}
-    and retry == {"120": N - 1})
-if got != {401: 1, 429: N - 1} or checked != 1:
+checks["…the burst after the pause gets five again, and the next pause "
+       "is twice as long"] = (
+    checked == 5 and got == {401: 5, 429: N - 5}
+    and retry == {"120": N - 5})
+if got != {401: 5, 429: N - 5} or checked != 5:
     print(f"      → burst after the pause: {got}, {checked} checked, "
+          f"Retry-After {retry}")
+four = w.Instance(w.real_config(password="hunter2"))
+fail_basic(four, 4, "127.0.0.1")
+got, checked, retry = burst(four, N, "wrong")
+checks["…and a burst with four failures behind it gets one"] = (
+    checked == 1 and got == {401: 1, 429: N - 1}
+    and retry == {"60": N - 1})
+if got != {401: 1, 429: N - 1} or checked != 1:
+    print(f"      → burst after four failures: {got}, {checked} checked, "
           f"Retry-After {retry}")
 form = w.Instance(w.real_config(password="hunter2"))
 got, checked, _r = burst(form, N, "wrong", on_form=True)
@@ -376,14 +516,28 @@ if got != {200: N}:
     print(f"      → right burst: {got}")
 
 # ── a check that raises hands its try back ───────────────────────────
-# A plaintext password (WEB_PASSWORD) compared with a non-ASCII guess
-# raises in hmac.compare_digest. Whatever the request answers, the try
-# must not stay reserved, or the address is held for good.
+# Until 3.0 a non-ASCII guess made hmac.compare_digest raise; that is
+# fixed (test_web_signin_bytes), so a stand-in check raises here.
+# Whatever the request answers, the try must not stay reserved, or the
+# address is held for good.
 odd = w.Instance(w.real_config(password="hunter2"))
 J = "10.0.0.30"
-raised = [odd.login("admin", "pässwort", addr=J).status for _ in range(6)]
-raised += [odd.basic_get("admin", "pässwort", addr=J).status
-           for _ in range(6)]
+
+
+def _raising_verify(password, stored):
+    if password == "raise":
+        raise RuntimeError("a check that raises")
+    return _verify(password, stored)
+
+
+webauth.verify = _raising_verify
+try:
+    raised = [odd.login("admin", "raise", addr=J).status
+              for _ in range(6)]
+    raised += [odd.basic_get("admin", "raise", addr=J).status
+               for _ in range(6)]
+finally:
+    webauth.verify = _verify
 t0 = time.monotonic()
 r = odd.login("admin", "hunter2", addr=J)
 checks["a check that raises leaves no try reserved"] = (

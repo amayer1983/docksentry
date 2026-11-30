@@ -1104,7 +1104,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 name, _, token = entry.partition(":")
                 if not token:
                     continue
-                if _hmac.compare_digest(token.strip(), supplied):
+                # As bytes: on two str values compare_digest raises
+                # as soon as one has a character outside ASCII.
+                if _hmac.compare_digest(webauth.utf8_bytes(token.strip()),
+                                        webauth.utf8_bytes(supplied)):
                     label = name.strip() or "token"
                     # One seam for "was this token used?", here rather than
                     # at the two endpoints: /metrics and /api/status both

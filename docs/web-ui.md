@@ -147,7 +147,7 @@ the same values, so they cannot disagree about a container's state.
 ## Security
 
 - Password protection via Basic Auth (`WEB_PASSWORD`)
-- After five failed sign-ins from one address — the login form and Basic Auth count together — sign-in from there pauses for a minute, and each further failure doubles that, up to 15 minutes. A session that is already signed in keeps working. Behind a reverse proxy every visitor shares the proxy's address, so the pause applies to all of them at once
+- After five failed sign-ins from one address — the login form and Basic Auth count together — sign-in from there pauses for a minute. Tries during the pause don't count, and it ends on its own: after it the count starts again, and the next pause from the same address is twice as long, up to 15 minutes, until an hour passes without a failure. A session that is already signed in keeps working. Behind a reverse proxy every visitor shares the proxy's address, so the pause applies to all of them at once
 - Changing the password or the username in Settings asks for the current password
 - On a new instance, every change through the Web UI asks for the setup code from the container's log until a password is set or "no password" is ticked, and neither chat bot accepts `/restore` until then
 - A password set here is hashed with **scrypt** before it is stored; one supplied as `WEB_PASSWORD` stays plain text, because an environment variable is
