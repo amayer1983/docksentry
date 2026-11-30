@@ -13,7 +13,9 @@ What holds:
     added later is in here without anyone listing it — is refused on an
     unclaimed instance without the code: the wizard, Settings and
     Connections send the person back with the reason, other forms go to
-    the wizard, a fetch or a script gets a 403 with the reason as JSON;
+    the wizard (a plain urlencoded form from a script too), and a fetch,
+    a JSON or multipart body or a request with `X-Setup-Code` gets a 403
+    with the reason as JSON;
   * and nothing is written: no file in the data directory, no setting
     on the Config, no store, checker, bot, container backend or Discord
     restart touched, no thread started, nothing in the audit log as an
@@ -448,6 +450,98 @@ try:
 finally:
     if _real_restore is not None:
         _backup.restore = _real_restore
+
+# ── the wizard page offers no button the gate refuses ────────────────
+# Its header carried the Simple/Advanced toggle (a POST with no code):
+# a click landed on the wizard with "The setup code is missing or
+# wrong" for a code nobody had typed (review of S2, 29.11.2026). Before
+# the setup the header has no POST button; after it, as before.
+import re  # noqa: E402
+
+inst = unclaimed()
+r = inst.request("GET", "/setup")
+checks["the wizard page posts nothing but the wizard"] = (
+    r.status == 200
+    and re.findall(r'<form[^>]*action="([^"]+)"', r.text) == ["/api/wizard"])
+_h = inst.cls.__new__(inst.cls)
+_h.path, _h.headers = "/", {"Host": "x"}
+_h._own_container_name_safe = lambda: "docksentry"
+_unclaimed_forms = re.findall(r'<form[^>]*action="([^"]+)"',
+                              _h._render_page("<p>x</p>"))
+inst = instance(w.real_config(saved_once=True))
+_h = inst.cls.__new__(inst.cls)
+_h.path, _h.headers = "/", {"Host": "x"}
+_h._own_container_name_safe = lambda: "docksentry"
+_set_up_forms = re.findall(r'<form[^>]*action="([^"]+)"',
+                           _h._render_page("<p>x</p>"))
+checks["…its header has no toggle or self-update button until the setup, "
+       "and both after it"] = (
+    _unclaimed_forms == []
+    and _set_up_forms == ["/api/selfupdate", "/api/ui_mode"])
+
+# ── the two clauses of the form-or-fetch decision ────────────────────
+# A form that carries the code as the header (a script with -H) is
+# answered as a fetch is, with the reason as JSON — not sent to the
+# wizard page.
+_route = next(r for r in ROUTES if r not in (
+    "/settings", "/connections", "/api/wizard", "/api/backup_import"))
+inst = unclaimed()
+r = inst.request("POST", _route, headers={"X-Setup-Code": "WRNG-CODE"},
+                 body=urlencode(GENERIC).encode())
+checks["a form with a wrong code in X-Setup-Code gets the reason as "
+       "JSON"] = refused(_route, r, fetch=True) and not accepted(inst, _route)
+# A form body over the POST cap is not read for its code: only the
+# import route lets one through `_body_refused`, and the code in it does
+# not count.
+inst = unclaimed()
+_pad = [("pad", "x" * (web_ui.MAX_POST_BYTES + 10)),
+        ("setup_code", code_of(inst.cfg))]
+r = inst.request("POST", "/api/backup_import",
+                 body=urlencode(_pad).encode())
+checks["a form body over the cap is not read for its setup code"] = (
+    r.status == 303 and r.headers.get("location", "") == "/setup?code=0"
+    and not accepted(inst, "/api/backup_import"))
+
+# ── a large import refused for its missing code: the answer arrives ──
+# Over a real socket: the refusal used to go out with the upload still on
+# the wire, and the client lost it to a broken pipe (0df99fe: 37 of 50
+# for a 1.9 MB bundle). The body is read and dropped first now.
+import http.client  # noqa: E402
+
+_cfg = w.real_config(saved_once=False)
+_cls = web_ui.create_handler(
+    _cfg, checker=None, bot=types.SimpleNamespace(t=None, enabled=False),
+    store=None, restart_discord=lambda *_a, **_k: (True, "", ""))
+_srv = web_ui._QuietHTTPServer(("127.0.0.1", 0), _cls)
+_port = _srv.server_address[1]
+threading.Thread(target=_srv.serve_forever, daemon=True).start()
+_b = "----dsgate"
+_big = (f"--{_b}\r\nContent-Disposition: form-data; name=\"file\"; "
+        f"filename=\"docksentry-backup.json\"\r\nContent-Type: "
+        f"application/json\r\n\r\n").encode() + json.dumps(
+    {"settings": {}, "pad": "x" * (1900 * 1024)}).encode() + \
+    f"\r\n--{_b}--\r\n".encode()
+_answers = []
+try:
+    for _i in range(20):
+        try:
+            _c = http.client.HTTPConnection("127.0.0.1", _port, timeout=10)
+            _c.request("POST", "/api/backup_import", body=_big, headers={
+                "Content-Type": f"multipart/form-data; boundary={_b}",
+                "Origin": f"http://127.0.0.1:{_port}"})
+            _r = _c.getresponse()
+            _answers.append((_r.status, json.loads(_r.read() or b"{}")
+                             .get("error") == WRONG))
+            _c.close()
+        except Exception as e:                              # noqa: BLE001
+            _answers.append((type(e).__name__, False))
+finally:
+    _srv.shutdown()
+    _srv.server_close()
+checks["a 1.9 MB import without the code: the refusal arrives, 20 of 20"] = (
+    _answers == [(403, True)] * 20)
+if _answers != [(403, True)] * 20:
+    print(f"      → answers {sorted(set(map(str, _answers)))}")
 
 checks["the bots' refusal is in every language"] = all(
     w.lang(c.split(".")[0]).get("restore_needs_setup")

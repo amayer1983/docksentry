@@ -257,15 +257,19 @@ try:
                                          DEAD, REFUSED, FLAKY])])
 
     # ── /check <name> ─────────────────────────────────────────────────
+    # The hosts the lookup found dead are the status's first lines, done
+    # in the opening already: no message of their own (decision UX9; the
+    # should-fix batch of 29.11.2026 — until then they went out first).
     rec, bot = run("multi", "/check web")
-    tail = DEAD + "\n" + REFUSED
-    three = ["local", "nas", "flaky"]
-    checks["/check web on several hosts: the lookup's line, then one status "
-           "over the hosts that answered"] = (
+    gone = [DEAD, REFUSED]
+    order = ["dead", "refused", "local", "nas", "flaky"]
+    checks["/check web on several hosts: one status, the hosts the lookup "
+           "found dead its first lines"] = (
         clean(rec)
-        and loud(rec) == [tail, opening(0, 3, [], three), LOCAL_UPD, NAS_UPD]
-        and edits(rec)[-1:] == [summary(["🔄 `local`: 1 update",
-                                         "🔄 `nas`: 1 update", FLAKY])])
+        and loud(rec) == [opening(2, 5, gone, order), LOCAL_UPD, NAS_UPD]
+        and edits(rec)[-1:] == [summary(gone + ["🔄 `local`: 1 update",
+                                                "🔄 `nas`: 1 update",
+                                                FLAKY])])
     rec, bot = run("multi", "/check web @nas", outdated={"nas": set()})
     checks["…up to date: the status, then \"up to date\" for the name, as "
            "before"] = (
@@ -290,9 +294,10 @@ try:
     checks["…a host lost inside its check is a line in the status, not a "
            "message"] = (
         clean(rec)
-        and loud(rec) == [tail, opening(0, 3, [], three), LOCAL_UPD, NAS_UPD]
-        and edits(rec)[-1:] == [summary(["🔄 `local`: 1 update",
-                                         "🔄 `nas`: 1 update", lost])])
+        and loud(rec) == [opening(2, 5, gone, order), LOCAL_UPD, NAS_UPD]
+        and edits(rec)[-1:] == [summary(gone + ["🔄 `local`: 1 update",
+                                                "🔄 `nas`: 1 update",
+                                                lost])])
 
     # ── the opening cannot be sent ────────────────────────────────────
     def _no_opening(bot):
@@ -310,6 +315,14 @@ try:
         clean(rec) and edits(rec) == []
         and loud(rec) == [LOCAL_UPD, "✅ `nas`: everything up to date",
                           DEAD, REFUSED, FLAKY])
+
+    # /check web with no status to show them in: the lookup's dead hosts
+    # are still said, as a message, before the hosts' own lines.
+    rec, bot = run("multi", "/check web", prep=_no_opening)
+    checks["…/check web too: the dead hosts of the lookup still said"] = (
+        clean(rec) and edits(rec) == []
+        and loud(rec)[:1] == [DEAD + "\n" + REFUSED]
+        and FLAKY in loud(rec))
 
     # ── the pin list cannot be read ───────────────────────────────────
     def _bad_pins(bot):
@@ -332,9 +345,10 @@ try:
     rec, bot = run("multi", "/check web", prep=_bad_pins)
     checks["…and in /check web"] = (
         clean(rec)
-        and loud(rec) == [tail, opening(0, 3, [], three), pins]
-        and edits(rec)[-1:] == [summary(["📌 `local`: not checked",
-                                         "📌 `nas`: not checked", FLAKY])])
+        and loud(rec) == [opening(2, 5, gone, order), pins]
+        and edits(rec)[-1:] == [summary(gone + ["📌 `local`: not checked",
+                                                "📌 `nas`: not checked",
+                                                FLAKY])])
 
     # ── the SSH hint under a refused host ─────────────────────────────
     import hostdiag
@@ -400,6 +414,47 @@ try:
             bad.append(lang)
     checks["in all 16 languages: the five new lines, own words, the "
            "values in them"] = bad == []
+    # ── a summary too long for one message loses no host ─────────────
+    # The real CheckStatus, edits that land: fourteen hosts that each
+    # say a long failure line. The summary keeps the newest under the
+    # limit ("… 4"), and the ones it had to leave out go in a message
+    # of their own. Measured on 5ec7886 (review of UX9): srv00 to srv03
+    # were named nowhere.
+    from live_status import CheckStatus
+
+    class _Sender:
+        def __init__(self):
+            self.sent, self.edited, self.n = [], [], 100
+
+        def send_message(self, text, **_k):
+            self.n += 1
+            self.sent.append(text)
+            return {"ok": True, "result": {"message_id": self.n}}
+
+        def edit_message_text(self, mid, text, **_k):
+            self.edited.append(text)
+            return True
+
+    _hint = en("hostdiag_ssh_bad_owner", dir="/root/.ssh")
+    _names = [f"srv{i:02d}" for i in range(14)]
+    _snd = _Sender()
+    _st = CheckStatus(_snd, t=en, hosts=_names, log=lambda *_a: None)
+    _st.begin()
+    _shown = [_st.host(f"⚠️ `{h}` unreachable (SSH login refused) · next "
+                       f"try in 60 s\n{_hint}") for h in _names]
+    _everywhere = "\n".join(_snd.sent[1:] + _snd.edited[-1:])
+    checks["a summary over the limit: every host is named somewhere"] = (
+        all(_shown) and all(f"`{h}`" in _everywhere for h in _names)
+        and len(_snd.edited[-1]) <= 3900)
+    checks["…the hosts the summary left out in one message of their own"] = (
+        len(_snd.sent) == 2 and "`srv00`" in _snd.sent[1]
+        and "`srv00`" not in _snd.edited[-1])
+    _snd2 = _Sender()
+    _st2 = CheckStatus(_snd2, t=en, hosts=_names[:3], log=lambda *_a: None)
+    _st2.begin()
+    [_st2.host(f"✅ `{h}`: everything up to date") for h in _names[:3]]
+    checks["…and a summary that fits sends nothing more"] = (
+        len(_snd2.sent) == 1)
 finally:
     shutil.rmtree(m._TMP_ROOT, ignore_errors=True)
 

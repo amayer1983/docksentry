@@ -4876,11 +4876,16 @@ class UpdateChecker:
 
         Two equal dates read like "nothing happened" — a rebuild published
         the same day as the image it replaces (UX4). Then the line says it
-        is a new build of that date. The update only runs because the
-        registry has a different digest for the tag, and the container is
-        checked to run the pulled image; that the two image IDs differ is
-        not compared here. Unknown dates (`?`) stay as they are: two
-        unknowns are not the same build.
+        is a new build of that date. What that rests on is that the update
+        only runs because the registry has a different digest for the tag;
+        the two image IDs are not compared here. On the compose and the
+        --rm path the container is also checked to run the pulled image
+        before this line is said, but not on every path: the standalone
+        path's slow start returns its line before `_verify_running_image`,
+        that check lets an image ID it cannot read pass, and a pending
+        entry that went stale (updated by hand meanwhile) reaches the pull
+        with the image it already runs. Unknown dates (`?`) stay as they
+        are: two unknowns are not the same build.
         """
         if old_created == new_created and old_created not in ("", "?"):
             return "🗓️ " + self._t("update_new_build", date=new_created)

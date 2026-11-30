@@ -2493,9 +2493,9 @@ EXPECTED = {
     ('multi', 'update_all:<tok> stale'): {'steps': [{'do': 'tap update_all:7',
                 'out': ['<toast> This notification is stale',
                         '<unbutton>',
-                        '⚠️ That "Updates Available" notification is too old to act on (a '
-                        'newer check has replaced it, or the bot restarted). Run /check '
-                        'for a fresh list.'],
+                        '⚠️ That "N updates" notification is too old to act on (a newer '
+                        'check has replaced it, or the bot restarted). Run /check for a '
+                        'fresh list.'],
                 'hosts': {},
                 'events': [],
                 'raised': None}],
@@ -2508,9 +2508,9 @@ EXPECTED = {
     ('single', 'update_all:<tok> stale'): {'steps': [{'do': 'tap update_all:7',
                 'out': ['<toast> This notification is stale',
                         '<unbutton>',
-                        '⚠️ That "Updates Available" notification is too old to act on (a '
-                        'newer check has replaced it, or the bot restarted). Run /check '
-                        'for a fresh list.'],
+                        '⚠️ That "N updates" notification is too old to act on (a newer '
+                        'check has replaced it, or the bot restarted). Run /check for a '
+                        'fresh list.'],
                 'hosts': {},
                 'events': [],
                 'raised': None}],

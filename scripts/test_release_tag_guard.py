@@ -153,7 +153,15 @@ else:
 # this adds the real shipped tags on top, where they exist.
 tags = subprocess.run(["git", "tag"], cwd=ROOT, capture_output=True,
                       text=True).stdout.split()
-shipped = [t for t in tags if re.match(r"^v(2\.1[0-9]+|[3-9]|[1-9][0-9]+)\.", t)]
+# From 2.10 on, every 2.x minor of two digits (2.20 included), and 3.x up.
+SHIPPED = r"^v(2\.[1-9][0-9]+|[3-9]|[1-9][0-9]+)\."
+shipped = [t for t in tags if re.match(SHIPPED, t)]
+# The filter on its own, so a copy without history still asks it.
+checks["the history filter takes every 2.10+ and 3.x tag, not 2.9"] = (
+    all(re.match(SHIPPED, t) for t in (
+        "v2.10.0", "v2.19.3", "v2.20.0-beta.1", "v2.21.0", "v3.0.0",
+        "v3.0.0-beta.1", "v10.1.0"))
+    and not any(re.match(SHIPPED, t) for t in ("v2.9.1", "v1.62.0")))
 HAVE_HISTORY = len(shipped) >= 10
 
 wrong, right = [], []
@@ -171,6 +179,8 @@ if HAVE_HISTORY:
     checks["v2.18.0 is still caught"] = "v2.18.0" in wrong
     checks["…and it is the only tag that is"] = wrong == ["v2.18.0"]
     checks["…while everything else passes"] = len(right) >= 15
+    checks["…the 2.20 tags among them"] = (
+        {"v2.20.0-beta.1", "v2.20.0-beta.2", "v2.20.0-beta.3"} <= set(right))
 else:
     print("  (übersprungen: keine git-Historie erreichbar — "
           "die synthetischen Fälle oben decken denselben Fehlschlag)")

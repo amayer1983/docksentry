@@ -18,7 +18,11 @@ Two kinds:
 
 An address carrying a credential is a secret under any other name too
 (a registry mirror, say): the audit log has always hidden it whatever
-the field is called, and the export goes by the same rule.
+the field is called, and the export goes by the same rule. So do the
+start log and the Settings page's table of environment values that the
+saved settings overrule: they show a loggable setting (REGISTRY_MIRRORS
+is one) with the credential masked (`config._masked`). Which settings
+are loggable at all is a second list, `config.LOGGABLE_PERSISTENT_KEYS`.
 
 A new persistent key whose name looks like a credential has to be sorted
 in here; test_backup_secrets.py fails until it is.

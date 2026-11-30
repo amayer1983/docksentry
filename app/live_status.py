@@ -30,8 +30,12 @@ the update it reports on down with it.
 #: it like `telegram_bot.TELEGRAM_LIMIT` (3900), so a BOT_LABEL prefix
 #: still fits: in an edit, and in a send, which does not count the
 #: label against its limit. A label too long even for that is cut off
-#: with the end of the status (`edit_message_text`, `single`): a status
-#: is never split, its id would be the tail's.
+#: with the end of the status (`edit_message_text`, `single`) when the
+#: status is edited or sent again, so neither is split: its id would be
+#: the tail's. The opening is still an ordinary send, which does split:
+#: in the review of 29.11.2026 a 190-character label and a 3900-character
+#: opening went out as 4035 + 57 characters, and the status took the
+#: tail's id. Still open.
 LIMIT = 3900
 
 #: The glyph of the container that is being updated right now, and of
@@ -112,6 +116,11 @@ def render(head, lines, running=None, waiting=(), limit=LIMIT):
     then the oldest finished lines go, replaced by `… N`, newest kept:
     what is happening now matters more than what finished a while ago.
     """
+    return render_cut(head, lines, running, waiting, limit)[0]
+
+
+def render_cut(head, lines, running=None, waiting=(), limit=LIMIT):
+    """`render`, and how many of the oldest finished lines it left out."""
     lines = [str(x) for x in lines]
     tail = []
     if running:
@@ -124,7 +133,7 @@ def render(head, lines, running=None, waiting=(), limit=LIMIT):
 
     text = build(lines, 0, waiting)
     if len(text) <= limit:
-        return text
+        return text, 0
     if len(waiting) > 3:
         waiting = waiting[:3] + [f"{WAITING} … +{len(waiting) - 3}"]
         text = build(lines, 0, waiting)
@@ -133,7 +142,7 @@ def render(head, lines, running=None, waiting=(), limit=LIMIT):
         lines = lines[1:]
         dropped += 1
         text = build(lines, dropped, waiting)
-    return text[:limit]
+    return text[:limit], dropped
 
 
 def failures(lines, seen):
@@ -324,7 +333,10 @@ class CheckStatus:
     it, False when the caller has to say it itself: the opening got no
     message id, the status was given up (`LiveStatus.show`), or showing
     it raised. That is how a check talked before UX9, so nothing a host
-    says is lost when the status cannot be edited.
+    says is lost when the status cannot be edited. Nor when the summary
+    is too long for one message: it keeps the newest lines (`render`),
+    and the ones it left out go in a message of their own, since the
+    summary is the only place a host that failed is named.
     """
 
     def __init__(self, sender, *, t, hosts, log=print):
@@ -360,7 +372,13 @@ class CheckStatus:
         status shows it now (see the class)."""
         self.lines.append(str(line))
         try:
-            return self.live is not None and self.live.show(self.text())
+            if self.live is None or not self.live.show(self.text()):
+                return False
+            if len(self.lines) >= len(self.hosts):
+                _text, cut = render_cut(self.t("check_done"), self.lines)
+                if cut:
+                    self.sender.send_message("\n".join(self.lines[:cut]))
+            return True
         except Exception as e:                              # noqa: BLE001
             self.log(f"Check status could not be shown: {e}")
             return False

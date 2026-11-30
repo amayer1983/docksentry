@@ -7,7 +7,7 @@ now run them on a pool as wide as the machine, and the same procedure
 can run twice at once: in the tree and in a ratchet copy, or in two
 copies. So a procedure keeps what it writes in a directory of its own
 (`tempfile.mkdtemp`), never at a fixed path: two did, under /tmp, and
-with two runs side by side one deleted the other's file in 8 of 100
+with two runs side by side one deleted the other's file in 12 of 60
 pairs (test_backup_channels) and 38 of 100 (test_selfrestart_decoupled).
 
 The exception is a procedure that drives the real container runtime

@@ -6,8 +6,8 @@ container, stack and network-mode names into `data-container="…"`,
 `data-stack-name="…"` and `title="…"`. `dsEscape` used to go through a
 `<div>`'s `textContent`/`innerHTML`, and that serialisation escapes `&`,
 `<` and `>` but leaves both quote marks alone (measured in Firefox:
-`a"b'c<d>&` came back as `a"b'c&lt;d&gt;&amp;`). A name with a quote in
-it ended the attribute.
+`a"b'c<d>&` came back as `a"b'c&lt;d&gt;&amp;`), so a quote in a name
+did not stay inside the attribute's value.
 
 What holds:
 
@@ -18,8 +18,13 @@ What holds:
     cannot end it;
   * v2.js's `esc` escapes the same five, so both front ends agree.
 
-The function is cut out of app.js and run in a JavaScript engine (gjs)
-when one is installed; the text checks run everywhere.
+The function is cut out of app.js and run in a JavaScript engine when
+one is installed — gjs, or node, which GitHub's ubuntu runners carry and
+which the CI suite therefore uses (it has no gjs, so it ran only the
+text checks and printed a SKIP). The text checks run everywhere. Run
+here with gjs; this machine has no node, so the node path is the same
+script with `print` mapped to `console.log` on `globalThis` (a `var`
+would be hoisted and shadow gjs's own), not run here.
 """
 
 import json
@@ -80,17 +85,20 @@ checks["dsEscape maps each of & < > \" ' to its entity"] = (
     mapped(ds) == FIVE and bool(re.search(r"\[&<>\"'\]", ds or "")))
 checks["…the same five as v2.js's esc"] = mapped(esc) == FIVE == mapped(ds)
 
-SAMPLES = ['a"b', "a'b", "<b>&", 'x" onmouseover="alert(1)',
-           "plain-name_1.2", "", "ü€ – ok"]
+QUOTED = 'x" data-y="1'
+SAMPLES = ['a"b', "a'b", "<b>&", QUOTED, "plain-name_1.2", "", "ü€ – ok"]
 
 gjs = shutil.which("gjs")
-if gjs is None:
-    print("SKIP  no gjs here: dsEscape is only read, not run")
+node = None if gjs else shutil.which("node")
+if gjs is None and node is None:
+    print("SKIP  no gjs or node here: dsEscape is only read, not run")
 else:
     # A `document` for the old shape of the function, serialising a
     # text node the way the HTML spec says a browser does (& < > and
     # no-break space; quotes stay). The new one never asks for it.
     script = (
+        "if (typeof globalThis.print !== 'function') {"
+        " globalThis.print = function (s) { console.log(s); }; }\n"
         "var document = {createElement: function () { var t = '';"
         " return {set textContent(v) { t = v == null ? '' : String(v); },"
         " get innerHTML() { return t.replace(/&/g, '&amp;')"
@@ -105,7 +113,8 @@ else:
         + "out['<number>'] = dsEscape(42);\n"
         + "print(JSON.stringify(out));\n")
     try:
-        r = subprocess.run([gjs, "-c", script], capture_output=True,
+        r = subprocess.run([gjs, "-c", script] if gjs
+                           else [node, "-e", script], capture_output=True,
                            text=True, timeout=60)
         got = json.loads(r.stdout.strip().splitlines()[-1])
     except (subprocess.SubprocessError, ValueError, IndexError) as e:
@@ -115,7 +124,7 @@ else:
     def want(s):
         return "".join(FIVE.get(c, c) for c in s)
 
-    checks["run in gjs: each sample comes back with all five escaped"] = (
+    checks["run in gjs or node: each sample comes back with all five escaped"] = (
         bool(got) and all(got.get(s) == want(s) for s in SAMPLES))
     checks["…other text untouched (names, umlauts, the empty string)"] = (
         got.get("plain-name_1.2") == "plain-name_1.2"
@@ -123,9 +132,9 @@ else:
     checks["…null and undefined are \"\", a number its digits"] = (
         got.get("<null>") == "" and got.get("<undefined>") == ""
         and got.get("<number>") == "42")
-    attack = got.get('x" onmouseover="alert(1)', "")
+    quoted = got.get(QUOTED, "")
     checks["…and the result cannot end a quoted attribute"] = (
-        bool(attack) and '"' not in attack and "'" not in attack)
+        bool(quoted) and '"' not in quoted and "'" not in quoted)
     if not all(checks.values()):
         print(f"      → {got}")
 

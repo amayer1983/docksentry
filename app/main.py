@@ -116,13 +116,31 @@ def docker_credentials_notes():
                 f"({type(e).__name__}), pulls are anonymous"]
     lines = []
     auths = cfg.get("auths")
-    names = sorted({_registry_name(k) for k, v in
-                    (auths.items() if isinstance(auths, dict) else ())
-                    if isinstance(v, dict) and any(
-                        v.get(k) for k in _AUTH_FIELDS)})
-    if names:
-        lines.append(f"Docker auth: credentials for {', '.join(names)} "
-                     f"in {path}")
+    both, pull_only, hub_unread = set(), set(), []
+    for key, v in (auths.items() if isinstance(auths, dict) else ()):
+        if not (isinstance(v, dict) and any(
+                v.get(k) for k in _AUTH_FIELDS)):
+            continue
+        name = _registry_name(key)
+        if name == "docker.io" and key != _HUB_KEY:
+            hub_unread.append(key)
+        elif v.get("auth"):
+            both.add(name)
+        else:
+            pull_only.add(name)
+    if both:
+        lines.append(f"Docker auth: credentials for "
+                     f"{', '.join(sorted(both))} in {path}")
+    if pull_only:
+        lines.append(f"Docker auth: {', '.join(sorted(pull_only))} in "
+                     f"{path} have a token or password but no \"auth\" "
+                     f"field: docker pull logs in with it, Docksentry's own "
+                     f"update check asks without credentials")
+    for key in sorted(hub_unread):
+        lines.append(f"Docker auth: {path} has Docker Hub credentials under "
+                     f"\"{key}\", where docker pull does not look for them "
+                     f"(it reads \"{_HUB_KEY}\", the name docker login "
+                     f"writes); pulls from Docker Hub are anonymous")
     helpers = []
     store = cfg.get("credsStore")
     if isinstance(store, str) and store:
@@ -149,8 +167,17 @@ def docker_credentials_notes():
 
 # What in an `auths` entry the CLI logs in with: "auth" (base64 of
 # user:password), the token `docker login` stores when the registry
-# hands one out, or the fields written by hand.
+# hands one out, or the fields written by hand. Docksentry's own registry
+# check (update_checker._get_docker_credentials) reads only "auth".
 _AUTH_FIELDS = ("auth", "identitytoken", "registrytoken", "password")
+
+# The one key the Docker CLI reads Docker Hub credentials from. Measured
+# on 29.11.2026 with `docker manifest inspect alpine:latest` in the
+# published image and a wrong password: under this key the pull failed
+# with "incorrect username or password"; under "docker.io",
+# "index.docker.io" and "registry-1.docker.io" it went through
+# anonymously, as with an empty file.
+_HUB_KEY = "https://index.docker.io/v1/"
 
 
 def _registry_name(key):

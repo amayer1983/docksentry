@@ -67,6 +67,11 @@ class Reply:
     #: Everything else on this dataclass is a key, and should stay that
     #: way — this field is a door, not a corridor.
     text: str = ""
+    #: A host that did not list its containers for a write (UX5): the
+    #: exception, or the CLI's words for a non-zero exit. Set INSTEAD of
+    #: `key`; the front end says it with `hosts.dead_words`, which names
+    #: the host, so no host tag goes after it.
+    lost: object = None
 
 
 @dataclass(frozen=True)
@@ -260,6 +265,25 @@ def resolve_container(partial, *, backend=None, names=None):
                            {"names": ", ".join(f"`{m}`" for m in matches)},
                            ok=False)
     return None, Reply("resolve_not_found", {"name": partial}, ok=False)
+
+
+def _resolve_written(partial, backend):
+    """`resolve_container` for a write on one host: `(name, Reply|None)`.
+
+    A host whose listing failed comes back as a Reply with `lost` set, so
+    the chats say the one sentence for a host that did not answer (UX5).
+    Before, `/pin web @all` said "Could not list containers: Command
+    '['docker', '-H', 'ssh://dead', …" for a dead host and "Container
+    `web` not found." for one whose SSH refused (T2, 9fbbd6f)."""
+    if backend is None:
+        return resolve_container(partial, backend=None)
+    name, reply, failure = resolve_container_checked(partial, backend=backend)
+    if failure is not None:
+        if isinstance(failure, tuple):
+            rc, stderr = failure
+            failure = (stderr or "").strip() or f"exit code {rc}"
+        return None, Reply("", ok=False, lost=failure)
+    return name, reply
 
 
 def _listed_names(result):
@@ -664,11 +688,11 @@ def apply_flag(spec, targets, *, store_for, backend_for=None, partial=None,
             if err is not None and err.key == "resolve_not_found" and spec.k_noop:
                 err = Reply(spec.k_noop, err.params, ok=False)
         else:
-            name, err = resolve_container(
-                partial, backend=backend_for(host) if backend_for else None)
+            name, err = _resolve_written(
+                partial, backend_for(host) if backend_for else None)
         if err:
-            replies.append(Reply(err.key, err.params, host=host,
-                                 host_is_local=local, ok=False))
+            replies.append(replace(err, host=host, host_is_local=local,
+                                   ok=False))
             continue
 
         if spec.mode == TOGGLE:
@@ -704,10 +728,10 @@ def set_note(targets, *, store_for, backend_for, partial, text,
     for host in targets:
         store = store_for(host)
         local = _is_local(host)
-        name, err = resolve_container(partial, backend=backend_for(host))
+        name, err = _resolve_written(partial, backend_for(host))
         if err:
-            replies.append(Reply(err.key, err.params, host=host,
-                                 host_is_local=local, ok=False))
+            replies.append(replace(err, host=host, host_is_local=local,
+                                   ok=False))
             continue
         store.set_note(name, text)
         changed = True
@@ -773,10 +797,10 @@ def set_cooldown(targets, *, store_for, backend_for, partial, seconds,
     for host in targets:
         store = store_for(host)
         local = _is_local(host)
-        name, err = resolve_container(partial, backend=backend_for(host))
+        name, err = _resolve_written(partial, backend_for(host))
         if err:
-            replies.append(Reply(err.key, err.params, host=host,
-                                 host_is_local=local, ok=False))
+            replies.append(replace(err, host=host, host_is_local=local,
+                                   ok=False))
             continue
         if show:
             replies.append(Reply("cooldown_current",
@@ -806,10 +830,10 @@ def set_link(targets, *, store_for, backend_for, partial, url,
     for host in targets:
         store = store_for(host)
         local = _is_local(host)
-        name, err = resolve_container(partial, backend=backend_for(host))
+        name, err = _resolve_written(partial, backend_for(host))
         if err:
-            replies.append(Reply(err.key, err.params, host=host,
-                                 host_is_local=local, ok=False))
+            replies.append(replace(err, host=host, host_is_local=local,
+                                   ok=False))
             continue
         if not url:
             store.set_link(name, "")

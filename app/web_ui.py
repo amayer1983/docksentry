@@ -327,6 +327,27 @@ _DISCORD_HOSTS = {
 from scheduler import validate_cron as _validate_cron  # noqa: E402
 
 
+def _literal_ip(host):
+    """The address `host` is written as, or None for a name.
+
+    The dotted form, IPv6, and the other ways an IPv4 address can be
+    written that the resolver reads as an address without asking DNS: a
+    single number, hex, octal, a shortened dotted form (`2852039166`,
+    `0xa9fea9fe`, `169.254.43518` are all 169.254.169.254 to
+    getaddrinfo, measured on glibc, and in the review of S5 on the
+    image's musl as well, 29.11.2026).
+    `socket.inet_aton` reads the same forms."""
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    import socket
+    try:
+        return ipaddress.ip_address(socket.inet_aton(host))
+    except (OSError, ValueError):
+        return None
+
+
 def _validate_webhook_url(url, kind="generic"):
     """
     Validate a user-supplied webhook URL.
@@ -363,16 +384,14 @@ def _validate_webhook_url(url, kind="generic"):
         return False, f"Cloud metadata endpoint ({host_lower}) is blocked"
 
     # Cloud metadata: block IP-literal form (e.g. http://169.254.169.254)
-    try:
-        ip = ipaddress.ip_address(host_lower)
+    ip = _literal_ip(host_lower)
+    if ip is not None:
         if str(ip) in _CLOUD_METADATA_HOSTS:
             return False, "Cloud metadata endpoint IP is blocked"
         # Also block link-local addresses — they're rarely used legitimately
         # and can be abused (AWS metadata is a link-local IP).
         if ip.is_link_local:
             return False, f"Link-local address ({ip}) is blocked"
-    except ValueError:
-        pass  # Not a literal IP, that's fine
 
     if kind == "discord" and host_lower not in _DISCORD_HOSTS:
         return False, f"Discord webhook host must be discord.com (got {host_lower})"
@@ -1835,6 +1854,20 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 ui_mode_toggle_title = t("web_ui_mode_show_simple")
                 # User icon — switch to simple
                 ui_mode_icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>'
+            ui_mode_form = (
+                f'<form method="POST" action="/api/ui_mode" '
+                f'class="header-form">\n'
+                f'<input type="hidden" name="mode" value="{ui_mode_other}">\n'
+                f'<button type="submit" class="btn-icon" '
+                f'title="{ui_mode_toggle_title}">{ui_mode_icon}</button>\n'
+                f'</form>\n')
+            # While the instance waits for its setup code, every POST
+            # needs that code (`_setup_code_gate`), and these two header
+            # buttons carry none: a click landed on the wizard with "The
+            # setup code is missing or wrong" for a code nobody had typed.
+            # They have nothing to do before the setup anyway.
+            if needs_setup_code(config):
+                ui_mode_form = selfupdate_html = ""
 
             return f"""<!DOCTYPE html>
 <html lang="{_e(safe_language(config.language))}">
@@ -1891,11 +1924,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
      flex-child sibling (the theme button). And margin-top:0, which kills
      the remaining 4px offset coming from the global 8px form margin-top
      — both halves of the misalignment @LeeNX screenshotted in #46. -->
-{selfupdate_html}<form method="POST" action="/api/ui_mode" class="header-form">
-<input type="hidden" name="mode" value="{ui_mode_other}">
-<button type="submit" class="btn-icon" title="{ui_mode_toggle_title}">{ui_mode_icon}</button>
-</form>
-{logout_html}<button type="button" id="ds-theme-toggle" class="btn-icon" title="Toggle theme">
+{selfupdate_html}{ui_mode_form}{logout_html}<button type="button" id="ds-theme-toggle" class="btn-icon" title="Toggle theme">
 <svg id="ds-theme-icon-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
 <svg id="ds-theme-icon-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
 </button>
@@ -2526,6 +2555,41 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             return (parse_qs(body.decode("utf-8", "replace"))
                     .get("setup_code") or [""])[0]
 
+        def _drain_unread_body(self, path):
+            """Read and drop a body nothing has read yet, up to what its
+            route would take, so that a refusal reaches the client.
+
+            Answered with its body still on the wire, a large upload met
+            a closed socket: measured on 0df99fe with a 1.9 MB backup
+            import refused for its missing setup code, 37 of 50 answers
+            were lost to a broken pipe, and the browser said "Network
+            error". A form body `_setup_code_given` already read is not
+            read again; one over its route's cap is not read at all and
+            the connection closes after the answer."""
+            if isinstance(self.rfile, _ReplayedBody):
+                return
+            raw = (self.headers.get("Content-Length") or "0").strip()
+            if not (raw.isascii() and raw.isdigit()):
+                return
+            left = int(raw)
+            if path == "/api/backup_import":
+                from telegram_bot import TelegramBot as _TB
+                cap = getattr(_TB, "RESTORE_MAX_BYTES", 2 * 1024 * 1024) \
+                    + 8 * 1024
+            else:
+                cap = MAX_POST_BYTES
+            if left > cap:
+                self.close_connection = True
+                return
+            try:
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 64 * 1024))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+            except OSError:
+                self.close_connection = True
+
         def _setup_code_gate(self, path):
             """Refuse this POST unless the instance has been set up or
             the request brings this start's setup code. True when it
@@ -2534,17 +2598,21 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             One place for every state-changing request, in front of the
             dispatch: while `needs_setup_code` holds, no handler runs
             without the code, whatever the request would change. The
-            answer fits the caller. The wizard, Settings and Connections
-            get their page back with the reason, any other form goes to
-            the wizard (`/setup?code=N`, N the minutes of a pause), and
-            a fetch from a page or a script gets a 403 with the reason
-            as JSON.
+            answer fits the caller. A form — a urlencoded body (or none)
+            sent without a fetch mode other than `navigate` and without
+            `X-Setup-Code` — gets a page: the wizard, Settings and
+            Connections their own with the reason, any other the wizard
+            (`/setup?code=N`, N the minutes of a pause). That includes a
+            script posting a plain form (`curl -d`). Everything else — a
+            fetch from a page, a JSON or multipart body, a request with
+            the header — gets a 403 with the reason as JSON.
             """
             if not needs_setup_code(config):
                 return False
             reason, wait = self._setup_code_refusal(self._setup_code_given())
             if not reason:
                 return False
+            self._drain_unread_body(path)
             ctype = (self.headers.get("Content-Type", "") or "").lower()
             mode = (self.headers.get("Sec-Fetch-Mode", "") or "").lower()
             form = ((not ctype
@@ -3731,11 +3799,12 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             elif path == "/api/backup_export":
                 # The export WITH passwords, tokens and webhook addresses.
                 # A POST from the Backup card: the box has to be ticked,
-                # and while a password is set the current one goes along
-                # — being signed in is not enough to carry every
-                # credential off the machine. A wrong one is a failed
-                # sign-in. On a first run the setup code stands in for
-                # it (the gate in front of every POST).
+                # and while a password is set the current one goes along:
+                # this file does not come out with a session alone. The
+                # rule is this export's; the forms that show a stored
+                # credential masked have their own. A wrong password is a
+                # failed sign-in. On a first run the setup code
+                # stands in for it (the gate in front of every POST).
                 length = int(self.headers.get("Content-Length", 0))
                 params = parse_qs(self.rfile.read(length).decode(),
                                   keep_blank_values=True)

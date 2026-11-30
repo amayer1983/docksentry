@@ -26,7 +26,10 @@ Container alle sauber laufen und sicher auf healthy stehen"):
   the next release starts it again from the beginning — also when that
   update came and went while the gate was looking or between two of its
   looks: the lock's claim count tells. A scheduled pass that begins
-  during the gate's last look holds it back the same way.
+  during the gate's last look holds it back too, and there it is the
+  end of the pass's hold that starts it again (`let_drain_go`, or the
+  sweep in the scheduler's `_after_tick`), not a release: the gate's
+  own last kick finds the hold still there.
 * A stop or a self-update while it waits: it does not run, and the asker
   is told — the queue lives in memory and goes with the process.
 
@@ -385,9 +388,11 @@ def _look(entry, n, checker, backend, tracks, trust, now, stable, bad,
 def kick(engine):
     """Start the gate when a cleanup waits and nothing goes before it.
     Called at the end of `release_update`, by `queue` itself, by
-    `selfupdate.start`'s hand-back, when the update queue is emptied
-    without a release (`drop_queued_updates`), and by both sweeps
-    (`sweep_queue`). Never raises."""
+    `selfupdate.start`'s hand-back (`kick_cleanup`), when the update
+    queue is emptied without a release (`drop_queued_updates`), when a
+    scheduled pass lets the drainer go (`let_drain_go`), by both sweeps
+    (`sweep_queue`), and by the gate's own thread as it ends. Never
+    raises."""
     try:
         with _lock(engine):
             entry = getattr(engine, "_queued_cleanup", None)

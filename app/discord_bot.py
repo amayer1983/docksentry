@@ -1532,8 +1532,13 @@ class DiscordBot:
         import container_flags
         if outcome.fatal is not None:
             return self.t(outcome.fatal.key, **outcome.fatal.params)
+        import hosts as hostslib
         lines = []
         for r in outcome.replies:
+            if getattr(r, "lost", None) is not None:
+                # The host did not list its containers (UX5).
+                lines.append(hostslib.dead_words(r.host, r.lost, self.t))
+                continue
             tag = self._label(r.host) if r.host is not None else ""
             body = self.t(r.key, **r.params) if r.key else r.text
             if r.items:

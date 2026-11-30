@@ -66,10 +66,17 @@ def main():
         UpdateEngine.RESULT_GLYPHS)
 
     # …and the bot puts it in the first line, not a fourth message.
-    tb = src("telegram_bot.py")
-    i = srcslice.position(tb, 'self.t("autoupdate_done")',
-                          label="telegram_bot.py: the auto-update heading")
-    seg = None if i is None else tb[i - 600:i + 400]
+    # Two places close an auto-update with that heading since UX6: a
+    # host's own batch (`handle_autoupdates`) and a pass over several
+    # hosts (`auto_pass_end`). Each is read by name; until 29.11.2026
+    # this took the first `self.t("autoupdate_done")` in the file, which
+    # had moved from the one to the other without anyone saying so. The
+    # pass's count is driven in test_queue_progress.
+    from telegram_bot import TelegramBot
+    _own = srcslice.method_source(TelegramBot, "handle_autoupdates",
+                                  label="TelegramBot.handle_autoupdates")
+    _pass = srcslice.method_source(TelegramBot, "auto_pass_end",
+                                   label="TelegramBot.auto_pass_end")
     # Since UX1 the count is `UpdateEngine.summarize`, which "Update all"
     # and the drain share; driven here, not read.
     from i18n import get_translator
@@ -77,7 +84,9 @@ def main():
                                   ["✅ a: ok", "✅ b: ok", "❌ c: no",
                                    "🔁 head rollback"])
     checks["the bot builds the count into the heading"] = (
-        seg is not None and "summarize" in seg and "_head" in seg
+        bool(_own) and bool(_pass)
+        and all('self.t("autoupdate_done")' in x and "summarize" in x
+                for x in (_own, _pass))
         and _sum == "H 2 updated · 1 failed")
 
     # ── the podman auto-update badge ─────────────────────────────

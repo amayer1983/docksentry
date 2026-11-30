@@ -927,9 +927,13 @@ class TelegramBot:
             self.send_message(self.t(outcome.fatal.key,
                                      **outcome.fatal.params) + hint)
             return
+        import hosts as hostslib
         if getattr(outcome, "grouped", False):
             lines = []
             for r in outcome.replies:
+                if getattr(r, "lost", None) is not None:
+                    lines.append(hostslib.dead_words(r.host, r.lost, self.t))
+                    continue
                 tag = self._host_tag(r.host) if r.host is not None else ""
                 lines.append((self.t(r.key, **r.params) if r.key
                               else r.text) + tag)
@@ -937,6 +941,12 @@ class TelegramBot:
                 self.send_message("\n".join(lines) + hint)
             return
         for r in outcome.replies:
+            if getattr(r, "lost", None) is not None:
+                # The host did not list its containers (UX5): the one
+                # sentence, which names it; the CLI's words go to the log.
+                self.send_message(
+                    hostslib.dead_words(r.host, r.lost, self.t) + hint)
+                continue
             tag = self._host_tag(r.host) if r.host is not None else ""
             body = self.t(r.key, **r.params) if r.key else r.text
             if r.items:
@@ -1005,9 +1015,12 @@ class TelegramBot:
         """
         return "" if host is None else f" @{host.name}"
 
-    def _check_status(self, targets):
+    def _check_status(self, targets, done=()):
         """Open a check's live status (UX9, `live_status.CheckStatus`)
         over `targets`, in the order the walk asks them, and return it.
+        `done` are the lines of the first hosts in `targets` that are
+        finished before the check starts (a lookup found them dead); the
+        opening already shows them.
 
         On a single-host install there is no host to count (`_aim`
         gives it no targets): "🔍 Checking for updates..." goes out as it
@@ -1019,6 +1032,7 @@ class TelegramBot:
         status = CheckStatus(
             self, t=self.t,
             hosts=[getattr(h, "name", "local") for h in targets])
+        status.lines.extend(str(x) for x in done)
         status.begin()
         return status
 
@@ -1053,19 +1067,23 @@ class TelegramBot:
         status = self._check_status(targets)
         found = False
         pins_said = False
+        failed = False
 
         def _report(hc):
-            nonlocal found, pins_said
+            nonlocal found, pins_said, failed
             host, updates = hc.host, hc.updates
             name = getattr(host, "name", "local")
             if hc.error is not None:
                 # One unreachable host must not stop the others from being
-                # reported — same rule the scheduler follows (#7). On a
-                # single-host install the walk raises instead, as before.
+                # reported — same rule the scheduler follows (#7). A
+                # single-host install is told too (`raise_alone=False`):
+                # the walk used to raise there, and after "Checking…" the
+                # chat heard nothing at all.
                 # A host that did not answer at all is one sentence (UX5);
                 # one that answered and failed otherwise keeps its words.
                 # In the status the hint goes right under the line; on its
                 # own, as before, after a blank one.
+                failed = True
                 if container_flags.host_lost(hc.error):
                     _dead = self._dead_line(host, hc.error)
                     self._check_line(
@@ -1075,10 +1093,10 @@ class TelegramBot:
                 _detail = human(hc.error, self.t)
                 self._check_line(
                     status,
-                    self.t("host_check_failed", host=host.name,
+                    self.t("host_check_failed", host=name,
                            error=_detail + ("\n" + hc.hint
                                             if hc.hint else "")),
-                    self.t("host_check_failed", host=host.name,
+                    self.t("host_check_failed", host=name,
                            error=_detail + ("\n\n" + hc.hint
                                             if hc.hint else "")))
                 return
@@ -1116,8 +1134,12 @@ class TelegramBot:
         # A read (W7): a host found dead a moment ago is not waited on.
         container_flags.check_on_hosts(
             targets, checker_for=lambda h: self._checker_for(h, checker),
-            use_cache=True,
+            use_cache=True, raise_alone=False,
             debug_sink=self, hint=True, on_host=_report, t=self.t)
+        if not self._multi() and failed:
+            # The lone host did not answer: neither "up to date" nor the
+            # self-update question (it asks the same daemon) can be said.
+            return
         if not found and not self._multi() and not pins_said:
             self.notify_no_updates()
         # Docksentry-selfupdate hint (#2, @famewolf): the regular
@@ -1472,11 +1494,19 @@ class TelegramBot:
         # a batch's status message, which the first edit replaces within a
         # second: the notice was gone before anyone could read it, on
         # every way a batch opens (measured on 5fbae27, test_live_status).
+        # One attempt of at most 15 s, nothing held (`once`): while
+        # Telegram cannot be reached it would otherwise be a full send of
+        # its own in front of this one, two send cycles and two messages
+        # held (measured on dc152ce, test_live_status). What does not go
+        # out stays pending for the next message.
         if (not _held and not once
                 and getattr(self, "_migration_notice_pending", False)):
             self._migration_notice_pending = False
-            self.send_message(self.t("chat_migrated", old=self.config.chat_id,
-                                     new=self._migrated_chat_id))
+            if not self.send_message(self.t("chat_migrated",
+                                            old=self.config.chat_id,
+                                            new=self._migrated_chat_id),
+                                     once=True):
+                self._migration_notice_pending = True
 
         # Over Telegram's limit the whole message is rejected and lost —
         # measured against @LeeNX's three-container rollback report, which
@@ -2950,8 +2980,11 @@ class TelegramBot:
         core (`readouts`); this only lays out the lines.
 
         The file's shape is not checked here, unlike in Discord and the
-        Web UI: a log that parses as something other than a list of
-        objects raises out of this, as it always has."""
+        Web UI. A log that parses as an empty value (null, 0, {}, "",
+        false) reads as no events (`read_events`); one that parses as
+        any other non-list, or a list holding something that is not an
+        object, raises out of this, as it always has (the ev_* rows of
+        test_readouts_core)."""
         events = readouts.read_events(
             getattr(self.config, "monitor_events_file", None))
         if not events:
@@ -3256,6 +3289,13 @@ class TelegramBot:
         parts = new_inspect.stdout.strip().split("||")
         new_id = parts[0]
         new_created = parts[1][:10] if len(parts) > 1 else "?"
+        # No id is no answer, not a different image: without this an
+        # inspect that failed read as "" != old_id and swapped.
+        if new_inspect.returncode != 0 or not new_id:
+            print(f"Selfupdate check: FAILED — inspect of {own_image!r} "
+                  f"after the pull returned {new_inspect.returncode}: "
+                  f"{(new_inspect.stderr or '').strip()[:300]}")
+            return False
 
         if new_id == old_id:
             print(f"Selfupdate check: already up to date ({new_id[:19]}).")
@@ -3354,8 +3394,9 @@ class TelegramBot:
 
         `decided(how)` is called once, as soon as it is clear what
         happens, before anything is said: "started", "queued" (something
-        of it waits on the queue) or "refused" (nothing runs and nothing
-        waits). The "Update all" button answers its toast from it: the
+        of it waits on the queue), "refused" (nothing runs and nothing
+        waits) or "held" (every entry is pinned or excluded, and only the
+        result goes out). The "Update all" button answers its toast from it: the
         toast used to say "Updates are starting..." before any of this
         was known, also over "queued" and "queue full" (Q16 review).
         `keyboard` is the tapped message's own, sent back under "queue
@@ -3441,8 +3482,6 @@ class TelegramBot:
                 self.send_message(self.t("no_pending_updates"))
                 return
 
-            decide("started")
-
             # All per-container work (enrich, group-order sort, netns snapshot,
             # update, cascade, cooldown) runs in the shared engine (#2). The
             # manual path passes auto=False, which skips the maintenance-window
@@ -3496,6 +3535,10 @@ class TelegramBot:
             # out, one message (`BatchStatus.close` with no status open).
             # The batch still asks each entry itself, labels included.
             quiet_run = _all_held(self, updates, checker_on)
+            # The button's toast, once that is known: over a batch where
+            # every entry is held nothing starts, and "Updates are
+            # starting..." said what the result then took back.
+            decide("held" if quiet_run else "started")
             # One message for the whole run (UX1): it opens with every
             # container waiting, is edited as each one starts and ends,
             # and the closing line notifies. It used to be a "Starting
@@ -5271,19 +5314,22 @@ class TelegramBot:
         import container_flags
         found = False
         pins_said = False
+        failed = False
 
         def _dry(hc):
-            nonlocal found, pins_said
+            nonlocal found, pins_said, failed
             updates = hc.updates
             name = getattr(hc.host, "name", "local")
             if hc.error is not None:
                 # One unreachable host must not stop the others being
-                # reported — same rule the scheduler follows (#7).
+                # reported — same rule the scheduler follows (#7). A
+                # single-host install is told too, as for /check.
+                failed = True
                 if container_flags.host_lost(hc.error):
                     _dead = self._dead_line(hc.host, hc.error)
                     self._check_line(status, _dead, _dead)
                     return
-                _failed = self.t("host_check_failed", host=hc.host.name,
+                _failed = self.t("host_check_failed", host=name,
                                  error=human(hc.error, self.t))
                 self._check_line(status, _failed, _failed)
                 return
@@ -5308,9 +5354,9 @@ class TelegramBot:
                     status, self.t("host_check_uptodate", host=name), None)
         container_flags.check_on_hosts(
             targets, checker_for=lambda h: self._checker_for(h, checker),
-            use_cache=True,
+            use_cache=True, raise_alone=False,
             debug_sink=self, on_host=_dry, t=self.t)
-        if not found and not pins_said:
+        if not found and not pins_said and not (failed and not targets):
             self.notify_no_updates()
 
     def _cmd_check_arg(self, text, checker, scheduler, user_id, *, aim):
@@ -5348,17 +5394,30 @@ class TelegramBot:
                 first_err = first_err or err
                 continue
             selections.append((host, names))
-        # The lookup is over: a host that did not answer is said now,
-        # before the check starts on the ones that did.
-        tail = self._lookup_tail(bool(selections), first_err, unreachable)
+        # The lookup is over. On several hosts with something to check,
+        # a host that did not answer is a line of the check's live status
+        # (UX9), like in the arg-less /check: its first lines, the hosts
+        # that answered after them. Otherwise (nothing found, or one
+        # host) it is said now, as a message, as before.
+        in_status = bool(selections) and bool(targets)
+        tail = self._lookup_tail(bool(selections), first_err,
+                                 [] if in_status else unreachable)
         if tail:
             self.send_message(tail)
         if not selections:
             return
-        # On several hosts the check's live status (UX9), over the hosts
-        # that answered the lookup.
+        _dead = [self._dead_line(gone.host, gone.raw or gone.error,
+                                 retry_in=gone.retry_in)
+                 + ("\n" + gone.hint if gone.hint else "")
+                 for gone in (unreachable if in_status else ())]
         status = self._check_status(
-            [host for host, _ in selections] if targets else None)
+            [gone.host for gone in unreachable]
+            + [host for host, _ in selections] if targets else None,
+            done=_dead)
+        if _dead and not (status is not None and status.live is not None
+                          and status.live.live):
+            # No status to show them in: said now, as before UX9.
+            self.send_message("\n".join(_dead))
         import container_flags
         matched = sum(len(n) for _, n in selections)
         found = False

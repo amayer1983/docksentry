@@ -147,12 +147,14 @@ class Bot:
         self.t = T
         self.update_running = False
         self.told = []
+        self.others = []
         self.notifier = None
         bot = self
 
         class Seam:
             def tell(self, text, skip=(), others=None):
                 bot.told.append(text)
+                bot.others.append(text if others is None else others)
 
             def announce(self, text, **k):
                 bot.told.append(text)
@@ -188,6 +190,10 @@ class Clock(datetime):
         return cls.base + timedelta(seconds=cls.offset)
 
 
+#: What the last `drive` printed.
+LOG = io.StringIO()
+
+
 def drive(s, passes, between=None):
     """Run the real loop for `passes` rounds, `between(n)` after each."""
     clk = {"t": 1000.0, "n": 0}
@@ -210,8 +216,10 @@ def drive(s, passes, between=None):
     notify_retry.flush = lambda: (0, 0)
     weekly_report.maybe_send_weekly_report = lambda *a, **k: False
     crashed = None
+    LOG.seek(0)
+    LOG.truncate()
     try:
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(LOG):
             s.running = True
             s._run()
             box = getattr(s, "_outbox", None)
@@ -376,6 +384,17 @@ check("a host a chat just found dead is not asked by the scheduled pass",
       crashed is None and nas_chk.checks == 0, f"nas checks {nas_chk.checks}")
 check("…and the pass says it could not be checked",
       any("nas" in x for x in bot.told), f"told {bot.told!r}")
+# The words a read would add ("not asked again for 60s") are a read's
+# next try, not the scheduler's: its next try is its next pass.
+import errfmt                                               # noqa: E402
+check("…the other channels get the reason without a read's next try",
+      bot.others == [T("host_check_failed", host="nas",
+                       error=errfmt.human(str(TIMEOUT), T))],
+      f"others {bot.others!r}")
+check("…and so does the log line",
+      "Scheduled check error on nas" in LOG.getvalue()
+      and "not asked again" not in LOG.getvalue(),
+      f"log {LOG.getvalue()!r}")
 
 
 # An answer in the pass clears the backoff.

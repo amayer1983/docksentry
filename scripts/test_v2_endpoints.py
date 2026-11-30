@@ -76,6 +76,25 @@ def check_button_path(src):
     return hit.group(1) if hit else None
 
 
+def do_post_routes():
+    """The paths web_ui's do_POST compares `path` with — read off its
+    code, so it does not share a regex with the reading of v2.js."""
+    import ast
+    with open(web_ui.__file__, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    routes = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "do_POST":
+            for sub in ast.walk(node):
+                if (isinstance(sub, ast.Compare)
+                        and isinstance(sub.left, ast.Name)
+                        and sub.left.id == "path" and len(sub.ops) == 1
+                        and isinstance(sub.ops[0], ast.Eq)
+                        and isinstance(sub.comparators[0], ast.Constant)):
+                    routes.add(sub.comparators[0].value)
+    return routes
+
+
 def posted_paths(src):
     return sorted(set(re.findall(r"\bpost\('(/[^']+)'", src)))
 
@@ -204,8 +223,13 @@ def checks():
                 bool(button), f"no post('…') found in the v2-check handler of "
                               f"{V2_JS}"))
     paths = posted_paths(src)
-    out.append(("v2.js: the Check button's path is among the page's posts",
-                button in paths, f"button {button!r}, posts {paths!r}"))
+    # Not "among the page's posts": that was the same regex as the one
+    # above and could not fail on its own (review of WB1). do_POST's own
+    # comparisons are a second, independent reading.
+    routes = do_post_routes()
+    out.append(("v2.js: the Check button's path is a route do_POST names",
+                button in routes, f"button {button!r}, routes "
+                                  f"{sorted(routes)!r}"))
     if button:
         for setup in w.SETUPS:
             step, escapes = _step(setup, button)

@@ -1126,6 +1126,19 @@ def _rows():
     add("backup_import: body over the cap", P(
         "/api/backup_import", b" " * (2 * 1024 * 1024 + 10),
         ctype="application/json"))
+    # ── POST /api/backup_export: the refusals (S3) ──
+    # The success sends a file with the time it was made in it, which a
+    # snapshot cannot hold; its refusals are fixed answers.
+    add("backup_export: box not ticked", P(
+        "/api/backup_export", ("web_password_current", PASSWORD)))
+    add("backup_export: no current password", P(
+        "/api/backup_export", ("confirm", "1")))
+    add("backup_export: wrong current password", P(
+        "/api/backup_export", ("confirm", "1"),
+        ("web_password_current", "nope")))
+    add("backup_export: cross-origin", P(
+        "/api/backup_export", ("confirm", "1"),
+        ("web_password_current", PASSWORD), origin="http://evil.example"))
     # ── /api/wizard, /api/ui_mode, /api/env_adopt ──
     add("wizard: passwords differ", P(
         "/api/wizard", ("web_password", "a"), ("web_password_confirm", "b")))
@@ -1369,9 +1382,8 @@ BRANCH_NOTES = {
               "container, ui_mode=simple, setup done.",
     "ui_mode": ":3051.",
     "env_adopt": ":3062 → config.adopt_env_value.",
-    "GET /api/check": "Until S4 :2172 started `_api_check` with no CSRF "
-                      "check (a GET carries no Origin). Since S4 a 405 "
-                      "with Allow: POST; nothing starts.",
+    "GET /api/check": "Until S4 :2172 started `_api_check`. Since S4 a "
+                      "405 with Allow: POST; nothing starts.",
     "GET /api/wizard_skip": "Until S4 :2175 finished the setup, only with a "
                             "password set. Since S4 a 303 to / that changes "
                             "nothing.",
@@ -8063,6 +8075,94 @@ EXPECTED = {
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "source": '
                          '"web"}'],
                'backups': 1}},
+    # ── backup_export ───────────────────────────────────────────────
+    ('multi', 'backup_export: box not ticked'): {'steps': [{'do': 'POST /api/backup_export web_password_current=secret',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20exported%3A%20tick%20the%20box%20to%20include%20passwords%20and%20tokens.'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/backup_export", "actor": "admin", "detail": '
+                         '{"web_password_current": "<redacted:6>"}, "source": "web"}'],
+               'backups': 1}},
+    ('one', 'backup_export: box not ticked'): {'steps': [{'do': 'POST /api/backup_export web_password_current=secret',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20exported%3A%20tick%20the%20box%20to%20include%20passwords%20and%20tokens.'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/backup_export", "actor": "admin", "detail": '
+                         '{"web_password_current": "<redacted:6>"}, "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'backup_export: box not ticked'): {'steps': [{'do': 'POST /api/backup_export web_password_current=secret',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20exported%3A%20tick%20the%20box%20to%20include%20passwords%20and%20tokens.'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/backup_export", "actor": "admin", "detail": '
+                         '{"web_password_current": "<redacted:6>"}, "source": "web"}'],
+               'backups': 1}},
+    ('multi', 'backup_export: no current password'): {'steps': [{'do': 'POST /api/backup_export confirm=1',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20exported%3A%20a%20backup%20with%20passwords%20and%20tokens%20needs%20the%20current%20password.'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/backup_export", "actor": "admin", "detail": '
+                         '{"confirm": "1"}, "source": "web"}'],
+               'backups': 1}},
+    ('one', 'backup_export: no current password'): {'steps': [{'do': 'POST /api/backup_export confirm=1',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20exported%3A%20a%20backup%20with%20passwords%20and%20tokens%20needs%20the%20current%20password.'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/backup_export", "actor": "admin", "detail": '
+                         '{"confirm": "1"}, "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'backup_export: no current password'): {'steps': [{'do': 'POST /api/backup_export confirm=1',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20exported%3A%20a%20backup%20with%20passwords%20and%20tokens%20needs%20the%20current%20password.'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/backup_export", "actor": "admin", "detail": '
+                         '{"confirm": "1"}, "source": "web"}'],
+               'backups': 1}},
+    ('multi', 'backup_export: wrong current password'): {'steps': [{'do': 'POST /api/backup_export confirm=1&web_password_current=nope',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20exported%3A%20a%20backup%20with%20passwords%20and%20tokens%20needs%20the%20current%20password.'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/backup_export", "actor": "admin", "detail": '
+                         '{"confirm": "1", "web_password_current": "<redacted:4>"}, '
+                         '"source": "web"}',
+                         '{"action": "/login", "actor": "admin", "detail": {"from": '
+                         '"192.0.2.9"}, "source": "web", "target": "failed"}'],
+               'backups': 1}},
+    ('one', 'backup_export: wrong current password'): {'steps': [{'do': 'POST /api/backup_export confirm=1&web_password_current=nope',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20exported%3A%20a%20backup%20with%20passwords%20and%20tokens%20needs%20the%20current%20password.'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/backup_export", "actor": "admin", "detail": '
+                         '{"confirm": "1", "web_password_current": "<redacted:4>"}, '
+                         '"source": "web"}',
+                         '{"action": "/login", "actor": "admin", "detail": {"from": '
+                         '"192.0.2.9"}, "source": "web", "target": "failed"}'],
+               'backups': 1}},
+    ('headless', 'backup_export: wrong current password'): {'steps': [{'do': 'POST /api/backup_export confirm=1&web_password_current=nope',
+                'http': '303 | Location: '
+                        '/settings?error=Not%20exported%3A%20a%20backup%20with%20passwords%20and%20tokens%20needs%20the%20current%20password.'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/backup_export", "actor": "admin", "detail": '
+                         '{"confirm": "1", "web_password_current": "<redacted:4>"}, '
+                         '"source": "web"}',
+                         '{"action": "/login", "actor": "admin", "detail": {"from": '
+                         '"192.0.2.9"}, "source": "web", "target": "failed"}'],
+               'backups': 1}},
+    ('multi', 'backup_export: cross-origin'): {'steps': [{'do': 'POST /api/backup_export confirm=1&web_password_current=secret '
+                      "origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'}],
+     'state': {'pending': ['web@local', 'web@nas']}},
+    ('one', 'backup_export: cross-origin'): {'steps': [{'do': 'POST /api/backup_export confirm=1&web_password_current=secret '
+                      "origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'}],
+     'state': {'pending': ['web@local']}},
+    ('headless', 'backup_export: cross-origin'): {'steps': [{'do': 'POST /api/backup_export confirm=1&web_password_current=secret '
+                      "origin='http://evil.example'",
+                'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
+                        'CSRF check failed</h1>'}],
+     'state': {'pending': ['web@local']}},
     # ── wizard ──────────────────────────────────────────────────────
     # :3082. Password or a deliberate no_password, then language, cron,
     # valid webhooks only, auto_mode=all saves every local container,

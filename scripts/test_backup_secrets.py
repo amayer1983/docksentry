@@ -772,4 +772,58 @@ checks["the new sentences exist in all sixteen languages"] = (
 if _missing:
     print(f"    missing: {', '.join(_missing[:8])}")
 
+# ── an address with a credential in the env-override table ───────────
+# REGISTRY_MIRRORS is loggable, so the table of environment values the
+# saved settings overrule showed it whole: a mirror with user:pass@ put
+# the password on the Settings page and in env_override_lines (measured
+# on 290d759). The credential is masked there now, the address stays.
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import tempfile  # noqa: E402
+
+_work = tempfile.mkdtemp(prefix="ds-mirror-")
+_keep = {k: os.environ.get(k) for k in
+         ("DATA_DIR", "WEB_PASSWORD", "WEB_USERNAME", "LANGUAGE",
+          "REGISTRY_MIRRORS")}
+try:
+    os.environ["DATA_DIR"] = _work
+    for _k in ("WEB_PASSWORD", "WEB_USERNAME", "LANGUAGE"):
+        os.environ.pop(_k, None)
+    with contextlib.redirect_stdout(io.StringIO()):
+        _c = config_mod.Config.from_env()
+        _c.web_setup_done = True
+        _c.registry_mirrors = ["https://other.example"]
+        _c.web_password = webauth.hash_password("pw")
+        _c.web_username = "admin"
+        _c.save_persistent()
+    os.environ["REGISTRY_MIRRORS"] = "https://u:MIRRORPW@mirror.example"
+    _log = io.StringIO()
+    with contextlib.redirect_stdout(_log):
+        _c = config_mod.Config.from_env()
+    _lines = "\n".join(_c.env_override_lines())
+    _inst = instance(_c)
+    _page = _inst.request("GET", "/settings",
+                          headers=w.basic("admin", "pw")).text
+finally:
+    for _k, _v in _keep.items():
+        if _v is None:
+            os.environ.pop(_k, None)
+        else:
+            os.environ[_k] = _v
+checks["a mirror address with a password: masked in the start log's "
+       "override lines"] = (
+    "MIRRORPW" not in _lines and "mirror.example" in _lines
+    and "MIRRORPW" not in _log.getvalue())
+checks["…and on the Settings page"] = (
+    "MIRRORPW" not in _page and "mirror.example" in _page)
+
+# /help backup said the file holds the webhook URLs and the password
+# hash, which /backup leaves out since S3 (review of S3). It says what
+# the bundle and the local copy above hold now.
+_help = w.lang("en").get("help_detail_backup", "")
+checks["/help backup says passwords and tokens are left out, and where "
+       "they are kept"] = (
+    "left out" in _help and "/data/backups/" in _help
+    and "password hash" not in _help)
+
 sys.exit(w.report(checks))

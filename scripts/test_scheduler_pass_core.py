@@ -959,7 +959,10 @@ GOLDEN = {
         'log Scheduled check error on pve: batch broke',
         'log Auto cleanup: ✅ cleaned 1 image',
         'log Scheduled check triggered at 2026-11-20 03:01',
-        'log Scheduled check error on nas: no answer within N seconds (from the last try, not asked again for Ns)',
+        # The one line changed on purpose since 467d45d (should-fix batch,
+        # 29.11.): a host skipped in its cooldown is logged with its raw
+        # words, without a read's "not asked again for N s".
+        "log Scheduled check error on nas: Command '['docker', '-H', 'ssh://nas', 'ps']' timed out after N seconds",
         'log Auto cleanup: ✅ cleaned 1 image',
         "memory nas: Command '['docker', '-H', 'ssh://nas', 'ps']' timed out after N seconds",
     ],
@@ -1232,6 +1235,38 @@ def core_tick():
                             scheduled=False)
     check("_walk_hosts unscheduled: logs, tells nobody, counts nothing",
           n == 0 and w.told == [], f"{n} {w.told}")
+    hosts.forget_unreachable()
+
+    # A cleanup that raises is logged, and the loop goes on: the next
+    # cron minute runs its pass. Out of `_tick` it would end `_run`.
+    w = _world(["local"], {"local": [UPD["web"], UPD["web"]]},
+               handle=[1, 1], auto_cleanup=True)
+
+    def _boom():
+        w.ev.append("cleanup raised")
+        raise RuntimeError("prune failed")
+    w.s._auto_cleanup = _boom
+    trace = run_pass(w, passes=3)
+    check("_tick: a cleanup that raises is logged, the next pass still runs",
+          trace.count("cleanup raised") == 2
+          and "log Auto cleanup error: prune failed" in trace
+          and not any(x.startswith("crashed") for x in trace), f"{trace}")
+
+    # Something that escapes the host walk still closes the pass's
+    # status message (the exception goes on up, as before).
+    w = _world(["local", "nas"], {"local": [_timeout()], "nas": [[]]})
+
+    def _fails(*_a, **_k):
+        raise RuntimeError("could not say it")
+    w.s._host_failed = _fails
+    caught = None
+    with contextlib.redirect_stdout(io.StringIO()):
+        try:
+            w.s._tick("2026-11-20 03:00")
+        except RuntimeError as e:
+            caught = e
+    check("_tick: a pass that raises in its walk still closes its status",
+          caught is not None and w.ev[-1] == "pass end PASS", f"{w.ev}")
     hosts.forget_unreachable()
 
 

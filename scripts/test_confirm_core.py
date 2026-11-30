@@ -59,8 +59,11 @@ def offers():
     checks["the record keeps what was asked, who asked and when"] = (
         t.get(a) == {"action": "stop", "params": {"x": 1},
                      "user": "alice", "created": T0})
+    given = {"action": "restore", "params": {}}
+    c = confirm.offer(t, given, "carol", T0)
     checks["…and the caller's record is copied, not kept"] = (
-        t.get(a) is not None and t[a] is not t.get(b))
+        t.get(c) is not None and t[c] is not given
+        and given == {"action": "restore", "params": {}})
 
     # Several open questions (Discord): a new one sweeps out the expired.
     t = {"old": {"user": "a", "created": T0 - confirm.TTL - 1},

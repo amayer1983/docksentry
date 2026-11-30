@@ -16,9 +16,12 @@ under umask 022: the temp file at the moment of the rename, the target,
 settings.json through a real `Config.save_persistent()` and audit.json
 through a real `AuditLog.record()` are all 0600. This file keeps it so.
 
-The mode is read off the temp file inside `os.replace`, because that is
-the only moment it exists — before the rename it is being written, after
-it there is nothing left to look at.
+The mode is read twice: off the open descriptor when the writer wraps
+it (`os.fdopen`, before the first byte is written), and off the temp
+file inside `os.replace`. The first is what "from the moment it exists"
+means; reading only the second let a temp file opened 0644 and
+tightened just before the rename pass every check (review of S0,
+measured on 66551b2).
 """
 
 import contextlib
@@ -43,12 +46,24 @@ checks = {}
 os.umask(0o022)
 
 _real_replace = os.replace
+_real_fdopen = os.fdopen
 _seen = {}   # target basename -> mode of the temp file being renamed onto it
+_opened = {}  # target basename -> mode of that temp file when it was opened
+_last_open = [None]
+
+
+def _watching_fdopen(fd, *a, **kw):
+    try:
+        _last_open[0] = stat.S_IMODE(os.fstat(fd).st_mode)
+    except OSError:
+        _last_open[0] = None
+    return _real_fdopen(fd, *a, **kw)
 
 
 def _watching_replace(src, dst, *a, **kw):
     try:
         _seen[os.path.basename(dst)] = stat.S_IMODE(os.stat(src).st_mode)
+        _opened[os.path.basename(dst)] = _last_open[0]
     except OSError:
         pass
     return _real_replace(src, dst, *a, **kw)
@@ -60,6 +75,7 @@ def _mode(path):
 
 work = tempfile.mkdtemp(prefix="ds-modes-")
 os.replace = _watching_replace
+os.fdopen = _watching_fdopen
 try:
     # ── the helper itself ─────────────────────────────────────────────
     plain = os.path.join(work, "pinned_containers.json")
@@ -67,6 +83,8 @@ try:
     checks["the temp file is 0600 while it is being renamed into place"] = (
         _seen.get("pinned_containers.json") == 0o600)
     checks["…and the file it becomes is 0600"] = _mode(plain) == 0o600
+    checks["…and the temp file was 0600 already when it was opened"] = (
+        _opened.get("pinned_containers.json") == 0o600)
 
     # ── settings.json, through the real save ──────────────────────────
     _keep = {k: os.environ.get(k) for k in ("DATA_DIR", "WEB_PASSWORD")}
@@ -86,6 +104,8 @@ try:
     settings = os.path.join(work, "settings.json")
     checks["settings.json is 0600 before its chmod runs, not only after"] = (
         _seen.get("settings.json") == 0o600)
+    checks["…and was 0600 from the moment it was opened"] = (
+        _opened.get("settings.json") == 0o600)
     checks["…and stays 0600 on disk"] = (
         os.path.exists(settings) and _mode(settings) == 0o600)
 
@@ -95,10 +115,13 @@ try:
         "web", "someone", "/settings")
     checks["audit.json is 0600 while it is being renamed into place"] = (
         _seen.get("audit.json") == 0o600)
+    checks["…opened 0600, before anything was written"] = (
+        _opened.get("audit.json") == 0o600)
     checks["…and audit.json on disk is 0600"] = (
         os.path.exists(audit_path) and _mode(audit_path) == 0o600)
 finally:
     os.replace = _real_replace
+    os.fdopen = _real_fdopen
     shutil.rmtree(work, ignore_errors=True)
 
 bad = [k for k, v in checks.items() if not v]

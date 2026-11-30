@@ -503,15 +503,26 @@ OPEN_WHEN_EMPTY = frozenset({"telegram_allowed_users",
 UNUSABLE = object()
 
 
-def _lets_everyone_in(current):
-    """True for an allow list the gates read as "everyone": one with no
-    entry in it, or a value that is not a list and is empty (None, {},
-    0, False). A load lets more than lists through (see ACCESS_KEYS), so
-    anything else is only looked at, never iterated: a number or true
-    does not let everyone in."""
+def _lets_everyone_in(current, key="telegram_allowed_users"):
+    """True for an allow list `key`'s gate reads as "everyone": a value
+    that is not a list and is empty (None, {}, 0, False), or a list with
+    nothing in it. The two gates differ on a list of blank entries
+    (`[""]`): Telegram skips blanks and lets everyone in, Discord counts
+    the entry and lets nobody in (both measured in
+    test_allow_list_restore_matrix). A load lets more than lists through
+    (see ACCESS_KEYS), so anything else is only looked at, never
+    iterated: a number or true does not let everyone in."""
     if not isinstance(current, list):
         return not current
+    if key == "discord_allowed_users":
+        return not current
     return not [u for u in current if str(u).strip()]
+
+
+def _blank(entry):
+    """An entry that is text with nothing in it: no name, and no entry
+    either. Telegram skips it, so it cannot be what restricts a list."""
+    return isinstance(entry, str) and not entry.strip()
 
 
 def check_restored(key, value, current):
@@ -520,19 +531,24 @@ def check_restored(key, value, current):
 
     A value that cannot be used is left out and the current one stays.
     For an allow list that is anything that is not a list — None, {}, 0,
-    a number, true, text. A list of no names is the one exception, where
-    the current value lets everyone in (`_lets_everyone_in`): leaving it
-    out there would keep the gate open, and at the start or on a new
+    a number, true, text — and a list of no names, blank entries
+    included (`[""]`, `[{"id": …}, ""]`). The one exception is a list
+    with an entry that is no name, such as `[{"id": …}]`, over a current
+    value its own gate reads as everyone (`_lets_everyone_in`): leaving
+    it out there would keep the gate open, and at the start or on a new
     instance the current list is the environment's, which usually is
     empty. So that list is taken as it is, the way a load takes it (see
     ACCESS_KEYS), and `as_is` says so. Both gates refuse every user on
-    such a list until it is set again (test_allow_list_restore_matrix).
+    such a list until it is set again. A list of only blank entries is
+    not taken that way: Telegram would read it as everyone. All of it is
+    measured cell by cell in test_allow_list_restore_matrix.
     """
     if key in OPEN_WHEN_EMPTY and not isinstance(value, list):
         return UNUSABLE, f"is a {type(value).__name__}, not a list", False
     got, note = check_setting(key, value)
     if (got is UNUSABLE and key in OPEN_WHEN_EMPTY
-            and _lets_everyone_in(current)):
+            and _lets_everyone_in(current, key)
+            and [u for u in value if not _blank(u)]):
         return value, note, True
     return got, note, False
 
@@ -604,6 +620,8 @@ def check_setting(key, value):
             kept = [str(v) if isinstance(v, int) and not isinstance(v, bool)
                     else v for v in value]
             kept = [v for v in kept if isinstance(v, str)]
+        if key in OPEN_WHEN_EMPTY:
+            kept = [v for v in kept if not _blank(v)]
         if value and not kept and key in OPEN_WHEN_EMPTY:
             # Leaving every entry out would empty the list, and an empty
             # allow list lets everyone in. Not usable instead, so it is
@@ -617,13 +635,26 @@ def check_setting(key, value):
     return value, None
 
 
+def _masked(key, value):
+    """`value` with the credential in an address masked
+    (`secret_settings.mask_url`), when it carries one: a loggable key can
+    hold such an address (REGISTRY_MIRRORS with `user:pass@`), and the
+    log and the Settings page show loggable values."""
+    import secret_settings
+    if not secret_settings.is_secret(key, value):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [secret_settings.mask_url(v) for v in value]
+    return secret_settings.mask_url(value)
+
+
 def _shown(key, value):
     """A value for the log — or only its type, for one that may not be
     logged (see LOGGABLE_PERSISTENT_KEYS). A number or a switch is shown
     either way; no secret has that type."""
     if (key in LOGGABLE_PERSISTENT_KEYS
             or SETTING_TYPES.get(key) in (int, bool)):
-        text = repr(value)
+        text = repr(_masked(key, value))
         return text if len(text) <= 60 else text[:60] + "…"
     return f"<{type(value).__name__}, not shown>"
 
@@ -1297,6 +1328,7 @@ class Config:
         """
         if key not in LOGGABLE_PERSISTENT_KEYS:
             return None
+        value = _masked(key, value)
         if isinstance(value, bool):
             return "true" if value else "false"
         if isinstance(value, (list, tuple)):

@@ -641,6 +641,74 @@ checks["a status sent again leaves the supergroup notice for the next "
     _ok1 and _first == ["status"] and len(_texts) == 3
     and "-1009" in _texts[1] and _texts[2] == "next")
 
+# While Telegram cannot be reached, the pending notice costs one attempt
+# of at most 15 s and nothing held, and it stays pending for the next
+# message. Measured on dc152ce with this driver: it was a full send of
+# its own, 3 attempts of 60 s, 6 s slept and held, so a message that
+# triggered it waited through two send cycles and two were held.
+def _notice_while_down(answers):
+    """send_message("next") with the notice pending, through the real
+    api_call; `answers(method)` raises or returns per call. Returns the
+    calls (text, timeout), the sleeps and what was held."""
+    import urllib.error
+    import urllib.request
+    import urllib.parse
+    import notify_retry
+    bot, eng, w, tg, pl, reg, cfg = build([("local", "web")])
+    del bot.api_call
+    bot._migration_notice_pending = True
+    bot._migrated_chat_id = "-1009"
+    calls, slept, held = [], [], []
+
+    def urlopen(req, timeout=None):
+        data = (dict(urllib.parse.parse_qsl(req.data.decode()))
+                if req.data else {})
+        calls.append((data.get("text", ""), timeout))
+        return answers(len(calls))
+
+    saved = (urllib.request.urlopen, time.sleep, notify_retry.remember)
+    urllib.request.urlopen = urlopen
+    time.sleep = slept.append
+    notify_retry.remember = lambda ch, text, fn, *a, **k: held.append(text)
+    try:
+        quiet(bot.send_message, "next")
+        pending = bot._migration_notice_pending
+        n, k, h = len(calls), len(slept), len(held)
+        quiet(bot.send_message, "later")
+    finally:
+        (urllib.request.urlopen, time.sleep,
+         notify_retry.remember) = saved
+    return calls[:n], slept[:k], held[:h], pending, calls[n:]
+
+
+def _down(_n):
+    import urllib.error
+    raise urllib.error.URLError("unreachable")
+
+
+def _down_then_up(n, _id=[300]):
+    if n <= 4:
+        _down(n)
+    _id[0] += 1
+    return _Resp(json.dumps({"ok": True,
+                             "result": {"message_id": _id[0]}}).encode())
+
+
+_c, _sl, _h, _pend, _later = _notice_while_down(_down)
+_notice = [c for c in _c if "-1009" in c[0]]
+checks["Telegram down with the supergroup notice pending: the notice is "
+       "one attempt of at most 15 s"] = (
+    len(_notice) == 1 and _notice[0][1] == 15)
+checks["…the message behind it keeps its own retries, and only it is "
+       "held"] = (
+    [c[0] for c in _c if "-1009" not in c[0]] == ["next"] * 3
+    and _sl == [2, 4] and _h == ["next"])
+checks["…and the notice is still pending for the next message"] = _pend
+_c, _sl, _h, _pend, _later = _notice_while_down(_down_then_up)
+checks["…which takes it once Telegram is back, before itself"] = (
+    [("-1009" in t, t == "later") for t, _to in _later]
+    == [(True, False), (False, True)])
+
 # ═════ 4. a message that cannot be edited ══════════════════════════════
 bot, eng, w, tg, pl, reg, cfg = build(NINE, ids=False)
 ok, err = run_all(bot, reg)

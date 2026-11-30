@@ -2,10 +2,10 @@
 """What changes something is a POST behind the CSRF check; a GET changes
 nothing.
 
-Three paths used to act on a GET: /api/check started a check (the
-status page's link), /api/wizard_skip finished the setup, /logout ended
-the session. A GET carries no Origin to check, so any page could set
-them off. What holds now:
+Three paths acted on a GET: /api/check started a check (the status
+page's link), /api/wizard_skip finished the setup, /logout ended the
+session. Changes go through the one door the CSRF check stands in
+front of now, which is the POST. What holds:
 
   * GET /api/check starts no check and answers 405 with `Allow: POST`
     (also from another site); POST /api/check starts one, from another

@@ -413,6 +413,13 @@ def run(ctx, target=None, reply_to=None):
     new_id = parts[0]
     new_created = parts[1][:10] if len(parts) > 1 else "?"
     old_id = config["Image"]
+    # No id is no answer, not a different image (see the automatic path).
+    if new_inspect.returncode != 0 or not new_id:
+        ctx.send_message(ctx.t("selfupdate_failed", error=(
+            (new_inspect.stderr or "").strip()
+            or f"docker inspect {own_image} returned "
+               f"{new_inspect.returncode}")[:200]))
+        return
 
     if new_id == old_id:
         # Same image bits — but if the user explicitly asked to rejoin a
@@ -602,9 +609,13 @@ def not_backwards_line(image, older):
     """The log line for an automatic self-update that `older_than_running`
     stopped, with the way back for whoever does want it."""
     from version import VERSION as _cur
-    # `/selfupdate` takes X.Y.Z only; a beta is pinned in compose.
-    back = (f"/selfupdate {older}" if re.match(r"^\d+\.\d+\.\d+$", older)
-            else f"the image tag :{older} in your compose file")
+    # `/selfupdate` takes X.Y.Z only; a beta is pinned in compose. The
+    # compose tag is named either way: this line is logged on installs
+    # whose only door to a self-update is the Web UI button, where no
+    # chat command exists.
+    compose = f"the image tag :{older} in your compose file"
+    back = (f"/selfupdate {older} in Telegram or Discord, or {compose}"
+            if re.match(r"^\d+\.\d+\.\d+$", older) else compose)
     return (f"Selfupdate check: NOT applied — {image} now holds v{older}, "
             f"older than the running v{_cur}. To go back on purpose: {back}")
 

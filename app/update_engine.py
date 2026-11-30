@@ -1923,7 +1923,10 @@ class UpdateEngine:
             group_of=self._group_of_key,
             enrich=self._enrich_with_source_url,
             starting=starting, report=report, done=done,
-            note=lambda k, line: session.note(line))
+            note=lambda k, line: session.note(line),
+            # Asked above, labels and all: no second inspect on that
+            # host while the drain holds its claim.
+            held_asked=True)
         for k, target, _success, msg, last_group in results:
             if target is None:
                 text = self._drain_skipped_text(k, msg, since=since)
@@ -2211,7 +2214,7 @@ class UpdateEngine:
 
     def run_keys(self, keys, *, checker_for, group_of=None, enrich=None,
                  starting=None, report=None, done=None, note=None,
-                 pending_file=None):
+                 pending_file=None, held_asked=False):
         """Update the containers behind `keys`, one after the other.
 
         The body of what used to be Telegram's single update, without the
@@ -2265,7 +2268,10 @@ class UpdateEngine:
         right before the update (labels too). A key with no entry that is
         pinned, excluded or labelled so gets that answer instead of
         `"not_pending"` (UX8): a check leaves such a container out of the
-        file, and the pin is the reason it is not there. A raising
+        file, and the pin is the reason it is not there. `held_asked` says
+        the caller asked `held_back` with labels for these keys a moment
+        ago and found nothing (the drain does): then a key with no entry
+        is "not_pending" without asking its host again. A raising
         `update_container` is a failure with its error as
         `msg`, clipped the way the batch clips it (`errfmt.clip`; until
         Q11c the single update cut at 200 characters and lost the end).
@@ -2356,7 +2362,7 @@ class UpdateEngine:
                     # engine manages; Telegram's `checker_for` falls back
                     # to the local checker for any other.
                     why = None
-                    if self._manages_host(host_name):
+                    if self._manages_host(host_name) and not held_asked:
                         why = self._held_now(key, checker_for(key),
                                              labels=True)
                     if why not in ("pinned", "pinned_label", "excluded"):

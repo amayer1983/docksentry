@@ -327,6 +327,20 @@ checks["…and says its place comes after that"] = (
     len(ans) == 1 and ans[0].endswith(
         "\n🕒 `extra` queued after that — position 1. It runs when its "
         "turn comes."))
+# Tapped again while it waits: the job line stays in front, and the
+# answer says how long it has waited rather than its place.
+def _tap_twice(x):
+    x.bot._run_single_update(x.reg.local.checker, "extra")
+    x.bot._run_single_update(x.reg.local.checker, "extra")
+
+
+x2 = run_six(None, {("local", "web"): _tap_twice})
+_again = answers(x2.tg, "in the queue for")
+checks["a second tap on a queued container names the job too, then how "
+       "long it has waited"] = (
+    x2.ok and len(_again) == 1
+    and _again[0].startswith("⏳ Running now · `local`: `web`, 1/6, then 5 "
+                             "more.\n🕒 `extra` has been in the queue for "))
 x3 = run_six(None, {("local", "cache"): lambda x: x.bot._run_single_update(
     x.reg.local.checker, "extra")})
 ans = answers(x3.tg)
@@ -573,6 +587,7 @@ def _web_look(x):
     quiet(x.eng.claim_or_queue_many, ["extra"])
     _web["one"] = _web_page(x, "/?update=queued&pos=1")
     _web["many"] = _web_page(x, "/?update=queued&n=2")
+    _web["again"] = _web_page(x, "/?update=already_queued&since=30")
 
 
 x = run_six(None, {("local", "media"): _web_look})
@@ -584,6 +599,9 @@ checks["…for several containers too"] = (
     "Running now · local: media, 5/6, then 1 more." in _web.get("many", "")
     and "2 of the selected containers wait in the queue after that"
     in _web.get("many", ""))
+checks["…and the already-queued banner names the job first"] = (
+    "Running now · local: media, 5/6, then 1 more. This container has "
+    "been waiting in the queue for" in _web.get("again", ""))
 _idle = _web_page(build(SIX), "/?update=queued&pos=1")
 checks["…with nothing running the banner says what it said"] = (
     "Another update is running. This one is queued at position 1" in _idle
@@ -648,11 +666,17 @@ quiet(x.eng.claim_or_queue_many, ["nas/web", "nas/backup"])
 quiet(x.eng.release_update)
 settle(x.eng)
 loud = x.tg.loud()
+_drained = x.tg.text_of(x.tg.sends()[0][0]) if x.tg.sends() else ""
 checks["a queue drain on one host names it in its headings, not on its "
        "lines"] = (
     len(loud) == 2 and loud[0].startswith("⏳ Updating · 0/2 · `nas`")
     and "@nas" not in loud[0]
     and loud[1] == "*Update Result* · `nas`: 2 updated")
+# The result lines are in the status's last edit, not in the two loud
+# messages above.
+checks["…its result lines in the status carry no @host either"] = (
+    _drained == "*Update Result* · `nas`:\n\n✅ `web`: updated\n"
+                "✅ `backup`: updated")
 
 # ═════ 7. /update <pattern> @all is one status message ════════════════
 # Driven from the command's own body with the host walk stood in for:
@@ -775,6 +799,25 @@ checks["…the other channels still get each host's opening and closing "
         "`photos` @nas",
         "⚡ Auto-update complete: 3 updated"]
     and len(x.pl.cards) == 9)
+
+# A pass over two hosts of which only one has anything to auto-update:
+# one section, and the closing heading names that host.
+x = build(NINE)
+x.cfg.cron_schedule = "* * * * *"
+x.cfg.auto_update_all = True
+x.cfg.auto_selfupdate = False
+x.cfg.auto_cleanup = False
+x.cfg.monitor_enabled = False
+x.w.found = {"local": [], "nas": entries(NINE[6:])}
+ok = run_pass(x)
+_final = x.tg.text_of(x.tg.sends()[0][0]) if x.tg.sends() else ""
+checks["a pass over two hosts where one auto-updates names it in the "
+       "closing heading"] = (
+    ok and x.tg.loud()[-1:] == [
+        x.bot.t("autoupdate_done_on", host="nas") + " 3 updated"]
+    and _final.startswith(x.bot.t("autoupdate_done_on", host="nas")
+                          + " 3 updated\n\n✅ `web`: updated")
+    and "🖥 `" not in _final)
 
 x = build(SIX[:3], hosts=["local"], multi=False)
 x.cfg.cron_schedule = "* * * * *"

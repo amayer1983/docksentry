@@ -936,13 +936,10 @@ for _r_ in ("/stop container:web host:all", "/stop container:web* host:all",
 for _cmd_ in ("start", "restart"):
     KNOWN_DEFECTS[("multi", f"/{_cmd_} container:web host:all")] = (
         "no slice yet: dead and refused hosts are skipped without a word")
-for _cmd_ in ("note", "trustrunning", "askmajor", "setlink", "pin",
-              "autoupdate", "protect", "cooldown"):
-    KNOWN_DEFECTS[("multi", f"/{_cmd_} container:web host:all")] = (
-        "no slice yet: the refused host answers 'not found', the dead one "
-        "'could not list containers'")
-KNOWN_DEFECTS[("multi", "/cooldown container:web seconds:3600 host:all")] = \
-    KNOWN_DEFECTS[("multi", "/cooldown container:web host:all")]
+# The eight flag commands' `host:all` rows (/note, /trustrunning,
+# /askmajor, /setlink, /pin, /autoupdate, /protect, /cooldown) left this
+# list in the should-fix batch of 29.11.2026: a dead or refused host says
+# the UX5 sentence there now, not the raw argv and "not found".
 for _h_ in ("dead", "refused", "flaky"):
     KNOWN_DEFECTS[("multi", f"/check host:{_h_}")] = (
         "no slice yet: '**Updates available**' heads a reply that holds "
@@ -2354,9 +2351,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 📝 Note cleared on `web`.\n'
                         '📝 Note cleared on `web`. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         '📝 Note cleared on `web`. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -2420,9 +2416,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `web*` not found.\n'
                         'Container `web*` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web*` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `web*` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -2485,9 +2480,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `nosuch` not found.\n'
                         'Container `nosuch` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `nosuch` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `nosuch` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -2611,9 +2605,8 @@ EXPECTED = {
                         'after an update.\n'
                         '✅ `web`: a running-but-unhealthy result will be accepted after an '
                         'update. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         '✅ `web`: a running-but-unhealthy result will be accepted after an '
                         'update. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
@@ -2683,9 +2676,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `web*` not found.\n'
                         'Container `web*` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web*` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `web*` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -2748,9 +2740,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `nosuch` not found.\n'
                         'Container `nosuch` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `nosuch` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `nosuch` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -2865,9 +2856,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> ✅ `web`: a major version jump will ask first.\n'
                         '✅ `web`: a major version jump will ask first. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         '✅ `web`: a major version jump will ask first. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -2933,9 +2923,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `web*` not found.\n'
                         'Container `web*` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web*` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `web*` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -2998,9 +2987,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `nosuch` not found.\n'
                         'Container `nosuch` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `nosuch` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `nosuch` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -3204,9 +3192,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔗 `web` link cleared — OCI labels will be used again.\n'
                         '🔗 `web` link cleared — OCI labels will be used again. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         '🔗 `web` link cleared — OCI labels will be used again. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -3272,9 +3259,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `web*` not found.\n'
                         'Container `web*` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web*` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `web*` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -3337,9 +3323,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `nosuch` not found.\n'
                         'Container `nosuch` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `nosuch` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `nosuch` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -3847,9 +3832,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 📌 `web` pinned — will be skipped during updates.\n'
                         '📌 `web` pinned — will be skipped during updates. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         '📌 `web` pinned — will be skipped during updates. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -3915,9 +3899,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `web*` not found.\n'
                         'Container `web*` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web*` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `web*` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -3980,9 +3963,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `nosuch` not found.\n'
                         'Container `nosuch` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `nosuch` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `nosuch` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -4294,9 +4276,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> ⚡ `web` — auto-update enabled.\n'
                         '⚡ `web` — auto-update enabled. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         '⚡ `web` — auto-update enabled. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -4362,9 +4343,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `web*` not found.\n'
                         'Container `web*` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web*` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `web*` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -4427,9 +4407,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `nosuch` not found.\n'
                         'Container `nosuch` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `nosuch` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `nosuch` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -4552,9 +4531,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🛡 `web` is now protected from Stop. Restart still works.\n'
                         '🛡 `web` is now protected from Stop. Restart still works. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         '🛡 `web` is now protected from Stop. Restart still works. @flaky  '
                         '[]'],
                 'hosts': {'local': 'ps -a --format',
@@ -4624,9 +4602,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `web*` not found.\n'
                         'Container `web*` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web*` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `web*` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -4689,9 +4666,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `nosuch` not found.\n'
                         'Container `nosuch` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `nosuch` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `nosuch` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -4814,9 +4790,8 @@ EXPECTED = {
                         'to change (0 clears).\n'
                         '`web` update cooldown: **0s**. `/cooldown web <seconds>` to '
                         'change (0 clears). @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         '`web` update cooldown: **0s**. `/cooldown web <seconds>` to '
                         'change (0 clears). @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
@@ -4882,9 +4857,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `web*` not found.\n'
                         'Container `web*` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `web*` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `web*` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -4947,9 +4921,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Container `nosuch` not found.\n'
                         'Container `nosuch` not found. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        "'ssh://dead', 'ps', '-a', '--format', '{{.Names}}']' t @dead\n"
-                        'Container `nosuch` not found. @refused\n'
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `refused` unreachable (connection refused)\n'
                         'Container `nosuch` not found. @flaky  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
@@ -6984,8 +6957,8 @@ EXPECTED = {
                         'pause that long after recreating it before the next container.\n'
                         '✅ `web` update cooldown set to **600s** — Docksentry will pause '
                         'that long after recreating it before the next container. @nas\n'
-                        "Could not list containers: Command '['docker', '-H', "
-                        '…#e1d1864335  []'],
+                        '⚠️ `dead` unreachable (Docker is not answering)\n'
+                        '⚠️ `r…#0f347eb87f  []'],
                 'hosts': {'local': 'ps -a --format',
                           'nas': 'ps -a --format',
                           'dead': 'ps -a --format',

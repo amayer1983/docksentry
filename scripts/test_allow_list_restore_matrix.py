@@ -12,14 +12,17 @@ read a falsy value as "everyone".
 
 What holds now, cell by cell, for `telegram_allowed_users` and
 `discord_allowed_users`, bundle value x current value over {missing,
-[], [a name], [no name], None, {}, 0, False, 12345, true, "x"}:
+[], [a name], [no name], [""], ["  "], [no name, ""], None, {}, 0,
+False, 12345, true, "x"}:
 
 - the restore answers; it never raises;
 - a bundle value that is not a list is left out, the current value
   stays, the answer names the key;
 - a real list is checked: names come in; a list of no names comes in as
   it is only where the current value lets everyone in (the gate itself
-  is asked), otherwise it is left out like the rest;
+  is asked) and it holds an entry that is not blank, otherwise it is
+  left out like the rest. A blank entry is no name: Telegram skips it,
+  so `[""]` would let everyone in there and nobody in on Discord;
 - whatever the answer says, the Telegram and the Discord gate, asked
   with a listed and an unlisted user, do exactly that afterwards: "taken
   as it is" lets nobody in, "left out" changes nothing, a restored list
@@ -61,7 +64,9 @@ KEYS = ("telegram_allowed_users", "discord_allowed_users")
 KNOWN, STRANGER = "111", "999"
 MISSING = object()
 VALUES = [("missing", MISSING), ("[]", []), ("[a name]", [KNOWN]),
-          ("[no name]", [{"id": KNOWN}]), ("None", None), ("{}", {}),
+          ("[no name]", [{"id": KNOWN}]), ('[""]', [""]),
+          ('["  "]', ["  "]), ('[no name, ""]', [{"id": KNOWN}, ""]),
+          ("None", None), ("{}", {}),
           ("0", 0), ("False", False), ("12345", 12345), ("true", True),
           ('"x"', "x")]
 en = get_translator("en")
@@ -154,10 +159,13 @@ for key in KEYS:
                 want = "unchanged"
             elif not isinstance(bun, list):
                 want = "left out"
-            elif bun == [{"id": KNOWN}]:
-                want = ("as is" if before[own][1] is True else "left out")
-            else:
+            elif bun == [] or [u for u in bun
+                                if isinstance(u, str) and u.strip()]:
                 want = "taken"
+            elif all(isinstance(u, str) for u in bun):
+                want = "left out"          # nothing but blank entries
+            else:
+                want = ("as is" if before[own][1] is True else "left out")
             with open(c.settings_file, encoding="utf-8") as f:
                 disk = json.load(f)
             ok = (restored[:1] == ["settings"]
@@ -245,7 +253,8 @@ checks["any exception in the check of a setting is the same named error"] = (
     and c.bot_label == "before")
 
 # Only the plan step. An exception after the first write is not passed
-# off as "nothing written": the settings are on disk by then.
+# off as a failed check. What it leaves on disk is not asked here: that
+# it is not rolled back is how it is today, not a promise.
 c = _load({"bot_label": "before"})
 store = _store()
 
@@ -263,6 +272,6 @@ try:
 except Exception as e:  # noqa: BLE001 — sorted below
     caught = e
 checks["an exception after the first write is not called a failed check"] = (
-    isinstance(caught, RuntimeError) and c.bot_label == "after")
+    isinstance(caught, RuntimeError))
 
 sys.exit(__import__("webprobe").report(checks))

@@ -247,6 +247,44 @@ check("…and the host-down message arrives afterwards, once",
 check("…sent off the loop's thread",
       told and told[0][2] != "scheduler-loop", f"got {ch.got!r}")
 
+# ── 1b. …and the same host back on the next pass ─────────────────────
+# The line that says it is back goes the same way, behind the one that
+# said it dropped out. On the loop's thread it would wait for the stuck
+# channel itself.
+ch = Channel()
+
+
+class FlakyChecker:
+    calls = 0
+
+    def check_all(self, **k):
+        FlakyChecker.calls += 1
+        if FlakyChecker.calls == 1:
+            raise RuntimeError("ssh: connect to host nas port 22: "
+                               "Connection refused")
+        return []
+
+
+reg = types.SimpleNamespace(checkers=lambda: [(FlakyChecker(), "nas")],
+                            get=lambda n: nas if n == "nas" else None)
+s = scheduler.Scheduler(_config(tmp, cron_schedule="* * * * *"), object(),
+                        Bot(ch), hosts=reg)
+with quiet(), patched(notify_retry, "flush", no_flush), \
+        patched(weekly_report, "maybe_send_weekly_report", no_weekly), \
+        patched(scheduler.Scheduler, "_check_host",
+                lambda self, c, h: c.check_all()):
+    # Rounds at 03:00:00, 03:00:30 (same minute) and 03:01:00.
+    reached, th = drive(s, 3)
+    settle(s, ch, th)
+told = [g for g in ch.got if g[0] == "tell"]
+back_line = T("host_check_recovered", host="nas")
+check("the next pass goes on while the host-back message hangs too",
+      reached and FlakyChecker.calls == 2,
+      f"reached {reached}, checks {FlakyChecker.calls}")
+check("…and it arrives after the host-down message, off the loop's thread",
+      len(told) == 2 and "nas" in told[0][1] and told[1][1] == back_line
+      and all(g[2] != "scheduler-loop" for g in told), f"got {ch.got!r}")
+
 # ── 2. the weekly report ─────────────────────────────────────────────
 ch = Channel()
 weekly = []
@@ -330,6 +368,24 @@ said = [g for g in ch.got if g[0] == "announce"]
 check("…and the warning arrives afterwards, once, off the loop's thread",
       len(said) == 1 and "Disk usage at 95" in said[0][1]
       and said[0][2] != "scheduler-loop", f"got {ch.got!r}")
+
+# ── 4b. …and the cleanup behind the disk warning ────────────────────
+ch = Channel()
+s = scheduler.Scheduler(_config(tmp, disk_warn_auto_cleanup=True),
+                        DiskChecker(), Bot(ch))
+back = threading.Event()
+threading.Thread(target=_disk, name="scheduler-loop", daemon=True).start()
+reached = back.wait(PATIENCE)
+settle(s, ch)
+back.wait(15)
+check("the disk check comes back while its cleanup report hangs", reached,
+      "the disk check waited for the channel")
+said = [g for g in ch.got if g[0] == "announce"]
+check("…and the report arrives after the warning, once, off the loop's "
+      "thread",
+      len(said) == 2 and "Disk usage at 95" in said[0][1]
+      and "freed 1.2 GB" in said[1][1]
+      and all(g[2] != "scheduler-loop" for g in said), f"got {ch.got!r}")
 
 # ── 5. the cleanup after the automatic updates ───────────────────────
 ch = Channel()

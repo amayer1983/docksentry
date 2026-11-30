@@ -185,10 +185,11 @@ class _Proc:
         self.stdout, self.stderr, self.returncode = out, "", rc
 
 
-def _auto(running, label):
+def _auto(running, label, inspect=("sha256:new||2026-12-15T00:00:00Z", 0)):
     """Drive the real `_check_selfupdate_auto_locked` with a pull that
-    found a different image carrying `label`. Returns (result, swapped,
-    announced, printed)."""
+    found a different image carrying `label`, and `inspect` as what the
+    inspect after the pull printed and returned. Returns (result,
+    swapped, announced, printed)."""
     import contextlib
     import io
     swapped, announced = [], []
@@ -202,7 +203,7 @@ def _auto(running, label):
         if args[:2] == ["docker", "pull"]:
             return _Proc()
         if args[:2] == ["docker", "inspect"]:
-            return _Proc("sha256:new||2026-12-15T00:00:00Z")
+            return _Proc(*inspect)
         return _Proc(rc=1)
 
     saved = (telegram_bot.subprocess, UC.inspect_self, UC.image_version_label,
@@ -232,8 +233,66 @@ checks["the automatic self-update does not swap 3.0.0 for a 2.19.4 image"] = (
 checks["…tells nobody an update was found"] = ann == []
 checks["…and the log names both versions and the way back on purpose"] = (
     "2.19.4" in log and "3.0.0" in log and "/selfupdate 2.19.4" in log)
+checks["…including one without a chat: the compose tag"] = (
+    "the image tag :2.19.4 in your compose file" in log)
 res, sw, _, _ = _auto("3.0.0-beta.2", "2.20.0-beta.2")
 checks["…nor a 3.0 beta for a 2.20 beta"] = sw is False and res is False
+
+# An inspect that fails after a good pull reads no image id, and "" is
+# not the running id: that is no update found, it is no answer.
+res, sw, ann, log = _auto("3.0.0", "", inspect=("", 1))
+checks["an inspect that fails after the pull swaps nothing"] = (
+    sw is False and res is False and ann == [])
+checks["…and the log says the inspect failed"] = (
+    "FAILED" in log and "inspect" in log and "update found" not in log)
+res, sw, ann, _ = _auto("3.0.0", "", inspect=("", 0))
+checks["…nor does one that answers with no id"] = (
+    sw is False and res is False and ann == [])
+
+
+def _manual(inspect):
+    """Drive the real `selfupdate.run` (manual /selfupdate, no target)
+    with a good pull and `inspect` as the inspect's (stdout, rc).
+    Returns (swapped, said)."""
+    swapped, said = [], []
+    ctx = types.SimpleNamespace(
+        t=lambda k, **kw: f"<{k}>{kw.get('error', '')}",
+        send_message=lambda text, **k: said.append(text),
+        tell=lambda text, **k: said.append(text),
+        config=types.SimpleNamespace())
+
+    def run(args, **kw):
+        if args[:2] == ["docker", "pull"]:
+            return _Proc()
+        if args[:2] == ["docker", "inspect"]:
+            return _Proc(*inspect)
+        return _Proc(rc=1)
+
+    saved = (selfupdate.subprocess, UC.inspect_self, selfupdate.swap,
+             selfupdate.save_history, selfupdate.version_line)
+    selfupdate.subprocess = types.SimpleNamespace(run=run)
+    UC.inspect_self = staticmethod(lambda *a, **k: {
+        "Config": {"Image": "amayer1983/docksentry:latest"},
+        "Image": "sha256:old", "Created": "2026-11-29T00:00:00Z",
+        "Name": "/docksentry"})
+    selfupdate.swap = lambda *a, **k: swapped.append(a)
+    selfupdate.save_history = lambda *a, **k: None
+    selfupdate.version_line = lambda *a, **k: ""
+    try:
+        selfupdate.run(ctx)
+    finally:
+        (selfupdate.subprocess, UC.inspect_self, selfupdate.swap,
+         selfupdate.save_history, selfupdate.version_line) = saved
+    return bool(swapped), said
+
+
+sw, said = _manual(("", 1))
+checks["a manual /selfupdate whose inspect fails swaps nothing"] = (
+    sw is False and not any("<selfupdate_found>" in x for x in said))
+checks["…and says it failed"] = any("<selfupdate_failed>" in x for x in said)
+sw, said = _manual(("sha256:new||2026-12-15T00:00:00Z", 0))
+checks["…while one whose inspect answers still swaps"] = (
+    sw is True and any("<selfupdate_found>" in x for x in said))
 
 for _run, _lab, _what in (
         ("2.19.3", "3.0.0", "2.19.3 onto 3.0.0"),

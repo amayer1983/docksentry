@@ -40,9 +40,10 @@ checks = {}
 SECRET = "c2VjcmV0OnB3"
 
 
-def startup(files, auth_config=None):
+def startup(files, auth_config=None, helpers=()):
     """Lines `_setup_docker_auth` prints with DOCKER_CONFIG at a fresh
-    directory laid out as `files` ({name: text | None for a directory})."""
+    directory laid out as `files` ({name: text | None for a directory}),
+    and `helpers` as the only docker-credential-* programs on PATH."""
     d = tempfile.mkdtemp(prefix="dsauth-")
     for name, text in files.items():
         p = os.path.join(d, name)
@@ -60,6 +61,11 @@ def startup(files, auth_config=None):
     # No docker-credential-* on PATH, like the image: measured there.
     path_before = os.environ.get("PATH", "")
     os.environ["PATH"] = tempfile.mkdtemp(prefix="dsauth-path-")
+    for h in helpers:
+        prog = os.path.join(os.environ["PATH"], f"docker-credential-{h}")
+        with open(prog, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(prog, 0o755)
     out = io.StringIO()
     try:
         with contextlib.redirect_stdout(out):
@@ -117,7 +123,9 @@ checks["a file with no registries in it: said as anonymous"] = (
 # `docker login` stores an identity token instead of "auth" when the
 # registry hands one out; a hand-written file may hold username and
 # password as fields, or a registry token. All are credentials to the
-# CLI (its config file keeps these fields), so all are named.
+# CLI (its config file keeps these fields), so all are named — but
+# Docksentry's own registry check reads only "auth", so the line says
+# that those are for docker pull alone.
 TOKEN = "eyJ-identity-token"
 other = json.dumps({"auths": {"myacr.azurecr.io": {"identitytoken": TOKEN},
                               "reg.example.com": {"username": "u",
@@ -129,7 +137,54 @@ checks["an identity token or a username/password entry counts too"] = (
     len(lines) == 1 and "myacr.azurecr.io" in lines[0]
     and "reg.example.com" in lines[0] and "tok.example.com" in lines[0]
     and "anonymous" not in lines[0])
+checks["…said as docker pull's alone, Docksentry's check asks without"] = (
+    len(lines) == 1 and "docker pull logs in with it" in lines[0]
+    and "update check asks without credentials" in lines[0]
+    and "credentials for" not in lines[0])
 checks["…and the token stays out of the log"] = TOKEN not in out
+
+# The update check's own reader, on the same file: it really does read
+# only "auth" (the line above is about this, not a guess).
+sys.path.insert(0, os.path.join(HERE, "..", "app"))
+import update_checker  # noqa: E402
+
+def checker_reads(cfg_text, registry):
+    d = tempfile.mkdtemp(prefix="dsauth-uc-")
+    with open(os.path.join(d, "config.json"), "w", encoding="utf-8") as f:
+        f.write(cfg_text)
+    before = os.environ.get("DOCKER_CONFIG")
+    os.environ["DOCKER_CONFIG"] = d
+    try:
+        uc = update_checker.UpdateChecker.__new__(update_checker.UpdateChecker)
+        return uc._get_docker_credentials(registry)
+    finally:
+        if before is None:
+            os.environ.pop("DOCKER_CONFIG", None)
+        else:
+            os.environ["DOCKER_CONFIG"] = before
+
+checks["…which the update check's reader confirms: no \"auth\", nothing"] = (
+    checker_reads(other, "myacr.azurecr.io") is None
+    and checker_reads(other, "tok.example.com") is None
+    and checker_reads(hub, "ghcr.io") == SECRET)
+
+# Docker Hub under any other key than https://index.docker.io/v1/ is not
+# read by docker pull (measured in the published image, 29.11.2026).
+for key in ("docker.io", "index.docker.io", "registry-1.docker.io"):
+    out, _ = startup({"config.json": json.dumps(
+        {"auths": {key: {"auth": SECRET}}})})
+    lines = auth_lines(out)
+    checks[f"Docker Hub under \"{key}\": said as not read by docker pull"] = (
+        len(lines) == 1 and f'"{key}"' in lines[0]
+        and "https://index.docker.io/v1/" in lines[0]
+        and "anonymous" in lines[0] and "credentials for" not in lines[0])
+out, _ = startup({"config.json": json.dumps(
+    {"auths": {"docker.io": {"auth": SECRET},
+               "ghcr.io": {"auth": SECRET}}})})
+lines = auth_lines(out)
+checks["…while another registry in the same file is still named"] = (
+    len(lines) == 2 and any("credentials for ghcr.io in" in l for l in lines)
+    and SECRET not in out)
 
 out, _ = startup({"config.json": json.dumps(
     {"auths": {"reg.example.com": {"email": "a@example.com"}}})})
@@ -145,6 +200,13 @@ checks["a credential helper the image lacks: named"] = any(
     "docker-credential-desktop" in l for l in lines)
 checks["…with what it does to a pull"] = any(
     "error getting credentials" in l for l in lines)
+
+out, _ = startup({"config.json": helper}, helpers=("desktop",))
+lines = auth_lines(out)
+checks["a credential helper the image has: named, without the warning"] = (
+    any("asks docker-credential-desktop for every registry" in l
+        for l in lines)
+    and not any("error getting credentials" in l for l in lines))
 
 per = json.dumps({"auths": {"ghcr.io": {"auth": SECRET}},
                   "credHelpers": {"123.dkr.ecr.eu-west-1.amazonaws.com":

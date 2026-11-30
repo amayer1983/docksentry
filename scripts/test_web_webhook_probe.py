@@ -5,9 +5,7 @@ POST /api/test_webhook takes a typed URL and sends one test message to
 it, without saving anything. Saving the same URL on the Connections page
 runs it through the link check first (http/https only, no cloud metadata
 host or address, no link-local address, and for Discord a Discord host).
-The test endpoint has to answer by the same rule, or it is a way to make
-the server send a request somewhere the settings would never let it go.
-What holds:
+The test endpoint answers by the same rule. What holds:
 
   * a URL the Connections page refuses is refused here as well, and
     nothing is sent: a metadata address, a metadata host name, a
@@ -96,6 +94,18 @@ REFUSED = [
     ("webhook", "http://metadata.google.internal/computeMetadata/v1/",
      "a cloud metadata host name"),
     ("webhook", "http://[fe80::1]/hook", "a link-local IPv6 address"),
+    # The same address written the other ways an IPv4 address can be:
+    # the resolver reads each as 169.254.169.254 without asking DNS
+    # (getaddrinfo on glibc; the review of S5 measured the image's musl
+    # too, 29.11.2026).
+    ("webhook", "http://2852039166/latest/meta-data/",
+     "the metadata address as one number"),
+    ("webhook", "http://0xa9fea9fe/latest/meta-data/",
+     "the metadata address in hex"),
+    ("webhook", "http://0251.0376.0251.0376/latest/meta-data/",
+     "the metadata address in octal"),
+    ("webhook", "http://169.254.43518/", "the metadata address shortened"),
+    ("webhook", "http://169.254.1.1/", "a link-local IPv4 address"),
     ("webhook", "file:///etc/hostname", "a file:// URL"),
     ("webhook", "ftp://192.168.1.10/x", "an ftp:// URL"),
     ("discord", "https://hook.invalid/api/webhooks/1/x",
@@ -106,6 +116,8 @@ TAKEN = [
      "a LAN webhook"),
     ("discord", "https://discord.com/api/webhooks/1/abc",
      "a real Discord webhook"),
+    ("webhook", "http://3232235786:8123/api/webhook/docksentry",
+     "a LAN webhook with its address as one number"),
 ]
 
 for kind, url, what in REFUSED:

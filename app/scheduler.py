@@ -264,7 +264,14 @@ class Scheduler:
         # this message is the one somebody reads at 18:00 when nothing
         # updated, and "Permission denied (publickey)" is right and
         # useless on its own (#2).
-        detail = human(err, self.bot.t)
+        # A host this pass skipped because it is still in its cooldown
+        # (`_check_host`) is said with the words it failed with, not with
+        # a read's "not asked again for N s": the scheduler's next try is
+        # its next pass.
+        import hosts as hostslib
+        raw = (err.reason if isinstance(err, hostslib.StillUnreachable)
+               else err)
+        detail = human(raw, self.bot.t)
         host = None
         try:
             import hostdiag
@@ -282,8 +289,8 @@ class Scheduler:
         full = self.bot.t("host_check_failed", host=host_name or "local",
                           error=detail)
         # A host that did not answer at all is one sentence in Telegram,
-        # like in the chats (UX5); the raw words are in the log line `_run`
-        # printed, and `/hosts check` shows them. No next try: the
+        # like in the chats (UX5); the raw words are in the log line
+        # `_walk_hosts` printed, and `/hosts check` shows them. No next try: the
         # scheduler's next try is the next scheduled check, whatever the
         # cooldown a read would see (`_check_host`). The other channels
         # have no `/hosts check`, so they keep the full alert with the
@@ -291,7 +298,6 @@ class Scheduler:
         # and failed otherwise keeps its words everywhere.
         import container_flags
         if container_flags.host_lost(err):
-            import hosts as hostslib
             import types
             who = host if host is not None else types.SimpleNamespace(
                 name=host_name or "local", is_local=not host_name)
@@ -385,7 +391,12 @@ class Scheduler:
                 # others from being checked (#7) — report it and carry
                 # on down the list.
                 where = f" on {host_name}" if host_name else ""
-                print(f"{what} error{where}: {e}")
+                # A host skipped in its cooldown: its last words, without
+                # a read's next try (see `_host_failed`).
+                import hosts as hostslib
+                said = (e.reason if isinstance(e, hostslib.StillUnreachable)
+                        else e)
+                print(f"{what} error{where}: {said}")
                 if scheduled:
                     self._post(self._host_failed, host_name, e)
         return applied
@@ -682,11 +693,15 @@ class Scheduler:
 
         # One status message in Telegram over every host
         # (UX6); closed below, after the last host.
+        # The status is closed whatever leaves the walk, the way the
+        # resumed pass closes it (`_resume_deferred_check`).
         auto_pass = self._auto_pass_begin()
-        auto_updated = self._walk_hosts(self._check_host,
-                                        what="Scheduled check",
-                                        scheduled=True)
-        self._auto_pass_end(auto_pass)
+        try:
+            auto_updated = self._walk_hosts(self._check_host,
+                                            what="Scheduled check",
+                                            scheduled=True)
+        finally:
+            self._auto_pass_end(auto_pass)
 
         # Auto cleanup after successful auto-updates. The grace-hours
         # filter (default 24h) in cleanup_images() prevents removing

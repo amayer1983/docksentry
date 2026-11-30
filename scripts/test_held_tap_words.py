@@ -390,6 +390,26 @@ checks["…and both entries stay on the list"] = (
     x.w.order == [] and pending_now(x) == [("local", "web"),
                                            ("local", "db")])
 
+# The tap's toast: what run_updates tells the "Update all" button. Over
+# a batch that cannot start it is not "started" (the toast would say
+# "Updates are starting..."); measured on 4607a28: decided=['started'].
+def _decided_for(pinned):
+    x = build([("local", "web"), ("local", "db")])
+    x.w.pinned["local"] = pinned
+    said = []
+    ok, _err = attempt(quiet, x.bot.run_updates, x.reg.local.checker,
+                       updates=entries([("local", "web"), ("local", "db")]),
+                       decided=said.append)
+    return ok and settle(x.eng), said
+
+
+_ok, _said = _decided_for(["web", "db"])
+checks["…and the button's toast is not told it started"] = (
+    _ok and len(_said) == 1 and _said != ["started"])
+_ok, _said = _decided_for(["web"])
+checks["…while a batch with one container to update is"] = (
+    _ok and _said == ["started"])
+
 x = build([("local", "web"), ("local", "db")])
 x.w.pinned["local"] = ["web"]
 x.cfg.exclude_containers = ["db"]
@@ -441,6 +461,20 @@ checks["a tap queued behind an all-held batch opens the status when it "
     and _sends[1] == ("⏳ Updating · 2/3\n\n📌 `web`: pinned — not "
                       "updated.\n📌 `db`: pinned — not updated.\n⏳ `extra`")
     and _sends[2] == "*Update Result:* 1 updated")
+
+# A queued tap on a container that is no longer pending, worked off by
+# the drain: its labels are read once. The drain asks `held_back` with
+# labels first; run_keys' not-pending branch asked again, a second
+# inspect on that host (measured on 4607a28: two label reads).
+x = build([("local", "db")])
+quiet(x.eng.claim_update)
+_ok_tap, _e = attempt(quiet, x.bot._run_single_update, x.reg.local.checker,
+                      "web")
+quiet(x.eng.release_update)
+settle(x.eng)
+checks["a queued tap on a container that left the list reads its labels "
+       "once in the drain"] = (
+    _ok_tap and x.w.label_reads == [("local", "web")] and x.w.order == [])
 
 # ═════ 4. "Update all" where something runs: as before ════════════════
 x = build([("local", "web"), ("local", "db")])

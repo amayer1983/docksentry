@@ -47,6 +47,10 @@ def _config(status_view="table"):
         maintenance_file=MISSING,
         pending_file=MISSING,
         history_file=MISSING,
+        # An instance that has been set up: before that the header has
+        # no POST button at all (the setup-code gate would refuse it;
+        # test_setup_code_gate).
+        web_auth_disabled=True,
     )
 
 

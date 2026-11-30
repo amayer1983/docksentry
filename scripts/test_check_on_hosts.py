@@ -617,9 +617,17 @@ try:
                             ("multi", "/check web*"),
                             ("multi", "/update web @all")):
             rec, _e = row(setup, text, raw=True)
-            failed = [o for o in rec["out"] if "could not be checked" in o]
+            # Line by line: since the should-fix batch (29.11.2026) the
+            # hosts a lookup found dead stand in the same status message,
+            # each with the lookup's hint under it. What is asked here is
+            # the failed check's own line.
+            lines = [l for o in rec["out"] for l in o.split("\n")]
+            failed = [i for i, l in enumerate(lines)
+                      if "could not be checked" in l]
             checks[f"{text} says a failed check without a hint"] = (
-                bool(failed) and not any("HINT-MARKER" in o for o in failed))
+                bool(failed) and not any(
+                    "HINT-MARKER" in lines[i]
+                    or lines[i + 1:i + 2] == ["HINT-MARKER"] for i in failed))
     finally:
         hostdiag.hint = real_hint
 

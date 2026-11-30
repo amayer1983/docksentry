@@ -131,8 +131,12 @@ checks["…and an empty one says so"] = out.replies[0].key == "pin_empty"
 st4 = Store()
 out = cf.apply_flag(cf.FLAGS["pin"], [None], store_for=(lambda h: st4),
                     backend_for=(lambda h: Backend(boom=True)), partial="web")
+# Since the should-fix batch (29.11.2026) the reply carries what the host
+# said, for the chats' one sentence (UX5), instead of "Could not list
+# containers: <raw words>".
 checks["a refused host is answered, not raised"] = (
-    out.replies[0].key == "chan_list_failed" and not out.replies[0].ok)
+    isinstance(out.replies[0].lost, OSError) and not out.replies[0].key
+    and not out.replies[0].ok)
 checks["…and nothing is written"] = st4.pins == []
 
 # ── cooldown: parsed once, clamped by the store ──────────────────────

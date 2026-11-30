@@ -315,6 +315,23 @@ try:
         in "\n".join(msgs) and "Is the docker daemon running" not in
         "\n".join(msgs))
 
+    # A plain /check (and its dry run) on one host whose daemon is dead
+    # or refuses: the sentence after "Checking…", nothing raised, and no
+    # "all up to date" behind it. Measured on dc152ce: only "🔍 Checking
+    # for updates...", then TimeoutExpired / ContainerListUnavailable out
+    # of _handle_message.
+    for _mode, _kind in (("dead", "timeout"), ("refused", "docker_down")):
+        for _cmd in ("/check", "/check --dry-run"):
+            (msgs, _log), = drive(
+                "none", [_cmd], modes={"local": _mode},
+                refused="Cannot connect to the Docker daemon at "
+                        "unix:///var/run/docker.sock. Is the docker daemon "
+                        "running?")
+            checks[f"single host, daemon {_mode}: {_cmd} says the "
+                   f"sentence"] = (
+                msgs == [en("checking_updates"), line(en, "local", _kind)]
+                and "RAISED" not in _log)
+
     # ── the SSH hint stays under the sentence ────────────────────────
     import hostdiag
     _real_home = hostdiag._home_ssh
@@ -401,7 +418,7 @@ try:
         def send_message(self, text, **_kw):
             self.got.append(text)
 
-    def _alert(err, endpoint="ssh://nas", seam=True):
+    def _alert(err, endpoint="ssh://nas", seam=True, host="nas", hosts=None):
         s = sched.Scheduler.__new__(sched.Scheduler)
         tg, others = _Rec(), _Rec()
         if seam:
@@ -411,11 +428,12 @@ try:
             s.bot = types.SimpleNamespace(
                 t=en, broadcast=None, enabled=True,
                 send_message=tg.send_message, notifier=others)
-        s.hosts = [types.SimpleNamespace(name="nas", endpoint=endpoint,
-                                         is_local=False)]
+        s.hosts = ([types.SimpleNamespace(name="nas", endpoint=endpoint,
+                                          is_local=False)]
+                   if hosts is None else hosts)
         sink = io.StringIO()
         with contextlib.redirect_stdout(sink):
-            s._host_failed("nas", err)
+            s._host_failed(host, err)
         _printed.append(sink.getvalue())
         return tg.got, others.got
 
@@ -440,6 +458,14 @@ try:
         and others == [en("host_check_failed", host="nas",
                           error=_other_err)]
         and "/hosts" not in "".join(others))
+    # A single-host install: no registry, the host has no name, and the
+    # scheduler stands one in. It is the local host, so 'other' points at
+    # the log, not at a /hosts check that has no host to check.
+    told, others = _alert(ContainerListUnavailable(_other_err), host="",
+                          hosts=())
+    checks["…on a single host 'other' points at the log, not /hosts check"] = (
+        told == [line(en, "local", "other_local")]
+        and "/hosts" not in "".join(told))
     told, others = _alert(ContainerListUnavailable(_refused_err),
                           seam=False)
     checks["…the same two texts without the seam wired in"] = (

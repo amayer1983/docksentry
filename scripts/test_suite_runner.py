@@ -215,6 +215,23 @@ def _behind_the_lock(run, live, plain):
             _mark(os.path.basename(plain), "start"), released)
 
 
+# The real lock, before this run points its own runner elsewhere: one
+# path for every runner on the machine, the same in two interpreters
+# started apart, in the machine's temp directory. A lock per process
+# would let verify.py's live lane and the ratchet's run side by side.
+import subprocess  # noqa: E402
+_ask = ("import sys; sys.path.insert(0, sys.argv[1]); import suitepool; "
+        "print(suitepool.LOCK)")
+_seen = [subprocess.run([sys.executable, "-c", _ask, HERE],
+                        capture_output=True, text=True, timeout=30,
+                        env=dict(os.environ, TMPDIR=tempfile.gettempdir())
+                        ).stdout.strip() for _ in range(2)]
+checks["the live lock is one file for every runner on the machine"] = (
+    _seen[0] == _seen[1] == suitepool.LOCK
+    and os.path.dirname(suitepool.LOCK) == tempfile.gettempdir())
+if not checks["the live lock is one file for every runner on the machine"]:
+    print(f"      → lock paths {_seen!r}, here {suitepool.LOCK!r}")
+
 _saved_env = {k: os.environ.get(k) for k in ("SUITE_JOBS", "DS_POOL_MARKS")}
 os.environ["SUITE_JOBS"] = "37"
 # A lock file of its own for this run. With the machine's, the real live

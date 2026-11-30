@@ -939,6 +939,28 @@ GUARDED = [
      '    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"\n'
      "    fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_EXCL, 0o644)",
      "test_state_file_modes.py"),
+    # …and opened 0644 and tightened just before the rename: the mode
+    # at the rename is right, the mode while it is written is not.
+    ("…not only by the time it is renamed into place",
+     "app/container_store.py",
+     '    fd, tmp = tempfile.mkstemp(dir=d, prefix=os.path.basename(path) + ".",\n'
+     '                               suffix=".tmp")\n'
+     '    try:\n'
+     '        with os.fdopen(fd, "w", encoding="utf-8") as f:\n'
+     '            json.dump(data, f, **dump_kwargs)\n'
+     '            f.flush()\n'
+     '            os.fsync(f.fileno())\n'
+     '        os.replace(tmp, path)\n',
+     '    tmp = path + ".x.tmp"\n'
+     '    fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)\n'
+     '    try:\n'
+     '        with os.fdopen(fd, "w", encoding="utf-8") as f:\n'
+     '            json.dump(data, f, **dump_kwargs)\n'
+     '            f.flush()\n'
+     '            os.fsync(f.fileno())\n'
+     '        os.chmod(tmp, 0o600)\n'
+     '        os.replace(tmp, path)\n',
+     "test_state_file_modes.py"),
 
     ("an unreadable pin list means protected, not unprotected",
      "app/container_store.py",
@@ -4462,10 +4484,8 @@ GUARDED = [
 
     ("Telegram /check <name> names the hosts that did not answer",
      'app/telegram_bot.py',
-     '        # before the check starts on the ones that did.\n'
-     '        tail = self._lookup_tail(bool(selections), first_err, unreachable)\n',
-     '        # before the check starts on the ones that did.\n'
-     '        tail = self._lookup_tail(bool(selections), first_err, [])\n',
+     '                 for gone in (unreachable if in_status else ())]\n',
+     '                 for gone in ()]\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("Telegram /update <name> names the hosts that did not answer",
@@ -5606,18 +5626,14 @@ GUARDED = [
 
     ("Telegram /check takes the cache",
      'app/telegram_bot.py',
-     '            use_cache=True,\n'
-     '            debug_sink=self, hint=True, on_host=_report, t=self.t)\n',
-     '            use_cache=False,\n'
-     '            debug_sink=self, hint=True, on_host=_report, t=self.t)\n',
+     '            use_cache=True, raise_alone=False,\n            debug_sink=self, hint=True, on_host=_report, t=self.t)\n',
+     '            use_cache=False, raise_alone=False,\n            debug_sink=self, hint=True, on_host=_report, t=self.t)\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("Telegram /check --dry-run takes the cache",
      'app/telegram_bot.py',
-     '            use_cache=True,\n'
-     '            debug_sink=self, on_host=_dry, t=self.t)\n',
-     '            use_cache=False,\n'
-     '            debug_sink=self, on_host=_dry, t=self.t)\n',
+     '            use_cache=True, raise_alone=False,\n            debug_sink=self, on_host=_dry, t=self.t)\n',
+     '            use_cache=False, raise_alone=False,\n            debug_sink=self, on_host=_dry, t=self.t)\n',
      'test_telegram_dispatch_matrix.py'),
 
     ("Telegram /check <name>'s check takes the cache",
@@ -9197,15 +9213,147 @@ GUARDED = [
     # UX1 followup: the supergroup notice rode on the next message, often
     # a batch's status, and the first edit replaced it (measured on
     # 5fbae27 on all four opening paths). A status sent again went out in
-    # two parts with a label over 185 characters, and an edit with one
-    # over 193 was longer than Telegram takes. Each applied by hand in a
-    # copy, red, no traceback.
+    # two parts with a label over 185 characters, and an edit with a long
+    # one was longer than Telegram takes (measured with 300; 193 is the
+    # arithmetic, 3900 + 3 + L > 4096, not a measurement). Each applied by
+    # hand in a copy, red, no traceback.
     ("the supergroup notice is a message of its own, not on top of the next",
      "app/telegram_bot.py",
-     "            self.send_message(self.t(\"chat_migrated\", old=self.config.chat_id,\n"
-     "                                     new=self._migrated_chat_id))\n",
-     "            text = (self.t(\"chat_migrated\", old=self.config.chat_id,\n"
-     "                           new=self._migrated_chat_id) + \"\\n\\n\" + text)\n",
+     '            if not self.send_message(self.t("chat_migrated",\n                                            old=self.config.chat_id,\n                                            new=self._migrated_chat_id),\n                                     once=True):\n                self._migration_notice_pending = True\n',
+     '            text = (self.t("chat_migrated", old=self.config.chat_id,\n                           new=self._migrated_chat_id) + "\\n\\n" + text)\n',
+     "test_live_status.py"),
+    # should-fix batch (29.11.): the notice costs one short attempt while
+    # Telegram is down, and stays pending when it does not go out.
+    # UX3: a tapped button's row partner stays beside it. Guarded by
+    # test_update_buttons, not by test_update_button_scope (measured in
+    # the review of a6ab4ab: the scope test stays green).
+    # T7: verify.py and the ratchet share one live lock per machine.
+    # UX5: a single-host /check whose daemon does not answer says so.
+    # UX5: a flag command's write on a host that does not list its
+    # containers says the sentence, in both chats.
+    # UX6: the drain's result lines, the one-section pass, the job line
+    # in front of "already queued".
+    # UX8: an "Update all" where everything is held does not toast "starting".
+    # UX9: a check summary too long for one message loses no host.
+    ("/check <name> on several hosts says the lookup's dead hosts in its status",
+     "app/telegram_bot.py",
+     "        in_status = bool(selections) and bool(targets)\n",
+     "        in_status = False\n",
+     "test_check_status.py"),
+    ("…already done in the opening",
+     "app/telegram_bot.py",
+     "        status.lines.extend(str(x) for x in done)\n",
+     "        pass\n",
+     "test_check_status.py"),
+    ("…and as a message when there is no status to show them",
+     "app/telegram_bot.py",
+     '            # No status to show them in: said now, as before UX9.\n            self.send_message("\\n".join(_dead))\n',
+     '            # No status to show them in: said now, as before UX9.\n            pass\n',
+     "test_check_status.py"),
+    ("the hosts a check summary leaves out go in a message of their own",
+     "app/live_status.py",
+     '                if cut:\n                    self.sender.send_message("\\n".join(self.lines[:cut]))\n',
+     '                if False:\n                    self.sender.send_message("\\n".join(self.lines[:cut]))\n',
+     "test_check_status.py"),
+    ("…counted by the summary's own cut",
+     "app/live_status.py",
+     "    return text[:limit], dropped\n",
+     "    return text[:limit], 0\n",
+     "test_check_status.py"),
+    ("the drain reads a queued key's labels once, not again in run_keys",
+     "app/update_engine.py",
+     "            held_asked=True)\n",
+     "            held_asked=False)\n",
+     "test_held_tap_words.py"),
+    ("…run_keys does not ask again when the caller has",
+     "app/update_engine.py",
+     "                    if self._manages_host(host_name) and not held_asked:\n",
+     "                    if self._manages_host(host_name):\n",
+     "test_held_tap_words.py"),
+    ("the toast of an Update all where every entry is held does not say it starts",
+     "app/telegram_bot.py",
+     '            decide("held" if quiet_run else "started")\n',
+     '            decide("started")\n',
+     "test_held_tap_words.py"),
+    ("a drain on one host leaves @host off its result lines",
+     "app/update_engine.py",
+     "        return [(self.one, raw)] if self.one else raw\n",
+     "        return raw\n",
+     "test_queue_progress.py"),
+    ("a pass where one host of several auto-updates names it in the closing heading",
+     "app/telegram_bot.py",
+     '        if len(p.sections) == 1:\n            _head = self.t("autoupdate_done_on", host=p.sections[0][0])\n',
+     '        if False:\n            _head = self.t("autoupdate_done_on", host=p.sections[0][0])\n',
+     "test_queue_progress.py"),
+    ("a second tap on a queued container names the running job first",
+     "app/telegram_bot.py",
+     '        if key in ("update_queued", "update_already_queued"):\n',
+     '        if key in ("update_queued",):\n',
+     "test_queue_progress.py"),
+    ("…and so does the Web's already-queued banner",
+     "app/web_ui.py",
+     '                    _text = " ".join(_jobs + [t(\n                        "web_update_already_queued",\n',
+     '                    _text = " ".join([t(\n                        "web_update_already_queued",\n',
+     "test_queue_progress.py"),
+    ("a flag write on a host that did not answer says what the host did",
+     "app/container_flags.py",
+     '        return None, Reply("", ok=False, lost=failure)\n',
+     '        return None, Reply("chan_list_failed", {"error": str(failure)[:80]}, ok=False)\n',
+     "test_telegram_dispatch_matrix.py"),
+    ("…as Telegram's one sentence for a host that did not answer",
+     "app/telegram_bot.py",
+     "                    hostslib.dead_words(r.host, r.lost, self.t) + hint)\n",
+     "                    str(r.lost) + hint)\n",
+     "test_telegram_dispatch_matrix.py"),
+    ("…and Discord's",
+     "app/discord_bot.py",
+     "                lines.append(hostslib.dead_words(r.host, r.lost, self.t))\n",
+     "                lines.append(str(r.lost))\n",
+     "test_discord_dispatch_matrix.py"),
+    ("the scheduler's stand-in for a single host is the local host",
+     "app/scheduler.py",
+     '                name=host_name or "local", is_local=not host_name)\n',
+     '                name=host_name or "local", is_local=False)\n',
+     "test_dead_host_line.py"),
+    ("a plain /check on one host whose daemon does not answer says the sentence",
+     "app/telegram_bot.py",
+     "            use_cache=True, raise_alone=False,\n            debug_sink=self, hint=True, on_host=_report, t=self.t)\n",
+     "            use_cache=True,\n            debug_sink=self, hint=True, on_host=_report, t=self.t)\n",
+     "test_dead_host_line.py"),
+    ("…and no \"all up to date\" behind it",
+     "app/telegram_bot.py",
+     "        if not self._multi() and failed:\n",
+     "        if False:\n",
+     "test_dead_host_line.py"),
+    ("…the dry run too",
+     "app/telegram_bot.py",
+     "            use_cache=True, raise_alone=False,\n            debug_sink=self, on_host=_dry, t=self.t)\n",
+     "            use_cache=True,\n            debug_sink=self, on_host=_dry, t=self.t)\n",
+     "test_dead_host_line.py"),
+    ("…also without \"all up to date\"",
+     "app/telegram_bot.py",
+     "        if not found and not pins_said and not (failed and not targets):\n",
+     "        if not found and not pins_said:\n",
+     "test_dead_host_line.py"),
+    ("the live lock is one file for the whole machine, not one per runner",
+     "scripts/suitepool.py",
+     'LOCK = os.path.join(tempfile.gettempdir(), "docksentry-suite-live.lock")\n',
+     'LOCK = os.path.join(tempfile.mkdtemp(), "docksentry-suite-live.lock")\n',
+     "test_suite_runner.py"),
+    ("a tapped update button keeps its row partner beside it",
+     "app/telegram_bot.py",
+     "            if new_row:\n                keyboard.append(new_row)\n",
+     "            keyboard.extend([b] for b in new_row)\n",
+     "test_update_buttons.py"),
+    ("…sent in one attempt, nothing held",
+     "app/telegram_bot.py",
+     "                                     once=True):\n                self._migration_notice_pending = True\n",
+     "                                     once=False):\n                self._migration_notice_pending = True\n",
+     "test_live_status.py"),
+    ("…and kept for the next message when it does not go out",
+     "app/telegram_bot.py",
+     "                                     once=True):\n                self._migration_notice_pending = True\n",
+     "                                     once=True):\n                pass\n",
      "test_live_status.py"),
     ("a status sent again is one message, never split (`single`)",
      "app/live_status.py",
@@ -9601,10 +9749,8 @@ GUARDED = [
      'test_dead_host_line.py'),
     ("Telegram dry run: the same sentence",
      "app/telegram_bot.py",
-     "                # reported — same rule the scheduler follows (#7).\n"
-     "                if container_flags.host_lost(hc.error):\n",
-     "                # reported — same rule the scheduler follows (#7).\n"
-     "                if False:\n",
+     '                # single-host install is told too, as for /check.\n                failed = True\n                if container_flags.host_lost(hc.error):\n',
+     '                # single-host install is told too, as for /check.\n                failed = True\n                if False:\n',
      "test_dead_host_line.py"),
     ("Telegram scoped /check: the same sentence",
      "app/telegram_bot.py",
@@ -9900,10 +10046,8 @@ GUARDED = [
      'test_queue_progress.py'),
     ("a scheduled pass over several hosts opens one status for all of them",
      "app/scheduler.py",
-     "        # (UX6); closed below, after the last host.\n"
-     "        auto_pass = self._auto_pass_begin()\n",
-     "        # (UX6); closed below, after the last host.\n"
-     "        auto_pass = None\n",
+     '        # resumed pass closes it (`_resume_deferred_check`).\n        auto_pass = self._auto_pass_begin()\n',
+     '        # resumed pass closes it (`_resume_deferred_check`).\n        auto_pass = None\n',
      "test_queue_progress.py"),
     ('…the deferred check after a restart too',
      'app/scheduler.py',
@@ -10035,10 +10179,8 @@ GUARDED = [
      'test_held_tap_words.py'),
     ("…only on a host this engine manages, not with the local checker's pins",
      'app/update_engine.py',
-     '                    if self._manages_host(host_name):\n'
-     '                        why = self._held_now(key, checker_for(key),\n',
-     '                    if True:\n'
-     '                        why = self._held_now(key, checker_for(key),\n',
+     '                    if self._manages_host(host_name) and not held_asked:\n                        why = self._held_now(key, checker_for(key),\n',
+     '                    if not held_asked:\n                        why = self._held_now(key, checker_for(key),\n',
      'test_held_tap_words.py'),
     ("…and only for a pin, an exclusion or a label: anything else stays 'not_pending'",
      'app/update_engine.py',
@@ -10130,15 +10272,13 @@ GUARDED = [
      'test_check_status.py'),
     ('…an edit that raises costs the status, not the check',
      'app/live_status.py',
-     '            return self.live is not None and self.live.show(self.text())\n'
-     '        except Exception as e:                              # noqa: BLE001\n',
-     '            return self.live is not None and self.live.show(self.text())\n'
-     '        except ZeroDivisionError as e:\n',
+     '            return True\n        except Exception as e:                              # noqa: BLE001\n',
+     '            return True\n        except ZeroDivisionError as e:\n',
      'test_check_status.py'),
     ('…a line the status could not show is said on its own',
      'app/live_status.py',
-     '            return self.live is not None and self.live.show(self.text())\n',
-     '            return self.live is not None and (self.live.show(self.text()) or True)\n',
+     '            if self.live is None or not self.live.show(self.text()):\n                return False\n',
+     '            if self.live is None:\n                return False\n            self.live.show(self.text())\n',
      'test_check_status.py'),
     ("…a single-host install keeps 'Checking for updates...' and no status",
      'app/telegram_bot.py',
@@ -10192,12 +10332,8 @@ GUARDED = [
      'test_check_status.py'),
     ('…a host whose check failed is a line in the status',
      'app/telegram_bot.py',
-     '                self._check_line(\n'
-     '                    status,\n'
-     '                    self.t("host_check_failed", host=host.name,\n',
-     '                self._check_line(\n'
-     '                    None,\n'
-     '                    self.t("host_check_failed", host=host.name,\n',
+     '                self._check_line(\n                    status,\n                    self.t("host_check_failed", host=name,\n',
+     '                self._check_line(\n                    None,\n                    self.t("host_check_failed", host=name,\n',
      'test_check_status.py'),
     ("…a failed host's hint right under its line",
      'app/telegram_bot.py',
@@ -10255,33 +10391,13 @@ GUARDED = [
      'test_check_status.py'),
     ('…a dead host is a line in the status (dry run)',
      'app/telegram_bot.py',
-     '                # reported — same rule the scheduler follows (#7).\n'
-     '                if container_flags.host_lost(hc.error):\n'
-     '                    _dead = self._dead_line(hc.host, hc.error)\n'
-     '                    self._check_line(status, _dead, _dead)\n',
-     '                # reported — same rule the scheduler follows (#7).\n'
-     '                if container_flags.host_lost(hc.error):\n'
-     '                    _dead = self._dead_line(hc.host, hc.error)\n'
-     '                    self._check_line(None, _dead, _dead)\n',
+     '                failed = True\n                if container_flags.host_lost(hc.error):\n                    _dead = self._dead_line(hc.host, hc.error)\n                    self._check_line(status, _dead, _dead)\n',
+     '                failed = True\n                if container_flags.host_lost(hc.error):\n                    _dead = self._dead_line(hc.host, hc.error)\n                    self._check_line(None, _dead, _dead)\n',
      'test_check_status.py'),
     ('…a failed host is a line in the status (dry run)',
      'app/telegram_bot.py',
-     '                # reported — same rule the scheduler follows (#7).\n'
-     '                if container_flags.host_lost(hc.error):\n'
-     '                    _dead = self._dead_line(hc.host, hc.error)\n'
-     '                    self._check_line(status, _dead, _dead)\n'
-     '                    return\n'
-     '                _failed = self.t("host_check_failed", host=hc.host.name,\n'
-     '                                 error=human(hc.error, self.t))\n'
-     '                self._check_line(status, _failed, _failed)\n',
-     '                # reported — same rule the scheduler follows (#7).\n'
-     '                if container_flags.host_lost(hc.error):\n'
-     '                    _dead = self._dead_line(hc.host, hc.error)\n'
-     '                    self._check_line(status, _dead, _dead)\n'
-     '                    return\n'
-     '                _failed = self.t("host_check_failed", host=hc.host.name,\n'
-     '                                 error=human(hc.error, self.t))\n'
-     '                self._check_line(None, _failed, _failed)\n',
+     '                _failed = self.t("host_check_failed", host=name,\n                                 error=human(hc.error, self.t))\n                self._check_line(status, _failed, _failed)\n',
+     '                _failed = self.t("host_check_failed", host=name,\n                                 error=human(hc.error, self.t))\n                self._check_line(None, _failed, _failed)\n',
      'test_check_status.py'),
     ("…'not checked' for an unreadable pin list (dry run)",
      'app/telegram_bot.py',
@@ -10316,8 +10432,8 @@ GUARDED = [
      'test_check_status.py'),
     ('/check <name> on several hosts: one status over the hosts that answered',
      'app/telegram_bot.py',
-     '            [host for host, _ in selections] if targets else None)\n',
-     '            None)\n',
+     '            + [host for host, _ in selections] if targets else None,\n',
+     '            + [host for host, _ in selections] if False else None,\n',
      'test_check_status.py'),
     ('…a host lost inside its check is a line in the status (/check <name>)',
      'app/telegram_bot.py',
@@ -12362,6 +12478,28 @@ GUARDED = [
      '        planned = True\n',
      '        pass\n',
      'test_allow_list_restore_matrix.py'),
+    # should-fix batch (29.11.): a blank entry is no name, and Telegram
+    # and Discord read a list of blanks the opposite way.
+    ('a blank entry in an allow list is no name',
+     'app/config.py',
+     '        if key in OPEN_WHEN_EMPTY:\n            kept = [v for v in kept if not _blank(v)]\n',
+     '        if False:\n            kept = [v for v in kept if not _blank(v)]\n',
+     'test_allow_list_restore_matrix.py'),
+    ('…and a list of nothing but blanks is not taken as it is',
+     'app/config.py',
+     '            and [u for u in value if not _blank(u)]):\n',
+     '            and True):\n',
+     'test_allow_list_restore_matrix.py'),
+    ('…"everyone" is asked the way the list\'s own gate reads it',
+     'app/config.py',
+     '    if key == "discord_allowed_users":\n        return not current\n',
+     '    if False:\n        return not current\n',
+     'test_allow_list_restore_matrix.py'),
+    ('…and the restore names the list it weighs',
+     'app/config.py',
+     '            and _lets_everyone_in(current, key)\n',
+     '            and _lets_everyone_in(current)\n',
+     'test_allow_list_restore_matrix.py'),
     ('a failed restore puts the "no password" choice back too',
      'app/backup.py',
      '            for key in list(values) + ["web_auth_disabled"]:\n',
@@ -12528,8 +12666,8 @@ GUARDED = [
      'test_docker_auth_line.py'),
     ('…and names the registries it has credentials for',
      'app/main.py',
-     '    if names:\n        lines.append(f"Docker auth: credentials for',
-     '    if False:\n        lines.append(f"Docker auth: credentials for',
+     '    if both:\n        lines.append(f"Docker auth: credentials for "',
+     '    if False:\n        lines.append(f"Docker auth: credentials for "',
      'test_docker_auth_line.py'),
     ('…an identity token counts as credentials',
      'app/main.py',
@@ -12548,18 +12686,35 @@ GUARDED = [
      'test_docker_auth_line.py'),
     ('…but an entry with none of them is not',
      'app/main.py',
-     '                        v.get(k) for k in _AUTH_FIELDS)})',
-     '                        v for k in _AUTH_FIELDS)})',
+     '                v.get(k) for k in _AUTH_FIELDS)):\n',
+     '                v for k in _AUTH_FIELDS)):\n',
      'test_docker_auth_line.py'),
     ('…never what is stored for them',
      'app/main.py',
-     '    names = sorted({_registry_name(k) for k, v in\n',
-     '    names = sorted({_registry_name(k) + "=" + str(v.get("auth")) for k, v in\n',
+     '            both.add(name)\n',
+     '            both.add(name + "=" + str(v.get("auth")))\n',
      'test_docker_auth_line.py'),
     ('…and a credential helper the image lacks, with what it does to a pull',
      'app/main.py',
      '        if shutil.which(prog):\n',
      '        if True:\n',
+     'test_docker_auth_line.py'),
+    # should-fix batch (29.11.): a helper that is there, Docker Hub under
+    # a key docker pull does not read, fields only docker pull uses.
+    ('…a credential helper the image has is not called missing',
+     'app/main.py',
+     '        if shutil.which(prog):\n',
+     '        if False:\n',
+     'test_docker_auth_line.py'),
+    ('Docker Hub credentials under a key docker pull does not read are said so',
+     'app/main.py',
+     '        if name == "docker.io" and key != _HUB_KEY:\n',
+     '        if False:\n',
+     'test_docker_auth_line.py'),
+    ('…and a token docker pull uses but the update check does not is said so',
+     'app/main.py',
+     '        elif v.get("auth"):\n',
+     '        elif True:\n',
      'test_docker_auth_line.py'),
     ('…a per-registry helper too',
      'app/main.py',
@@ -12620,6 +12775,41 @@ GUARDED = [
      '            if key is not None and key in self._keys:\n                return False\n',
      '            if False:\n                return False\n',
      'test_scheduler_offthread.py'),
+    ("…and so is the line that says it is back",
+     "app/scheduler.py",
+     "                    self._post(self._host_recovered, host_name)\n",
+     "                    self._host_recovered(host_name)\n",
+     "test_scheduler_offthread.py"),
+    ('…the report of the cleanup behind a disk warning is sent off the loop',
+     'app/scheduler.py',
+     '            self._post(self._announce_disk_cleanup, cmsg)\n',
+     '            self._announce_disk_cleanup(cmsg)\n',
+     'test_scheduler_offthread.py'),
+    ("a cleanup after the pass that raises does not end the scheduler",
+     'app/scheduler.py',
+     '            except Exception as e:\n                print(f"Auto cleanup error: {e}")\n',
+     '            except ZeroDivisionError as e:\n                print(f"Auto cleanup error: {e}")\n',
+     'test_scheduler_pass_core.py'),
+    ("the cron pass closes its status whatever leaves the walk",
+     'app/scheduler.py',
+     '        finally:\n            self._auto_pass_end(auto_pass)\n\n',
+     '        except BaseException:\n            raise\n        self._auto_pass_end(auto_pass)\n\n',
+     'test_scheduler_pass_core.py'),
+    ("a host skipped in its cooldown is reported without a read's next try",
+     'app/scheduler.py',
+     '        raw = (err.reason if isinstance(err, hostslib.StillUnreachable)\n               else err)\n',
+     '        raw = err\n',
+     'test_scheduler_dead_hosts.py'),
+    ("…and logged without it",
+     'app/scheduler.py',
+     '                said = (e.reason if isinstance(e, hostslib.StillUnreachable)\n                        else e)\n',
+     '                said = e\n',
+     'test_scheduler_dead_hosts.py'),
+    ("the swap hands the helper the log path quoted",
+     'app/selfupdate.py',
+     '        run_script = logged_script(update_script, ctx.config.data_dir)\n',
+     '        run_script = f"({update_script}) > {ctx.config.data_dir}/selfupdate_helper.log 2>&1"\n',
+     'test_selfupdate_logpath.py'),
     ('…the disk warning is sent off the loop',
      'app/scheduler.py',
      '        self._post(self._announce_disk_warning, msg)\n',
@@ -13390,6 +13580,11 @@ GUARDED = [
      '    table[token] = dict(record, user=user, created=now)\n',
      '    table[token] = dict(record, user=user, created=0)\n',
      'test_stop_confirms.py'),
+    ("…in a copy, not in the caller's record",
+     'app/confirm.py',
+     '    table[token] = dict(record, user=user, created=now)\n',
+     '    record.update(user=user, created=now); table[token] = record\n',
+     'test_confirm_core.py'),
     ("the gate refuses somebody else's press",
      'app/confirm.py',
      '    if not owned_by(rec, who):\n        return NOT_YOURS, rec\n',
@@ -13562,6 +13757,68 @@ GUARDED = [
      "app/telegram_bot.py",
      "        if older:\n            print(selfupdate.not_backwards_line(own_image, older))\n",
      "        if False:\n            print(selfupdate.not_backwards_line(own_image, older))\n",
+     "test_selfupdate_major_jump.py"),
+    # S2 review: a refused upload is read first, so the refusal arrives;
+    # the two clauses of the gate no test noticed going.
+    ("a large upload refused for its missing setup code still gets its answer",
+     "app/web_ui.py",
+     "            self._drain_unread_body(path)\n            ctype = (self.headers.get(\"Content-Type\", \"\") or \"\").lower()\n            mode = ",
+     "            ctype = (self.headers.get(\"Content-Type\", \"\") or \"\").lower()\n            mode = ",
+     "test_setup_code_gate.py"),
+    ("a webhook to an IPv4 address written as one number, hex or octal is checked as that address",
+     "app/web_ui.py",
+     "        return ipaddress.ip_address(socket.inet_aton(host))\n",
+     "        return None\n",
+     "test_web_webhook_probe.py"),
+    ("a loggable setting's address credential is masked where it is shown",
+     "app/config.py",
+     "        value = _masked(key, value)\n        if isinstance(value, bool):\n",
+     "        if isinstance(value, bool):\n",
+     "test_backup_secrets.py"),
+    ("…masked by the one list of secrets",
+     "app/config.py",
+     "    if not secret_settings.is_secret(key, value):\n        return value\n",
+     "    if True:\n        return value\n",
+     "test_backup_secrets.py"),
+    ("/help backup says what the chat's bundle leaves out",
+     "app/lang/en.json",
+     "_Passwords and tokens are left out of this file: the Web UI password, bot tokens, webhook URLs and addresses with credentials in them.",
+     "_The file contains your saved settings, which includes webhook URLs and the Web UI password hash.",
+     "test_backup_secrets.py"),
+    ("the wizard page's header has no button the setup-code gate refuses",
+     "app/web_ui.py",
+     '            if needs_setup_code(config):\n                ui_mode_form = selfupdate_html = ""\n',
+     '            if False:\n                ui_mode_form = selfupdate_html = ""\n',
+     "test_setup_code_gate.py"),
+    ("a form that brings X-Setup-Code is answered as a fetch, with the reason",
+     "app/web_ui.py",
+     '                    and not self.headers.get("X-Setup-Code"))\n',
+     '                    and True)\n',
+     "test_setup_code_gate.py"),
+    ("a form body over the POST cap is not read for its setup code",
+     "app/web_ui.py",
+     '            if not 0 < length <= MAX_POST_BYTES:\n                return ""\n            body = self.rfile.read(length)\n            self.rfile = _ReplayedBody(body, self.rfile)\n',
+     '            if not 0 < length:\n                return ""\n            body = self.rfile.read(length)\n            self.rfile = _ReplayedBody(body, self.rfile)\n',
+     "test_setup_code_gate.py"),
+    ("the automatic self-update swaps nothing when the inspect after the pull fails",
+     "app/telegram_bot.py",
+     "        if new_inspect.returncode != 0 or not new_id:\n            print(f\"Selfupdate check: FAILED",
+     "        if False:\n            print(f\"Selfupdate check: FAILED",
+     "test_selfupdate_major_jump.py"),
+    ("…and the log line names the compose tag as a way back, for installs without a chat",
+     "app/selfupdate.py",
+     '    back = (f"/selfupdate {older} in Telegram or Discord, or {compose}"\n',
+     '    back = (f"/selfupdate {older}"\n',
+     "test_selfupdate_major_jump.py"),
+    ("the tag guard's history check reaches the 2.20 tags",
+     "scripts/test_release_tag_guard.py",
+     'SHIPPED = r"^v(2\\.[1-9][0-9]+|[3-9]|[1-9][0-9]+)\\."\n',
+     'SHIPPED = r"^v(2\\.1[0-9]+|[3-9]|[1-9][0-9]+)\\."\n',
+     "test_release_tag_guard.py"),
+    ("…nor does the manual one",
+     "app/selfupdate.py",
+     "    if new_inspect.returncode != 0 or not new_id:\n        ctx.send_message(",
+     "    if False:\n        ctx.send_message(",
      "test_selfupdate_major_jump.py"),
     ("…while an image whose label is no version is not called older",
      "app/selfupdate.py",
