@@ -17,13 +17,18 @@ What holds now, on the real handler (`webprobe.Instance`):
     on the form and on Basic Auth alike;
   * the same for the current password in Settings and for the export
     with secrets, which ask `webauth.verify` too;
-  * an API token with a non-ASCII character is refused, not a crash;
+  * an API token with a non-ASCII character is refused, not a crash,
+    and a right one gets in, in the query and in the Bearer header
+    (which the server reads as latin-1, so the handler undoes that);
   * nothing a client can send makes the comparison raise — not even a
     lone surrogate, which no encoding accepts as it is.
 """
 
+import http.client
+import io
 import os
 import sys
+import threading
 import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -155,5 +160,88 @@ r = tok.request("GET", "/metrics", headers={"Authorization": "Bearer ä"},
 checks["…in the Bearer header too"] = r.status == 401
 r = tok.request("GET", "/metrics?token=abc123", addr="10.2.3.3")
 checks["…and the right token still gets in (200)"] = r.status == 200
+
+# A right token with an umlaut. http.server reads header values as
+# latin-1, so the UTF-8 bytes of "ä" reach the handler as "Ã¤"; webprobe
+# takes headers as str and would skip that step, so the header goes
+# through http.client.parse_headers here, the way the server reads it.
+cfg = w.real_config(password="hunter2")
+cfg.api_tokens = ["grafana:täst"]
+uml = w.Instance(cfg)
+wire = http.client.parse_headers(
+    io.BytesIO("Authorization: Bearer täst\r\n\r\n".encode("utf-8")))
+r = uml.request("GET", "/metrics",
+                headers={"Authorization": wire["Authorization"]},
+                addr="10.2.3.4")
+checks["a right umlaut token in the Bearer header, as the server reads "
+       "it off the wire, gets in (200)"] = r.status == 200
+r = uml.request("GET", "/metrics?token=t%C3%A4st", addr="10.2.3.5")
+checks["…and in the query (200)"] = r.status == 200
+wire = http.client.parse_headers(
+    io.BytesIO("Authorization: Bearer tast\r\n\r\n".encode("utf-8")))
+r = uml.request("GET", "/metrics",
+                headers={"Authorization": wire["Authorization"]},
+                addr="10.2.3.6")
+checks["…a wrong one in the header is still refused (401)"] = (
+    r.status == 401)
+# A header value that is not UTF-8 (latin-1 "ä" as one byte) stays as
+# the server read it, as it always did: here that is the right token.
+wire = http.client.parse_headers(
+    io.BytesIO(b"Authorization: Bearer t\xe4st\r\n\r\n"))
+r = uml.request("GET", "/metrics",
+                headers={"Authorization": wire["Authorization"]},
+                addr="10.2.3.7")
+checks["…a header that is not UTF-8 is read as latin-1, as before (200)"] = (
+    r.status == 200)
+wire = http.client.parse_headers(
+    io.BytesIO(b"Authorization: Bearer t\xe4\xe4st\r\n\r\n"))
+r = uml.request("GET", "/metrics",
+                headers={"Authorization": wire["Authorization"]},
+                addr="10.2.3.8")
+checks["…and a wrong one of those is refused, not a crash (401)"] = (
+    r.status == 401)
+
+# The same through a real socket, so the server's own header parsing is
+# in the path and not my stand-in for it. http.client would send a str
+# header as latin-1, so the value goes out as UTF-8 bytes, as curl does.
+cls = web_ui.create_handler(
+    cfg, checker=None, bot=types.SimpleNamespace(t=None, enabled=False),
+    store=None, restart_discord=lambda *a, **k: (True, "", ""))
+srv = web_ui._QuietHTTPServer(("127.0.0.1", 0), cls)
+srv.sessions = webauth.SessionStore(idle_seconds=3600, max_seconds=86400)
+srv.audit, srv.token_seen, srv.debug = None, {}, False
+raised = []
+# What a request thread raises is kept, not printed: a traceback in the
+# output would make this file look crashed rather than red.
+srv.handle_error = lambda *_a: raised.append(sys.exc_info()[0].__name__)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+port = srv.server_address[1]
+live = {}
+try:
+    for label, value in (("right", "Bearer täst".encode("utf-8")),
+                         ("wrong", "Bearer tüst".encode("utf-8"))):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            c.request("GET", "/metrics",
+                      headers={"Host": f"127.0.0.1:{port}",
+                               "Authorization": value})
+            resp = c.getresponse()
+            resp.read()
+            live[label] = resp.status
+        except Exception as e:
+            # A handler that raises closes the connection without an
+            # answer: that is a red check here, not a crash of the file.
+            live[label] = type(e).__name__
+        finally:
+            c.close()
+finally:
+    srv.shutdown()
+    srv.server_close()
+checks["over a real socket, the right umlaut token as UTF-8 in the Bearer "
+       f"header gets in ({live.get('right')})"] = live.get("right") == 200
+checks["…and a wrong umlaut token over the socket is refused "
+       f"({live.get('wrong')})"] = live.get("wrong") == 401
+checks[f"…and no request thread raised ({', '.join(raised) or 'none'})"] = (
+    not raised)
 
 sys.exit(w.report(checks))

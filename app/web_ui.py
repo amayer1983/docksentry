@@ -1095,6 +1095,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             auth = self.headers.get("Authorization", "")
             if auth.startswith("Bearer "):
                 supplied = auth[7:].strip()
+                # http.server reads header values as latin-1, so a
+                # token with an umlaut sent as UTF-8 arrives as "Ã¤".
+                # Undo that; a value that is not UTF-8 stays as read.
+                try:
+                    supplied = supplied.encode("latin-1").decode("utf-8")
+                except UnicodeError:
+                    pass
             if not supplied:
                 q = parse_qs(urlparse(self.path).query)
                 supplied = (q.get("token") or [""])[0].strip()

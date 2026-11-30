@@ -1846,6 +1846,23 @@ GUARDED = [
      "                if _hmac.compare_digest(token.strip(), supplied):\n",
      "test_web_signin_bytes.py"),
 
+    ("…and a right umlaut token in the Bearer header gets in, although "
+     "the server reads header values as latin-1",
+     "app/web_ui.py",
+     '                    supplied = supplied.encode("latin-1").decode("utf-8")\n',
+     "                    supplied = supplied\n",
+     "test_web_signin_bytes.py"),
+
+    ("…a Bearer value that is not UTF-8 stays as the server read it",
+     "app/web_ui.py",
+     '                    supplied = supplied.encode("latin-1").decode("utf-8")\n'
+     "                except UnicodeError:\n"
+     "                    pass\n",
+     '                    supplied = supplied.encode("latin-1").decode("utf-8")\n'
+     "                except UnicodeError:\n"
+     '                    supplied = ""\n',
+     "test_web_signin_bytes.py"),
+
     ("a compose recreate waits longer than the grace it grants",
      "app/update_checker.py",
      "        result = self.backend.run(up_cmd[1:], timeout=stop_grace + 120)",
