@@ -118,9 +118,16 @@ def validate_cron(expr):
     """Validate a 5-field cron expression. Returns (ok, error_message).
 
     Mirrors the parsing logic in `cron_matches` — if any field would
-    raise ValueError there at runtime, validation fails here. The Web UI
-    asks it on save, `config.check_setting` on loading settings.json.
-    Empty / blank expressions are rejected (cron is required).
+    raise ValueError there at runtime, validation fails here, and so
+    does a step of 0 (`*/0`, `1-5/0`), which `cron_matches` divides by.
+    Until 3.0 that one passed here and ended the scheduler thread with a
+    ZeroDivisionError on its next round (measured). The Web UI asks it on
+    save, in Settings and in the setup wizard, `config.check_setting` on
+    loading settings.json. Empty / blank expressions are rejected (cron
+    is required).
+
+    A value out of a field's range (`99` as the minute) still passes and
+    never fires; that is not what this checks.
     """
     if not expr or not expr.strip():
         return False, "empty"
@@ -136,9 +143,12 @@ def validate_cron(expr):
             if "/" in pattern and "-" in pattern.split("/")[0]:
                 range_part, step_part = pattern.split("/", 1)
                 start_s, end_s = range_part.split("-")
-                int(start_s); int(end_s); int(step_part)
+                int(start_s); int(end_s)
+                if int(step_part) == 0:
+                    raise ValueError("step 0")
             elif pattern.startswith("*/"):
-                int(pattern[2:])
+                if int(pattern[2:]) == 0:
+                    raise ValueError("step 0")
             elif "," in pattern:
                 for v in pattern.split(","):
                     int(v)
@@ -505,8 +515,25 @@ class Scheduler:
             box.drain(self.STOP_GRACE)
 
     def _matches_cron(self, now):
-        """Simple cron matching: minute hour day month weekday."""
-        return cron_matches(self.config.cron_schedule, now)
+        """Simple cron matching: minute hour day month weekday.
+
+        A schedule that raises here is one the checks let through: a
+        step of 0 did, until `validate_cron` turned it away, and the
+        uncaught ZeroDivisionError ended this thread — no checks, no
+        monitor, no disk check, no heartbeat after it (measured). Now it
+        counts as a schedule that can't be used: no pass runs, the rest
+        of the round goes on, and the log says it once per schedule.
+        """
+        expr = self.config.cron_schedule
+        try:
+            return cron_matches(expr, now)
+        except Exception as e:
+            if getattr(self, "_cron_unusable", None) != expr:
+                self._cron_unusable = expr
+                print(f"Schedule {expr!r} can't be read "
+                      f"({type(e).__name__}: {e}) — no scheduled check "
+                      f"runs until it is changed.", flush=True)
+            return False
 
     def _run(self):
         # Pre-claim the resumed minute if we just came back from a

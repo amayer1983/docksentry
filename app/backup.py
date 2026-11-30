@@ -727,7 +727,18 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
                 else:
                     setattr(config, key, value)
             not_back = []
+            # Only a file that differs from what it held before goes back.
+            # Putting back every file read was a second write per file: on
+            # a read-only data directory the first save failed with
+            # nothing changed, every put-back failed as well, and the
+            # answer was "only partly undone … may still hold the
+            # backup's data" about files nobody had touched (measured).
             for path, data in snapshot.items():
+                try:
+                    if _read_bytes(path) == data:
+                        continue
+                except OSError:
+                    pass
                 try:
                     _put_back(path, data)
                 except OSError:

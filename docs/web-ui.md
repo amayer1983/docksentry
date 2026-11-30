@@ -29,10 +29,16 @@ Connections (both have a field for it), a backup import, any button that
 changes something. Pages can be looked at without it. Neither the Telegram
 nor the Discord bot accepts `/restore` before that.
 
-Moving to a new machine: the normal backup has no password in it, so a new
-instance doesn't take it during setup. Set a password in the wizard first and
-restore the backup afterwards under Settings, or use the export with
-passwords and tokens.
+Moving to a new machine: during setup a new instance only takes a backup that
+brings the Web UI password along, and the export with passwords and tokens
+does. The normal backup has no password in it, and a password set as
+`WEB_PASSWORD` is in no export at all. With such a backup, finish the wizard
+first (a password, or the "no password" tick) and restore it afterwards under
+Settings. With the same `WEB_PASSWORD` set on the new machine, the wizard's
+restore button takes any backup.
+
+The wizard checks the schedule the way Settings does: one it can't read
+sends you back to the wizard, and nothing of the form is saved.
 
 Every page carries the same small toolbar in the header: theme, sign out, and
 an arrow button that updates **Docksentry itself** — it pulls the latest image

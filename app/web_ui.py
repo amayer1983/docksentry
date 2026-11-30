@@ -178,13 +178,18 @@ def _strip_md(text):
     NOT converted to <strong>/<code>. History details carry raw
     container logs, i.e. arbitrary upstream output, and turning parts
     of that into markup is how you grow an injection hole.
+
+    A star pair counts only around text that starts and ends without a
+    space, the way `*head*` is written. A cron schedule is not markup:
+    `0 18 * * *` in the schedule help came out as `0 18   *` on the
+    wizard and the Settings page (measured, all 16 languages).
     """
     if not text:
         return text
     import re
     text = text.replace("```", "")
     text = re.sub(r"`([^`]*)`", r"\1", text)
-    text = re.sub(r"\*([^*\n]+)\*", r"\1", text)
+    text = re.sub(r"\*(?=\S)([^*\n]*?\S)\*", r"\1", text)
     return text
 
 
@@ -3761,6 +3766,15 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                                 "web_password_current_wrong")))
                         return
 
+                # The schedule is checked the way Settings checks it,
+                # before anything of the form is applied. The wizard used
+                # to take any text: `0 9 * * MON` never fired, and the
+                # next start replaced it with CRON_SCHEDULE (measured).
+                _cron = (params.get("cron_schedule") or [""])[0].strip()
+                if _cron and not _validate_cron(_cron)[0]:
+                    self._send_redirect("/setup?cron=1")
+                    return
+
                 # Password — the first step, and the one thing the wizard
                 # will not let you skip past silently. Either a password
                 # (hashed here, never stored in the clear) or a deliberate
@@ -4344,6 +4358,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             # password — the JS gate is not the last word, the server is.
             pw_error = ("pw=1" in (self.path.split("?", 1)[1]
                                    if "?" in self.path else ""))
+            # …and for a schedule it couldn't use (`/api/wizard`).
+            cron_error = ("cron=1" in (self.path.split("?", 1)[1]
+                                       if "?" in self.path else ""))
             # `code=0` a missing or wrong setup code, `code=N` a pause of
             # N minutes (`/api/wizard`). Only a number is read, so the
             # sentence on the page is always one of ours.
@@ -4414,6 +4431,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <h3 style="font-size:15px;color:var(--accent);margin-bottom:8px">🔒 {t("web_setup_pw_title")}</h3>
 <p class="form-help" style="margin:0 0 12px 0">{t("web_setup_pw_intro")}</p>
 {'<p class="login-error">' + _e(t("web_setup_pw_required")) + '</p>' if pw_error else ''}
+{'<p class="login-error">' + _e(t("web_setup_cron_invalid")) + '</p>' if cron_error else ''}
 {'<p class="login-error">' + _e(code_error) + '</p>' if code_error else ''}
 {code_field}<label>{t("web_setup_pw_username")}</label>
 <input type="text" name="web_username" id="wiz-user" autocomplete="username" value="{_e(getattr(config, 'web_username', ''))}">
