@@ -1297,8 +1297,8 @@ GUARDED = [
 
     ("…and a held message answered 504 again is not sent a third time",
      "app/telegram_bot.py",
-     "        taken = _held and any(code == 504 for _p, code in unsent)",
-     "        taken = False",
+     "        taken = (_held or _notice) and any(code == 504\n",
+     "        taken = _notice and any(code == 504\n",
      "test_telegram_transient.py"),
 
     ("…which the retry queue is told as STOP, not as 'still down'",
@@ -9366,7 +9366,26 @@ GUARDED = [
      "test_live_status.py"),
     ("…its log says it comes with the next message, not the status line",
      "app/telegram_bot.py",
-     "        if unsent and once and not _held and _notice:\n",
+     "        elif unsent and once and not _held and _notice:\n",
+     "        elif False:\n",
+     "test_live_status.py"),
+    # should-fix batch (30.11.): a notice answered 504 may be in the chat
+    # already, so it is dropped like a held message answered 504 again
+    # (on 5430dfc it stayed pending and went out again in front of every
+    # later message, measured with _notice_while_down).
+    ("…dropped once when it is answered 504, it may have arrived",
+     "app/telegram_bot.py",
+     "        taken = (_held or _notice) and any(code == 504\n",
+     "        taken = _held and any(code == 504\n",
+     "test_live_status.py"),
+    ("…only a 504 counts as maybe arrived, a 503 keeps it pending",
+     "app/telegram_bot.py",
+     "        taken = (_held or _notice) and any(code == 504\n",
+     "        taken = (_held or _notice) and any(code\n",
+     "test_live_status.py"),
+    ("…and its log says it may have arrived, not that it did not go out",
+     "app/telegram_bot.py",
+     "        if taken and _notice:\n",
      "        if False:\n",
      "test_live_status.py"),
     # followup (30.11.): registry.hub.docker.com is a Docker Hub alias

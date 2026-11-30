@@ -1435,7 +1435,9 @@ class TelegramBot:
         `"rejected"`, `"taken"` (see `_redeliver`) or "".
 
         `_notice` is the supergroup notice going out on its own (with
-        `once`): its log lines say so instead of the status message's.
+        `once`): its log lines say so instead of the status message's,
+        and a 504 is "taken" for it as for `_held` — it may be in the
+        chat already, so the caller does not send it again.
 
         `_held` is the retry queue coming back with a message it kept —
         quiet hours, the label and the supergroup notice were settled when
@@ -1501,10 +1503,14 @@ class TelegramBot:
         # Telegram cannot be reached it would otherwise be a full send of
         # its own in front of this one, two send cycles and two messages
         # held (measured on dc152ce, test_live_status). What gets no
-        # answer stays pending for the next message. What Telegram refuses
-        # is dropped, as it was on dc152ce: kept pending, it cost two
-        # refused calls in front of every later message (measured on
-        # 2cc245d, test_live_status).
+        # answer or a temporary status other than 504 stays pending for
+        # the next message. What Telegram refuses is dropped, as it was on
+        # dc152ce: kept pending, it cost two refused calls in front of
+        # every later message (measured on 2cc245d, test_live_status). A
+        # 504 is dropped too: the notice may have landed, and kept pending
+        # it went out again in front of every later message during a 504
+        # burst (measured on 5430dfc, test_live_status) — the first
+        # attempt that may have been taken is the last, as in `_redeliver`.
         if (not _held and not once
                 and getattr(self, "_migration_notice_pending", False)):
             self._migration_notice_pending = False
@@ -1575,17 +1581,24 @@ class TelegramBot:
         # 504 may already be a copy in the chat, and the queue would keep
         # going for fifteen minutes. Measured before this: 93 sendMessage
         # attempts for one alert under 15 minutes of 504.
-        taken = _held and any(code == 504 for _p, code in unsent)
+        taken = (_held or _notice) and any(code == 504
+                                           for _p, code in unsent)
         self._last_send_problem = ("taken" if taken
                                    else "network" if unsent
                                    else "rejected" if rejected else "")
         for why in rejected:
             print(f"Telegram send failed: {why}")
-        if taken:
+        if taken and _notice:
+            print(f"Telegram: the supergroup notice was answered 504, so "
+                  f"it may have arrived — it is not sent again; if it is "
+                  f"not in the chat, set CHAT_ID="
+                  f"{getattr(self, '_migrated_chat_id', '')} (Settings › "
+                  f"Telegram, or your compose file)")
+        elif taken:
             print("Telegram send failed: the redelivery was answered 504 "
                   "too — it may have arrived already, so it is dropped "
                   "rather than sent again")
-        if unsent and once and not _held and _notice:
+        elif unsent and once and not _held and _notice:
             print("Telegram: the supergroup notice did not go out (no "
                   "answer or a temporary status) — it goes out with the "
                   "next message")

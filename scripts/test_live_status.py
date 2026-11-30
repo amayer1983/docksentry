@@ -723,7 +723,8 @@ checks["…which takes it once Telegram is back, before itself"] = (
 
 
 # A notice Telegram refuses, also without Markdown, is dropped once, as
-# it was on dc152ce: only "no answer" keeps it pending. Measured on
+# it was on dc152ce: only no answer or a temporary status other than 504
+# keeps it pending. Measured on
 # 2cc245d with this driver: it stayed pending and cost two refused calls
 # in front of every later message.
 def _notice_refused(n, _id=[400]):
@@ -749,6 +750,67 @@ checks["…and the log says it is refused and not sent again, with the "
     and "status message not sent again" not in _log
     and "Telegram: the supergroup notice was refused, so it is not sent "
         "again — set CHAT_ID=-1009" in _log)
+
+
+# A notice answered 504 may already be in the chat: the gateway gave up,
+# Telegram may have finished. The rule of `_redeliver` and api_call holds
+# for it too — the first attempt that may have been taken is the last.
+# Measured on 5430dfc with this driver (504 with a JSON body for every
+# notice call, ok otherwise): it stayed pending, three messages went out
+# as [notice, a, notice, b, notice, c], each notice logged as "did not go
+# out".
+def _notice_504(n, _id=[500]):
+    import urllib.error
+    if n == 1:
+        raise urllib.error.HTTPError(
+            "https://api.telegram.org/x", 504, "Gateway Timeout", {},
+            io.BytesIO(json.dumps({"ok": False, "error_code": 504,
+                                   "description": "Gateway Timeout"})
+                       .encode()))
+    _id[0] += 1
+    return _Resp(json.dumps({"ok": True,
+                             "result": {"message_id": _id[0]}}).encode())
+
+
+_c, _sl, _h, _pend, _later, _log = _notice_while_down(_notice_504)
+checks["a supergroup notice answered 504 is one attempt and not pending "
+       "afterwards; the message behind it goes out once"] = (
+    [("-1009" in t, to) for t, to in _c] == [(True, 15), (False, 60)]
+    and _c[-1][0] == "next" and _sl == [] and _h == [] and not _pend)
+checks["…the next message goes out without the 504 notice"] = (
+    [t for t, _to in _later] == ["later"])
+checks["…and the log says it may have arrived and is not sent again, "
+       "not that it did not go out"] = (
+    "did not go out" not in _log
+    and "status message not sent again" not in _log
+    and "Telegram: the supergroup notice was answered 504, so it may "
+        "have arrived — it is not sent again; if it is not in the chat, "
+        "set CHAT_ID=-1009" in _log)
+
+
+# Only the 504 is "maybe taken". A 503 is "not now" — nothing landed, so
+# the notice stays pending and comes with the next message.
+def _notice_503(n, _id=[600]):
+    import urllib.error
+    if n == 1:
+        raise urllib.error.HTTPError(
+            "https://api.telegram.org/x", 503, "Service Unavailable", {},
+            io.BytesIO(json.dumps({"ok": False, "error_code": 503,
+                                   "description": "Service Unavailable"})
+                       .encode()))
+    _id[0] += 1
+    return _Resp(json.dumps({"ok": True,
+                             "result": {"message_id": _id[0]}}).encode())
+
+
+_c, _sl, _h, _pend, _later, _log = _notice_while_down(_notice_503)
+checks["a supergroup notice answered 503 stays pending and comes with "
+       "the next message, before it"] = (
+    [("-1009" in t, to) for t, to in _c] == [(True, 15), (False, 60)]
+    and _pend and [("-1009" in t, t == "later") for t, _to in _later]
+    == [(True, False), (False, True)]
+    and "Telegram: the supergroup notice did not go out" in _log
+    and "answered 504" not in _log)
 
 # ═════ 4. a message that cannot be edited ══════════════════════════════
 bot, eng, w, tg, pl, reg, cfg = build(NINE, ids=False)
