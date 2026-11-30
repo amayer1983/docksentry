@@ -1863,6 +1863,42 @@ GUARDED = [
      '                    supplied = ""\n',
      "test_web_signin_bytes.py"),
 
+    ("a Basic Auth password sent as latin-1 is read as latin-1, not "
+     "refused and counted",
+     "app/webauth.py",
+     "    except UnicodeDecodeError:\n"
+     '        return raw.decode("latin-1")\n',
+     "    except UnicodeDecodeError:\n"
+     '        return raw.decode("utf-8", "replace")\n',
+     "test_web_signin_bytes.py"),
+
+    ("…while Basic Auth credentials are read as UTF-8 first",
+     "app/webauth.py",
+     "    try:\n"
+     '        return raw.decode("utf-8")\n',
+     "    try:\n"
+     '        return raw.decode("latin-1")\n',
+     "test_web_signin_bytes.py"),
+
+    ("Basic Auth sign-in decodes the credentials through basic_text",
+     "app/web_ui.py",
+     "                decoded = webauth.basic_text(auth[6:])\n",
+     '                decoded = __import__("base64").b64decode(auth[6:]).decode()\n',
+     "test_web_signin_bytes.py"),
+
+    ("the audit log names a Basic Auth user through basic_text too",
+     "app/web_ui.py",
+     '                    user = webauth.basic_text(hdr[6:]).split(":", 1)[0]\n',
+     '                    user = __import__("base64").b64decode(hdr[6:]).decode(\n'
+     '                        "utf-8", "replace").split(":", 1)[0]\n',
+     "test_web_signin_bytes.py"),
+
+    ("the Basic Auth 401 asks the browser for UTF-8 (RFC 7617)",
+     "app/web_ui.py",
+     """                                 'Basic realm="Docksentry", charset="UTF-8"')\n""",
+     """                                 'Basic realm="Docksentry"')\n""",
+     "test_web_signin_bytes.py"),
+
     ("a compose recreate waits longer than the grace it grants",
      "app/update_checker.py",
      "        result = self.backend.run(up_cmd[1:], timeout=stop_grace + 120)",

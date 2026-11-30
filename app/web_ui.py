@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Optional lightweight Web UI for configuration and status."""
 
-import base64
 import hashlib
 import hmac
 import html
@@ -1288,7 +1287,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 self._auth_paused = wait
                 return False
             try:
-                decoded = base64.b64decode(auth[6:]).decode()
+                decoded = webauth.basic_text(auth[6:])
                 user, pw = decoded.split(":", 1)
             except Exception:
                 user, pw = "", None
@@ -1395,8 +1394,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             from_page = bool(self.headers.get("Sec-Fetch-Mode"))
             self.send_response(401)
             if not from_page:
+                # charset: asks the browser for UTF-8 (RFC 7617).
                 self.send_header("WWW-Authenticate",
-                                 'Basic realm="Docksentry"')
+                                 'Basic realm="Docksentry", charset="UTF-8"')
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
             body = "<h1>401 - Login required</h1>"
@@ -2731,9 +2731,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             hdr = self.headers.get("Authorization", "")
             if hdr.startswith("Basic "):
                 try:
-                    import base64
-                    user = base64.b64decode(hdr[6:]).decode(
-                        "utf-8", "replace").split(":", 1)[0]
+                    user = webauth.basic_text(hdr[6:]).split(":", 1)[0]
                     if user:
                         return user, "web"
                 except Exception:

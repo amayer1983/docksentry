@@ -1545,6 +1545,7 @@ def main():
 # ── nothing (12 rows), the lock rows moved to POST /api/check (9), ──
 # ── new: POST /api/wizard_skip ×3, GET logout and cross-origin ─────
 # ── logout (15 rows); the security headers are out of the rows ──────
+# ── after F2: charset="UTF-8" on the 24 Basic Auth 401 rows ─────────
 EXPECTED = {
     # ── gate ────────────────────────────────────────────────────────
     # do_POST :2257 — /login first, then `_check_auth` (:938, Basic or
@@ -1556,16 +1557,19 @@ EXPECTED = {
     # Content-Length that is not a number a 400, unread; Basic Auth counts
     # failures per address like the form.
     ('multi', 'gate: no credentials'): {'steps': [{'do': 'POST /api/pin name=web auth=None',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local', 'web@nas']}},
     ('one', 'gate: no credentials'): {'steps': [{'do': 'POST /api/pin name=web auth=None',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local']}},
     ('headless', 'gate: no credentials'): {'steps': [{'do': 'POST /api/pin name=web auth=None',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local']}},
     ('multi', 'gate: no credentials, a page'): {'steps': [{'do': 'POST /settings auth=None',
                 'http': '302 | Location: /login?next=/settings'}],
@@ -1589,16 +1593,19 @@ EXPECTED = {
                         'Login required</h1>'}],
      'state': {'pending': ['web@local']}},
     ('multi', 'gate: wrong password'): {'steps': [{'do': "POST /api/pin name=web auth='wrong'",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local', 'web@nas']}},
     ('one', 'gate: wrong password'): {'steps': [{'do': "POST /api/pin name=web auth='wrong'",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local']}},
     ('headless', 'gate: wrong password'): {'steps': [{'do': "POST /api/pin name=web auth='wrong'",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local']}},
     ('multi', 'gate: cross-origin'): {'steps': [{'do': "POST /api/pin name=web origin='http://evil.example'",
                 'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
@@ -1760,16 +1767,19 @@ EXPECTED = {
                         'CSRF check failed</h1>'}],
      'state': {'pending': ['web@local']}},
     ('multi', 'gate: GET /api/check, no credentials'): {'steps': [{'do': 'GET /api/check auth=None',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local', 'web@nas']}},
     ('one', 'gate: GET /api/check, no credentials'): {'steps': [{'do': 'GET /api/check auth=None',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local']}},
     ('headless', 'gate: GET /api/check, no credentials'): {'steps': [{'do': 'GET /api/check auth=None',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local']}},
     # ── login ───────────────────────────────────────────────────────
     # :2261 → `_do_login` (:1756): CSRF-checked, no auth; a failure sleeps
@@ -1904,8 +1914,9 @@ EXPECTED = {
                 'http': '302 | Location: /login | Set-Cookie: ds_session=; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=0'},
                {'do': "POST /api/pin name=db auth='cookie'",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
@@ -1921,8 +1932,9 @@ EXPECTED = {
                 'http': '302 | Location: /login | Set-Cookie: ds_session=; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=0'},
                {'do': "POST /api/pin name=db auth='cookie'",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
@@ -1938,8 +1950,9 @@ EXPECTED = {
                 'http': '302 | Location: /login | Set-Cookie: ds_session=; Path=/; '
                         'HttpOnly; SameSite=Lax; Max-Age=0'},
                {'do': "POST /api/pin name=db auth='cookie'",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
@@ -2192,8 +2205,9 @@ EXPECTED = {
                         '/settings?error=Not%20saved%3A%20changing%20the%20password%20or%20the%20username%20needs%20the%20current%20password.'},
                {'do': 'POST /api/pin name=web', 'http': '303 | Location: /'},
                {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'},
                {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'sessions': 1,
@@ -2215,8 +2229,9 @@ EXPECTED = {
                         '/settings?error=Not%20saved%3A%20changing%20the%20password%20or%20the%20username%20needs%20the%20current%20password.'},
                {'do': 'POST /api/pin name=web', 'http': '303 | Location: /'},
                {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'},
                {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local'],
                'sessions': 1,
@@ -2238,8 +2253,9 @@ EXPECTED = {
                         '/settings?error=Not%20saved%3A%20changing%20the%20password%20or%20the%20username%20needs%20the%20current%20password.'},
                {'do': 'POST /api/pin name=web', 'http': '303 | Location: /'},
                {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'},
                {'do': "POST /api/pin name=db auth='cookie'", 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local'],
                'sessions': 1,
@@ -2304,13 +2320,15 @@ EXPECTED = {
                {'do': 'POST /settings web_password=newpw&web_password_current=secret',
                 'http': '303 | Location: /settings?saved=1'},
                {'do': 'POST /api/pin name=web',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'},
                {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
                 'http': '303 | Location: /'},
                {'do': "POST /api/pin name=db auth='cookie'",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
@@ -2329,13 +2347,15 @@ EXPECTED = {
                {'do': 'POST /settings web_password=newpw&web_password_current=secret',
                 'http': '303 | Location: /settings?saved=1'},
                {'do': 'POST /api/pin name=web',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'},
                {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
                 'http': '303 | Location: /'},
                {'do': "POST /api/pin name=db auth='cookie'",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
@@ -2354,13 +2374,15 @@ EXPECTED = {
                {'do': 'POST /settings web_password=newpw&web_password_current=secret',
                 'http': '303 | Location: /settings?saved=1'},
                {'do': 'POST /api/pin name=web',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'},
                {'do': "POST /api/pin name=web auth=('admin', 'newpw')",
                 'http': '303 | Location: /'},
                {'do': "POST /api/pin name=db auth='cookie'",
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'}],
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/login", "actor": "admin", "source": "web", '
                          '"target": "ok"}',
@@ -2376,8 +2398,9 @@ EXPECTED = {
     ('multi', 'settings: username set with the current password, then two names'): {'steps': [{'do': 'POST /settings web_username=alice&web_password_current=secret',
                 'http': '303 | Location: /settings?saved=1'},
                {'do': 'POST /api/pin name=web',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'},
                {'do': "POST /api/pin name=web auth=('alice', 'secret')",
                 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -2393,8 +2416,9 @@ EXPECTED = {
     ('one', 'settings: username set with the current password, then two names'): {'steps': [{'do': 'POST /settings web_username=alice&web_password_current=secret',
                 'http': '303 | Location: /settings?saved=1'},
                {'do': 'POST /api/pin name=web',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'},
                {'do': "POST /api/pin name=web auth=('alice', 'secret')",
                 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local'],
@@ -2410,8 +2434,9 @@ EXPECTED = {
     ('headless', 'settings: username set with the current password, then two names'): {'steps': [{'do': 'POST /settings web_username=alice&web_password_current=secret',
                 'http': '303 | Location: /settings?saved=1'},
                {'do': 'POST /api/pin name=web',
-                'http': '401 | WWW-Authenticate: Basic realm="Docksentry" | Content-Type: '
-                        'text/html; charset=utf-8 | body: <h1>401 - Login required</h1>'},
+                'http': '401 | WWW-Authenticate: Basic realm="Docksentry", charset="UTF-8" '
+                        '| Content-Type: text/html; charset=utf-8 | body: <h1>401 - Login '
+                        'required</h1>'},
                {'do': "POST /api/pin name=web auth=('alice', 'secret')",
                 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local'],

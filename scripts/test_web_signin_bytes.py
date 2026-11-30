@@ -22,6 +22,10 @@ What holds now, on the real handler (`webprobe.Instance`):
     (which the server reads as latin-1, so the handler undoes that);
   * nothing a client can send makes the comparison raise — not even a
     lone surrogate, which no encoding accepts as it is.
+  * Basic Auth credentials that are not UTF-8 are read as latin-1, so
+    an umlaut password a client sends that way gets in and counts no
+    failure; the 401 asks for UTF-8 with `charset="UTF-8"`, and the
+    audit log names such a user as sent.
 """
 
 import http.client
@@ -243,5 +247,61 @@ checks["…and a wrong umlaut token over the socket is refused "
        f"({live.get('wrong')})"] = live.get("wrong") == 401
 checks[f"…and no request thread raised ({', '.join(raised) or 'none'})"] = (
     not raised)
+
+
+# ── Basic Auth credentials that are not UTF-8 ────────────────────────
+# RFC 7617 leaves the encoding of user:password open unless the server
+# asks for UTF-8 with `charset="UTF-8"`; a client may send latin-1.
+# Measured on 12f15d3: the right Pässwort as latin-1 got 401 and
+# counted as a failure. Bytes that are not UTF-8 are read as latin-1
+# now, as the Bearer header already is.
+import base64  # noqa: E402
+
+
+def basic_as(text, encoding):
+    raw = base64.b64encode(text.encode(encoding)).decode("ascii")
+    return {"Authorization": f"Basic {raw}"}
+
+
+lat = w.Instance(w.real_config(password=PW))
+r = lat.request("GET", "/favicon.ico", addr="10.2.4.1",
+                headers=basic_as(f"admin:{PW}", "latin-1"))
+seen = lat.guard._seen.get("10.2.4.1")
+checks["the right non-ASCII password sent as latin-1 on Basic Auth gets "
+       f"in ({r.status})"] = r.status == 200
+checks["…and counts no failure toward the pause "
+       f"({seen[0] if seen else 0})"] = not seen or seen[0] == 0
+r = lat.request("GET", "/favicon.ico", addr="10.2.4.2",
+                headers=basic_as("admin:Pässwört", "latin-1"))
+seen = lat.guard._seen.get("10.2.4.2")
+checks["…a wrong one as latin-1 is refused (401) and counted once"] = (
+    r.status == 401 and bool(seen) and seen[0] == 1)
+r = named.request("GET", "/favicon.ico", addr="10.2.4.3",
+                  headers=basic_as("jörg:hunter2", "latin-1"))
+checks["…a non-ASCII username as latin-1 gets in too "
+       f"({r.status})"] = r.status == 200
+r = lat.request("GET", "/favicon.ico", addr="10.2.4.4")
+checks["the 401 asks for UTF-8 (charset=\"UTF-8\", RFC 7617): "
+       f"{r.headers.get('www-authenticate')!r}"] = (
+    r.headers.get("www-authenticate")
+    == 'Basic realm="Docksentry", charset="UTF-8"')
+
+
+def actor_for(inst, headers):
+    """What the audit log would name for a request with `headers`."""
+    h = inst.cls.__new__(inst.cls)
+    h.path, h.command = "/api/pin", "POST"
+    h.headers = dict({"Host": "x"}, **headers)
+    h.client_address = ("10.2.4.9", 50000)
+    h.server = inst.server
+    return calm(h._audit_actor)
+
+
+checks["the audit log names a latin-1 Basic Auth user as sent: "
+       f"{actor_for(named, basic_as('jörg:hunter2', 'latin-1'))!r}"] = (
+    actor_for(named, basic_as("jörg:hunter2", "latin-1"))
+    == ("jörg", "web"))
+checks["…and a UTF-8 one the same way"] = (
+    actor_for(named, basic_as("jörg:hunter2", "utf-8")) == ("jörg", "web"))
 
 sys.exit(w.report(checks))

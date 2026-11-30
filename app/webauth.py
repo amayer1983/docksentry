@@ -81,6 +81,22 @@ def utf8_bytes(value):
     return str(value).encode("utf-8", "surrogatepass")
 
 
+def basic_text(encoded):
+    """The `user:password` text of a Basic Auth header's base64 part.
+
+    RFC 7617 leaves the encoding open unless the server asks for UTF-8,
+    and a client may send latin-1: an umlaut password sent that way was
+    refused and counted as a failure (measured on 12f15d3). UTF-8 first;
+    bytes that are not UTF-8 are read as latin-1, which accepts any
+    byte. Raises only for base64 that does not decode.
+    """
+    raw = base64.b64decode(encoded)
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
+
+
 def verify(password, stored):
     """Does `password` match `stored`, in either form?
 
