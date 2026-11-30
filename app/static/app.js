@@ -475,7 +475,12 @@ function dsBackupImport(input) {
                 dsToast('Restored: ' + keys, 'success');
                 setTimeout(function() { location.reload(); }, 1200);
             } else {
-                dsToast('Import failed: ' + (data.error || 'unknown'), 'danger');
+                // Nothing was restored: a write that failed and was put
+                // back, a first run turning away a file without a
+                // password, a file that isn't a backup. The sentence says
+                // what to do, so it goes in the box that waits too, not
+                // in a toast that's gone before it's read.
+                alert('Import failed: ' + (data.error || 'unknown'));
                 input.value = '';
             }
         })

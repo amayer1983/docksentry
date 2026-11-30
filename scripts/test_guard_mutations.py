@@ -14083,6 +14083,11 @@ GUARDED = [
      '                var said = [data.notice].concat(data.errors || [])\n',
      '                var said = [data.notice]\n',
      'test_write_failed_says_so.py'),
+    ('…and an import that restored nothing says why in that box too',
+     'app/static/app.js',
+     "                alert('Import failed: ' + (data.error || 'unknown'));\n",
+     "                dsToast('Import failed: ' + (data.error || 'unknown'), 'danger');\n",
+     'test_write_failed_says_so.py'),
     ("the setup wizard that couldn't write settings doesn't say saved",
      'app/web_ui.py',
      '                    self._send_redirect("/settings?save_failed="\n'

@@ -398,6 +398,14 @@ checks["the import page puts the notice and every error in the box "
            _imp_js)) and bool(re.search(
                r"if \(said\.length\) \{\s*alert\([^;]*said[^;]*\);\s*"
                r"location\.reload\(\);\s*return;", _imp_js))
+# The answer above (500, "nothing was restored", naming the file) is what
+# the page gets when the write fails. A toast is gone before the sentence
+# is read; the failure goes in the box that waits, like the notice.
+_imp_else = _imp_js.split("} else {", 1)[1] if "} else {" in _imp_js else ""
+checks["…and an import that restored nothing says why in the box that "
+       "waits, not in a toast"] = bool(re.search(
+           r"^\s*alert\('Import failed: ' \+ \(data\.error \|\| 'unknown'\)\);",
+           _imp_else, re.M)) and "dsToast('Import failed" not in _imp_else
 
 # ── the setup wizard ─────────────────────────────────────────────────
 for extra, what, label in (
