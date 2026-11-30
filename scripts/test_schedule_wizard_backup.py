@@ -475,6 +475,51 @@ checks["an export with passwords and tokens (password set in the UI) "
        "restores in the wizard and finishes it"] = (
     k_st == 200 and kc.web_setup_done is True
     and webauth.verify("oldpw", kc.web_password))
+# A normal export does skip the rest when the old instance ran with the
+# "no password" tick: the tick travels in it (web_auth_disabled), and
+# the first-run gate lets it through. Measured on acf12ac: 200, open,
+# setup done. The sentences have to say so, not "finish the setup first".
+o_src = _data_dir()
+oc = _boot(o_src)
+_wizard(oc, "0 18 * * *")
+o_st_src = container_store.ContainerStore(oc)
+with contextlib.redirect_stdout(io.StringIO()):
+    o_st_src.save_pinned(["nginx"])
+    open_plain = backup.build(oc, o_st_src, "3.0.0")
+checks["a normal export of an instance with the tick carries the tick "
+       "and no password"] = (
+    (open_plain.get("settings") or {}).get("web_auth_disabled") is True
+    and not (open_plain.get("settings") or {}).get("web_password"))
+p_dir = _data_dir()
+pc = _boot(p_dir)
+p_st, p_ans = _import(pc, open_plain)
+checks["…it restores in the wizard, finishes the setup and stays open"] = (
+    p_st == 200 and p_ans.get("ok") is True
+    and p_ans.get("locked") is False and pc.web_setup_done is True
+    and container_store.ContainerStore(pc).get_pinned() == ["nginx"]
+    and web_ui.open_by_choice(_boot(p_dir)))
+# The name of the tick as the refusal already quotes it (pt quotes the
+# label's own word, "palavra-passe").
+TICK = {"ar": "«دون كلمة مرور»", "de": "„ohne Passwort“",
+        "en": "“no password”", "es": "«sin contraseña»",
+        "fr": "« sans mot de passe »", "hi": "“बिना पासवर्ड”",
+        "it": "«senza password»", "ja": "「パスワードなし」",
+        "ko": "'비밀번호 없이'", "nl": "„zonder wachtwoord”",
+        "pl": "„bez hasła”", "pt": "«sem palavra-passe»",
+        "ru": "«без пароля»", "tr": "“parolasız”", "uk": "«без пароля»",
+        "zh": "“无密码”"}
+checks["the wizard's restore intro says a normal backup of an instance "
+       "with the tick skips the rest too"] = (
+    "only if the old install ran with the “no password” tick" in INTRO)
+checks["…naming the tick, in every language"] = (
+    sorted(TICK) == LANGS
+    and all(TICK[c] in (_lang(c).get("web_setup_restore_intro") or "")
+            for c in LANGS))
+with open(os.path.join(os.path.dirname(__file__), "..", "docs", "web-ui.md"),
+          encoding="utf-8") as f:
+    WEB_UI_MD = " ".join(f.read().split())
+checks["docs/web-ui.md says the same about the normal backup and the tick"] = (
+    "only does if the old instance ran with the tick" in WEB_UI_MD)
 
 
 # ── A01: the rollback puts back what was written, and only that ───────

@@ -910,7 +910,7 @@
   "backup_failed": "⚠️ No se pudo crear la copia de seguridad: {error}",
   "backup_send_failed": "⚠️ La copia de seguridad se creó, pero Telegram no aceptó el archivo. Inténtalo de nuevo o descárgala desde la interfaz web en Configuración.",
   "backup_local_written": "💾 Copia de seguridad automática escrita: `{path}`",
-  "web_setup_restore_intro": "¿Vienes de otra instalación? Una exportación con contraseñas y tokens se restaura aquí y te salta el resto. Una copia normal no lleva contraseña, y una contraseña definida con WEB_PASSWORD no está en ninguna exportación: termina primero la configuración y restáurala después en Configuración.",
+  "web_setup_restore_intro": "¿Vienes de otra instalación? Una exportación con contraseñas y tokens se restaura aquí y te salta el resto. Una copia normal no lleva contraseña: aquí solo sirve si la instalación anterior funcionaba con la casilla «sin contraseña», y una contraseña definida con WEB_PASSWORD no está en ninguna exportación. Si no, termina primero la configuración y restáurala después en Configuración.",
   "web_setup_restore_btn": "Restaurar desde una copia",
   "web_status_view": "Página de estado",
   "web_status_view_hint": "Cómo se dibujan tus contenedores. La tabla muestra todas las acciones en cada fila y va bien en pantalla ancha. La lista muestra una fila por contenedor encabezada por si hay una actualización esperando, deja el resto en un panel de detalle y se lee bien en el móvil.",

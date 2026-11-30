@@ -910,7 +910,7 @@
   "backup_failed": "⚠️ Nie udało się utworzyć kopii zapasowej: {error}",
   "backup_send_failed": "⚠️ Kopia zapasowa powstała, ale Telegram nie przyjął pliku. Spróbuj ponownie albo pobierz ją z Web UI w Ustawieniach.",
   "backup_local_written": "💾 Zapisano automatyczną kopię zapasową: `{path}`",
-  "web_setup_restore_intro": "Przenosisz się z innej instalacji? Eksport z hasłami i tokenami przywrócisz tutaj i pominiesz resztę. Zwykła kopia nie zawiera hasła, a hasło ustawione przez WEB_PASSWORD nie trafia do żadnego eksportu: najpierw dokończ konfigurację, potem przywróć kopię w Ustawieniach.",
+  "web_setup_restore_intro": "Przenosisz się z innej instalacji? Eksport z hasłami i tokenami przywrócisz tutaj i pominiesz resztę. Zwykła kopia nie zawiera hasła: zadziała tutaj tylko wtedy, gdy stara instalacja działała z zaznaczonym „bez hasła”, a hasło ustawione przez WEB_PASSWORD nie trafia do żadnego eksportu. W przeciwnym razie najpierw dokończ konfigurację, potem przywróć kopię w Ustawieniach.",
   "web_setup_restore_btn": "Przywróć z kopii zapasowej",
   "web_status_view": "Strona statusu",
   "web_status_view_hint": "Jak rysowane są Twoje kontenery. Tabela pokazuje każdą akcję w każdym wierszu i pasuje do szerokiego ekranu. Lista daje jeden wiersz na kontener, zaczyna od tego, czy czeka aktualizacja, resztę chowa w panelu szczegółów i czyta się na telefonie.",

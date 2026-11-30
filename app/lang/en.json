@@ -910,7 +910,7 @@
   "backup_failed": "⚠️ Could not build the backup: {error}",
   "backup_send_failed": "⚠️ The backup was built but Telegram would not take the file. Try again, or download it from the Web UI under Settings.",
   "backup_local_written": "💾 Automatic backup written: `{path}`",
-  "web_setup_restore_intro": "Moving from another install? An export with passwords and tokens restores here and skips the rest of this. A normal backup has no password in it, and a password set as WEB_PASSWORD is in no export: finish the setup first, then restore it under Settings.",
+  "web_setup_restore_intro": "Moving from another install? An export with passwords and tokens restores here and skips the rest of this. A normal backup has no password in it, so it does the same only if the old install ran with the “no password” tick, and a password set as WEB_PASSWORD is in no export. Otherwise finish the setup first, then restore it under Settings.",
   "web_setup_restore_btn": "Restore from a backup",
   "web_status_view": "Status page",
   "web_status_view_hint": "How your containers are drawn. The table shows every action on every row and suits a wide screen. The list shows one row per container leading with whether an update is waiting, puts the rest in a detail panel, and reads on a phone.",

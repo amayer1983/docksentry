@@ -910,7 +910,7 @@
   "backup_failed": "⚠️ Yedek oluşturulamadı: {error}",
   "backup_send_failed": "⚠️ Yedek oluşturuldu ama Telegram dosyayı kabul etmedi. Tekrar deneyin ya da web arayüzünde Ayarlar altından indirin.",
   "backup_local_written": "💾 Otomatik yedek yazıldı: `{path}`",
-  "web_setup_restore_intro": "Başka bir kurulumdan mı geçiyorsun? Parolalar ve belirteçlerle yapılmış bir dışa aktarma burada geri yüklenir ve geri kalanı atlar. Normal bir yedekte parola yoktur, WEB_PASSWORD ile belirlenen bir parola da hiçbir dışa aktarmada yer almaz: önce kurulumu bitir, sonra yedeği Ayarlar altında geri yükle.",
+  "web_setup_restore_intro": "Başka bir kurulumdan mı geçiyorsun? Parolalar ve belirteçlerle yapılmış bir dışa aktarma burada geri yüklenir ve geri kalanı atlar. Normal bir yedekte parola yoktur; burada yalnızca eski kurulum “parolasız” seçeneğiyle çalışıyorsa işe yarar, WEB_PASSWORD ile belirlenen bir parola da hiçbir dışa aktarmada yer almaz. Aksi hâlde önce kurulumu bitir, sonra yedeği Ayarlar altında geri yükle.",
   "web_setup_restore_btn": "Yedekten geri yükle",
   "web_status_view": "Durum sayfası",
   "web_status_view_hint": "Konteynerlerin nasıl gösterileceği. Tablo her satırda her işlemi gösterir ve geniş ekrana uygundur. Liste ise konteyner başına tek satır gösterir, başta güncelleme bekleyip beklemediğini yazar, gerisini bir detay paneline koyar ve telefonda okunur.",

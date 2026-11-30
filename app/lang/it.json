@@ -910,7 +910,7 @@
   "backup_failed": "⚠️ Impossibile creare il backup: {error}",
   "backup_send_failed": "⚠️ Il backup è stato creato ma Telegram non ha accettato il file. Riprova, oppure scaricalo dall'interfaccia web sotto Impostazioni.",
   "backup_local_written": "💾 Backup automatico scritto: `{path}`",
-  "web_setup_restore_intro": "Arrivi da un'altra installazione? Un'esportazione con password e token si ripristina qui e salta il resto. Un backup normale non contiene password, e una password impostata con WEB_PASSWORD non è in nessuna esportazione: completa prima la configurazione, poi ripristinalo in Impostazioni.",
+  "web_setup_restore_intro": "Arrivi da un'altra installazione? Un'esportazione con password e token si ripristina qui e salta il resto. Un backup normale non contiene password: qui funziona solo se la vecchia installazione girava con la casella «senza password», e una password impostata con WEB_PASSWORD non è in nessuna esportazione. Altrimenti completa prima la configurazione, poi ripristinalo in Impostazioni.",
   "web_setup_restore_btn": "Ripristina da un backup",
   "web_status_view": "Pagina di stato",
   "web_status_view_hint": "Come vengono disegnati i tuoi container. La tabella mostra ogni azione su ogni riga e sta bene su schermi larghi. L'elenco mostra una riga per container aprendo con l'eventuale aggiornamento in attesa, mette il resto in un pannello di dettaglio e si legge anche da telefono.",

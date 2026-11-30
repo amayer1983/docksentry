@@ -910,7 +910,7 @@
   "backup_failed": "⚠️ 无法生成备份：{error}",
   "backup_send_failed": "⚠️ 备份已生成，但 Telegram 拒收该文件。请重试，或在 Web UI 的设置页下载。",
   "backup_local_written": "💾 已写入自动备份：`{path}`",
-  "web_setup_restore_intro": "从其他安装迁移过来？包含密码和令牌的导出可以在这里恢复，并跳过剩下的步骤。普通备份不含密码，通过 WEB_PASSWORD 设置的密码也不在任何导出中：请先完成设置，再在“设置”中恢复。",
+  "web_setup_restore_intro": "从其他安装迁移过来？包含密码和令牌的导出可以在这里恢复，并跳过剩下的步骤。普通备份不含密码，只有旧安装勾选了“无密码”运行时才能在这里恢复；通过 WEB_PASSWORD 设置的密码也不在任何导出中。其他情况请先完成设置，再在“设置”中恢复。",
   "web_setup_restore_btn": "从备份恢复",
   "web_status_view": "状态页",
   "web_status_view_hint": "容器怎么呈现。表格在每一行显示全部操作，适合宽屏。列表每个容器占一行，先写有没有待处理的更新，其余放进详情面板，在手机上也好读。",

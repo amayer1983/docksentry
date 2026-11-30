@@ -910,7 +910,7 @@
   "backup_failed": "⚠️ Impossible de créer la sauvegarde : {error}",
   "backup_send_failed": "⚠️ La sauvegarde a été créée mais Telegram a refusé le fichier. Réessayez, ou téléchargez-la depuis l'interface web sous Paramètres.",
   "backup_local_written": "💾 Sauvegarde automatique écrite : `{path}`",
-  "web_setup_restore_intro": "Vous venez d'une autre installation ? Un export avec mots de passe et jetons se restaure ici et vous fait passer le reste. Une sauvegarde normale ne contient pas de mot de passe, et un mot de passe défini par WEB_PASSWORD n'est dans aucun export : terminez d'abord la configuration, puis restaurez-la dans Paramètres.",
+  "web_setup_restore_intro": "Vous venez d'une autre installation ? Un export avec mots de passe et jetons se restaure ici et vous fait passer le reste. Une sauvegarde normale ne contient pas de mot de passe : elle ne passe ici que si l'ancienne installation tournait avec la case « sans mot de passe », et un mot de passe défini par WEB_PASSWORD n'est dans aucun export. Sinon, terminez d'abord la configuration, puis restaurez-la dans Paramètres.",
   "web_setup_restore_btn": "Restaurer depuis une sauvegarde",
   "web_status_view": "Page de statut",
   "web_status_view_hint": "La façon dont vos conteneurs sont affichés. Le tableau montre chaque action sur chaque ligne et convient à un écran large. La liste montre une ligne par conteneur en commençant par l'attente ou non d'une mise à jour, met le reste dans un panneau de détail, et se lit sur un téléphone.",

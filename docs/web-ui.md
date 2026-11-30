@@ -30,11 +30,12 @@ changes something. Pages can be looked at without it. Neither the Telegram
 nor the Discord bot accepts `/restore` before that.
 
 Moving to a new machine: during setup a new instance only takes a backup that
-brings the Web UI password along, and the export with passwords and tokens
-does. The normal backup has no password in it, and a password set as
-`WEB_PASSWORD` is in no export at all. With such a backup, finish the wizard
-first (a password, or the "no password" tick) and restore it afterwards under
-Settings. With the same `WEB_PASSWORD` set on the new machine, the wizard's
+settles the Web UI password, by bringing one along or the "no password" tick.
+The export with passwords and tokens brings the password. The normal backup
+has no password in it, so it only does if the old instance ran with the tick,
+and a password set as `WEB_PASSWORD` is in no export at all. With any other
+backup, finish the wizard first (a password, or the "no password" tick) and
+restore it afterwards under Settings. With the same `WEB_PASSWORD` set on the new machine, the wizard's
 restore button takes any backup.
 
 The wizard checks the schedule the way Settings does: one it can't read

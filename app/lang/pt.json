@@ -910,7 +910,7 @@
   "backup_failed": "⚠️ Não foi possível criar o backup: {error}",
   "backup_send_failed": "⚠️ O backup foi criado, mas o Telegram não aceitou o ficheiro. Tente de novo, ou transfira-o na interface web em Configurações.",
   "backup_local_written": "💾 Backup automático gravado: `{path}`",
-  "web_setup_restore_intro": "Vem de outra instalação? Uma exportação com palavras-passe e tokens restaura-se aqui e salta o resto. Um backup normal não contém palavra-passe, e uma definida em WEB_PASSWORD não está em nenhuma exportação: conclua primeiro a configuração e restaure-o depois em Configurações.",
+  "web_setup_restore_intro": "Vem de outra instalação? Uma exportação com palavras-passe e tokens restaura-se aqui e salta o resto. Um backup normal não contém palavra-passe: aqui só serve se a instalação antiga funcionava com a opção «sem palavra-passe», e uma palavra-passe definida em WEB_PASSWORD não está em nenhuma exportação. Caso contrário, conclua primeiro a configuração e restaure-o depois em Configurações.",
   "web_setup_restore_btn": "Restaurar a partir de um backup",
   "web_status_view": "Página de status",
   "web_status_view_hint": "Como os contentores são desenhados. A tabela mostra todas as ações em cada linha e dá-se bem com um ecrã largo. A lista mostra uma linha por contentor, começando por dizer se há uma atualização à espera, põe o resto num painel de detalhe e lê-se bem no telemóvel.",

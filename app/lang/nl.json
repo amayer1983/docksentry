@@ -910,7 +910,7 @@
   "backup_failed": "⚠️ Kon de back-up niet maken: {error}",
   "backup_send_failed": "⚠️ De back-up is gemaakt, maar Telegram accepteerde het bestand niet. Probeer het opnieuw, of download hem via de webinterface onder Instellingen.",
   "backup_local_written": "💾 Automatische back-up weggeschreven: `{path}`",
-  "web_setup_restore_intro": "Verhuis je vanaf een andere installatie? Een export met wachtwoorden en tokens zet je hier terug en slaat de rest over. Een normale back-up bevat geen wachtwoord, en een wachtwoord uit WEB_PASSWORD zit in geen enkele export: rond dan eerst de installatie af en zet de back-up daarna terug onder Instellingen.",
+  "web_setup_restore_intro": "Verhuis je vanaf een andere installatie? Een export met wachtwoorden en tokens zet je hier terug en slaat de rest over. Een normale back-up bevat geen wachtwoord: die werkt hier alleen als de oude installatie met het vinkje „zonder wachtwoord” draaide, en een wachtwoord uit WEB_PASSWORD zit in geen enkele export. Anders rond je eerst de installatie af en zet je de back-up daarna terug onder Instellingen.",
   "web_setup_restore_btn": "Terugzetten uit een back-up",
   "web_status_view": "Statuspagina",
   "web_status_view_hint": "Hoe je containers worden getekend. De tabel toont elke actie op elke rij en past bij een breed scherm. De lijst geeft één rij per container, begint met de vraag of er een update klaarstaat, zet de rest in een detailpaneel en leest prettig op een telefoon.",
