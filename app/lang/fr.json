@@ -674,6 +674,7 @@
   "recovery_restored": "🔧 Une mise à jour a été interrompue en plein basculement. {name} est resté arrêté sous un nom de sauvegarde ; il a été restauré et démarré.",
   "recovery_restored_not_started": "⚠️ Une mise à jour a été interrompue en plein basculement. {name} est resté arrêté sous un nom de sauvegarde ; il a été restauré, mais n'a pas démarré. Une intervention est nécessaire.",
   "recovery_restored_start_unanswered": "⚠️ Une mise à jour a été interrompue en plein basculement. {name} est resté arrêté sous un nom de sauvegarde ; il a été restauré, mais l'hôte n'a pas répondu au démarrage, on ne sait donc pas s'il tourne. À vérifier.",
+  "recovery_restore_unanswered": "⚠️ Une mise à jour de {name} a été interrompue en plein basculement. Le renommage de `{old}` vers son nom a été envoyé, mais l'hôte n'a pas répondu, on ne sait donc pas s'il est revenu. Tout reste en l'état ; le prochain démarrage de Docksentry vérifie à nouveau.",
   "recovery_stale": "🔧 Une mise à jour de {name} a été interrompue il y a plus d'un jour et `{old}` est toujours là. Non touché — trop ancien pour agir sans risque.",
   "recovery_failed": "⚠️ Une mise à jour de {name} a été interrompue et `{old}` n'a pas pu être restauré automatiquement. Une intervention est nécessaire.",
   "recovery_gone": "⚠️ Une mise à jour de {name} a été interrompue et ni le conteneur ni sa sauvegarde ne sont encore là.",

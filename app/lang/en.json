@@ -674,6 +674,7 @@
   "recovery_restored": "🔧 An update was interrupted mid-swap. {name} was left stopped under a backup name and has been restored and started.",
   "recovery_restored_not_started": "⚠️ An update was interrupted mid-swap. {name} was left stopped under a backup name and has been restored, but it did not start. It needs a hand.",
   "recovery_restored_start_unanswered": "⚠️ An update was interrupted mid-swap. {name} was left stopped under a backup name and has been restored, but its host did not answer the start, so whether it runs is not known. Check it.",
+  "recovery_restore_unanswered": "⚠️ An update to {name} was interrupted mid-swap. Putting `{old}` back under its name was sent, but its host did not answer, so whether it is back is not known. Everything stays as it is; the next start of Docksentry looks again.",
   "recovery_stale": "🔧 An update to {name} was interrupted more than a day ago and `{old}` is still there. Not touched — too old to act on safely.",
   "recovery_failed": "⚠️ An update to {name} was interrupted and `{old}` could not be restored automatically. It needs a hand.",
   "recovery_gone": "⚠️ An update to {name} was interrupted and neither the container nor its backup is there any more.",

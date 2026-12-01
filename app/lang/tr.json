@@ -674,6 +674,7 @@
   "recovery_restored": "🔧 Bir güncelleme takas sırasında yarıda kesildi. {name} yedek adı altında durdurulmuş halde kalmıştı; geri getirildi ve başlatıldı.",
   "recovery_restored_not_started": "⚠️ Bir güncelleme takas sırasında yarıda kesildi. {name} yedek adı altında durdurulmuş halde kalmıştı; geri getirildi ama başlamadı. Elle müdahale gerekiyor.",
   "recovery_restored_start_unanswered": "⚠️ Bir güncelleme takas sırasında yarıda kesildi. {name} yedek adı altında durdurulmuş halde kalmıştı; geri getirildi ama sunucu başlatma komutuna yanıt vermedi, bu yüzden çalışıp çalışmadığı bilinmiyor. Kontrol edin.",
+  "recovery_restore_unanswered": "⚠️ {name} güncellemesi takas sırasında yarıda kesildi. `{old}` adını geri almak için komut gönderildi ama sunucu yanıt vermedi, bu yüzden geri gelip gelmediği bilinmiyor. Her şey olduğu gibi kalıyor; Docksentry'nin bir sonraki başlangıcı yeniden bakacak.",
   "recovery_stale": "🔧 {name} güncellemesi bir günden uzun süre önce yarıda kesildi ve `{old}` hâlâ duruyor. Dokunulmadı — güvenle işlem yapmak için fazla eski.",
   "recovery_failed": "⚠️ {name} güncellemesi yarıda kesildi ve `{old}` kendiliğinden geri getirilemedi. Elle müdahale gerekiyor.",
   "recovery_gone": "⚠️ {name} güncellemesi yarıda kesildi ve ne konteyner ne de yedeği artık yerinde.",

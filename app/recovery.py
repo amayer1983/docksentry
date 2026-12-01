@@ -337,27 +337,66 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             clear_inflight(config, host, path)
             return _t("recovery_stale", name=label, old=old_name)
 
-        r = backend.rename(old_name, name, timeout=15)
-        if getattr(r, "returncode", 1) != 0:
-            clear_inflight(config, host, path)
-            return _t("recovery_failed", name=label, old=old_name)
-        # "Restored and started" only where the start said so (F7). A
+        # A rename that did not come back with exit 0 is looked at once
+        # (F7 Nachtrag). Any non-zero exit read as "could not be
+        # restored" and the note went — also where the link dropped after
+        # the rename went through (ssh exits 255) or the answer timed
+        # out: `name` was back, stopped, and nothing looked again
+        # (measured with the stand-in daemon of test_rollback_flap.py).
+        try:
+            r = backend.rename(old_name, name, timeout=15)
+            done = getattr(r, "returncode", 1) == 0
+        except subprocess.SubprocessError as e:
+            print(f"Recovery of {label}: the rename back got no answer "
+                  f"({str(e)[:200]})")
+            done = False
+        if not done:
+            try:
+                now = _names(backend)
+            except Exception as e:                          # noqa: BLE001
+                # Sent, and not known whether it happened: the note
+                # stays, as a kept note, so the next start finds `name`
+                # (and starts it) or `old_name` (and tries again). Left
+                # in the host's journal, a `name` found there alone reads
+                # as a finished swap and the note goes in silence.
+                print(f"Recovery of {label}: no answer whether the rename "
+                      f"back happened, the note stays ({str(e)[:200]})")
+                _keep_for_next_start(config, host, path, name)
+                return _t("recovery_restore_unanswered", name=label,
+                          old=old_name)
+            if not (name in now and old_name not in now):
+                clear_inflight(config, host, path)
+                return _t("recovery_failed", name=label, old=old_name)
+        # "Restored and started" only where the start said so (F7), or
+        # one look after a start that did not come back with exit 0. A
         # start the daemon refused read as a running container; one that
         # got no answer said `old_name` could not be restored, after it
         # had been (both measured with the stand-in daemon of
         # test_rollback_flap.py).
         try:
             s = backend.run(["start", name], timeout=60)
-        except subprocess.TimeoutExpired as e:
-            print(f"Recovery of {label}: restored, the start got no answer "
-                  f"({str(e)[:200]})")
-            clear_inflight(config, host, path)
-            return _t("recovery_restored_start_unanswered", name=label)
+            ok = getattr(s, "returncode", 1) == 0
+            why = str(getattr(s, "stderr", "") or "")
+            timed_out = False
+        except subprocess.SubprocessError as e:
+            ok, why = False, str(e)
+            timed_out = isinstance(e, subprocess.TimeoutExpired)
+        if not ok:
+            runs = _runs(backend, name)
+            # After a start that timed out only "it runs" counts, as in
+            # the update's rollback (`_start_and_look`).
+            ok = runs is True
+            if not ok and (runs is None or timed_out):
+                print(f"Recovery of {label}: restored, the start got no "
+                      f"answer ({why[:200]})")
+                clear_inflight(config, host, path)
+                return _t("recovery_restored_start_unanswered", name=label)
+            if not ok:
+                print(f"Recovery of {label}: restored, the start was "
+                      f"refused ({why[:200]})")
+                clear_inflight(config, host, path)
+                return _t("recovery_restored_not_started", name=label)
         clear_inflight(config, host, path)
-        if getattr(s, "returncode", 1) != 0:
-            print(f"Recovery of {label}: restored, the start was refused "
-                  f"({str(getattr(s, 'stderr', '') or '')[:200]})")
-            return _t("recovery_restored_not_started", name=label)
         return _t("recovery_restored", name=label)
     except Exception as e:                                  # pragma: no cover
         clear_inflight(config, host, path)
@@ -365,9 +404,13 @@ def recover_interrupted_update(config, backend, t=None, host=None,
 
 
 def note_age(rec):
-    """Seconds since the note `rec` was written; 0 where its time cannot
-    be read. Checked against `INFLIGHT_TRUST_SECONDS` here and where a
-    later update carries a kept note over (`_carry_over`)."""
+    """Seconds since the note `rec` was written. A note without `ts` (or
+    with `ts` 0 or None) counts from the epoch, so it is older than any
+    limit; one whose `ts` is not a number reads as 0, just written
+    (measured). Checked against `INFLIGHT_TRUST_SECONDS` here, where a
+    later update carries a kept note over (`_carry_over`), and before an
+    update clears a `<name>_old` a kept note points to
+    (`_kept_backup`)."""
     try:
         return time.time() - float(rec.get("ts") or 0)
     except (TypeError, ValueError):
@@ -431,6 +474,35 @@ def _is(backend, name, cid):
         return False
     return (getattr(r, "returncode", 1) == 0
             and (getattr(r, "stdout", "") or "").strip() == cid)
+
+
+def _runs(backend, name):
+    """Does `name` run? True, False, or None when the host does not
+    say."""
+    try:
+        r = backend.run(["inspect", "--format", "{{.State.Running}}", name],
+                        timeout=30)
+    except Exception:                                       # noqa: BLE001
+        return None
+    if getattr(r, "returncode", 1) != 0:
+        return None
+    return {"true": True, "false": False}.get(
+        (getattr(r, "stdout", "") or "").strip())
+
+
+def _keep_for_next_start(config, host, path, name):
+    """Leave the note at `path` (the host's journal where None) as a kept
+    note for `name` (`kept_path`), for the next start. Never raises."""
+    try:
+        if path:
+            return
+        src = inflight_path(config, host)
+        dst = kept_path(config, host, name)
+        if src and dst and os.path.exists(src):
+            os.replace(src, dst)
+    except OSError as e:
+        print(f"Recovery: could not keep the note for {name} (non-fatal): "
+              f"{e}")
 
 
 def _names(backend):

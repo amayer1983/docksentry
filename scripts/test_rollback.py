@@ -100,7 +100,7 @@ def _checker(backend):
     c._probe_id = lambda n: (
         None if n in backend.deaf
         else (backend.ids.get(n, "?") if n in backend.existing else ""))
-    c._rename_container = lambda src, dst: (
+    c._rename_container = lambda src, dst, unknown=False: (
         backend.rename(src, dst).returncode == 0)
     return c
 

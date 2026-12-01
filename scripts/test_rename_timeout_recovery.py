@@ -249,9 +249,17 @@ rb = srcslice.section(src2, "def _rollback_to_old", "\n    def ",
 checks["the rollback guards its remove"] = (
     rb is not None and "except subprocess.SubprocessError" in rb)
 checks["…renames through the timeout-tolerant helper"] = (
-    rb is not None and "self._rename_container(old_name, name)" in rb)
+    rb is not None
+    and "self._rename_container(old_name, name, unknown=True)" in rb)
+# The start moved into `_start_and_look` (F7 Nachtrag), which catches for
+# the rollback what it used to catch itself.
+sl = srcslice.section(src2, "def _start_and_look", "\n    def ",
+                      label="update_checker.py: _start_and_look")
 checks["…and never raises out of the handler that called it"] = (
-    rb is not None and rb.count("except subprocess.SubprocessError") >= 2)
+    rb is not None and rb.count("except subprocess.SubprocessError") >= 1
+    and "self._start_and_look(name)" in rb
+    and sl is not None and "except subprocess.SubprocessError" in sl
+    and "except subprocess.TimeoutExpired" in sl)
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

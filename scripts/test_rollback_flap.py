@@ -78,6 +78,8 @@ def R(rc=0, out="", err=""):
 
 
 ORIG, STALE, NEW = "id-web-original", "id-web-earlier", "id-web-new"
+# What ssh says when the link is refused before the call reaches the host.
+LINK_SSH = "ssh: connect to host nas port 22: Connection refused"
 
 
 class Flaky:
@@ -86,11 +88,14 @@ class Flaky:
     "reply" (the daemon did it, the answer was lost). Every other call
     answers. `refuse` holds calls the daemon refuses once (rc 1);
     `refuse_err` maps a call to the (rc, stderr) its refusal comes back
-    with instead, such as a link that failed fast."""
+    with instead, such as a link that failed fast. `after` maps a call to
+    cuts that only start once it has been made."""
     name = "nas"
 
-    def __init__(self, cuts=None, stale=False, refuse=(), refuse_err=None):
+    def __init__(self, cuts=None, stale=False, refuse=(), refuse_err=None,
+                 after=None):
         self.cuts = dict(cuts or {})
+        self.after = {k: dict(v) for k, v in (after or {}).items()}
         self.refuse = set(refuse)
         self.refuse_err = dict(refuse_err or {})
         self.state = {"web": ["running", ORIG]}
@@ -101,6 +106,7 @@ class Flaky:
     def _do(self, verb, target, act):
         self.calls.append((verb, target))
         how = self.cuts.pop((verb, target), None)
+        self.cuts.update(self.after.pop((verb, target), {}))
         if how == "lost":
             raise subprocess.TimeoutExpired(
                 ["docker", "-H", "ssh://nas", verb, target], 30)
@@ -312,6 +318,8 @@ TOLD = {
     "recovery_kept_both": _both,
     "recovery_rollback_unfinished": _both,
     "recovery_failed": lambda c: c["then_where"] == ["web_old"],
+    "recovery_restore_unanswered": (
+        lambda c: c["then_where"] in (["web"], ["web_old"])),
     "recovery_stale": lambda c: c["then_where"] == ["web_old"],
     "recovery_gone": lambda c: not c["then_where"],
 }
@@ -328,10 +336,12 @@ def told(c):
     return "?", False
 
 
-def cell(cuts, stale=False, health="healthy", refuse=(), refuse_err=None):
+def cell(cuts, stale=False, health="healthy", refuse=(), refuse_err=None,
+         after=None):
     data = tempfile.mkdtemp(prefix="f7-cell-")
     try:
-        d = Flaky(cuts, stale=stale, refuse=refuse, refuse_err=refuse_err)
+        d = Flaky(cuts, stale=stale, refuse=refuse, refuse_err=refuse_err,
+                  after=after)
         ok, msg = update_on(d, data, health=health)
         msg = str(msg)
         out = {"ok": ok, "msg": msg, "kept": bool(notes(data)),
@@ -342,6 +352,7 @@ def cell(cuts, stale=False, health="healthy", refuse=(), refuse_err=None):
         out["claim"] = what
         out["fits"] = bool(fits and fits(d))
         d.cuts.clear()
+        d.after.clear()
         d.refuse.clear()
         out["said"] = start_on(d, data)
         out["then_where"] = d.where(ORIG)
@@ -388,11 +399,21 @@ FAILED = ("the new container failed its health check",
           "the daemon refused the new container",
           "the new container runs the old image")
 _rows = []
+# Cells where the rename back or the start went through and its answer
+# came back as an ssh exit 255: (label, call, cell).
+_fast = []
+# Cells where the rollback's start timed out without reaching the daemon.
+_lost_start = []
 for call_label, call in CALLS:
     # The start also refused outright: "rolled back" was said whatever
-    # the start answered.
-    hows = (("lost", "reply", "refused") if call == ("start", "web")
-            else ("lost", "reply"))
+    # the start answered. "reply255": the rename back or the start went
+    # through and the link dropped before the answer, so ssh exits 255
+    # (F7 Nachtrag). Read as the daemon's refusal, the message said `web`
+    # was left stopped as `web_old`, or did not start, while it was back
+    # and running (review of 303e4ee, measured with this stand-in).
+    hows = {("start", "web"): ("lost", "reply", "refused", "reply255"),
+            ("rename", "web_old"): ("lost", "reply", "reply255"),
+            }.get(call, ("lost", "reply"))
     for how in hows:
         triggers = (TRIGGERS if call != ("rename", "web")
                     else [("it timed out", {}, "healthy")])
@@ -415,8 +436,58 @@ for call_label, call in CALLS:
                 label = (f"{call_label} {how}, rollback because "
                          f"{trig_label}, older `web_old` "
                          f"{'there' if stale else 'not there'}")
-                _rows.append((label, cell(cuts, stale=stale, health=health,
-                                          refuse=refuse)))
+                _c = cell(cuts, stale=stale, health=health, refuse=refuse)
+                _rows.append((label, _c))
+                if how in ("reply255", "reply") and call in (
+                        ("start", "web"), ("rename", "web_old")):
+                    _fast.append((label, call, _c))
+                if how == "lost" and call == ("start", "web"):
+                    _lost_start.append((label, _c))
+
+for label, call, c in _fast:
+    if call not in c["calls"]:
+        continue                # the rollback never got that far
+    # A timed-out answer too: the rollback looks once, and "it runs"
+    # settles it.
+    check(f"{label}: it went through, so the original runs as `web` and "
+          f"the message says so",
+          c["runs"] == ["web"] and c["claim"] == "running as `web`",
+          f"original under {c['where']} running {c['runs']}, claims "
+          f"{c['claim']!r}, msg {c['msg']!r}")
+
+# A start that timed out and did not happen: right after it `web` is not
+# running, but Docker carries on after we stop waiting, so that look does
+# not settle it. Said as not known, and the next start starts it.
+for label, c in _lost_start:
+    if ("start", "web") not in c["calls"]:
+        continue
+    check(f"{label}: said as a start without an answer, and the next start "
+          f"brings the original back",
+          "did not answer its start" in c["msg"]
+          and c["then_runs"] == ["web"],
+          f"msg {c['msg']!r}, said {c['said']!r}, runs {c['then_runs']}")
+
+# The same calls with an ssh exit 255 where the look after it gets no
+# answer either, and a start refused by the link before it reached the
+# daemon: said as what is known.
+for label, cuts, after, refuse, refuse_err, want in (
+        ("the rename back went through, its answer an ssh exit 255, and "
+         "the look after it lost", {("rename", "web_old"): "reply255"},
+         {("rename", "web_old"): {("inspect", "web"): "lost"}},
+         set(), None, "did not say whether `web_old` was put back"),
+        ("the start went through, its answer an ssh exit 255, and the "
+         "look after it lost", {("start", "web"): "reply255"},
+         {("start", "web"): {("inspect", "web"): "lost"}},
+         set(), None, "did not answer its start"),
+        ("the start refused by the link (ssh exit 255) before it reached "
+         "the daemon", {}, None, {("start", "web")},
+         {("start", "web"): (255, LINK_SSH)}, "did not start again")):
+    _c = cell(cuts, health="unhealthy", refuse=refuse,
+              refuse_err=refuse_err, after=after)
+    _rows.append((f"{label}, rollback because the new container failed "
+                  f"its health check", _c))
+    check(f"{label}: the message says {want!r}",
+          want in _c["msg"], f"msg {_c['msg']!r}")
 
 # ── 2c. A refusal that is not the daemon's answer ──────────────────────
 # A link that fails fast instead of timing out comes back with a non-zero
@@ -433,8 +504,7 @@ LINK = [
     ("error during connect", 1,
      'error during connect: Get "http://docker.example/v1.45/containers/'
      'web_old/json": dial tcp 10.0.0.2:2375: connect: connection refused'),
-    ("ssh exit 255", 255,
-     "ssh: connect to host nas port 22: Connection refused"),
+    ("ssh exit 255", 255, LINK_SSH),
     ("Cannot connect", 1,
      "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. "
      "Is the docker daemon running?"),
@@ -746,39 +816,395 @@ check("a dependent recreate that renamed nothing does not put an earlier "
       f"returned {_r!r}, names {sorted(d.state)}, earlier one under "
       f"{d.where(STALE)}")
 
+
+def dependent_on(d):
+    """The real `recreate_dependent` of `web` (in gluetun's network) on
+    `d`; notes under `d.data` when it has one."""
+    c = UpdateChecker.__new__(UpdateChecker)
+    c.config = types.SimpleNamespace(
+        docker_stop_timeout=10, debug=False, container_cli="docker",
+        inflight_file=os.path.join(getattr(d, "data", "") or "/nonexistent",
+                                   "update_inflight.json"))
+    c._backend = d
+    for n in ("_debug", "_trace"):
+        setattr(c, n, lambda *a, **k: None)
+    c._lifecycle_timeout = lambda: 30
+    c._get_image_defaults = lambda img: {}
+    c._image_config = lambda img: {}
+    c._cgroup_version = lambda backend: 2
+    c._build_run_args = lambda *a, **k: ["docker", "run", "-d", "web"]
+    sleep = update_checker.time.sleep
+    update_checker.time.sleep = lambda s: None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return c.recreate_dependent("web", "gluetun")
+    except Exception as e:                          # noqa: BLE001
+        return None, f"raised {type(e).__name__}: {e}"
+    finally:
+        update_checker.time.sleep = sleep
+
+
+def kept_note(data, **rec):
+    """Write a kept note for `web` on nas under `data`."""
+    _cfg = types.SimpleNamespace(
+        inflight_file=os.path.join(data, "update_inflight.json"))
+    note = {"name": "web", "old_name": "web_old", "host": "nas",
+            "ts": __import__("time").time()}
+    note.update(rec)
+    with open(recovery.kept_path(_cfg, "nas", "web"), "w",
+              encoding="utf-8") as f:
+        json.dump(note, f)
+
+
+def read_kept(data):
+    p = recovery.kept_path(types.SimpleNamespace(
+        inflight_file=os.path.join(data, "update_inflight.json")),
+        "nas", "web")
+    if not os.path.exists(p):
+        return None
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def age_kept(data, secs):
+    rec = read_kept(data)
+    if rec is not None:
+        rec["ts"] -= secs
+        kept_note(data, **rec)
+
+
+TOUCH = ("stop", "kill", "rm", "rename", "run", "start")
+UNFINISHED = en("recovery_rollback_unfinished", name="web @nas",
+                old="web_old")
+
+# ── 2d. A later update and the backup an earlier one kept ───────────────
+# The review of 303e4ee, measured with its probe (scratchpad
+# f7rev/probes/twice.py) and the real `_update_standalone` twice: the
+# first update fails its health check and gets no answer about
+# `web_old`, so nothing is touched — `web_old` the original, stopped,
+# `web` the broken new one, and a note for the next start. A second
+# update of `web` before that start (a retry, "Update all", the scheduled
+# pass) began with `rm -f web_old` and removed the original without a
+# word; failing too, it said "— rolled back" to the broken new one, and
+# the next start had nothing left to say. Now an update leaves a
+# `<name>_old` that a kept note younger than a day points to — or where
+# that cannot be told — where it is, and stops before touching anything.
+for _second, _cuts, _refuse in (
+        ("fails its health check too", {}, ()),
+        ("would go through", {}, ()),
+        ("gets no answer about `web_old` either",
+         {("inspect", "web_old"): "lost"}, ()),
+        ("finds the inspect of `web_old` refused by the link", {},
+         {("inspect", "web_old")})):
+    data = tempfile.mkdtemp(prefix="f7-twice-")
+    try:
+        d = Flaky({("inspect", "web_old"): "lost"})
+        _ok1, _m1 = update_on(d, data, health="unhealthy")
+        _first = {"where": d.where(ORIG), "new": d.runs(NEW)}
+        d.cuts.clear()
+        d.cuts.update(_cuts)
+        d.refuse = set(_refuse)
+        d.refuse_err = {("inspect", "web_old"): (255, LINK_SSH)}
+        _n = len(d.calls)
+        _ok2, _m2 = update_on(
+            d, data, health="unhealthy" if "health" in _second else "healthy")
+        _m2 = str(_m2)
+        _touched = [k for k in d.calls[_n:] if k[0] in TOUCH]
+        check(f"an update kept the original as `web_old`; a second one that "
+              f"{_second}: the original is still there, nothing is touched",
+              _first["where"] == ["web_old"] and d.where(ORIG) == ["web_old"]
+              and d.runs(NEW) == ["web"] and not _touched,
+              f"first left the original under {_first['where']}, now under "
+              f"{d.where(ORIG)}, calls that touched something {_touched}, "
+              f"msg {_m2!r}")
+        check(f"…the second says it stopped and why ({_second})",
+              _ok2 is False and _m2.startswith("Not updated:")
+              and "`web_old`" in _m2 and "rolled back" not in _m2,
+              f"ok {_ok2}, msg {_m2!r}")
+        _note = read_kept(data)
+        d.cuts.clear()
+        d.refuse.clear()
+        _said = start_on(d, data)
+        check(f"…the note is still there, and the next start says the "
+              f"update failed and its rollback did not finish, touching "
+              f"neither ({_second})",
+              _note is not None and _note.get("id") == ORIG
+              and _said == UNFINISHED and d.where(ORIG) == ["web_old"]
+              and d.where(NEW) == ["web"],
+              f"note {_note}, said {_said!r}, names {sorted(d.state)}")
+        check(f"…and the weekly report counts no rollback for it "
+              f"({_second})", weekly_counts([_m2]) == 0,
+              f"msg {_m2!r}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# The other way: a `web_old` no note points to is still cleared, as
+# before — an older run's leftover would make the rename fail.
+for label, pre, age, stale in (
+        ("no kept note, an older `web_old` from some earlier run", None, 0,
+         True),
+        # As decided: the note holds the backup for a day, as long as the
+        # start would still act on it (`INFLIGHT_TRUST_SECONDS`).
+        ("a kept note older than a day that names it", {"id": STALE},
+         recovery.INFLIGHT_TRUST_SECONDS + 3600, True),
+        ("a kept note that names another container (cut at the stop)",
+         {"id": ORIG, "ran": True, "rename_sent": False}, 0, True),
+        ("a kept note without an Id that says its update sent no rename",
+         {"ran": True, "rename_sent": False}, 0, True)):
+    data = tempfile.mkdtemp(prefix="f7-clear-")
+    try:
+        if pre is not None:
+            kept_note(data, **pre)
+            age_kept(data, age)
+        d = Flaky(stale=stale)
+        _ok, _msg = update_on(d, data)
+        check(f"{label}: the update clears it and goes through",
+              _ok is True and d.where(STALE) == [] and d.runs(NEW) == ["web"]
+              and ("rm", "web_old") in d.calls,
+              f"ok {_ok}, msg {str(_msg)!r}, names {sorted(d.state)}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# A kept note without an Id (written before F7) that does not say its
+# update never renamed: whether `web_old` is its backup cannot be told,
+# so it stays.
+data = tempfile.mkdtemp(prefix="f7-noid-")
+try:
+    kept_note(data, ran=True)
+    d = Flaky(stale=True)
+    _ok, _msg = update_on(d, data)
+    check("a kept note without an Id, a `web_old` there: whether it is the "
+          "kept backup cannot be told, so nothing is touched",
+          _ok is False and d.where(STALE) == ["web_old"]
+          and d.runs(ORIG) == ["web"]
+          and not [k for k in d.calls if k[0] in TOUCH],
+          f"ok {_ok}, msg {str(_msg)!r}, names {sorted(d.state)}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# Cell D of the review: an earlier kept note for `web` (with its Id), an
+# older `web_old` the daemon would not clear, and this update's rename
+# lost. The note it kept had no Id, so the start took the stopped
+# original beside the older `web_old` for "both there, the new one may
+# never have started" and left it stopped. With the Id, the start knows
+# `web` is the original and starts it; the older one stays.
+data = tempfile.mkdtemp(prefix="f7-celld-")
+try:
+    kept_note(data, ran=True, id=ORIG)
+    d = Flaky({("rename", "web"): "lost"}, stale=True,
+              refuse={("rm", "web_old")})
+    _ok, _msg = update_on(d, data)
+    _note = read_kept(data)
+    d.cuts.clear()
+    d.refuse.clear()
+    _said = start_on(d, data)
+    check("an earlier kept note, an older `web_old`, the rename lost: the "
+          "note carries the Id, and the start brings the original back",
+          (_note or {}).get("id") == ORIG
+          and _said == en("recovery_kept_started", name="web @nas")
+          and d.runs(ORIG) == ["web"] and d.where(STALE) == ["web_old"],
+          f"note {_note}, said {_said!r}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# The same where the link went quiet while clearing the older
+# `web_old`, right after the stop: that note had no Id either.
+data = tempfile.mkdtemp(prefix="f7-celld2-")
+try:
+    kept_note(data, ran=True, id=ORIG)
+    d = Flaky({("rm", "web_old"): "lost"}, stale=True)
+    _ok, _msg = update_on(d, data)
+    _note = read_kept(data)
+    d.cuts.clear()
+    _said = start_on(d, data)
+    check("an earlier kept note, an older `web_old`, the link quiet while "
+          "clearing it: the note carries the Id, and the start brings the "
+          "original back",
+          (_note or {}).get("id") == ORIG
+          and _said == en("recovery_kept_started", name="web @nas")
+          and d.runs(ORIG) == ["web"] and d.where(STALE) == ["web_old"],
+          f"msg {str(_msg)!r}, note {_note}, said {_said!r}, names "
+          f"{d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# The dependent recreate (review of 303e4ee, scratchpad
+# f7rev/probes/dep.py): `docker run` created the new `web` and its start
+# was refused (a port in use), and the inspect of `web_old` got no
+# answer. Nothing is touched, as decided — and the message was only the
+# run's error, with no note: `recover_dependent` only acts where `web` is
+# gone, so nothing ever looked again, and the next recreate of the
+# sidecar removed the original. The message names both, a note is kept,
+# and a second recreate leaves the original alone.
+data = tempfile.mkdtemp(prefix="f7-dep-")
+try:
+    d = Created({("inspect", "web_old"): "lost"}, refuse={("run", "web")})
+    d.data = data
+    _ok, _msg = dependent_on(d)
+    _msg = str(_msg)
+    _note = read_kept(data)
+    check("a dependent: run created `web` and its start was refused, no "
+          "answer about `web_old`: the message names both and says it needs "
+          "a hand",
+          _ok is False and "`web_old`" in _msg and "`web`" in _msg
+          and "needs a hand" in _msg and d.where(ORIG) == ["web_old"],
+          f"ok {_ok}, msg {_msg!r}, names {d.state}")
+    check("…and a note is kept, with the Id of the original",
+          (_note or {}).get("id") == ORIG and _note.get("failed") is True,
+          f"note {_note}")
+    d.cuts.clear()
+    d.refuse.clear()
+    _n = len(d.calls)
+    _ok2, _msg2 = dependent_on(d)
+    _touched = [k for k in d.calls[_n:] if k[0] in TOUCH]
+    check("…a second recreate of the sidecar leaves the original alone and "
+          "says so",
+          _ok2 is False and d.where(ORIG) == ["web_old"] and not _touched
+          and "`web_old`" in str(_msg2),
+          f"ok {_ok2}, msg {_msg2!r}, touched {_touched}, names {d.state}")
+    _said = start_on(d, data)
+    check("…and the next start says what the message said, touching "
+          "neither",
+          _said == UNFINISHED and d.where(ORIG) == ["web_old"]
+          and d.where(NEW) == ["web"],
+          f"said {_said!r}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+# A dependent whose rollback could not rename `web_old` back (refused):
+# the message says where it is, and the note brings it back at the next
+# start. It said the run's error alone.
+data = tempfile.mkdtemp(prefix="f7-dep-left-")
+try:
+    d = Flaky(refuse={("run", "web"), ("rename", "web_old")})
+    d.data = data
+    _ok, _msg = dependent_on(d)
+    _note = read_kept(data)
+    d.refuse.clear()
+    _said = start_on(d, data)
+    check("a dependent whose rollback could not rename `web_old` back: the "
+          "message says so, and the next start puts it back",
+          _ok is False and "could not be put back" in str(_msg)
+          and _note is not None
+          and _said == en("recovery_restored", name="web @nas")
+          and d.runs(ORIG) == ["web"],
+          f"msg {_msg!r}, note {_note}, said {_said!r}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+# The other way for the sidecar: an older `web_old` and no note — cleared
+# and recreated, as before.
+d = Flaky(stale=True)
+_ok, _msg = dependent_on(d)
+check("a dependent with an older `web_old` and no note: cleared and "
+      "recreated",
+      _ok is True and d.where(STALE) == [] and d.where(NEW) == ["web"],
+      f"ok {_ok}, msg {_msg!r}, names {d.state}")
+
 # ── 3. The restore branch of the start ──────────────────────────────────
 # A note, only `web_old` there: the start renames it back and starts it.
 # It said "restored and started" without reading the start's answer.
+def restore_at_start(kept, cuts=(), refuse=(), refuse_err=None,
+                     after=None):
+    """The start finds a note (a kept one, or the host's journal) and
+    only `web_old`; `cuts`/`refuse` on its calls. Returns what it said,
+    the daemon and whether the note is still there."""
+    data = tempfile.mkdtemp(prefix="f7-start-")
+    try:
+        cfg = types.SimpleNamespace(
+            inflight_file=os.path.join(data, "update_inflight.json"))
+        path = (recovery.kept_path(cfg, "nas", "web") if kept
+                else recovery.inflight_path(cfg, "nas"))
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"name": "web", "old_name": "web_old",
+                       "host": "nas", "ran": True,
+                       "ts": __import__("time").time()}, f)
+        d = Flaky(dict(cuts), refuse=refuse, refuse_err=refuse_err,
+                  after=after)
+        d.state = {"web_old": ["exited", ORIG]}
+        said = start_on(d, data)
+        left = bool(notes(data))
+        d.cuts.clear()
+        d.after.clear()
+        d.refuse.clear()
+        then = start_on(d, data)
+        return said, d, left, then
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+
+# The start's answer: refused by the daemon, lost, or went through with
+# the answer lost to a timeout or an ssh exit 255 (F7 Nachtrag: a link
+# that fails fast is no answer either, and the start then looks once).
+_STARTS = (
+    ("answered", {}, (), None, "recovery_restored"),
+    ("refused", {}, {("start", "web")}, None,
+     "recovery_restored_not_started"),
+    ("lost", {("start", "web"): "lost"}, (), None,
+     "recovery_restored_start_unanswered"),
+    ("answered, the answer lost", {("start", "web"): "reply"}, (), None,
+     "recovery_restored"),
+    ("went through, its answer an ssh exit 255",
+     {("start", "web"): "reply255"}, (), None, "recovery_restored"),
+    ("refused by the link (ssh exit 255) before it reached the daemon",
+     {}, {("start", "web")}, {("start", "web"): (255, LINK_SSH)},
+     "recovery_restored_not_started"),
+    ("went through, its answer an ssh exit 255, the look after it lost",
+     {("start", "web"): "reply255", ("inspect", "web"): "lost"}, (), None,
+     "recovery_restored_start_unanswered"))
 for kept in (False, True):
-    for how, key in ((None, "recovery_restored"),
-                     ("refused", "recovery_restored_not_started"),
-                     ("lost", "recovery_restored_start_unanswered"),
-                     ("reply", "recovery_restored_start_unanswered")):
-        data = tempfile.mkdtemp(prefix="f7-start-")
-        try:
-            cfg = types.SimpleNamespace(
-                inflight_file=os.path.join(data, "update_inflight.json"))
-            path = (recovery.kept_path(cfg, "nas", "web") if kept
-                    else recovery.inflight_path(cfg, "nas"))
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"name": "web", "old_name": "web_old",
-                           "host": "nas", "ran": True,
-                           "ts": __import__("time").time()}, f)
-            d = Flaky()
-            d.state = {"web_old": ["exited", ORIG]}
-            if how == "refused":
-                d.refuse.add(("start", "web"))
-            elif how:
-                d.cuts[("start", "web")] = how
-            said = start_on(d, data)
-            want = en(key, name="web @nas")
-            check(f"the start restores `web` from a "
-                  f"{'kept note' if kept else 'journal'}, its start "
-                  f"{how or 'answered'}: says {key}",
-                  said == want and d.where(ORIG) == ["web"],
-                  f"said {said!r}, names {sorted(d.state)}")
-        finally:
-            shutil.rmtree(data, ignore_errors=True)
+    for how, cuts, refuse, refuse_err, key in _STARTS:
+        said, d, _left, _then = restore_at_start(kept, cuts, refuse,
+                                                 refuse_err)
+        want = en(key, name="web @nas")
+        check(f"the start restores `web` from a "
+              f"{'kept note' if kept else 'journal'}, its start "
+              f"{how}: says {key}",
+              said == want and d.where(ORIG) == ["web"],
+              f"said {said!r}, names {sorted(d.state)}")
+
+# The rename back at the start. It took any non-zero exit for "could not
+# be restored" and dropped the note, and a rename that timed out after it
+# went through ended the same way (both measured with this stand-in on
+# 303e4ee): `web` was back under its name, stopped, and nothing looked
+# again. It looks once now; with no answer the note stays, and the start
+# after that finds what is there.
+RESTORE_OPEN = en("recovery_restore_unanswered", name="web @nas",
+                  old="web_old")
+for kept in (False, True):
+    for how, cuts, refuse, refuse_err, key, then in (
+            ("went through, its answer an ssh exit 255",
+             {("rename", "web_old"): "reply255"}, (), None,
+             "recovery_restored", ""),
+            ("went through, its answer lost",
+             {("rename", "web_old"): "reply"}, (), None,
+             "recovery_restored", ""),
+            ("refused by the daemon", {}, {("rename", "web_old")}, None,
+             "recovery_failed", ""),
+            ("lost, and the look after it too",
+             {("rename", "web_old"): "lost"}, (), None,
+             "recovery_restore_unanswered", "recovery_restored"),
+            ("went through, its answer an ssh exit 255, the look after it "
+             "lost", {("rename", "web_old"): "reply255"},
+             (), None, "recovery_restore_unanswered",
+             "recovery_kept_started")):
+        said, d, left, _then = restore_at_start(
+            kept, cuts, refuse, refuse_err,
+            after={("rename", "web_old"): {("ps", ""): "lost"}}
+            if "look after it" in how else None)
+        want = en(key, name="web @nas", old="web_old")
+        _open = key == "recovery_restore_unanswered"
+        check(f"the start puts `web_old` back from a "
+              f"{'kept note' if kept else 'journal'}, the rename {how}: "
+              f"says {key}"
+              + (", the note stays, and the start after that finds it"
+                 if _open else ""),
+              said == want
+              and (not _open or (left and _then == en(
+                  then, name="web @nas", old="web_old")
+                  and d.runs(ORIG) == ["web"]))
+              and (_open or key == "recovery_failed"
+                   or d.runs(ORIG) == ["web"]),
+              f"said {said!r}, note left {left}, then {_then!r}, names "
+              f"{d.state}")
 
 # "The update failed and its rollback did not finish" only where
 # `web_old` is the container the update started from: a note marked
@@ -813,7 +1239,8 @@ _langs = sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
                 if f.endswith(".json"))
 for key in ("recovery_restored_not_started",
             "recovery_restored_start_unanswered",
-            "recovery_rollback_unfinished"):
+            "recovery_rollback_unfinished",
+            "recovery_restore_unanswered"):
     _en = json.load(open(os.path.join(APP, "lang", "en.json"),
                          encoding="utf-8")).get(key, "")
     _want = sorted(re.findall(r"\{\w+\}", _en))

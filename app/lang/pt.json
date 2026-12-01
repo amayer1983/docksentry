@@ -674,6 +674,7 @@
   "recovery_restored": "🔧 Uma atualização foi interrompida a meio da troca. {name} tinha ficado parado com um nome de backup e foi reposto e iniciado.",
   "recovery_restored_not_started": "⚠️ Uma atualização foi interrompida a meio da troca. {name} tinha ficado parado com um nome de backup e foi reposto, mas não arrancou. Precisa de ajuda manual.",
   "recovery_restored_start_unanswered": "⚠️ Uma atualização foi interrompida a meio da troca. {name} tinha ficado parado com um nome de backup e foi reposto, mas o host não respondeu ao arranque, por isso não se sabe se está a correr. Verifique-o.",
+  "recovery_restore_unanswered": "⚠️ Uma atualização de {name} foi interrompida a meio da troca. Foi enviado o pedido para repor `{old}` com o seu nome, mas o host não respondeu, por isso não se sabe se voltou. Tudo fica como está; o próximo arranque do Docksentry volta a verificar.",
   "recovery_stale": "🔧 Uma atualização de {name} foi interrompida há mais de um dia e `{old}` ainda lá está. Não foi tocado — demasiado antigo para se agir com segurança.",
   "recovery_failed": "⚠️ Uma atualização de {name} foi interrompida e não foi possível repor `{old}` automaticamente. Precisa de ajuda manual.",
   "recovery_gone": "⚠️ Uma atualização de {name} foi interrompida e já não existe nem o contentor nem o seu backup.",

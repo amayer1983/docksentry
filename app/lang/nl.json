@@ -674,6 +674,7 @@
   "recovery_restored": "🔧 Een update werd halverwege de wissel onderbroken. {name} bleef gestopt achter onder een back-upnaam en is teruggezet en gestart.",
   "recovery_restored_not_started": "⚠️ Een update werd halverwege de wissel onderbroken. {name} bleef gestopt achter onder een back-upnaam en is teruggezet, maar startte niet. Hier moet je zelf naar kijken.",
   "recovery_restored_start_unanswered": "⚠️ Een update werd halverwege de wissel onderbroken. {name} bleef gestopt achter onder een back-upnaam en is teruggezet, maar de host antwoordde niet op de start, dus of hij draait is niet bekend. Kijk het even na.",
+  "recovery_restore_unanswered": "⚠️ Een update van {name} werd halverwege de wissel onderbroken. Het terugzetten van `{old}` onder zijn naam is verstuurd, maar de host antwoordde niet, dus of hij terug is, is niet bekend. Alles blijft zoals het is; de volgende start van Docksentry kijkt opnieuw.",
   "recovery_stale": "🔧 Een update van {name} werd meer dan een dag geleden onderbroken en `{old}` staat er nog. Niet aangeraakt — te oud om er veilig iets mee te doen.",
   "recovery_failed": "⚠️ Een update van {name} werd onderbroken en `{old}` kon niet automatisch worden teruggezet. Hier moet je zelf naar kijken.",
   "recovery_gone": "⚠️ Een update van {name} werd onderbroken en noch de container noch zijn back-up is er nog.",

@@ -515,7 +515,11 @@ class Link:
         if args[:1] == ["run"] and self.fail_run is not None:
             raise self.fail_run
         if args[:1] == ["inspect"] and "--format" in args:
-            return R(0 if args[-1] in self.names else 1, "id")
+            # "Not there" in the daemon's words: a bare exit 1 reads as
+            # no answer since F7 (`_probe_id`).
+            if args[-1] not in self.names:
+                return R(1, "", f"Error: No such object: {args[-1]}")
+            return R(0, "id")
         if args[:1] == ["inspect"]:
             return R(0, json.dumps([{
                 "Name": "/web", "Config": {"Image": "nginx:1.25", "Env": [],
@@ -1387,16 +1391,18 @@ for _age, _want, _how in (
               f"notes {notes(_data)}")
     finally:
         shutil.rmtree(_data, ignore_errors=True)
-# The same for `rename_sent`: both names there, the note two days old,
-# a later update cut at the stop. Nothing carries, so `web_old` reads
-# as an old leftover; this run saw `web` (created, never started) not
-# running. Nothing is touched, and the start says `web` needs a hand.
+# Not `rename_sent`: whether `web_old` is the earlier update's backup
+# does not age, and the start only names it — `kept_both` touches
+# nothing (F7 Nachtrag, review of 1b2bd87). Both names there, the note
+# two days old, a later update cut at the stop: carried with the age
+# gate, `web_old` read as an old leftover and the start said `web` needs
+# a hand, without naming the original beside it. It says both now.
 _d, _data, _u = later(("run", "created"), ("stop", "lost"), age=2 * DAY)
 try:
     _said = start_on(_d, _data)
     check("both names there, the note two days old, a later update cut at "
-          "the stop: nothing carries, nothing is touched, `web` needs a hand",
-          _u["left"] and _said == STOPPED and _d.running() == []
+          "the stop: the start names both and touches neither",
+          _u["left"] and _said == BOTH and _d.running() == []
           and "web_old" in _d.state and "web" in _d.state
           and "web" not in notes(_data),
           f"left {_u['left']}, said {_said!r}, state {_d.state}, "

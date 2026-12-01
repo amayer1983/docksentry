@@ -580,7 +580,7 @@ class _Minute(_datetime):
     whenever they crossed a minute, and four cells read two answers and
     two walks: measured by handing the loop a clock that moves from
     12:00:59 to 12:01:01 after its first round (scratchpad probe), and
-    once in 2000 runs beside the full suite."""
+    in 4 of 2000 runs beside the full suite."""
     @classmethod
     def now(cls, tz=None):
         return _datetime(2026, 12, 1, 12, 0, 30)

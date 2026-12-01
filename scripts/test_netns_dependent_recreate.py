@@ -135,7 +135,7 @@ def _checker(host):
     c._debug = lambda *_a, **_k: None
     c._lifecycle_timeout = lambda: 30
     c._container_exists = lambda n: n in host.exists
-    c._rename_container = lambda src, dst: (
+    c._rename_container = lambda src, dst, unknown=False: (
         host.rename(src, dst).returncode == 0)
     c._stop_container = lambda n: host.stop(n)
     c._get_image_defaults = lambda img: {}

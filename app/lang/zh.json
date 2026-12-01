@@ -674,6 +674,7 @@
   "recovery_restored": "🔧 一次更新在切换过程中被中断。{name} 以备份名停在那里，现已恢复并启动。",
   "recovery_restored_not_started": "⚠️ 一次更新在切换过程中被中断。{name} 以备份名停在那里，现已恢复，但没有启动。需要人工处理。",
   "recovery_restored_start_unanswered": "⚠️ 一次更新在切换过程中被中断。{name} 以备份名停在那里，现已恢复，但主机没有响应启动命令，所以不确定它是否在运行。请检查一下。",
+  "recovery_restore_unanswered": "⚠️ {name} 的一次更新在切换过程中被中断。已发送把 `{old}` 改回原名的命令，但主机没有响应，所以不确定它是否已恢复。一切保持原样；Docksentry 下次启动时会再检查。",
   "recovery_stale": "🔧 {name} 的一次更新在一天多以前被中断，`{old}` 仍然存在。未做处理 — 时间太久，安全起见不自动操作。",
   "recovery_failed": "⚠️ {name} 的一次更新被中断，且 `{old}` 无法自动恢复。需要人工处理。",
   "recovery_gone": "⚠️ {name} 的一次更新被中断，现在容器和它的备份都已不在了。",

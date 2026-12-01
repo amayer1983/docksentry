@@ -1730,8 +1730,8 @@ GUARDED = [
 
     ("…and a restored-but-not-started container is not called a success",
      "app/update_checker.py",
-     "            ok = start.returncode == 0",
-     "            ok = True",
+     "            return True\n        return self._runs(name)\n",
+     "            return True\n        return True\n",
      "test_rollback.py"),
 
     ("the Web UI rejects a POST that did not come from its own page",
@@ -14287,8 +14287,10 @@ GUARDED = [
      'test_dead_host_everywhere.py'),
     ('…when the rollback could not put the backup back',
      'app/update_checker.py',
-     '            self._rollback_left = old_name\n',
-     '            pass\n',
+     '            self._rollback_left = old_name\n'
+     '            self._rollback_end = "left"\n',
+     '            pass\n'
+     '            self._rollback_end = "left"\n',
      'test_rollback.py'),
     ('…and the message says it is stopped as <name>_old',
      'app/update_checker.py',
@@ -14515,16 +14517,18 @@ GUARDED = [
     ('…written by the stop that got no answer',
      'app/update_checker.py',
      '                    self._mark_inflight(name, f"{name}_old", image, ran=ran,\n'
-     '                                        rename_sent=False)\n',
-     '                    self._mark_inflight(name, f"{name}_old", image, ran=ran)\n',
+     '                                        rename_sent=False, cid=orig_id)\n',
+     '                    self._mark_inflight(name, f"{name}_old", image, ran=ran,\n'
+     '                                        cid=orig_id)\n',
      'test_dead_host_everywhere.py'),
     ('…and by the host lost right after the stop',
      'app/update_checker.py',
      '                # start, which starts it again.\n'
      '                self._mark_inflight(name, f"{name}_old", image, ran=ran,\n'
-     '                                    rename_sent=False)\n',
+     '                                    rename_sent=False, cid=orig_id)\n',
      '                # start, which starts it again.\n'
-     '                self._mark_inflight(name, f"{name}_old", image, ran=ran)\n',
+     '                self._mark_inflight(name, f"{name}_old", image, ran=ran,\n'
+     '                                    cid=orig_id)\n',
      'test_dead_host_everywhere.py'),
     ('an earlier <name>_old is not taken for the backup of an update that sent no rename',
      'app/recovery.py',
@@ -14584,9 +14588,9 @@ GUARDED = [
      'test_dead_host_everywhere.py'),
     ('…keeps that <name> ran before the first cut',
      'app/update_checker.py',
-     '            if earlier.get("ran") is True:\n'
+     '                    and earlier.get("ran") is True):\n'
      '                rec["ran"] = True\n',
-     '            if earlier.get("ran") is True:\n'
+     '                    and earlier.get("ran") is True):\n'
      '                pass\n',
      'test_dead_host_everywhere.py'),
     ('…and that <name>_old is the earlier run\'s backup when this run sent no rename',
@@ -14596,15 +14600,13 @@ GUARDED = [
      'test_dead_host_everywhere.py'),
     ('…but only from a note the start would still act on, younger than a day',
      'app/update_checker.py',
-     '            if note_age(earlier) > INFLIGHT_TRUST_SECONDS:\n'
-     '                return\n',
-     '            if False:\n'
-     '                return\n',
+     '            if (note_age(earlier) <= INFLIGHT_TRUST_SECONDS\n',
+     '            if (True\n',
      'test_dead_host_everywhere.py'),
     ('…and still from one just under a day old',
      'app/update_checker.py',
-     '            if note_age(earlier) > INFLIGHT_TRUST_SECONDS:\n',
-     '            if note_age(earlier) > INFLIGHT_TRUST_SECONDS // 2:\n',
+     '            if (note_age(earlier) <= INFLIGHT_TRUST_SECONDS\n',
+     '            if (note_age(earlier) <= INFLIGHT_TRUST_SECONDS // 2\n',
      'test_dead_host_everywhere.py'),
     ('a kept note\'s age is counted from its own time',
      'app/recovery.py',
@@ -15192,9 +15194,11 @@ GUARDED = [
     # 'started' only where the start answered (test_rollback_flap.py).
     ('F7: the rollback does not take an unanswered inspect of <name>_old for a backup that is there',
      'app/update_checker.py',
-     '        got = self._probe_id(old_name)\n',
      '        got = self._probe_id(old_name)\n'
-     '        got = "?" if got is None else got\n',
+     '        if got is None:\n',
+     '        got = self._probe_id(old_name)\n'
+     '        got = "?" if got is None else got\n'
+     '        if got is None:\n',
      'test_rollback_flap.py'),
     ('…nor for one that is not there: with no answer nothing is touched and the note stays',
      'app/update_checker.py',
@@ -15225,15 +15229,13 @@ GUARDED = [
      'test_rollback.py'),
     ("a rollback whose start got no answer says so, not 'did not start'",
      'app/update_checker.py',
-     '                "start_unanswered"\n'
-     '                if isinstance(e, subprocess.TimeoutExpired)\n',
-     '                "not_started"\n'
-     '                if isinstance(e, subprocess.TimeoutExpired)\n',
+     '            return True if self._runs(name) is True else None\n',
+     '            return True if self._runs(name) is True else False\n',
      'test_rollback_flap.py'),
     ('…and one whose start was refused says it did not start',
      'app/update_checker.py',
-     '            self._rollback_end = "restored" if ok else "not_started"\n',
-     '            self._rollback_end = "restored"\n',
+     '        self._rollback_end = {True: "restored", False: "not_started",\n',
+     '        self._rollback_end = {True: "restored", False: "restored",\n',
      'test_rollback_flap.py'),
     ("'rolled back' only where the old container was put back and started",
      'app/update_checker.py',
@@ -15289,8 +15291,8 @@ GUARDED = [
      'test_rollback_flap.py'),
     ("the dependent recreate's rollback does not put an earlier <name>_old in place",
      'app/update_checker.py',
-     '                                  expect_id=str(config.get("Id") or ""),\n',
-     '                                  expect_id="",\n',
+     '            back = self._rollback_to_old(name, old_name, expect_id=orig_id,\n',
+     '            back = self._rollback_to_old(name, old_name, expect_id="",\n',
      'test_rollback_flap.py'),
     ('the note carries the Id the update started from',
      'app/update_checker.py',
@@ -15301,8 +15303,10 @@ GUARDED = [
      'test_rollback_flap.py'),
     ('…read from the container before the update',
      'app/update_checker.py',
-     '            orig_id = str(config.get("Id") or "")\n',
-     '            orig_id = ""\n',
+     '            orig_id = str(config.get("Id") or "")\n'
+     '            self._debug(f"  Recreating container: {name}")\n',
+     '            orig_id = ""\n'
+     '            self._debug(f"  Recreating container: {name}")\n',
      'test_rollback_flap.py'),
     ('a start that finds the original under <name> beside an older <name>_old starts it, leaves the older one',
      'app/recovery.py',
@@ -15316,10 +15320,10 @@ GUARDED = [
      'test_rollback_flap.py'),
     ("the start's restore says 'started' only where the start answered yes",
      'app/recovery.py',
-     '        if getattr(s, "returncode", 1) != 0:\n'
-     '            print(f"Recovery of {label}: restored, the start was refused "\n',
-     '        if False:\n'
-     '            print(f"Recovery of {label}: restored, the start was refused "\n',
+     '            if not ok:\n'
+     '                print(f"Recovery of {label}: restored, the start was "\n',
+     '            if False:\n'
+     '                print(f"Recovery of {label}: restored, the start was "\n',
      'test_rollback_flap.py'),
     ('…and says it got no answer where it got none',
      'app/recovery.py',
@@ -15377,7 +15381,7 @@ GUARDED = [
      'test_rollback_flap.py'),
     ("…a start the daemon refused is said as one",
      'app/update_checker.py',
-     '        if getattr(start, "returncode", 1) != 0:\n'
+     '        if runs is False:\n'
      '            return (f" — `{name}` was not renamed, is stopped under its "\n',
      '        if False:\n'
      '            return (f" — `{name}` was not renamed, is stopped under its "\n',
@@ -15441,6 +15445,166 @@ GUARDED = [
      '_ROLLED_BACK = re.compile(r" — rolled back(?!,)", re.IGNORECASE)\n',
      '_ROLLED_BACK = re.compile(r" — rolled back", re.IGNORECASE)\n',
      'test_rollback_flap.py'),
+    # F7 Nachtrag (review of 303e4ee): an update never clears the
+    # `<name>_old` a kept note younger than a day points to; the rollback
+    # and the start look once after an answer that is not exit 0; the
+    # dependent recreate says where both are and keeps a note.
+    ("F7 Nachtrag: an update leaves the <name>_old an earlier update kept for the next start",
+     'app/update_checker.py',
+     '            held = self._kept_backup(name, f"{name}_old")\n'
+     '            if held:\n',
+     '            held = self._kept_backup(name, f"{name}_old")\n'
+     '            if False:\n',
+     'test_rollback_flap.py'),
+    ("…and so does a dependent recreate",
+     'app/update_checker.py',
+     '        held = self._kept_backup(name, old_name)\n'
+     '        if held:\n',
+     '        held = self._kept_backup(name, old_name)\n'
+     '        if False:\n',
+     'test_rollback_flap.py'),
+    ("…only while the note is younger than a day",
+     'app/update_checker.py',
+     '        if not isinstance(rec, dict) or (\n'
+     '                note_age(rec) > INFLIGHT_TRUST_SECONDS):\n',
+     '        if not isinstance(rec, dict) or (\n'
+     '                False):\n',
+     'test_rollback_flap.py'),
+    ("…and where the host does not say what <name>_old is, it stays too",
+     'app/update_checker.py',
+     '        got = self._probe_id(old_name)\n'
+     '        if got == "":\n',
+     '        got = self._probe_id(old_name)\n'
+     '        if got in ("", None):\n',
+     'test_rollback_flap.py'),
+    ("…a <name>_old under another Id than the note's is cleared as before",
+     'app/update_checker.py',
+     '            if cid and got != cid:\n'
+     '                return ""\n',
+     '            if False:\n'
+     '                return ""\n',
+     'test_rollback_flap.py'),
+    ("…as is one beside a note without an Id that says no rename was sent",
+     'app/update_checker.py',
+     '            if not cid and rec.get("rename_sent") is False:\n',
+     '            if False:\n',
+     'test_rollback_flap.py'),
+    ("…but beside a note without an Id that does not say so, it stays",
+     'app/update_checker.py',
+     '            if not cid and rec.get("rename_sent") is False:\n',
+     '            if not cid:\n',
+     'test_rollback_flap.py'),
+    ("the note of a rename that got no answer and did not happen carries the Id",
+     'app/update_checker.py',
+     '                self._mark_inflight(name, f"{name}_old", image, ran=ran,\n'
+     '                                    rename_sent=False, cid=orig_id)\n'
+     '                self._keep_inflight(name)\n'
+     '                older = ',
+     '                self._mark_inflight(name, f"{name}_old", image, ran=ran,\n'
+     '                                    rename_sent=False)\n'
+     '                self._keep_inflight(name)\n'
+     '                older = ',
+     'test_rollback_flap.py'),
+    ("…and so does the one written when the host went quiet right after the stop",
+     'app/update_checker.py',
+     '                # start, which starts it again.\n'
+     '                self._mark_inflight(name, f"{name}_old", image, ran=ran,\n'
+     '                                    rename_sent=False, cid=orig_id)\n',
+     '                # start, which starts it again.\n'
+     '                self._mark_inflight(name, f"{name}_old", image, ran=ran,\n'
+     '                                    rename_sent=False)\n',
+     'test_rollback_flap.py'),
+    ("a rollback's rename back that came back non-zero is looked at once",
+     'app/update_checker.py',
+     '            return self._renamed(src, dst) if unknown else False\n'
+     '        except subprocess.TimeoutExpired:\n',
+     '            return False\n'
+     '        except subprocess.TimeoutExpired:\n',
+     'test_rollback_flap.py'),
+    ("…and where that look gets no answer, it says so instead of 'left stopped'",
+     'app/update_checker.py',
+     '        if back is None:\n',
+     '        if False:\n',
+     'test_rollback_flap.py'),
+    ("…said as a rename back nobody answered",
+     'app/update_checker.py',
+     '        if end == "rename_unanswered":\n',
+     '        if False:\n',
+     'test_rollback_flap.py'),
+    ("a rollback's start that came back non-zero is looked at once",
+     'app/update_checker.py',
+     '            return True\n'
+     '        return self._runs(name)\n',
+     '            return True\n'
+     '        return False\n',
+     'test_rollback_flap.py'),
+    ("…and a start that timed out counts as done where the look says it runs",
+     'app/update_checker.py',
+     '            return True if self._runs(name) is True else None\n',
+     '            return None\n',
+     'test_rollback_flap.py'),
+    ("…the look reads the daemon's answer",
+     'app/update_checker.py',
+     '        return {"true": True, "false": False}.get(said)\n',
+     '        return None\n',
+     'test_rollback_flap.py'),
+    ("a dependent whose rollback got no answer about <name>_old keeps a note",
+     'app/update_checker.py',
+     '            if getattr(self, "_rollback_end", None) == "unknown":\n'
+     '                self._keep_inflight(name, failed=True)\n',
+     '            if getattr(self, "_rollback_end", None) == "unknown":\n'
+     '                pass\n',
+     'test_rollback_flap.py'),
+    ("…and says how any other unfinished rollback ended",
+     'app/update_checker.py',
+     '            return False, f"{err}{words}"\n',
+     '            return False, err\n',
+     'test_rollback_flap.py'),
+    ("the start's rename back that did not come back with exit 0 is looked at once",
+     'app/recovery.py',
+     '            try:\n'
+     '                now = _names(backend)\n',
+     '            try:\n'
+     '                raise RuntimeError("no look")\n',
+     'test_rollback_flap.py'),
+    ("…and counts as done where both names say so",
+     'app/recovery.py',
+     '            if not (name in now and old_name not in now):\n',
+     '            if True:\n',
+     'test_rollback_flap.py'),
+    ("…and with no answer the note stays as a kept note for the next start",
+     'app/recovery.py',
+     '                _keep_for_next_start(config, host, path, name)\n',
+     '                pass\n',
+     'test_rollback_flap.py'),
+    ("the start's start that did not come back with exit 0 is looked at once",
+     'app/recovery.py',
+     '            ok = runs is True\n',
+     '            ok = False\n',
+     'test_rollback_flap.py'),
+    ("…and one that timed out stays 'not known' unless it runs",
+     'app/recovery.py',
+     '            if not ok and (runs is None or timed_out):\n',
+     '            if not ok and runs is None:\n',
+     'test_rollback_flap.py'),
+    ("…and those words in every language (rename back without an answer)",
+     'app/lang/de.json',
+     '"recovery_restore_unanswered": "⚠️ Ein Update von {name}',
+     '"recovery_restore_unanswered": "⚠️ Ein Update von {Name}',
+     'test_rollback_flap.py'),
+    # Review of 1b2bd87: `rename_sent` carries at any age, `ran` only
+    # from a note younger than a day.
+    ("a later note keeps whether <name>_old is the earlier backup at any age",
+     'app/update_checker.py',
+     '            if (note_age(earlier) <= INFLIGHT_TRUST_SECONDS\n'
+     '                    and earlier.get("ran") is True):\n'
+     '                rec["ran"] = True\n',
+     '            if note_age(earlier) > INFLIGHT_TRUST_SECONDS:\n'
+     '                return\n'
+     '            if (note_age(earlier) <= INFLIGHT_TRUST_SECONDS\n'
+     '                    and earlier.get("ran") is True):\n'
+     '                rec["ran"] = True\n',
+     'test_dead_host_everywhere.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
