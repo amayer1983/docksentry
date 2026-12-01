@@ -15011,8 +15011,22 @@ GUARDED = [
      'test_update_window_enforcement.py'),
     ("a queued cleanup's result that arrives early stays on the Web banner",
      'app/web_ui.py',
-     '                        if not run.get("delivered"):\n',
-     '                        if True:\n',
+     '                        if run.get("delivered"):\n',
+     '                        if False:\n',
+     'test_web_cleanup_hosts.py'),
+    ("…and the hosts that ran at once keep their lines beside it",
+     'app/web_ui.py',
+     '                            run["lines"] = [ln for ln in lines\n'
+     '                                            if not ln.get("queued")\n'
+     '                                            ] + run["lines"]\n',
+     '                            pass  # MUTATION: the late result alone\n',
+     'test_web_cleanup_hosts.py'),
+    ("…but not this click's 'queued' line",
+     'app/web_ui.py',
+     '                            run["lines"] = [ln for ln in lines\n'
+     '                                            if not ln.get("queued")\n'
+     '                                            ] + run["lines"]\n',
+     '                            run["lines"] = lines + run["lines"]\n',
      'test_web_cleanup_hosts.py'),
     ("…the result marks the run as delivered",
      'app/web_ui.py',

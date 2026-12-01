@@ -8634,8 +8634,14 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         # queue) while the "queued" line was still being
                         # sent. Written over, the banner said "queued"
                         # for good and the result was lost (measured with
-                        # a slow send). The result stays.
-                        if not run.get("delivered"):
+                        # a slow send). The result stays, and the hosts
+                        # that ran at once keep their lines in front of
+                        # it; only this click's "queued" line goes.
+                        if run.get("delivered"):
+                            run["lines"] = [ln for ln in lines
+                                            if not ln.get("queued")
+                                            ] + run["lines"]
+                        else:
                             run["lines"] = lines
                             run["queued"] = queued
                             run["done"] = not queued

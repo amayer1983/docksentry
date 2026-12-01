@@ -477,6 +477,46 @@ def race_checks():
                 any(t("cleanup_queue_dropped_stopping") in g for g in got)
                 and not any(t("web_cleanup_queued") in g for g in got),
                 f"cards {cards!r}"))
+    # Partly queued: the first host prunes at once, the others are busy
+    # and get queued, and the queue is dropped before the click's end.
+    # The host that already ran keeps its line next to the late result.
+    with _row("multi") as (row, _sink):
+        real = row.engine.queue_cleanup
+        calls = []
+
+        def first_then_busy(ck):
+            calls.append(ck)
+            return ((True, "FREED-ON-FIRST-HOST") if len(calls) == 1
+                    else (None, "busy"))
+
+        def queue_then_stop(hs, **kw):
+            r = real(hs, **kw)
+            cleanup_queue.drop(row.engine, "cleanup_queue_dropped_stopping")
+            return r
+        row.bot.cleanup_guarded = first_then_busy
+        row.engine.queue_cleanup = queue_then_stop
+        form = cleanup_form(_body(row.request("GET", "/settings")))
+        fields = form[1] if form else []
+        row.engine._update_lock.acquire()
+        try:
+            row.request("POST", "/api/cleanup",
+                        urllib.parse.urlencode(fields).encode(), {})
+            w._join()
+            cards = banners(_body(row.request(
+                "GET", "/settings?cleanup=started")))
+        finally:
+            row.engine._update_lock.release()
+    got = lines(cards[0][2]) if len(cards) == 1 else []
+    out.append(("[multi] partly queued, the result before the click's end: "
+                "the host that ran keeps its line beside the result",
+                # Two lines: that host's, and the result. The queued
+                # line (the chat's words, not the Web's) is gone.
+                len(got) == 2
+                and any("FREED-ON-FIRST-HOST" in g for g in got)
+                and any(t("cleanup_queue_dropped_stopping") in g
+                        for g in got)
+                and not any(t("web_cleanup_queued") in g for g in got),
+                f"cards {cards!r}"))
     return out
 
 
