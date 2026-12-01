@@ -868,10 +868,11 @@ class Daemon:
         return self._do(verb, act)
 
 
-def update_on(d, data):
+def update_on(d, data, tweak=None):
     """The real `_update_standalone` of `web` against daemon `d`, notes
     under `data`. Like `standalone`, but with the real `_stop_container`:
-    the stop is one of the places the link can drop."""
+    the stop is one of the places the link can drop. `tweak(c)` changes
+    the checker's stand-ins before the update runs."""
     c = UpdateChecker.__new__(UpdateChecker)
     c.config = types.SimpleNamespace(
         docker_stop_timeout=10, container_cli="docker", debug=False,
@@ -894,6 +895,8 @@ def update_on(d, data):
                                           "healthy")
     c._format_version_arrow = lambda a, b: ""
     c._audit_inspect_coverage = lambda config: None
+    if tweak:
+        tweak(c)
     sleep = update_checker.time.sleep
     update_checker.time.sleep = lambda s: None
     try:
@@ -1196,6 +1199,143 @@ for _how in ("lost", "reply"):
               and _d.running() == ["web"] and "web" not in notes(_data),
               f"then {_then!r}, running {_d.running()}, "
               f"notes {notes(_data)}")
+    finally:
+        shutil.rmtree(_data, ignore_errors=True)
+
+
+# (e) Review of 1dacd8a, each measured there with the reviewer's probes: a
+# later update of `web` dropped the kept note as soon as it had read
+# `web`. Where that update then failed, or was cut off itself, what the
+# first message promised was lost: with both names there, a later stop the
+# daemon refused left nothing for the start to say; a later cut at the
+# stop wrote a note of its own that took an earlier update's real backup
+# for an old leftover; a second cut took the stopped `web` for "did not
+# run before". The note now goes only where the later update ends with
+# `web` running under its name, and a note the later update keeps carries
+# over what the earlier one knew.
+class Refusing(Daemon):
+    """The daemon answers, and refuses what `refuse` names: "stop" (stop
+    and kill) or "run" (`docker run`). `remove_on_stop`: `web` is gone
+    once stopped, like a `--rm` container."""
+    refuse = None
+    remove_on_stop = False
+
+    def stop(self, n, **k):
+        if self.refuse == "stop" and not self.down:
+            return R(1, "", "Error: cannot stop")
+        r = super().stop(n, **k)
+        if self.remove_on_stop and not self.down:
+            self.state.pop(n, None)
+        return r
+
+    def kill(self, n, **k):
+        if self.refuse == "stop" and not self.down:
+            return R(1, "", "Error: cannot kill")
+        return super().kill(n, **k)
+
+    def run(self, args, timeout=None):
+        if self.refuse == "run" and not self.down and args[:1] == ["run"]:
+            return R(1, "", "Error: cannot create")
+        return super().run(args, timeout=timeout)
+
+
+def later(first, second, refuse=None, tweak=None, remove_on_stop=False):
+    """An update of `web` cut at `first`, the host back, a later update of
+    `web` (cut at `second`, or refused where `refuse` says), the host
+    back. Returns the daemon, the notes' folder (the caller runs the
+    start and removes the folder) and what the later update did."""
+    data = tempfile.mkdtemp(prefix="f1-later-")
+    try:
+        d = Refusing(first)
+        update_on(d, data)
+        kept = "web" in notes(data)
+        d.down = False
+        d.cut = second
+        d.refuse = refuse
+        d.remove_on_stop = remove_on_stop
+        ok, msg = update_on(d, data, tweak=tweak)
+        # The kept note itself: a "starting" end or a rollback leaves
+        # the host's journal behind (the start drops it in silence when
+        # `web` is there), and `notes` would count that one too.
+        left = os.path.exists(recovery.kept_path(types.SimpleNamespace(
+            inflight_file=os.path.join(data, "update_inflight.json")),
+            "nas", "web"))
+        d.down = False
+        d.cut = None
+        d.refuse = None
+        d.remove_on_stop = False
+        return d, data, {"kept": kept, "ok": ok, "msg": str(msg),
+                         "left": left}
+    except Exception:
+        shutil.rmtree(data, ignore_errors=True)
+        raise
+
+
+BOTH = SAID["kept_both"]
+for _label, _second, _refuse in (
+        ("a stop the daemon refused", None, "stop"),
+        ("cut at the stop", ("stop", "lost"), None),
+        ("cut right after the stop", ("stop", "after"), None)):
+    # Both names there: `web` created by the first update, never started,
+    # `web_old` the original.
+    _d, _data, _u = later(("run", "created"), _second, refuse=_refuse)
+    try:
+        _said = start_on(_d, _data)
+        check(f"both names there, then a later update {_label}: the note "
+              "stays for the start",
+              _u["kept"] and _u["ok"] is False and _u["left"],
+              f"kept {_u['kept']}, ok {_u['ok']}, msg {_u['msg'][:80]!r}, "
+              f"left {_u['left']}")
+        check(f"…and the start says both are there, touching neither "
+              f"({_label})",
+              _said == BOTH and "web_old" in _d.state and "web" in _d.state
+              and "web" not in notes(_data),
+              f"said {_said!r}, state {_d.state}, notes {notes(_data)}")
+    finally:
+        shutil.rmtree(_data, ignore_errors=True)
+
+# Cut twice: the first cut left `web` stopped, so the second update read
+# it as "not running". It ran before the first.
+for _second in (("rename", "lost"), ("stop", "after")):
+    _d, _data, _u = later(("rename", "lost"), _second)
+    try:
+        _said = start_on(_d, _data)
+        check(f"cut at the rename, then again at {_second}: the start "
+              "brings `web` back, it ran before the first update",
+              _u["kept"] and _u["left"] and _said == SAID["kept_started"]
+              and _d.running() == ["web"] and "web" not in notes(_data),
+              f"left {_u['left']}, said {_said!r}, running {_d.running()}, "
+              f"notes {notes(_data)}")
+    finally:
+        shutil.rmtree(_data, ignore_errors=True)
+
+
+def _starting(c):
+    c._wait_healthy = lambda name, **kw: ("starting", "running", "starting")
+
+
+# Where a later update ends with `web` running under its name, the note
+# goes: a `web` the user stops after that stays stopped.
+for _label, _kw in (
+        ("went through", {}),
+        ("went through, still starting", {"tweak": _starting}),
+        ("was rolled back and started", {"refuse": "run"}),
+        ("found `web` removed at the stop and recreated it",
+         {"remove_on_stop": True})):
+    _d, _data, _u = later(("rename", "lost"), None, **_kw)
+    try:
+        _ran = _d.running()
+        _d.state["web"] = "exited"          # the user stops it, on purpose
+        _said = start_on(_d, _data)
+        check(f"cut at the rename, then a later update that {_label}: "
+              "`web` ran, the note went with it",
+              _u["kept"] and _ran == ["web"] and not _u["left"],
+              f"kept {_u['kept']}, ok {_u['ok']} {_u['msg'][:80]!r}, "
+              f"running {_ran}, left {_u['left']}")
+        check(f"…and a `web` the user stopped after that stays stopped, "
+              f"nothing said at start ({_label})",
+              _said == "" and _d.running() == [],
+              f"said {_said!r}, running {_d.running()}")
     finally:
         shutil.rmtree(_data, ignore_errors=True)
 

@@ -14482,14 +14482,15 @@ GUARDED = [
      '"recovery_kept_started": "🔧 {name} güncellemesi',
      '"recovery_kept_started": "🔧 güncellemesi',
      'test_dead_host_everywhere.py'),
-    # Review of af4aff3: a later update that read `<name>` drops the old
+    # Review of af4aff3: a later update that went through drops the old
     # note; a stop-cell note says no rename was sent, so an earlier
     # `<name>_old` is not taken for this run's backup; no rollback before
     # this run journaled; a start without an answer is said as such.
-    ('a later update that read <name> drops the note an earlier cut-off update kept',
+    ('a later update that went through drops the note an earlier cut-off update kept',
      'app/update_checker.py',
+     '            self._clear_inflight()\n'
      '            self._drop_kept(name)\n',
-     '            pass\n',
+     '            self._clear_inflight()\n',
      'test_dead_host_everywhere.py'),
     ('…the note it drops is that container\'s kept note',
      'app/update_checker.py',
@@ -14498,7 +14499,7 @@ GUARDED = [
      '"name", None), name)\n'
      '            if False:\n',
      'test_dead_host_everywhere.py'),
-    ('…and only once the update read <name>, not before',
+    ('…and not at the start of the update',
      'app/update_checker.py',
      '        self._debug(f"Updating: {name} ({image})...")\n',
      '        self._debug(f"Updating: {name} ({image})...")\n'
@@ -14548,6 +14549,53 @@ GUARDED = [
      'app/lang/pl.json',
      '"recovery_kept_start_unanswered": "⚠️ Aktualizacja {name}',
      '"recovery_kept_start_unanswered": "⚠️ Aktualizacja',
+     'test_dead_host_everywhere.py'),
+    # Review of 1dacd8a: the kept note goes only where a later update ends
+    # with <name> running under its name; a later update that is cut off
+    # too carries over what the earlier note knew.
+    ('a later update that fails keeps the earlier note for the start',
+     'app/update_checker.py',
+     '            ran = bool((config.get("State") or {}).get("Running"))\n',
+     '            ran = bool((config.get("State") or {}).get("Running"))\n'
+     '            self._drop_kept(name)\n',
+     'test_dead_host_everywhere.py'),
+    ('…drops it when it went through still starting',
+     'app/update_checker.py',
+     '                self._save_history(name, image, True, f"{detail} (slow start)")\n'
+     '                self._drop_kept(name)\n',
+     '                self._save_history(name, image, True, f"{detail} (slow start)")\n',
+     'test_dead_host_everywhere.py'),
+    ('…drops it when it recreated a container removed at the stop',
+     'app/update_checker.py',
+     '                self._save_history(name, image, True, detail + suffix)\n'
+     '                self._drop_kept(name)\n',
+     '                self._save_history(name, image, True, detail + suffix)\n',
+     'test_dead_host_everywhere.py'),
+    ('…drops it when its rollback put the backup back and started it',
+     'app/update_checker.py',
+     '        if ok:\n'
+     '            # `name` runs under its name again: a note an earlier,\n',
+     '        if False:\n'
+     '            # `name` runs under its name again: a note an earlier,\n',
+     'test_dead_host_everywhere.py'),
+    ('a note kept a second time reads the earlier one before writing over it',
+     'app/update_checker.py',
+     '                if os.path.exists(dst):\n'
+     '                    self._carry_over(src, dst)\n',
+     '                if False:\n'
+     '                    self._carry_over(src, dst)\n',
+     'test_dead_host_everywhere.py'),
+    ('…keeps that <name> ran before the first cut',
+     'app/update_checker.py',
+     '            if earlier.get("ran") is True:\n'
+     '                rec["ran"] = True\n',
+     '            if earlier.get("ran") is True:\n'
+     '                pass\n',
+     'test_dead_host_everywhere.py'),
+    ('…and that <name>_old is the earlier run\'s backup when this run sent no rename',
+     'app/update_checker.py',
+     '            if rec.get("rename_sent") is False:\n',
+     '            if False:\n',
      'test_dead_host_everywhere.py'),
     # ── F3: the schedule, the setup wizard, the backup sentences, a
     # restore's rollback (test_schedule_wizard_backup.py) ──

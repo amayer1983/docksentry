@@ -2495,28 +2495,69 @@ class UpdateChecker:
         over it and then deleted it — the next pass, a tap, "Update all"
         once the link is back, all long before a restart. Measured on
         8d996d6: `web` stayed stopped as `web_old`, no note left. If the
-        move fails the note stays where it was, which is no worse."""
+        move fails the note stays where it was, which is no worse.
+
+        A note an earlier, cut-off update kept for `name` is still there
+        when this one is cut off too (`_drop_kept` only goes where `name`
+        ends up running). It knew things this one cannot see, and the
+        move wrote over it (review of 1dacd8a, measured with the stand-in
+        daemon): `ran` — the first cut left `name` stopped, so this run
+        read it as not running, and the start said "needs a hand" instead
+        of starting a container that ran; and, where this run sent no
+        rename (`rename_sent` False), whether `<name>_old` is the earlier
+        run's backup — taken for an old leftover, it was never named at
+        the start. Both carry over; the time is this run's, the one its
+        message counts the day from."""
         try:
             from recovery import kept_path
             src = self._inflight_path()
             dst = kept_path(self.config, getattr(
                 getattr(self, "backend", None), "name", None), name)
             if src and dst and os.path.exists(src):
+                if os.path.exists(dst):
+                    self._carry_over(src, dst)
                 os.replace(src, dst)
         except OSError as e:
             self._debug(f"  Could not keep the in-flight note: {e}")
 
+    def _carry_over(self, src, dst):
+        """Write into the note at `src` what the earlier kept note at
+        `dst` knew (`_keep_inflight`). Best-effort: an unreadable note on
+        either side leaves `src` as it is."""
+        try:
+            from container_store import atomic_write_json
+            with open(dst, encoding="utf-8") as f:
+                earlier = json.load(f)
+            with open(src, encoding="utf-8") as f:
+                rec = json.load(f)
+            if not (isinstance(earlier, dict) and isinstance(rec, dict)):
+                return
+            if earlier.get("ran") is True:
+                rec["ran"] = True
+            if rec.get("rename_sent") is False:
+                if "rename_sent" in earlier:
+                    rec["rename_sent"] = earlier["rename_sent"]
+                else:
+                    rec.pop("rename_sent", None)
+            atomic_write_json(src, rec)
+        except (OSError, ValueError) as e:
+            self._debug(f"  Could not carry the kept note over: {e}")
+
     def _drop_kept(self, name):
         """Remove the note an earlier, cut-off update kept for `name` on
-        this host (`_keep_inflight`), once this update has read `name`
-        from the daemon.
+        this host (`_keep_inflight`), once this update ends with `name`
+        running under its name: it went through, or its rollback put the
+        backup back and started it.
 
-        From there on, what this update does and says describes `name`;
-        where it is cut off itself, it keeps a note of its own. Left in
-        place, the old note outlived updates that went through: a `web`
-        the user stopped afterwards was started again at the next start,
-        "cut off when its host stopped answering" (review of af4aff3,
-        measured with the stand-in daemon)."""
+        Left in place, the old note outlived updates that went through: a
+        `web` the user stopped afterwards was started again at the next
+        start, "cut off when its host stopped answering" (review of
+        af4aff3, measured with the stand-in daemon). Dropped earlier, as
+        soon as the update had read `name`, it was gone where that update
+        then failed or was cut off itself: with `web` created and never
+        started beside the original `web_old`, a later stop the daemon
+        refused left nothing for the start to say, and nothing running
+        (review of 1dacd8a, measured)."""
         try:
             from recovery import kept_path
             path = kept_path(self.config, getattr(
@@ -2823,6 +2864,10 @@ class UpdateChecker:
             ok = False
         self._debug(f"  Rollback: restored {old_name} → {name} "
                     f"({'started' if ok else 'start failed'})")
+        if ok:
+            # `name` runs under its name again: a note an earlier,
+            # cut-off update kept for it has nothing left to promise.
+            self._drop_kept(name)
         return ok
 
     def _rename_container(self, src, dst):
@@ -5479,7 +5524,6 @@ class UpdateChecker:
 
             config = json.loads(inspect_raw.stdout)[0]
             ran = bool((config.get("State") or {}).get("Running"))
-            self._drop_kept(name)
             self._debug(f"  Recreating container: {name}")
 
             # v1.19.0: surface any inspect keys we don't restore so
@@ -5562,6 +5606,7 @@ class UpdateChecker:
                     return False, mismatch
                 suffix = " (recreated after auto-remove)"
                 self._save_history(name, image, True, detail + suffix)
+                self._drop_kept(name)
                 return True, _Detail(f"OK ({detail}){suffix}{layer_note}",
                                      self._change(old_created, new_created,
                                                   new_size))
@@ -5741,6 +5786,7 @@ class UpdateChecker:
                 if tail:
                     msg += f"\nLast logs:\n```\n{tail}\n```"
                 self._save_history(name, image, True, f"{detail} (slow start)")
+                self._drop_kept(name)
                 return True, _Detail(msg, self._change(old_created,
                                                        new_created, new_size))
 
@@ -5776,6 +5822,7 @@ class UpdateChecker:
                 detail += " · ⚠️ old container force-killed (ignored SIGTERM)"
             self._save_history(name, image, True, detail)
             self._clear_inflight()
+            self._drop_kept(name)
             return True, _Detail(f"OK ({detail})",
                                  self._change(old_created, new_created,
                                               new_size))
