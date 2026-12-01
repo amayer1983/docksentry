@@ -161,6 +161,8 @@
   "status_queued": "En la cola",
   "selfupdate_recreate_failed": "⚠️ La autoactualización falló: no se pudo crear el contenedor nuevo y Docksentry volvió a la versión anterior (sigue en ejecución). Salida del ayudante:\n```\n{detail}\n```",
   "selfupdate_recreate_hint": "💡 Ocurre cuando el contenedor pide un entrypoint que la nueva imagen ya no tiene. Recréalo una vez — `docker compose up -d --force-recreate` — y la autoactualización volverá a funcionar. Tus datos están en el volumen con nombre y no se tocan.",
+  "selfupdate_not_alive": "⚠️ Autoactualización revertida: la nueva versión ({new}) no se mantuvo en marcha tras arrancar, así que Docksentry volvió a {old} y vuelve a ejecutarse con ella.",
+  "selfupdate_not_alive_log": "Lo que vio el ayudante antes de eliminar el contenedor nuevo:\n```\n{detail}\n```",
   "startup_message": "🚀 *Docksentry iniciado* (v{version})",
   "check_scoped_uptodate": "✅ {count} contenedor(es) que coinciden con `{pattern}` están al día.",
   "update_scoped_none": "✅ No hay actualizaciones pendientes entre los contenedores que coinciden con `{pattern}`.",

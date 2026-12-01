@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""A self-update keeps the old version until the new one stays up (F8).
+
+`docker run -d` answers as soon as the container exists. The helper
+script removed `<name>_old` right then, so a new version that died a
+few seconds later left Docksentry dead with nothing to go back to
+(OPS-13). Measured on ad61870 with the real helper in a docker:cli
+container against Docker 29.5 and Podman 4.9: an image that exits after
+3 s, the same under `--restart unless-stopped`, and a healthy one — in
+all three `<name>_old` was gone within five seconds.
+
+What runs here is the script `_prepare_helper` builds — the one `swap`
+hands to the helper, wrapped the way `logged_script` wraps it — under
+`sh`, against a stand-in `docker` on PATH and a `sleep` that moves a
+clock instead of waiting. The stand-in answers `inspect -f` by
+evaluating the real Go template the script sends, in Docker's shape
+(`.State.Health` absent without a healthcheck) and in Podman's (present
+with an empty status — measured through docker:cli on 01.12.2026).
+
+Then the start of the version that was rolled back to: the note the
+helper left, read the way the exit marker is read, the words on the
+channels, and the history row. `main.py`'s boot is read as a tree for
+the wiring, as `test_selfupdate_chain.py` does for the recreate report.
+"""
+import ast
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
+
+import selfupdate  # noqa: E402
+from update_checker import UpdateChecker as _UC  # noqa: E402
+
+checks = {}
+
+#: The shipped image's healthcheck (Dockerfile: 60 s, 10 s, 3 retries).
+OUR_HC = {"Test": ["CMD-SHELL", "python3 /app/healthcheck.py || exit 1"],
+          "Interval": 60 * 10**9, "Timeout": 10 * 10**9, "Retries": 3}
+
+FAKE_DOCKER = r'''#!PY
+"""docker, stood in: containers in a JSON file, time from the fake sleep."""
+import json, os, re, sys
+
+ST = os.environ["FAKE_STATE"]
+st = json.load(open(ST))
+now = sum(float(x) for x in open(os.environ["FAKE_CLOCK"]).read().split())
+argv = sys.argv[1:]
+st["calls"].append([now, argv])
+
+
+def save():
+    json.dump(st, open(ST, "w"))
+
+
+def view(c):
+    """What inspect sees of container `c` at `now`."""
+    p, t0 = c["profile"], c["t0"]
+    running, restarts, started, health = True, 0, t0, None
+    if p == "crash":
+        running = now < t0 + 3
+    elif p == "loop":
+        restarts = int((now - t0) // 3)
+        started = t0 + 3 * restarts
+    elif p == "hc_healthy":
+        health = "healthy" if now >= t0 + 4 else "starting"
+    elif p == "hc_unhealthy":
+        health = "unhealthy" if now >= t0 + 6 else "starting"
+    elif p == "hc_starting":
+        health = "starting"
+    elif p in ("old_healthy", "old_unhealthy"):
+        health = p[4:]
+    if c.get("stopped"):
+        running = False
+    if health is None:
+        hobj = {"Status": ""} if st["shape"] == "podman" else None
+    else:
+        hobj = {"Status": health}
+    return {"State": {"Running": running, "StartedAt":
+                      "2026-12-01T00:%09.3fZ" % started, "Health": hobj},
+            "RestartCount": restarts}
+
+
+def field(obj, path):
+    for k in path.strip(".").split("."):
+        obj = obj.get(k) if isinstance(obj, dict) else None
+    return obj
+
+
+def truth(v):
+    # Go: a non-nil pointer to a struct is true, whatever it holds.
+    return isinstance(v, dict) or bool(v)
+
+
+def render(fmt, obj):
+    out, stack = [], []          # stack: (parent active, condition)
+
+    def active():
+        return not stack or (stack[-1][0] and stack[-1][1])
+
+    for tok in re.split(r"(\{\{.*?\}\})", fmt):
+        if not (tok.startswith("{{") and tok.endswith("}}")):
+            if active():
+                out.append(tok)
+            continue
+        expr = tok[2:-2].strip()
+        if expr.startswith("if "):
+            stack.append((active(), truth(field(obj, expr[3:]))))
+        elif expr == "else":
+            parent, cond = stack.pop()
+            stack.append((parent, not cond))
+        elif expr == "end":
+            stack.pop()
+        elif active():
+            v = field(obj, expr)
+            out.append("true" if v is True else "false" if v is False
+                       else "<no value>" if v is None else str(v))
+    return "".join(out)
+
+
+cs = st["containers"]
+cmd = argv[0] if argv else ""
+rc = 0
+if cmd == "rm":
+    force = "-f" in argv
+    n = argv[-1]
+    if n in cs and (force or not view(cs[n])["State"]["Running"]):
+        del cs[n]
+    elif not force:
+        rc = 1
+elif cmd == "stop":
+    if argv[-1] in cs:
+        cs[argv[-1]]["stopped"] = True
+    else:
+        rc = 1
+elif cmd == "rename":
+    a, b = argv[1], argv[2]
+    if a in cs and b not in cs:
+        cs[b] = cs.pop(a)
+    else:
+        rc = 1
+elif cmd == "run":
+    n = argv[argv.index("--name") + 1]
+    if n in cs:
+        rc = 125
+    else:
+        cs[n] = {"gen": "new", "t0": now, "profile": st["profile"]}
+        print("newid")
+elif cmd == "start":
+    st["note_at_start"].append(os.path.exists(st["note_path"]))
+    if argv[-1] in cs:
+        cs[argv[-1]]["stopped"] = False
+        cs[argv[-1]]["t0"] = now
+    else:
+        rc = 1
+elif cmd == "inspect":
+    n = argv[-1]
+    if n not in cs or (cs[n]["gen"] == "new" and st["profile"] == "deaf"):
+        print("Error: No such object: " + n, file=sys.stderr)
+        rc = 1
+    else:
+        print(render(argv[argv.index("-f") + 1], view(cs[n])))
+elif cmd == "logs":
+    print("last words of " + argv[-1])
+save()
+sys.exit(rc)
+'''
+
+FAKE_SLEEP = '#!/bin/sh\necho "$1" >> "$FAKE_CLOCK"\n'
+
+
+def _script(data_dir, hc=OUR_HC, label="3.0.1"):
+    """The helper script as `swap` builds it: `_prepare_helper` with the
+    daemon stood in for, wrapped by `logged_script`."""
+    image_cfg = {"Entrypoint": ["python3", "/app/main.py"], "Cmd": None,
+                 "Labels": {"org.opencontainers.image.version": label},
+                 "Healthcheck": hc}
+    inspect = {"Name": "/ds", "Image": "sha256:old",
+               "Config": {"Image": "repo/ds:latest", "Env": [],
+                          "Labels": {}, "Healthcheck": hc,
+                          "Entrypoint": ["python3", "/app/main.py"],
+                          "Cmd": None},
+               "HostConfig": {}, "Mounts": []}
+    ctx = types.SimpleNamespace(config=types.SimpleNamespace(
+        docker_stop_timeout=60, data_dir=data_dir,
+        selfupdate_rollback_file=os.path.join(
+            data_dir, "selfupdate_rolled_back.json")))
+
+    def _run(args, **kw):
+        a = list(args)
+        if a[:3] == ["docker", "image", "inspect"]:
+            return types.SimpleNamespace(
+                returncode=0, stdout=json.dumps([{"Config": image_cfg}]),
+                stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    real_run = selfupdate.subprocess.run
+    real_img = _UC.__dict__["_image_config"]
+    real_cg = _UC.__dict__["_cgroup_version"]
+    selfupdate.subprocess.run = _run
+    _UC._image_config = staticmethod(lambda ref: dict(image_cfg))
+    _UC._cgroup_version = classmethod(lambda cls, backend=None: "2")
+    try:
+        _cfg, _helper, script = selfupdate._prepare_helper(
+            ctx, inspect, "ds", "repo/ds:latest")
+    finally:
+        selfupdate.subprocess.run = real_run
+        _UC._image_config = real_img
+        _UC._cgroup_version = real_cg
+    return selfupdate.logged_script(script, data_dir)
+
+
+def drive(profile, old="old_none", shape="docker", hc=OUR_HC):
+    """Run the helper script once. What is left afterwards."""
+    tmp = tempfile.mkdtemp(prefix="f8alive-")
+    try:
+        data = os.path.join(tmp, "data")
+        fbin = os.path.join(tmp, "bin")
+        os.makedirs(data)
+        os.makedirs(fbin)
+        with open(os.path.join(fbin, "docker"), "w") as f:
+            f.write(FAKE_DOCKER.replace("#!PY", "#!" + sys.executable, 1))
+        with open(os.path.join(fbin, "sleep"), "w") as f:
+            f.write(FAKE_SLEEP)
+        for n in ("docker", "sleep"):
+            os.chmod(os.path.join(fbin, n), 0o755)
+        state = os.path.join(tmp, "state.json")
+        clock = os.path.join(tmp, "clock")
+        open(clock, "w").close()
+        note = os.path.join(data, "selfupdate_rolled_back.json")
+        json.dump({"containers": {"ds": {"gen": "old", "t0": -100,
+                                         "profile": old}},
+                   "profile": profile, "shape": shape, "calls": [],
+                   "note_path": note, "note_at_start": []},
+                  open(state, "w"))
+        script = _script(data, hc=hc)
+        env = dict(os.environ, FAKE_STATE=state, FAKE_CLOCK=clock,
+                   PATH=fbin + os.pathsep + os.environ.get("PATH", ""))
+        r = subprocess.run(["sh", "-c", script], env=env, timeout=300,
+                           capture_output=True, text=True)
+        st = json.load(open(state))
+        log = os.path.join(data, "selfupdate_helper.log")
+        run_at = next((t for t, a in st["calls"] if a[:1] == ["run"]), None)
+        rm_old = [t for t, a in st["calls"] if a == ["rm", "ds_old"]]
+        return types.SimpleNamespace(
+            rc=r.returncode,
+            gens={n: c["gen"] for n, c in st["containers"].items()},
+            stopped={n: bool(c.get("stopped"))
+                     for n, c in st["containers"].items()},
+            rm_old_after=(rm_old[0] - run_at) if rm_old and run_at is not None
+            else None,
+            note=(json.load(open(note)) if os.path.exists(note) else None),
+            note_at_start=st["note_at_start"],
+            log=open(log, encoding="utf-8").read()
+            if os.path.exists(log) else "",
+            data=data)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def back(o):
+    """Rolled back: the old container under the name, started, no
+    `_old`, no new one."""
+    return (o.gens == {"ds": "old"} and not o.stopped.get("ds")
+            and o.rm_old_after is None)
+
+
+def kept(o):
+    """Updated: the new container under the name, `_old` removed."""
+    return o.gens == {"ds": "new"} and o.rm_old_after is not None
+
+
+# ── a new version that dies, measured on ad61870: `_old` was gone ────
+crash = drive("crash")
+checks["an image that exits after 3 s is rolled back to the old container"] = (
+    back(crash))
+checks["…and the helper says it failed (exit 1)"] = crash.rc == 1
+checks["…the note names the version that did not come up, and why"] = (
+    crash.note == {"version": "3.0.1", "image": "repo/ds:latest",
+                   "reason": "exited"})
+checks["…and is there before the old one is started again"] = (
+    crash.note_at_start == [True])
+checks["…and the helper log has the reason and the new one's last lines"] = (
+    "did not stay up (exited)" in crash.log
+    and "last words of ds" in crash.log)
+checks["…in words the old report of a failed recreate does not match"] = (
+    "rolling back" not in crash.log)
+
+loop = drive("loop")
+checks["a restart loop (unless-stopped) counts as not up and is rolled back"] = (
+    back(loop) and (loop.note or {}).get("reason") == "restarted")
+
+deaf = drive("deaf")
+checks["no answer from the daemon about the new one is not up either"] = (
+    back(deaf) and (deaf.note or {}).get("reason") == "noanswer")
+
+# ── a healthcheck that says no ───────────────────────────────────────
+sick = drive("hc_unhealthy", old="old_healthy")
+checks["a new container its healthcheck calls unhealthy is rolled back"] = (
+    back(sick) and (sick.note or {}).get("reason") == "unhealthy")
+
+# ── the other direction: a good update stays, as before ──────────────
+up = drive("up")
+checks["a new version without a healthcheck that stays up is kept"] = (
+    kept(up) and up.rc == 0 and up.note is None)
+checks[f"…and `_old` goes once it ran {selfupdate.__dict__.get('ALIVE_SECONDS', 30)} s, not before"] = (
+    up.rm_old_after is not None
+    and up.rm_old_after >= selfupdate.__dict__.get("ALIVE_SECONDS", 30))
+
+well = drive("hc_healthy", old="old_healthy")
+checks["a healthcheck saying healthy is waited for, and the update kept"] = (
+    kept(well) and well.note is None)
+checks["…`_old` removed once it said so, not before"] = (
+    well.rm_old_after is not None and 4 <= well.rm_old_after < 30)
+
+# A check that was already failing on the old version says nothing
+# about the new one: then running without a restart decides.
+was_sick = drive("hc_unhealthy", old="old_unhealthy")
+checks["a check that already failed on the old version does not roll back"] = (
+    kept(was_sick) and was_sick.note is None)
+
+# A check that never reaches a verdict does not decide either (a
+# runtime that runs no healthchecks would leave it at `starting`; not
+# seen, the case is set up here) — the wait is sized from the image's
+# own timings: 280 s for ours.
+slow = drive("hc_starting", old="old_healthy")
+checks["a healthcheck that never decides keeps an update that stays up"] = (
+    kept(slow) and slow.note is None)
+checks["…after the wait sized from the image's healthcheck (280 s for ours)"] = (
+    slow.rm_old_after is not None and 280 <= slow.rm_old_after < 290)
+
+# Podman hands over `.State.Health` with an empty status when there is
+# no healthcheck. That has to read as none, not as a verdict pending.
+for shape in ("docker", "podman"):
+    o = drive("up", old="old_healthy", shape=shape)
+    checks[f"{shape}: no healthcheck on the new one reads as none — kept after "
+           f"{selfupdate.__dict__.get('ALIVE_SECONDS', 30)} s"] = (
+        kept(o) and o.rm_old_after is not None
+        and selfupdate.__dict__.get("ALIVE_SECONDS", 30) <= o.rm_old_after < 60)
+
+# ── the wait, sized from the healthcheck ─────────────────────────────
+hw = getattr(selfupdate, "health_wait", None)
+checks["the wait for a verdict: ours 280 s, none 120 s, capped at 900 s"] = (
+    hw is not None and hw(OUR_HC) == 280 and hw(None) == 120
+    and hw({"Test": ["NONE"]}) == 120
+    and hw({"Test": ["CMD", "x"], "Interval": 3600 * 10**9}) == 900)
+
+# ── the start of the version that was rolled back to ─────────────────
+_read = getattr(selfupdate, "read_rollback_note", None)
+_msg = getattr(selfupdate, "rollback_message", None)
+_mark = getattr(selfupdate, "mark_rolled_back", None)
+from i18n import get_translator  # noqa: E402
+
+tmp = tempfile.mkdtemp(prefix="f8boot-")
+try:
+    cfg = types.SimpleNamespace(
+        selfupdate_rollback_file=os.path.join(tmp, "rb.json"),
+        history_file=os.path.join(tmp, "history.json"))
+    with open(cfg.selfupdate_rollback_file, "w") as f:
+        json.dump(crash.note or {}, f)
+    note = _read(cfg) if _read else None
+    checks["the start reads the helper's note once"] = (
+        note == crash.note and note is not None
+        and not os.path.exists(cfg.selfupdate_rollback_file))
+    with open(cfg.selfupdate_rollback_file, "w") as f:
+        f.write('{"version": "3.0')
+    checks["…and sets a note it cannot read aside, like the exit marker"] = (
+        _read is not None and _read(cfg) is None
+        and os.path.exists(cfg.selfupdate_rollback_file + ".damaged"))
+
+    t = get_translator("en")
+    text = _msg(t, note, "2.21.0", crash.log) if _msg and note else ""
+    checks["the channels hear which version did not stay up and which runs"] = (
+        "v3.0.1" in text and "v2.21.0" in text and "rolled back" in text)
+    checks["…with the helper's reason and the new one's last lines"] = (
+        "did not stay up (exited)" in text and "last words of ds" in text)
+    checks["…a note without a version names the image instead"] = bool(
+        _msg and "repo/ds:latest" in _msg(t, {"image": "repo/ds:latest"},
+                                          "2.21.0"))
+    for lang in ("de", "fr", "ja", "ar"):
+        tt = get_translator(lang)
+        s = _msg(tt, note, "2.21.0") if _msg and note else ""
+        checks[f"…in {lang}, with both versions, not the English text"] = (
+            "v3.0.1" in s and "v2.21.0" in s and "{" not in s
+            and s != (_msg(t, note, "2.21.0") if _msg and note else ""))
+
+    # The history row the self-update wrote before the swap.
+    hctx = types.SimpleNamespace(config=cfg)
+    selfupdate.save_history(hctx, "ds", "repo/ds:latest", "2026-11-01",
+                            "2026-12-01")
+    if _mark and note:
+        _mark(cfg.history_file, note)
+    else:
+        # What the start did before F8: fill in its own version.
+        import version as _v
+        selfupdate.fill_in_version(cfg.history_file, _v.VERSION)
+    row = json.load(open(cfg.history_file))[-1]
+    checks["the history row is no success any more"] = row["success"] is False
+    import weekly_report  # noqa: E402
+    checks["…it says it was rolled back, so the weekly report counts it"] = bool(
+        weekly_report._ROLLED_BACK.search(row["detail"])
+        and "→ v3.0.1)" in row["detail"])
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+# ── main.py's start, read as a tree ──────────────────────────────────
+_main = open(os.path.join(os.path.dirname(__file__), "..", "app", "main.py"),
+             encoding="utf-8").read()
+tree = ast.parse(_main)
+
+
+def _calls(node, attr):
+    return [c for c in ast.walk(node) if isinstance(c, ast.Call)
+            and isinstance(c.func, ast.Attribute) and c.func.attr == attr]
+
+
+def _ifs_on(name):
+    """`if <name>:` blocks."""
+    return [n for n in ast.walk(tree) if isinstance(n, ast.If)
+            and isinstance(n.test, ast.Name) and n.test.id == name]
+
+
+checks["main reads the note at the start"] = bool(
+    _calls(tree, "read_rollback_note"))
+_rb = _ifs_on("rolled_back")
+checks["…a rolled-back start reports no hard kill"] = any(
+    isinstance(s, ast.Assign) and getattr(s.targets[0], "id", "") == "hard_kill"
+    and isinstance(s.value, ast.Constant) and s.value.value is False
+    for i in _rb for s in i.body)
+checks["…marks the history row instead of filling in its own version"] = any(
+    _calls(ast.Module(body=i.body, type_ignores=[]), "mark_rolled_back")
+    and _calls(ast.Module(body=i.orelse, type_ignores=[]), "fill_in_version")
+    for i in _rb)
+checks["…and announces the rollback where the restart was announced"] = any(
+    any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+        and c.func.id == "boot_announce" and c.args and isinstance(c.args[0], ast.Call)
+        and getattr(c.args[0].func, "attr", "") == "rollback_message"
+        for c in ast.walk(i))
+    for i in _rb)
+checks["…and does not call going back an update in the what's-new note"] = any(
+    isinstance(n, ast.If)
+    and any(isinstance(v, ast.UnaryOp) and isinstance(v.op, ast.Not)
+            and getattr(v.operand, "id", "") == "rolled_back"
+            for v in ast.walk(n.test))
+    and any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+            and c.func.id == "_whatsnew"
+            for b in n.body for c in ast.walk(b))
+    for n in ast.walk(tree))
+
+bad = [k for k, v in checks.items() if not v]
+for k, v in checks.items():
+    print(f"  {'✅' if v else '❌'} {k}")
+print("FAIL" if bad else "PASS")
+sys.exit(1 if bad else 0)

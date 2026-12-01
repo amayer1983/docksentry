@@ -258,6 +258,8 @@
   "status_queued": "In the queue",
   "selfupdate_recreate_failed": "⚠️ Self-update failed: the new container couldn't be created and Docksentry rolled back to the previous version (still running). Helper output:\n```\n{detail}\n```",
   "selfupdate_recreate_hint": "💡 This happens when the container asks for an entrypoint the new image no longer has. Recreate it once — `docker compose up -d --force-recreate` — and self-update works normally from then on. Your data lives in the named volume and is untouched.",
+  "selfupdate_not_alive": "⚠️ Self-update rolled back: the new version ({new}) did not stay up after it started, so Docksentry went back to {old} and is running on it again.",
+  "selfupdate_not_alive_log": "What the helper saw before it removed the new container:\n```\n{detail}\n```",
   "startup_message": "🚀 *Docksentry started* (v{version})",
   "check_scoped_uptodate": "✅ {count} container(s) matching `{pattern}` are up to date.",
   "update_scoped_none": "✅ No pending updates among containers matching `{pattern}`.",

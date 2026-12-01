@@ -731,6 +731,9 @@ def _prepare_helper(ctx, config, own_name, own_image):
     # avoid locking in the OLD image's tokens on update. Best-effort:
     # on failure we pass None which preserves pre-v1.19.0 behaviour.
     image_defaults = None
+    # The same inspect says which version the new image is and how its
+    # healthcheck is timed, for the helper's wait after the run (F8).
+    new_version, new_health = "", None
     try:
         ii = subprocess.run(
             ["docker", "image", "inspect", own_image],
@@ -744,6 +747,9 @@ def _prepare_helper(ctx, config, own_name, own_image):
                     "Entrypoint": icfg.get("Entrypoint"),
                     "Cmd": icfg.get("Cmd"),
                 }
+                new_health = icfg.get("Healthcheck")
+                new_version = str((icfg.get("Labels") or {}).get(
+                    "org.opencontainers.image.version") or "")
     except (subprocess.SubprocessError, json.JSONDecodeError,
             IndexError, ValueError):
         pass
@@ -795,7 +801,11 @@ def _prepare_helper(ctx, config, own_name, own_image):
     update_script = build_script(
         own_name, run_parts, own_image, cmd_parts=cmd_parts,
         stop_timeout=max(30, int(getattr(ctx.config,
-                                         "docker_stop_timeout", 60) or 60)))
+                                         "docker_stop_timeout", 60) or 60)),
+        note_path=getattr(ctx.config, "selfupdate_rollback_file", None),
+        version=new_version,
+        wait=health_wait(new_health,
+                         (config.get("Config") or {}).get("Healthcheck")))
 
     # Launch a temporary helper container on the host that performs the swap.
     # This container survives because it runs independently on the Docker host.
@@ -1089,6 +1099,71 @@ def fill_in_version(path, version):
         return True
 
 
+def read_rollback_note(config):
+    """The note the helper leaves when the new version did not stay up
+    and it rolled back (F8), read once and removed — or None. Read like
+    the exit marker (`recovery.consume_marker`): one that cannot be read
+    is set aside, not read again on every start."""
+    from recovery import consume_marker
+    return consume_marker(getattr(config, "selfupdate_rollback_file", None),
+                          "self-update rollback note")
+
+
+def _not_alive_name(note):
+    """What did not come up, for the words and the history: `v<label>`,
+    else the image reference, else "?"."""
+    note = note if isinstance(note, dict) else {}
+    version = str(note.get("version") or "")
+    if version:
+        return version if version.startswith("v") else f"v{version}"
+    return str(note.get("image") or "") or "?"
+
+
+def rollback_message(t, note, running, log_text=""):
+    """What the rolled-back start says on the channels (F8): which
+    version did not stay up, that `running` is back, and the end of the
+    helper's log when there is one (the reason and the new container's
+    last lines)."""
+    text = t("selfupdate_not_alive", new=_not_alive_name(note),
+             old=f"v{running}")
+    tail = (log_text or "").strip()[-900:]
+    if tail:
+        text += "\n" + t("selfupdate_not_alive_log", detail=tail)
+    return text
+
+
+def mark_rolled_back(path, note):
+    """The history row of a self-update that was rolled back (F8): the
+    last self-update row still claiming success — `→ ?`, or `→ v…` if
+    the new version got as far as filling it in — is marked failed and
+    ends in " — rolled back", which the weekly report counts. Until F8
+    the next start filled in its own version, and the history showed a
+    successful `vX → vX`. True when it wrote. Never raises."""
+    from container_store import (read_history, path_lock,
+                                 atomic_write_json, HISTORY_KEEP)
+    if not path or not os.path.exists(path):
+        return False
+    pat = re.compile(r"\(selfupdate (v\S+) → (?:\?|v\S+)\)$")
+    try:
+        with path_lock(path):
+            history = read_history(path)
+            for entry in reversed(history):
+                detail = entry.get("detail") or ""
+                if (entry.get("success") is True and isinstance(detail, str)
+                        and pat.search(detail)):
+                    entry.update(success=False, detail=pat.sub(
+                        lambda m: (f"(selfupdate {m.group(1)} → "
+                                   f"{_not_alive_name(note)}) — rolled back"),
+                        detail))
+                    atomic_write_json(path, history[-HISTORY_KEEP:],
+                                      indent=2)
+                    return True
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not mark the rolled-back self-update in the "
+              f"history (non-fatal): {e}")
+    return False
+
+
 def _forget_records(ctx, own_name):
     """Take back what was written for a self-update that did not happen:
     the marker (read on the next start as "a self-update happened" for an
@@ -1141,7 +1216,121 @@ def logged_script(update_script, data_dir):
     return f"({update_script}) > {shlex.quote(logpath)} 2>&1"
 
 
-def build_script(name, run_parts, image, stop_timeout=60, cmd_parts=""):
+#: How long a new container without a healthcheck verdict has to run,
+#: without a single restart, before the helper counts it as up and
+#: removes `<name>_old` (F8).
+ALIVE_SECONDS = 30
+
+#: The least and the most the helper waits for a healthcheck to say
+#: `healthy` or `unhealthy`; in between it is sized from the check's
+#: own timings (`health_wait`).
+HEALTH_WAIT_MIN = 120
+HEALTH_WAIT_MAX = 900
+
+#: What the helper asks the new container every two seconds: running,
+#: restarts, when it started, and its health — `none` for no
+#: healthcheck. Docker leaves `.State.Health` out then; Podman's compat
+#: API hands it over with an empty status (measured 01.12. through
+#: docker:cli on both), so both read as `none`.
+LIFE_FORMAT = ("{{.State.Running}} {{.RestartCount}} {{.State.StartedAt}} "
+               "{{if .State.Health}}{{if .State.Health.Status}}"
+               "{{.State.Health.Status}}{{else}}none{{end}}"
+               "{{else}}none{{end}}")
+HEALTH_FORMAT = LIFE_FORMAT[LIFE_FORMAT.index("{{if"):]
+
+
+def health_wait(*healthchecks):
+    """Seconds the helper gives a healthcheck to reach a verdict: the
+    start period, one interval more than Docker needs to call it
+    unhealthy, the check's own timeout and half a minute — at least
+    `HEALTH_WAIT_MIN`, at most `HEALTH_WAIT_MAX`. Each argument is a
+    `Config.Healthcheck` block (nanoseconds, Docker's defaults where
+    unset) or None; the longest wins. Ours (60 s, 10 s, 3 retries)
+    gives 280 s."""
+    wait = HEALTH_WAIT_MIN
+    for hc in healthchecks:
+        test = (hc or {}).get("Test") or []
+        if not test or test[0] == "NONE":
+            continue
+        try:
+            sec = lambda k, d: float(hc.get(k) or d) / 1e9   # noqa: E731
+            interval = sec("Interval", 30e9)
+            need = (sec("StartPeriod", 0)
+                    + (int(hc.get("Retries") or 3) + 1) * interval
+                    + sec("Timeout", 30e9) + 30)
+        except (TypeError, ValueError):
+            continue
+        wait = max(wait, need)
+    return int(min(wait, HEALTH_WAIT_MAX))
+
+
+def _alive_check(qname, note_path, version, image, wait, alive, rollback):
+    """The part of the helper script between `docker run -d` and
+    `docker rm <name>_old` (F8): it watches the new container and rolls
+    back when it does not stay up.
+
+    `run -d` answers as soon as the container exists. Until F8 the
+    script removed `<name>_old` right then, and a new version that died
+    three seconds later left nothing to go back to (measured on ad61870
+    against Docker 29.5 and Podman 4.9: `_old` gone in all three cases,
+    an exit after 3 s, the same with `--restart unless-stopped`, and a
+    healthy one).
+
+    Every two seconds, up to `wait`: not running → `exited`; a restart
+    or another start time → `restarted` (a restart loop reads as
+    running most of the time, its count does not); the healthcheck
+    says `unhealthy` → `unhealthy`; it says `healthy` → up. Without a
+    healthcheck, or when the old container was not healthy before the
+    stop (`h0`, so a check that already failed on the old version does
+    not decide against the new one), it is up after `alive` seconds.
+    A check that never reaches a verdict within `wait` does not decide
+    either: running without a restart is up. I have not seen such a
+    check; a runtime that runs no healthchecks would leave every one at
+    `starting`, and a rollback on every update would be worse than the
+    alive rule. No answer from the daemon at all is not up.
+
+    Not up: the reason and the new container's last log lines go to
+    the helper log, the note for the next start goes to `note_path`
+    (before the old one is started again, so its start finds it), then
+    the rollback."""
+    life = shlex.quote(LIFE_FORMAT)
+    note = ""
+    # The note is JSON written by printf: only what cannot break out of
+    # its quotes goes in.
+    safe = lambda s: s if re.fullmatch(r"[\w.:/@+-]*", s or "") else ""  # noqa: E731
+    version, image = safe(version), safe(image)
+    if note_path:
+        fmt = shlex.quote('{"version": "%s", "image": "%s", "reason": "%s"}\\n')
+        note = (f"{{ printf {fmt} {shlex.quote(version)} "
+                f"{shlex.quote(image)} \"$why\" > "
+                f"{shlex.quote(note_path)}; }} 2>/dev/null; ")
+    return (
+        "w=0; why=noanswer; s0=; "
+        f"while [ $w -lt {int(wait)} ]; do "
+        "sleep 2; w=$((w+2)); "
+        f"s=$(docker inspect -f {life} {qname} 2>/dev/null) || continue; "
+        "set -- $s; "
+        '[ -n "$s0" ] || s0=$3; '
+        'if [ "$1" != true ]; then why=exited; break; fi; '
+        'if [ "$2" != 0 ] || [ "$3" != "$s0" ]; then why=restarted; break; fi; '
+        "why=; "
+        'if [ "$h0" = healthy ] && [ "$4" != none ]; then '
+        'if [ "$4" = healthy ]; then break; fi; '
+        'if [ "$4" = unhealthy ]; then why=unhealthy; break; fi; '
+        f"elif [ $w -ge {int(alive)} ]; then break; fi; "
+        "done; "
+        'if [ -n "$why" ]; then '
+        'echo "Selfupdate: the new container did not stay up ($why) — '
+        'reverting to the previous one"; '
+        f"docker logs --tail 30 {qname} 2>&1; "
+        f"{note}"
+        f"{rollback}; exit 1; fi"
+    )
+
+
+def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
+                 note_path=None, version="", wait=HEALTH_WAIT_MIN,
+                 alive=ALIVE_SECONDS):
     """Shell run by the helper container to swap Docksentry's image.
 
     `stop_timeout` is `DOCKER_STOP_TIMEOUT`, and it is here because
@@ -1165,6 +1354,12 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts=""):
     we remove any partial new container, rename `_old` back and start it,
     so the bot survives on the previous version. `rm _old` runs only after
     a successful run, so a failed *cleanup* can't roll back a good update.
+
+    And only once the new container has shown it stays up (F8,
+    `_alive_check`): up to `wait` seconds for a healthcheck verdict,
+    `alive` seconds without one. A new version that does not stay up is
+    rolled back the same way, and `note_path` gets the note the next
+    start reads (`version` and `image` name what did not come up).
     """
     # Quote the container name and image before they land in the `sh -c`
     # script (run_parts is already shlex-quoted by the caller). Docker
@@ -1196,15 +1391,25 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts=""):
     # rather than leaving the chain to die quietly. Same defect and the
     # same fix as the container recreate path (watchtower#1101,
     # ouroboros#19/#20).
+    #
+    # Between the run and the removal of `_old`, the new container has
+    # to show it stays up (F8, `_alive_check`); the old one's health is
+    # read before it is stopped, so a check that was failing already
+    # does not decide.
+    alive_check = _alive_check(qname, note_path, version, image, wait,
+                               alive, rollback)
     return (
         f"sleep 3; "
         f"docker rm -f {qname}_old >/dev/null 2>&1; "
+        f"h0=$(docker inspect -f {shlex.quote(HEALTH_FORMAT)} {qname} "
+        f"2>/dev/null); "
         f"docker stop -t {stop_timeout} {qname} && "
         f"{{ docker rename {qname} {qname}_old || "
         f"{{ echo 'Selfupdate backup failed — restarting unchanged'; "
         f"docker start {qname}; exit 1; }}; }} && "
         f"{{ docker run -d {run_parts} {qimage}{_tail} || "
         f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}; }} && "
+        f"{{ {alive_check}; }} && "
         f"docker rm {qname}_old"
     )
 

@@ -425,6 +425,18 @@ def main():
                           recover_interrupted_updates)
     hard_kill = previous_run_died(config)
 
+    # A self-update whose new version did not stay up: the helper rolled
+    # back to this version and left a note (F8). The last run was that
+    # new version, and the helper removed it — no kill to report, no
+    # update to announce, and the history row it left is no success.
+    rolled_back = None
+    try:
+        rolled_back = selfupdate.read_rollback_note(config)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not read the self-update rollback note (non-fatal): {e}")
+    if rolled_back:
+        hard_kill = False
+
     restart_signal = None
     killed_stopping = False
     _exit = consume_marker(config.last_exit_file, "exit cause") or {}
@@ -506,7 +518,9 @@ def main():
     # matches the pattern, so all other history paths are no-ops.
     try:
         from version import VERSION as _NEW_VERSION
-        if selfupdate.fill_in_version(config.history_file, _NEW_VERSION):
+        if rolled_back:
+            selfupdate.mark_rolled_back(config.history_file, rolled_back)
+        elif selfupdate.fill_in_version(config.history_file, _NEW_VERSION):
             print(f"History: patched selfupdate entry with new version v{_NEW_VERSION}")
     except Exception as e:
         print(f"History fixup failed (non-fatal): {e}")
@@ -917,6 +931,26 @@ def main():
         if private:
             deliver_private(text)
 
+    # A new version that did not stay up (F8): said here, with the end
+    # of the helper's log — the reason and the new container's last
+    # lines. The log is read and removed here, so the block below,
+    # which reports a recreate that failed outright, finds nothing.
+    if rolled_back:
+        try:
+            _htext = ""
+            if os.path.exists(config.selfupdate_helper_log):
+                with open(config.selfupdate_helper_log, encoding="utf-8",
+                          errors="replace") as f:
+                    _htext = f.read()
+                os.unlink(config.selfupdate_helper_log)
+            boot_announce(selfupdate.rollback_message(
+                t, rolled_back, VERSION, _htext), reply=True)
+            print("Self-update rolled back, the new version did not stay "
+                  "up — helper output:\n" + _htext)
+        except Exception as e:                              # noqa: BLE001
+            print(f"Could not report the rolled-back self-update "
+                  f"(non-fatal): {e}")
+
     # Surface a failed self-update recreate (#43). The helper writes its
     # stdout/stderr to /data/selfupdate_helper.log; if the recreate rolled
     # back (podman rejected `docker run`, etc.) we finally have the reason
@@ -965,7 +999,7 @@ def main():
         if _vpath and os.path.exists(_vpath):
             with open(_vpath, encoding="utf-8") as f:
                 _prev = str((_json.load(f) or {}).get("version") or "")
-        if _prev and _prev != VERSION:
+        if _prev and _prev != VERSION and not rolled_back:
             from whatsnew import summary as _whatsnew
             whatsnew_msg = _whatsnew(_prev, VERSION, t)
         if _vpath and _prev != VERSION:

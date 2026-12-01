@@ -25,6 +25,11 @@ def _run(fail_run):
         f.write("#!/bin/sh\n"
                 f'echo "$@" >> "{log}"\n'
                 'if [ "$1" = run ] && [ "$FAIL_RUN" = 1 ]; then exit 1; fi\n'
+                # Since F8 the script asks the new container whether it
+                # stays up before `rm _old`: a running one without a
+                # healthcheck and without restarts answers like this.
+                'if [ "$1" = inspect ]; then '
+                'echo "true 0 2026-12-01T00:00:00Z none"; fi\n'
                 "exit 0\n")
     with open(os.path.join(bindir, "sleep"), "w") as f:  # instant
         f.write("#!/bin/sh\nexit 0\n")

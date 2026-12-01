@@ -1077,6 +1077,11 @@ class Config:
         # helper's error is finally visible instead of vanishing with the
         # --rm helper container (#43 — diagnosing why podman rejects the run).
         self.selfupdate_helper_log = os.path.join(data_dir, "selfupdate_helper.log")
+        # Written by the helper when the new container did not stay up and
+        # it rolled back (F8); the old version, started again, reads it on
+        # its start and says so.
+        self.selfupdate_rollback_file = os.path.join(data_dir,
+                                                     "selfupdate_rolled_back.json")
         self.language = language
         self.web_ui = web_ui
         self.web_port = web_port
