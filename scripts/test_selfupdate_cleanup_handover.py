@@ -571,6 +571,19 @@ for label, rm_raises, build_raises, err in (
 # and its body on a stand-in bot, the real `swap`.
 import scheduler                                             # noqa: E402
 import telegram_bot                                          # noqa: E402
+from datetime import datetime as _datetime                   # noqa: E402
+
+
+class _Minute(_datetime):
+    """The scheduler's clock in `_auto_tick`, held on one minute. With the
+    real `datetime.now()` the loop's three rounds ran a second tick
+    whenever they crossed a minute, and four cells read two answers and
+    two walks: measured by handing the loop a clock that moves from
+    12:00:59 to 12:01:01 after its first round (scratchpad probe), and
+    once in 2000 runs beside the full suite."""
+    @classmethod
+    def now(cls, tz=None):
+        return _datetime(2026, 12, 1, 12, 0, 30)
 
 
 def _auto_tick(d, build_raises=False):
@@ -620,13 +633,14 @@ def _auto_tick(d, build_raises=False):
         sleeps.append(x)
         if len(sleeps) >= 3:
             s.running = False
-    saved = (telegram_bot.subprocess, scheduler.time,
+    saved = (telegram_bot.subprocess, scheduler.time, scheduler.datetime,
              selfupdate.older_than_running, selfupdate.HELPER_WAIT)
     telegram_bot.subprocess = types.SimpleNamespace(
         run=_tg_run, SubprocessError=subprocess.SubprocessError,
         TimeoutExpired=subprocess.TimeoutExpired)
     scheduler.time = types.SimpleNamespace(
         sleep=_sleep, monotonic=time.monotonic, time=time.time)
+    scheduler.datetime = _Minute
     selfupdate.older_than_running = lambda img: None
     selfupdate.HELPER_WAIT = 0
     out = io.StringIO()
@@ -639,7 +653,7 @@ def _auto_tick(d, build_raises=False):
             t.join(10)
             s.running = False
     finally:
-        (telegram_bot.subprocess, scheduler.time,
+        (telegram_bot.subprocess, scheduler.time, scheduler.datetime,
          selfupdate.older_than_running, selfupdate.HELPER_WAIT) = saved
         selfupdate.stopping.clear()
     return types.SimpleNamespace(
