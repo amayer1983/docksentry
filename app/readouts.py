@@ -401,12 +401,14 @@ def dry_run(updates, *, store_for, is_major):
     `is_major(update)` is the engine's `(is_major, current, candidate)`;
     a lookup that raises is no major jump.
 
-    The path follows `_update_compose`'s own fallback: Compose only when
-    the file is reachable from inside Docksentry, standalone otherwise.
+    The path is the update's own decision (`update_checker.compose_route`):
+    Compose only for a local container whose every compose file is
+    reachable from inside Docksentry, standalone otherwise.
     Dependents restart only behind the HEAD (position 0) of a group of
     two or more with restart_dependents on. A container in two groups is
     described by the one stored last."""
     from container_store import entry_host
+    from update_checker import compose_route
     group_for = {}
     seen = set()
     for u in updates:
@@ -422,10 +424,10 @@ def dry_run(updates, *, store_for, is_major):
     steps = []
     for u in updates:
         name = u["name"]
-        cfile = u.get("compose_file")
         service = None
-        if (u.get("compose_project") and u.get("compose_service")
-                and cfile and os.path.isfile(cfile)):
+        if compose_route(entry_host(u), u.get("compose_project"),
+                         u.get("compose_service"), u.get("compose_file"),
+                         u.get("compose_dir"))[1] == "compose":
             service = u.get("compose_service")
         gp = group_for.get((entry_host(u), name))
         dependents = ()

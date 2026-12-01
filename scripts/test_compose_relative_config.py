@@ -85,9 +85,54 @@ checks["…and a split that does not resolve is left whole"] = (
         os.path.join(project, "nope.yml,alsonope.yml")])
 
 # ── the call site passes it ──────────────────────────────────────────
-src = open(os.path.join(APP, "update_checker.py"), encoding="utf-8").read()
+# Driven, not grepped: the real `update_container` with a relative label
+# and its working_dir, on a stand-in CLI that refuses the first Compose
+# command. What it was asked to run says which file the update used.
+import contextlib                                     # noqa: E402
+import io                                             # noqa: E402
+import types                                          # noqa: E402
+
+
+def _compose_call(label, wd):
+    calls = []
+
+    class _Cli:
+        name = "local"
+
+        def run(self, args, timeout=None):
+            calls.append(list(args))
+            return types.SimpleNamespace(returncode=1, stdout="",
+                                         stderr="refused by this test")
+
+    c = UpdateChecker.__new__(UpdateChecker)
+    c.config = types.SimpleNamespace(debug=False, container_cli="docker",
+                                     pull_timeout=60, docker_stop_timeout=10,
+                                     monitor_only_containers=[],
+                                     language="en")
+    c._backend = _Cli()
+    went = []
+    c._would_kill_self = lambda n: False
+    c.get_container_labels = lambda n: {}
+    for _n in ("_save_history", "_debug", "_trace"):
+        setattr(c, _n, lambda *a, **k: None)
+    c._before_ref = lambda n, i: i
+    c._get_image_created = lambda i: "?"
+    c._get_image_version_label = lambda i: ""
+    c._fallback_loss_note = lambda: ""
+    c._update_standalone = (lambda n, i, netns_name=None:
+                            went.append(n) or (True, "OK"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        c.update_container("web", "nginx:1.27", compose_project="p",
+                           compose_service="web", compose_file=label,
+                           compose_dir=wd)
+    pulls = [a for a in calls if a[:1] == ["compose"]]
+    return (pulls[0] if pulls else None), went
+
+
+_pull, _went = _compose_call("compose.yml", project)
 checks["the compose update hands its working_dir over"] = (
-    "self._compose_files(config_file, working_dir)" in src)
+    _pull is not None and not _went
+    and _pull[_pull.index("-f") + 1] == single)
 
 for k, v in checks.items():
     print(("  ✅" if v else "  ❌"), k)

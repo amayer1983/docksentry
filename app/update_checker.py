@@ -285,6 +285,42 @@ def name_matches(name, patterns):
     return False
 
 
+def compose_labelled(project, service, config_file):
+    """Whether a container carries what a Compose recreate needs: a
+    project, a service and a `config_files` label."""
+    return bool(project and service and config_file)
+
+
+def compose_route(host_name, project, service, config_file, working_dir,
+                  files_of=None):
+    """How an update recreates a container: `(files, why)`.
+
+    `files` is the list of compose files the recreate goes through, or
+    None for a standalone `docker run` recreate, and then `why` says why:
+    "plain" (no Compose project, service and file label to go on),
+    "remote" (Compose is local-only, see `_update_compose`), or
+    "unreachable" (a file is not visible from inside Docksentry).
+
+    One decision for the update (`update_container`, `_update_compose`)
+    and for its preview (`readouts.dry_run`). The preview had its own
+    `os.path.isfile` on the raw label and named the wrong path for a
+    remote host, a multi-file label and a relative label.
+
+    `files_of(config_file, working_dir)` is `UpdateChecker._compose_files`
+    unless the caller hands in its own.
+    """
+    if not compose_labelled(project, service, config_file):
+        return None, "plain"
+    from container_store import LOCAL_HOST
+    if (host_name or LOCAL_HOST) != LOCAL_HOST:
+        return None, "remote"
+    files = (files_of or UpdateChecker._compose_files)(config_file,
+                                                       working_dir)
+    if not files or not all(os.path.isfile(f) for f in files):
+        return None, "unreachable"
+    return files, "compose"
+
+
 class _EverythingPinned(frozenset):
     """The answer when the pin list cannot be read: treat all as pinned.
 
@@ -552,10 +588,27 @@ class UpdateChecker:
         try:
             r = self.backend.inspect(names, timeout=60)
             if r.returncode != 0:
-                self._debug(f"  Label read failed (rc={r.returncode}) — "
-                            f"docksentry.* labels will not apply this sweep")
-                return {}
-            data = json.loads(r.stdout)
+                # One name that has gone away since `ps` is enough for a
+                # non-zero exit, and the JSON for every other name is
+                # still printed. Measured: docker 29.5.3 exits 1, podman
+                # 4.9.3 exits 125, both with the found entries on stdout
+                # and "no such object" on stderr. A `--rm` job finishing
+                # in between used to switch off every pin and opt-out
+                # label on the host for that sweep. Only an answer with
+                # no usable JSON means no labels at all.
+                data = self._partial_inspect(r)
+                if not data:
+                    self._debug(f"  Label read failed (rc={r.returncode}) — "
+                                f"docksentry.* labels will not apply this sweep")
+                    return {}
+                got = {((e or {}).get("Name") or "").lstrip("/")
+                       for e in data}
+                gone = [n for n in names if n not in got]
+                self._debug(f"  Label read: no answer for "
+                            f"{', '.join(gone) or '?'} (rc={r.returncode}) — "
+                            f"labels of the others apply")
+            else:
+                data = json.loads(r.stdout)
         except (subprocess.SubprocessError, OSError, ValueError) as e:
             # Loud, not silent: labels failing to load means every
             # label-based pin and exclusion stops applying, which is
@@ -570,6 +623,20 @@ class UpdateChecker:
             if nm:
                 out[nm] = cfg.get("Labels") or {}
         return out
+
+    @staticmethod
+    def _partial_inspect(r):
+        """The entries a failed batch `inspect` still printed, or [].
+
+        Only a JSON list of objects counts; empty output, an error text
+        or anything else is no answer."""
+        try:
+            data = json.loads(r.stdout or "")
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(data, list):
+            return []
+        return [e for e in data if isinstance(e, dict)]
 
     def get_running_containers(self, include_self=False, timeout=None):
         # `{{.Labels}}` deliberately dropped from this format string — see
@@ -3901,7 +3968,7 @@ class UpdateChecker:
         netns_name = kwargs.get("netns_name")
 
         # Try Compose update if container belongs to a stack
-        if compose_project and compose_service and compose_file:
+        if compose_labelled(compose_project, compose_service, compose_file):
             return self._update_compose(name, image, compose_project, compose_service,
                                         compose_file, compose_dir, netns_name=netns_name)
 
@@ -3999,7 +4066,11 @@ class UpdateChecker:
         # documented limitation rather than a silent wrong-file deploy.
         from container_store import LOCAL_HOST
         host_name = getattr(self.backend, "name", LOCAL_HOST) or LOCAL_HOST
-        if host_name != LOCAL_HOST:
+        # The same decision the dry run shows (`compose_route`).
+        compose_files, route = compose_route(
+            host_name, project, service, config_file, working_dir,
+            files_of=self._compose_files)
+        if route == "remote":
             self._debug(f"  {name} is compose-managed on {host_name}; compose "
                         f"files are only readable on the local host — "
                         f"recreating from inspect data instead")
@@ -4016,9 +4087,8 @@ class UpdateChecker:
                             f"\n{lost}")
             return ok, msg
 
-        # Check if compose file is accessible
-        compose_files = self._compose_files(config_file, working_dir)
-        if not compose_files or not all(os.path.isfile(f) for f in compose_files):
+        # Check if compose file is accessible (`compose_route` above)
+        if route != "compose":
             # Say it, do not just log it. Docksentry runs in a container,
             # so a compose file living on the host is invisible unless it
             # is mounted in — and then the update silently changes

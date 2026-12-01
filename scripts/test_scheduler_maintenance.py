@@ -2,7 +2,8 @@
 """Maintenance mode stops the scheduled run, and the monitor with it.
 
 README promises that `/maintenance` pauses auto-updates, and
-docs/monitoring.md that alerts respect maintenance mode. Both live in
+docs/monitoring.md that alerts respect maintenance mode; the disk check
+(and the cleanup it may start) is skipped there too. Both live in
 `Scheduler._run`, and the audit for 2.19.1 measured that nothing held
 either: with `if _maint_active(self.config):` turned into `if False:`
 every procedure stayed green, and so did they with the monitor's
@@ -156,6 +157,14 @@ check("maintenance off: the monitor ticks every 60 s",
       mon_off["monitor"] == 3)
 check("…and with no cron tick nothing of the update work runs either way",
       mon_on["check_all"] == mon_off["check_all"] == 0)
+
+# ── the disk check, on its own cadence too ───────────────────────────
+# Same runs, no cron tick: only the disk check's own gate is left to keep
+# it (and the cleanup it can start) out of maintenance. The audit for 3.0
+# removed that gate and every procedure stayed green (A14).
+check("maintenance on: the disk check does not run", mon_on["disk"] == 0)
+# 6 passes of 30 s at the 300 s interval: only the first round is due.
+check("maintenance off: the disk check runs once", mon_off["disk"] == 1)
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

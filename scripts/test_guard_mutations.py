@@ -13314,11 +13314,12 @@ GUARDED = [
      '    return "auto" if auto_cleanup else "manual"\n',
      '    return "manual"\n',
      'test_readouts_preview.py'),
-    ('the dry run says Compose only when the file is reachable',
+    # F5 (A11): the dry run asks the update's own `compose_route`.
+    ('the dry run says Compose only when the update goes through Compose',
      'app/readouts.py',
-     '                and cfile and os.path.isfile(cfile)):\n',
-     '                and cfile):\n',
-     'test_readouts_preview.py'),
+     '                         u.get("compose_dir"))[1] == "compose":\n',
+     '                         u.get("compose_dir"))[1] != "plain":\n',
+     'test_scope_parity.py'),
     ("the dry run restarts dependents only behind a group's head",
      'app/readouts.py',
      '        if gp and gp[1] == 0 and gp[3] and len(gp[2]) > 1:\n',
@@ -14757,6 +14758,102 @@ GUARDED = [
      '                os.remove(self.config.deferred_check_file)\n',
      '                pass\n',
      'test_selfupdate_cleanup_handover.py'),
+    # F5 — labels, exclusions and the guards the 3.0 audit found missing.
+    # A19: a batch inspect that lost one container keeps the others' labels.
+    ("a label read that lost one container (exit 1/125) keeps the pin and "
+     "opt-out labels of the others",
+     'app/update_checker.py',
+     '                data = self._partial_inspect(r)\n                if not data:\n',
+     '                data = []\n                if not data:\n',
+     'test_scope_parity.py'),
+    ("…while a failed label read with no JSON still says the labels are off",
+     'app/update_checker.py',
+     '                data = self._partial_inspect(r)\n                if not data:\n',
+     '                data = self._partial_inspect(r)\n                if False:\n',
+     'test_scope_parity.py'),
+    # A10: the monitor takes EXCLUDE_CONTAINERS with the update path's
+    # wildcards.
+    ("the monitor leaves out EXCLUDE_CONTAINERS with the same wildcards as "
+     "the update path",
+     'app/monitor.py',
+     '        if name_matches(name, self.config.exclude_containers or []):\n',
+     '        if name in (self.config.exclude_containers or []):\n',
+     'test_scope_parity.py'),
+    # A11: one decision for the update and its dry run.
+    ("Compose is local-only: a remote container is recreated standalone, "
+     "and the dry run says so",
+     'app/update_checker.py',
+     '    if (host_name or LOCAL_HOST) != LOCAL_HOST:\n        return None, "remote"\n',
+     '    if False:\n        return None, "remote"\n',
+     'test_scope_parity.py'),
+    ("the dry run resolves a relative compose label against its working_dir "
+     "like the update",
+     'app/readouts.py',
+     '                         u.get("compose_dir"))[1] == "compose":\n',
+     '                         None)[1] == "compose":\n',
+     'test_scope_parity.py'),
+    # A14: maintenance skips the disk check and the cleanup behind it.
+    ("maintenance mode skips the disk check (and its cleanup)",
+     'app/scheduler.py',
+     '                            and not _maint_active(self.config)):\n',
+     '                            and True):\n',
+     'test_scheduler_maintenance.py'),
+    # A15: the persisted once-a-day disk warning holds across a restart.
+    ("the disk warning is said once a day, across a restart too",
+     'app/scheduler.py',
+     '        if action == "silent":\n            return  # already warned today (persisted throttle)\n',
+     '        if False:\n            return  # already warned today (persisted throttle)\n',
+     'test_gate_guards.py'),
+    # A16: Telegram's half of the maintenance gate.
+    ("maintenance mode keeps Telegram's automatic messages back",
+     'app/telegram_bot.py',
+     '                if _maint_active(self.config):\n                    return None\n',
+     '                if False:\n                    return None\n',
+     'test_gate_guards.py'),
+    # A18: #35, still on the old image after the recreate.
+    ("an update that leaves the container on the old image is a failure, "
+     "not an OK (#35)",
+     'app/update_checker.py',
+     '        if pulled_id and running_id and pulled_id != running_id:\n',
+     '        if False:\n',
+     'test_gate_guards.py'),
+    # A90: the last check before a stored link becomes an href.
+    ("_link_anchor renders no link for an unsafe scheme, whoever calls it",
+     'app/web_ui.py',
+     '            if not url or not is_safe_link(url):\n',
+     '            if not url:\n',
+     'test_gate_guards.py'),
+    # A26: /check's self-update hint, driven through the real /check.
+    ("/check says when a Docksentry update is available",
+     'app/telegram_bot.py',
+     '        if checker.has_selfupdate_available():\n',
+     '        if False:\n',
+     'test_checkimages.py'),
+    ("…and only when the checker says so",
+     'app/telegram_bot.py',
+     '        if checker.has_selfupdate_available():\n',
+     '        if True:\n',
+     'test_checkimages.py'),
+    # A27: the denied-pull hint, driven through the real selfupdate.run.
+    ("a denied self-update pull names both likely causes",
+     'app/selfupdate.py',
+     '        if "access denied" in _low or "repository does not exist" in _low:\n',
+     '        if False and ("access denied" in _low\n'
+     '                      or "repository does not exist" in _low):\n',
+     'test_selfupdate_pull_hint.py'),
+    ("…whatever the case of the daemon's words",
+     'app/selfupdate.py',
+     '        _low = (pull.stderr or "").lower()\n',
+     '        _low = (pull.stderr or "")\n',
+     'test_selfupdate_pull_hint.py'),
+    # The #65 call site, driven since F5 instead of grepped.
+    ("the compose update resolves a relative label against its working_dir",
+     'app/update_checker.py',
+     '            host_name, project, service, config_file, working_dir,\n'
+     '            files_of=self._compose_files)\n',
+     '            host_name, project, service, config_file, None,\n'
+     '            files_of=self._compose_files)\n',
+     'test_compose_relative_config.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

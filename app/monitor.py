@@ -20,8 +20,9 @@ Design constraints, in order of importance:
    the edge where a state flaps.
 3. Opt-outs at every level: MONITOR=false kills the feature,
    `docksentry.monitor=false` takes a single container out (label family,
-   #42), exclude_containers is honored, and our own container is skipped
-   (the update machinery reports on Docksentry itself).
+   #42), exclude_containers is honored (wildcards like the update path),
+   and our own container is skipped (the update machinery reports on
+   Docksentry itself).
 4. First tick is a silent baseline — a restart of Docksentry must not
    re-announce the world.
 """
@@ -277,7 +278,11 @@ class ContainerMonitor:
     # ── pure logic ──────────────────────────────────────────────
 
     def _monitored(self, name, info):
-        if name in (self.config.exclude_containers or []):
+        # The update path's own matcher, wildcards included (#55): an exact
+        # comparison here kept alerting on `systemd-foo` under
+        # EXCLUDE_CONTAINERS=systemd-*, which the update path left alone.
+        from update_checker import name_matches
+        if name_matches(name, self.config.exclude_containers or []):
             return False
         try:
             if self.checker.label_bool(info.get("labels"), "monitor") is False:

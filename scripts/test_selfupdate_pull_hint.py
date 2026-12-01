@@ -2,7 +2,7 @@
 """A denied pull says which of the two things it probably is.
 
 The pull lives in the neutral `selfupdate` module since the core was
-pulled out of the bots, so that is the file this reads.
+pulled out of the bots, so that is the code this drives.
 
 `pull access denied ... repository does not exist` is the daemon's single
 answer to two unrelated situations: an image built on this machine, which
@@ -14,10 +14,9 @@ Naming one cause would be a confident guess. Naming both is the help —
 the reader knows which of the two they are, and we do not.
 """
 import os
-import re
 import sys
+import types
 
-import srcslice
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
@@ -25,22 +24,69 @@ import i18n  # noqa: E402
 
 checks = {}
 
-src = open(os.path.join(os.path.dirname(__file__), "..",
-                        "app", "selfupdate.py")).read()
-i = srcslice.position(src, 'ctx.t("selfupdate_failed_pull"',
-                      label="selfupdate.py: the failed-pull message")
-block = None if i is None else src[i - 400:i + 700]
+# Driven through the real `selfupdate.run`: our own inspect and the
+# `docker pull` are the environment and answer what the daemon answered;
+# what the chat is told is the code's. These checks used to grep a window
+# of the source around the message, which a comment in that window
+# satisfied on its own (audit A27, measured: the hint's `if` turned into
+# `if False and …` and every check here passed).
+import selfupdate  # noqa: E402
+import update_checker  # noqa: E402
 
-checks["the hint is only added when the pull was denied"] = (
-    block is not None
-    and "access denied" in block and "repository does not exist" in block)
-checks["…matched without caring about case"] = (
-    block is not None and ".lower()" in block)
+OWN = "ghcr.io/me/docksentry:latest"
+DENIED = ("Error response from daemon: pull access denied for "
+          "ghcr.io/me/docksentry, repository does not exist or may require "
+          "'docker login': denied: requested access to the resource is "
+          "denied")
+
+
+def told_after_pull(stderr):
+    """What `/selfupdate` says when the pull fails with `stderr`."""
+    said = []
+    ctx = types.SimpleNamespace(
+        t=i18n.get_translator("en"),
+        send_message=lambda text, **kw: said.append(text))
+    pulls = []
+
+    def fake_run(args, **kw):
+        if args[:2] == ["docker", "pull"]:
+            pulls.append(args)
+            return types.SimpleNamespace(returncode=1, stdout="",
+                                         stderr=stderr)
+        raise AssertionError(f"not expected after a failed pull: {args}")
+
+    saved = (selfupdate.subprocess.run,
+             update_checker.UpdateChecker.__dict__["inspect_self"])
+    selfupdate.subprocess.run = fake_run
+    update_checker.UpdateChecker.inspect_self = staticmethod(lambda: {
+        "Name": "/docksentry", "Image": "sha256:" + "a" * 64,
+        "Created": "2026-11-01T00:00:00Z", "Config": {"Image": OWN}})
+    try:
+        selfupdate.run(ctx)
+    finally:
+        (selfupdate.subprocess.run,
+         update_checker.UpdateChecker.inspect_self) = saved
+    return said, pulls
+
+
+en_t = i18n.get_translator("en")
+hint_line = en_t("selfupdate_pull_denied_hint", image=OWN)
+said, pulls = told_after_pull(DENIED)
+last = said[-1] if said else ""
+checks["the pull that was refused is the one for our own image"] = (
+    pulls == [["docker", "pull", OWN]])
+checks["the hint is added when the pull was denied"] = hint_line in last
 checks["…and it rides along with the raw error, not instead of it"] = (
-    block is not None
-    and "selfupdate_failed_pull" in block and "selfupdate_pull_denied_hint" in block)
-checks["a pull that failed for another reason is unchanged"] = (
-    srcslice.in_order(block, "selfupdate_failed_pull", "access denied"))
+    hint_line in last and "pull access denied" in last
+    and last.index("pull access denied") < last.index(hint_line))
+said, _ = told_after_pull("ERROR: Repository Does Not Exist")
+checks["…matched without caring about case"] = bool(said) and (
+    hint_line in said[-1])
+said, _ = told_after_pull("Error response from daemon: Get "
+                          "\"https://ghcr.io/v2/\": net/http: TLS handshake "
+                          "timeout")
+checks["a pull that failed for another reason is unchanged"] = bool(said) and (
+    hint_line not in said[-1] and "TLS handshake timeout" in said[-1])
 
 en = i18n.get_translator("en")
 hint = en("selfupdate_pull_denied_hint", image="ds/ds:latest")

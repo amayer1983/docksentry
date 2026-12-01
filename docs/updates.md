@@ -286,7 +286,8 @@ update is wrong whoever asks for it. In the Web UI the row keeps its check
 button and loses the rest.
 
 `EXCLUDE_CONTAINERS` takes the same wildcards (`*`, `?`, `[abc]`). A
-pattern without one behaves exactly as it always did.
+pattern without one behaves exactly as it always did. Monitoring reads the
+list the same way, so an excluded container raises no alerts either.
 
 ## Don't be the guinea pig
 

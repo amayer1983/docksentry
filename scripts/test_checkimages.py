@@ -119,30 +119,62 @@ def main():
         any("❌ @dock8520" in m for m in sent))
 
     # ── selfupdate hint via checker.has_selfupdate_available (not updates list) ──
-    # The fix: /check now consults the checker directly. Any updates list —
-    # even an empty one — should surface the hint when the checker says yes,
-    # and stay quiet when it says no. We verify by driving the actual code
-    # path with two stub checkers.
-    class YesChecker:
-        def has_selfupdate_available(self): return True
-    class NoChecker:
-        def has_selfupdate_available(self): return False
+    # Driven through the real /check (`TelegramBot._run_full_check`), the
+    # one place the hint is said. The checks here used to run their own
+    # copy of the `if` and count their own fake sends, so /check could
+    # drop the hint and stay green (audit A26, measured: the line turned
+    # into `if False:` and every check here passed).
+    en = get_translator("en")
+    hint_text = en("docksentry_update_hint")
 
-    calls = {"count": 0}
-    def fake_send(msg, *a, **k):
-        # We only care that the hint text was sent (any lang: contains "selfupdate").
-        if "selfupdate" in msg.lower(): calls["count"] += 1
+    class _HintChecker:
+        def __init__(self, newer, updates=()):
+            self.newer = newer
+            self.updates = list(updates)
 
-    bot2 = types.SimpleNamespace(t=get_translator("en"), send_message=fake_send)
-    # Replicate the /check inline check exactly:
-    if YesChecker().has_selfupdate_available():
-        fake_send(bot2.t("docksentry_update_hint"))
-    checks["hint: fires when checker says yes"] = calls["count"] == 1
+        def check_all(self, bot=None):
+            return list(self.updates)
 
-    calls["count"] = 0
-    if NoChecker().has_selfupdate_available():
-        fake_send(bot2.t("docksentry_update_hint"))
-    checks["hint: silent when checker says no"] = calls["count"] == 0
+        def has_selfupdate_available(self):
+            return self.newer
+
+    def _check(newer, updates=(), fail=False):
+        b = TelegramBot.__new__(TelegramBot)
+        sent = []
+        b.send_message = lambda text, **kw: sent.append(text)
+        b.notify_updates = lambda u: sent.append("UPDATES")
+        b.notify_no_updates = lambda: sent.append("UPTODATE")
+        b.t = en
+        b._multi = lambda: False
+        b.config = types.SimpleNamespace(debug=False)
+        chk = _HintChecker(newer, updates)
+        if fail:
+            def _boom(bot=None):
+                raise OSError("Cannot connect to the Docker daemon")
+            chk.check_all = _boom
+        run = srcslice.attr(b, "_run_full_check",
+                            label="TelegramBot._run_full_check")
+        if run is None:
+            return None
+        run(chk, None)
+        return sent
+
+    yes = _check(True)
+    checks["hint: /check says it when the checker says yes"] = (
+        yes is not None and yes.count(hint_text) == 1)
+    checks["…after the answer about the containers"] = (
+        yes is not None and hint_text in yes and "UPTODATE" in yes
+        and yes.index("UPTODATE") < yes.index(hint_text))
+    no = _check(False)
+    checks["hint: silent when checker says no"] = (
+        no is not None and "UPTODATE" in no and hint_text not in no)
+    with_updates = _check(True, updates=[{"name": "web"}])
+    checks["hint: also when other containers have updates"] = (
+        with_updates is not None and "UPDATES" in with_updates
+        and with_updates.count(hint_text) == 1)
+    dead = _check(True, fail=True)
+    checks["hint: not when the host did not answer (same daemon)"] = (
+        dead is not None and hint_text not in dead)
 
     for k, v in checks.items():
         print(("  ✅" if v else "  ❌"), k)
