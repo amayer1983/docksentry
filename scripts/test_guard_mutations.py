@@ -14725,6 +14725,15 @@ GUARDED = [
      '        with pending_store.LOCK:\n',
      '        if True:\n',
      'test_selfupdate_cleanup_handover.py'),
+    # F4 review: the automatic check's own release is what hands a
+    # /selfupdate queued during it on — and, when the check broke,
+    # cancels it with a message (red on a5b226e, measured).
+    ("the automatic self-update check's release hands a queued "
+     "self-update on, and cancels it when the check broke",
+     'app/telegram_bot.py',
+     '            self.engine.release_update()\n',
+     '            self.engine.release_update(after=lambda: None)\n',
+     'test_selfupdate_cleanup_handover.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

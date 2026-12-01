@@ -13,7 +13,8 @@ on a5b226e before anything changed (scratchpad f4):
     the drainer and the cleanup, never the self-update queued during
     it. And when the last release came between the failed claim of a
     /selfupdate and the line that queues it, nothing was left to start
-    it either.
+    it either. When the automatic check itself breaks, the queued
+    self-update is now cancelled and says so (it stayed queued, unsaid).
   * A87/A91: `swap` writes the marker, and the caller has written the
     history row ("→ ?", success), before `_build_run_args` and the
     `docker rm -f <name>_updater` with its 10-second timeout. When one
@@ -22,7 +23,7 @@ on a5b226e before anything changed (scratchpad f4):
     start turned the row into a successful "vX → vX".
   * A88: a /cleanup that came while a scheduled pass held the drainer
     between two hosts' batches pruned at once, holding every host; the
-    next host's batch would have found the lock taken and was "skipped".
+    next host's claim, asked during that prune, was refused.
     docs/configuration.md says a cleanup waits for a scheduled run to
     finish all its hosts.
   * A89: a cleanup asked for during a self-update's swap is not queued.
@@ -137,7 +138,9 @@ class World:
     def __init__(self):
         self.lock = threading.Lock()
         self.pruned = []
-        self.during = []        # what each prune could claim beside it
+        # `(in_prune, go)`: a prune sets the first and waits for the
+        # second, so a claim can be made while it runs (A88).
+        self.gap = None
 
 
 class Checker:
@@ -151,15 +154,12 @@ class Checker:
         return False
 
     def cleanup_images(self):
-        eng = self.engine_ref[0]
-        other = "nas/web" if self.host == "local" else "web"
-        got = attempt(quiet, eng.claim_update, keys=[other])
-        if got == (True, True):
-            quiet(eng._update_lock.release_hosts,
-                  ["nas" if self.host == "local" else "local"])
+        gap = self.world.gap
+        if gap is not None:
+            gap[0].set()
+            gap[1].wait(10)
         with self.world.lock:
             self.world.pruned.append(self.host)
-            self.world.during.append(got == (True, True))
         return True, f"pruned {self.host}"
 
 
@@ -340,6 +340,41 @@ if not (ran == [None] and sorted(w.pruned) == ["local", "nas"]):
     print(f"      → auto check: ran {ran}, queued "
           f"{eng._queued_selfupdate!r}, pruned {w.pruned}", file=_OUT)
 
+# ═════ 1a. …and when the automatic check itself breaks ═════════════════
+# The same release, in the check's exception unwind: the queued
+# self-update is not started on top of the crash but cancelled, and
+# whoever asked for it hears that. On a5b226e it stayed queued for good
+# with nothing said; F4's release default hands it to `run_queued`,
+# which cancels it in a crash (measured on 7861c6d in the F4 review).
+eng, w, reg, cfg, clk = build()
+told, ran = [], []
+ctx = su_ctx(eng, cfg, told)
+
+
+def _auto_breaks(defer_check=False):
+    quiet(selfupdate.start, ctx)     # /selfupdate during the pull
+    raise RuntimeError("pull broke")
+
+
+bot = types.SimpleNamespace(
+    engine=eng, _check_selfupdate_auto_locked=_auto_breaks,
+    _run_queued_selfupdate=lambda: selfupdate.run_queued(ctx))
+selfupdate.run = _nothing_new
+try:
+    ok1a, out1a = attempt(quiet, TelegramBot.check_selfupdate_auto, bot)
+finally:
+    selfupdate.run = REAL_RUN
+checks["a /selfupdate queued during an automatic check that breaks is "
+       "cancelled, not started on top of it nor left queued, and says so"] = (
+    not ok1a and isinstance(out1a, RuntimeError) and ran == []
+    and eng._queued_selfupdate is None
+    and en("selfupdate_queued") in told
+    and en("selfupdate_queue_cancelled") in told
+    and not eng._update_lock.locked())
+if en("selfupdate_queue_cancelled") not in told:
+    print(f"      → broken auto check: ran {ran}, queued "
+          f"{eng._queued_selfupdate!r}, told {told}", file=_OUT)
+
 # ═════ 1b. A02: a direct /selfupdate that finds nothing new ════════════
 eng, w, reg, cfg, clk = build()
 told, ran = [], []
@@ -500,9 +535,12 @@ for label, rm_raises, build_raises, err in (
         ok2 and last.get("success") is False
         and "did not happen" in (last.get("detail") or "")
         and selfupdate.fill_in_version(cfg.history_file, "9.9.9") is False)
-    checks[f"…({label}) the lock is free and the swap flag down"] = (
-        ok2 and not eng._update_lock.locked()
-        and eng._swap_in_flight is False)
+    # Pinned, not part of the fix: on a5b226e `start`'s `finally` gave
+    # the lock back too, and the flag was not up yet, whether or not
+    # `start` raised. So no `ok2` here.
+    checks[f"…({label}) the lock is free and the swap flag down, "
+           f"as before"] = (
+        not eng._update_lock.locked() and eng._swap_in_flight is False)
     if not ok2:
         print(f"      → {label}: start raised {out2!r}; marker "
               f"{os.path.exists(cfg.selfupdate_marker_file)}, row "
@@ -511,6 +549,8 @@ for label, rm_raises, build_raises, err in (
 # ═════ 3. A88: a /cleanup between two hosts' batches of a pass ═════════
 eng, w, reg, cfg, clk = build()
 got, out3 = [], {}
+_in_prune, _go3 = threading.Event(), threading.Event()
+w.gap = (_in_prune, _go3)            # a prune in the gap stops midway
 eng.hold_drain()                     # the pass, on this thread
 
 
@@ -520,18 +560,31 @@ def _user_cleanup():
 
 th = threading.Thread(target=_user_cleanup)
 th.start()
+# Until the /cleanup has answered, or is in the middle of a prune: then
+# the pass's next host asks for its claim (nas/web), from this thread.
+_end3 = time.monotonic() + 10
+while (th.is_alive() and not _in_prune.is_set()
+       and time.monotonic() < _end3):
+    time.sleep(0.005)
+_pruning3 = _in_prune.is_set()
+nas_claim = attempt(quiet, eng.claim_update, keys=["nas/web"])
+if nas_claim == (True, True):
+    quiet(eng.release_update, keys=["nas/web"])
+w.gap = None
+_go3.set()
 th.join(10)
 _r3 = out3.get("r", (False, None))
 snapped(eng)
 time.sleep(0.05)
+_early3 = list(w.pruned)
 checks["a /cleanup that comes while a scheduled pass is between two "
        "hosts' batches is queued, not run in the gap"] = (
-    _r3[0] and keys_of(_r3[1]) == ["cleanup_queued"] and w.pruned == [])
-nas_claim = attempt(quiet, eng.claim_update, keys=["nas/web"])
-if nas_claim == (True, True):
-    quiet(eng.release_update, keys=["nas/web"])
+    _r3[0] and keys_of(_r3[1]) == ["cleanup_queued"] and _early3 == [])
 checks["…so the pass's next host still gets its claim"] = (
-    nas_claim == (True, True) and w.pruned == [])
+    nas_claim == (True, True))
+if nas_claim != (True, True):
+    print(f"      → gap: next host's claim {nas_claim!r}, asked while "
+          f"the /cleanup was pruning: {_pruning3}", file=_OUT)
 quiet(eng.let_drain_go)              # the pass is done
 done3 = settle(eng, lambda: len(w.pruned) >= 2)
 checks["…and the cleanup runs once the pass is done, on every host it was "
