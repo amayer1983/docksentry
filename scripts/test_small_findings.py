@@ -734,7 +734,16 @@ def a84():
 
 
 def main():
-    m_tmp = tempfile.mkdtemp(prefix="f6-small-")
+    # One root for every probe's files (audit logs, journals,
+    # DOCKER_CONFIG, webprobe's data directories), gone at exit: the
+    # ratchet runs this once per entry, and each run left nine
+    # directories in /tmp (measured).
+    import atexit
+    import shutil
+    root = tempfile.mkdtemp(prefix="f6-small-")
+    atexit.register(shutil.rmtree, root, True)
+    tempfile.tempdir = root
+    m_tmp = tempfile.mkdtemp(prefix="t2-")
     try:
         import test_telegram_dispatch_matrix as m
         m._TMP_ROOT = m_tmp
