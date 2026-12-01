@@ -1099,6 +1099,28 @@ class TelegramBot:
         if alone:
             self.send_message(alone)
 
+    def _held_line(self, status, held, line):
+        """An up-to-date host's `line` in the check's status; when there
+        is none, or it cannot show it, kept in `held` for
+        `_close_check`."""
+        if not (status is not None and status.host(line)):
+            held.append(line)
+
+    def _close_check(self, held, *, failed, said, closing):
+        """The end of a dry run or a scoped /check. Nothing said yet
+        (`said` False) and every host checked: `closing()`, the one line
+        that covers them all, as before. With a host that failed that
+        line is not said (F6), so the up-to-date hosts the status could
+        not show (`held`: its opening went out once and was lost, A40)
+        are named in one message instead — before this they were not
+        named at all (measured on 9d39e7e)."""
+        if said:
+            return
+        if not failed:
+            closing()
+        elif held:
+            self.send_message("\n".join(held))
+
     def _check_found(self, name, updates):
         """A host's line in the check's status when it has updates."""
         count = len(updates)
@@ -5451,6 +5473,7 @@ class TelegramBot:
         found = False
         pins_said = False
         failed = False
+        held = []
 
         def _dry(hc):
             nonlocal found, pins_said, failed
@@ -5484,10 +5507,11 @@ class TelegramBot:
                 self.send_message(self._build_dry_run(updates,
                                                       hc.checker))
             else:
-                # Up to date: a line in the status; on its own nothing,
-                # as before (the closing "all up to date" says it).
-                self._check_line(
-                    status, self.t("host_check_uptodate", host=name), None)
+                # Up to date: a line in the status. Without one it waits
+                # in `held`: the closing "all up to date" says it, unless
+                # a host failed — see below.
+                self._held_line(status, held,
+                                self.t("host_check_uptodate", host=name))
         container_flags.check_on_hosts(
             targets, checker_for=lambda h: self._checker_for(h, checker),
             use_cache=True, raise_alone=False,
@@ -5497,8 +5521,9 @@ class TelegramBot:
         # each host that answered as up to date. Until F6 only the
         # single-host case held back; `/dryrun @dead` on several hosts
         # said the images were up to date (measured on f413747).
-        if not found and not pins_said and not failed:
-            self.notify_no_updates()
+        self._close_check(held, failed=failed,
+                          said=found or pins_said,
+                          closing=self.notify_no_updates)
 
     def _cmd_check_arg(self, text, checker, scheduler, user_id, *, aim):
         # /check <name|glob> — scope the check to selected containers (#40).
@@ -5576,6 +5601,7 @@ class TelegramBot:
         scoped = {host: set(names) for host, names in selections}
 
         failed = False
+        held = []
 
         def _scoped_check(hc):
             nonlocal found, pins_said, failed
@@ -5607,10 +5633,10 @@ class TelegramBot:
                                  None)
                 self.notify_updates(updates)
             else:
-                # Up to date: a line in the status; on its own nothing,
-                # as before (the closing line says it for the name).
-                self._check_line(
-                    status, self.t("host_check_uptodate", host=name), None)
+                # Up to date: a line in the status, or held for the
+                # closing line (`_close_check`).
+                self._held_line(status, held,
+                                self.t("host_check_uptodate", host=name))
         container_flags.check_on_hosts(
             [host for host, _ in selections],
             checker_for=lambda h: self._checker_for(h, checker),
@@ -5619,9 +5645,10 @@ class TelegramBot:
             on_host=_scoped_check, t=self.t)
         # Not with a host that could not be checked: its matches are in
         # `matched` and nothing says they are up to date (F6).
-        if not found and not pins_said and not failed:
-            self.send_message(self.t("check_scoped_uptodate",
-                                     count=matched, pattern=arg))
+        self._close_check(
+            held, failed=failed, said=found or pins_said,
+            closing=lambda: self.send_message(self.t(
+                "check_scoped_uptodate", count=matched, pattern=arg)))
 
     def _cmd_update(self, text, checker, scheduler, user_id, *, aim):
         # /update <name|glob> — check then update only the matching

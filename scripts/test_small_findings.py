@@ -533,6 +533,59 @@ def a50():
           any(x.startswith(en("update_scoped_none", pattern="db*"))
               for x in o), repr(o))
 
+    # A40 + A50 together (review of F6): the check's opening is sent once
+    # and never held, so it may be lost; then there is no status to name
+    # the hosts in. Before F6 the closing "all up to date" covered the
+    # hosts that answered; since A50 it is held back when one failed, and
+    # those hosts must then be named on their own. Measured on 9d39e7e:
+    # `/dryrun @all` said only the three failed hosts.
+    def lost_opening(text, fine, lose=True):
+        import hosts as hostslib
+        hostslib.forget_unreachable()
+        m.EVENTS.clear()
+        saved = {n: m.OUTDATED[n] for n in fine}
+        for n in fine:
+            m.OUTDATED[n] = set()
+        real_clock = hostslib.time
+        hostslib.time = m._FrozenClock
+        try:
+            bot, checker, backends, log, data = m.build("multi")
+            real_send = bot.send_message
+
+            def send(text, *a, once=False, silent=False, **kw):
+                if lose and once and not silent:
+                    return None                     # the opening is lost
+                return real_send(text, *a, once=once, silent=silent, **kw)
+            bot.send_message = send
+            return m._drive(bot, checker, backends, log, data, text)["out"]
+        finally:
+            hostslib.time = real_clock
+            m.OUTDATED.update(saved)
+
+    def named(o, host):
+        return any(en("host_check_uptodate", host=host) in x for x in o)
+
+    o = quiet(lost_opening, "/dryrun @all", ("local", "nas"))
+    check("A50 /dryrun @all with its opening lost and a host failed: the "
+          "hosts that are up to date are still named",
+          named(o, "local") and named(o, "nas") and up not in o, repr(o))
+    o = quiet(lost_opening, "/check web* @all", ("local", "nas"))
+    check("A50 /check web* @all there too",
+          named(o, "local") and named(o, "nas")
+          and not any("are up to date" in x for x in o), repr(o))
+    # The other way: every host answered, so the closing line still says
+    # it, once, and no host is named on its own beside it.
+    # With the opening there the status names them, and only there.
+    o = quiet(lost_opening, "/dryrun @all", ("local", "nas"), lose=False)
+    check("A50 …with the status there, the hosts are named in it and in "
+          "no message of their own",
+          any(named([x], "local") for x in o if x.startswith("<edit>"))
+          and not any(named([x], "local") or named([x], "nas")
+                      for x in o if not x.startswith("<")), repr(o))
+    o = quiet(lost_opening, "/dryrun @local", ("local",))
+    check("A50 …while /dryrun @local with nothing failed keeps the one "
+          "closing line", up in o and not named(o, "local"), repr(o))
+
 
 # ── A51 ──────────────────────────────────────────────────────────────
 def a51():

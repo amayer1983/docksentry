@@ -9352,10 +9352,10 @@ GUARDED = [
      "test_dead_host_line.py"),
     ("…also without \"all up to date\"",
      "app/telegram_bot.py",
-     "        if not found and not pins_said and not failed:\n"
-     "            self.notify_no_updates()\n",
-     "        if not found and not pins_said:\n"
-     "            self.notify_no_updates()\n",
+     "        self._close_check(held, failed=failed,\n"
+     "                          said=found or pins_said,\n",
+     "        self._close_check(held, failed=False,\n"
+     "                          said=found or pins_said,\n",
      "test_dead_host_line.py"),
     ("the live lock is one file for the whole machine, not one per runner",
      "scripts/suitepool.py",
@@ -10497,10 +10497,10 @@ GUARDED = [
      'test_check_status.py'),
     ('…an up-to-date host is a line in the status (dry run)',
      'app/telegram_bot.py',
-     '                # as before (the closing "all up to date" says it).\n'
-     '                self._check_line(\n',
-     '                # as before (the closing "all up to date" says it).\n'
-     '                if False: self._check_line(\n',
+     '                # a host failed — see below.\n'
+     '                self._held_line(status, held,\n',
+     '                # a host failed — see below.\n'
+     '                if False: self._held_line(status, held,\n',
      'test_check_status.py'),
     ('/check <name> on several hosts: one status over the hosts that answered',
      'app/telegram_bot.py',
@@ -10571,10 +10571,10 @@ GUARDED = [
      'test_check_status.py'),
     ('…an up-to-date host is a line in the status (/check <name>)',
      'app/telegram_bot.py',
-     '                # as before (the closing line says it for the name).\n'
-     '                self._check_line(\n',
-     '                # as before (the closing line says it for the name).\n'
-     '                if False: self._check_line(\n',
+     '                # closing line (`_close_check`).\n'
+     '                self._held_line(status, held,\n',
+     '                # closing line (`_close_check`).\n'
+     '                if False: self._held_line(status, held,\n',
      'test_check_status.py'),
     ("the check's status in German",
      'app/lang/de.json',
@@ -14928,17 +14928,17 @@ GUARDED = [
      'test_small_findings.py'),
     ("the dry run on several hosts says 'all up to date' only when each was checked",
      'app/telegram_bot.py',
-     '        if not found and not pins_said and not failed:\n'
-     '            self.notify_no_updates()\n',
-     '        if not found and not pins_said and not (failed and not targets):\n'
-     '            self.notify_no_updates()\n',
+     '        self._close_check(held, failed=failed,\n'
+     '                          said=found or pins_said,\n',
+     '        self._close_check(held, failed=failed and not targets,\n'
+     '                          said=found or pins_said,\n',
      'test_small_findings.py'),
     ("a scoped /check says 'up to date' only when each host was checked",
      'app/telegram_bot.py',
-     '        if not found and not pins_said and not failed:\n'
-     '            self.send_message(self.t("check_scoped_uptodate",\n',
-     '        if not found and not pins_said:\n'
-     '            self.send_message(self.t("check_scoped_uptodate",\n',
+     '        self._close_check(\n'
+     '            held, failed=failed, said=found or pins_said,\n',
+     '        self._close_check(\n'
+     '            held, failed=False, said=found or pins_said,\n',
      'test_small_findings.py'),
     ("a scoped /update says 'no pending updates' only when each host was checked",
      'app/telegram_bot.py',
@@ -15093,6 +15093,38 @@ GUARDED = [
      '        sweep(table, now, ttl)\n',
      '        sweep(table, now)\n',
      'test_confirm_core.py'),
+    ("with a host failed and no status, a dry run or scoped /check names the hosts that are up to date",
+     'app/telegram_bot.py',
+     '        elif held:\n'
+     '            self.send_message("\\n".join(held))\n',
+     '        elif False:\n'
+     '            self.send_message("\\n".join(held))\n',
+     'test_small_findings.py'),
+    ("…but not a host the status already shows",
+     'app/telegram_bot.py',
+     '        if not (status is not None and status.host(line)):\n'
+     '            held.append(line)\n',
+     '        if True:\n'
+     '            held.append(line)\n',
+     'test_small_findings.py'),
+    ("…and with every host checked the one closing line says it, nothing beside it",
+     'app/telegram_bot.py',
+     '        if not failed:\n'
+     '            closing()\n'
+     '        elif held:\n',
+     '        if not failed:\n'
+     '            closing()\n'
+     '        if held:\n',
+     'test_small_findings.py'),
+    ("a dry run that found updates does not close with 'all up to date'",
+     'app/telegram_bot.py',
+     '        if said:\n'
+     '            return\n'
+     '        if not failed:\n',
+     '        if False:\n'
+     '            return\n'
+     '        if not failed:\n',
+     'test_telegram_dispatch_matrix.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
