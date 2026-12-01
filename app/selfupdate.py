@@ -219,6 +219,16 @@ def start(ctx, target=None, reply=None, reply_to=None):
         # queued self-update stays the tuple every caller already knows.
         ctx._queued_selfupdate = (target, reply_to) if reply_to else (target,)
         ctx.send_message(ctx.t("selfupdate_queued"))
+        # The last release may have come between the failed claim and
+        # the line above: it found nothing queued, and nothing else would
+        # start this (F4, A02 — measured with the release put into that
+        # moment). `run_queued` takes it off once, whoever gets there.
+        try:
+            free = not ctx._update_lock.locked()
+        except Exception:                                   # noqa: BLE001
+            free = False
+        if free:
+            _hand_on(ctx)
         return
     try:
         run(ctx, target, reply_to=reply_to)
@@ -268,16 +278,34 @@ def _kick_queue(ctx):
     A cleanup queued during it is kicked here too (C1, second review:
     a /cleanup during a direct /selfupdate that found nothing new
     answered "queued", and its gate never started).
+
+    And first a self-update queued during this one (F4, A02): this
+    release went around `release_update`, so nothing handed it on, and
+    a second /selfupdate during one that found nothing new stayed queued
+    with the lock free (measured on a5b226e).
     """
     try:
         engine = ctx.engine
         if engine is not None:
+            _hand_on(ctx)
             engine.kick_drain()
             kick_cleanup = getattr(engine, "kick_cleanup", None)
             if kick_cleanup is not None:
                 kick_cleanup()
     except Exception as e:                                  # noqa: BLE001
         print(f"Queue drain after the self-update could not start: {e}")
+
+
+def _hand_on(ctx):
+    """Start a self-update that waits in the queue, if the lock is free
+    (`run_queued`), in the context the engine hands it on with — the one
+    main.py shares, whose replies reach every channel, as a release's
+    hand-over does — or in `ctx` where none is wired. Never raises."""
+    try:
+        run_queued(getattr(getattr(ctx, "engine", None), "selfupdate_ctx",
+                           None) or ctx)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Queued self-update hand-over failed: {e}")
 
 
 def _drop_queue(ctx, key=None):
@@ -680,19 +708,12 @@ def _forget_legacy_entrypoint(config, image_defaults):
     return out
 
 
-def swap(ctx, config, own_name, own_image, reply_to=None):
-    """Execute selfupdate via a temporary helper container on the host.
-
-    The old approach (Popen + sys.exit) failed because Docker kills all
-    processes inside a container when PID 1 exits. Instead, we launch a
-    short-lived helper container that runs on the host and performs the
-    stop/rename/run/cleanup sequence from outside.
-    """
-    # Mark that the imminent restart is a self-update. The recreate sends
-    # SIGTERM to our old container, which the signal handler records as a
-    # generic external stop — without this marker the next boot would
-    # mislabel the self-update as "external restart" (#2, @famewolf).
-    write_marker(ctx, own_image, reply_to=reply_to)
+def _prepare_helper(ctx, config, own_name, own_image):
+    """What `swap` builds before the helper's pull: our own inspect
+    `config` (a pinned legacy entrypoint dropped), the helper's name
+    and the script it runs; a leftover helper of that name is
+    removed. Raises whatever those steps raise — `swap` takes its
+    records back then."""
     # Rebuild run command from inspect. Single source of truth via
     # UpdateChecker._build_run_args so the self-update path stays
     # in sync with the regular container-update path (#27): same
@@ -781,6 +802,38 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     # Clean up any leftover helper from a previous attempt
     subprocess.run(["docker", "rm", "-f", helper_name],
                    capture_output=True, timeout=10)
+    return config, helper_name, update_script
+
+
+def swap(ctx, config, own_name, own_image, reply_to=None):
+    """Execute selfupdate via a temporary helper container on the host.
+
+    The old approach (Popen + sys.exit) failed because Docker kills all
+    processes inside a container when PID 1 exits. Instead, we launch a
+    short-lived helper container that runs on the host and performs the
+    stop/rename/run/cleanup sequence from outside.
+    """
+    # Mark that the imminent restart is a self-update. The recreate sends
+    # SIGTERM to our old container, which the signal handler records as a
+    # generic external stop — without this marker the next boot would
+    # mislabel the self-update as "external restart" (#2, @famewolf).
+    write_marker(ctx, own_image, reply_to=reply_to)
+    # Everything from here to the helper's pull can raise — a run
+    # argument that cannot be built, the removal of a leftover helper
+    # timing out on a slow daemon — and the marker above and the
+    # history row the caller wrote are already there. Taken back and
+    # said, as for a helper that did not start (F4, A87/A91: measured
+    # on a5b226e, the exception went up through `start`, nothing was
+    # said after "restarting", and the next start filled the row in
+    # as a successful "vX → vX").
+    try:
+        config, helper_name, update_script = _prepare_helper(
+            ctx, config, own_name, own_image)
+    except Exception as e:                                  # noqa: BLE001
+        _not_happened(ctx, ctx.t("selfupdate_not_happened",
+                                 error=str(e)[:200]), reply_to,
+                      own=own_name)
+        return
 
     # v1.22.2: pre-pull `docker:cli` so the helper launch is clean.
     # Previously the implicit auto-pull by `docker run` would write

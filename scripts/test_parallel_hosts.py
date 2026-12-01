@@ -472,9 +472,14 @@ tap = (False,)
 try:
     quiet(eng.claim_update, keys=["nas/x"])
     quiet(eng.enqueue_updates, ["nas/a", "nas/b"])
-    eng._queued_selfupdate = (None,)        # queued with the lock free
     w.go.clear()
-    quiet(eng.release_update, keys=["nas/x"])   # → the nas drainer
+    # Since F4 every release hands a queued self-update on itself, so the
+    # one that waits with the lock free is put there after the release,
+    # and the drainer is kicked by hand (as a sweep does): its own
+    # hand-over is the fallback this row is about.
+    quiet(eng.release_update, keys=["nas/x"], kick=False)
+    eng._queued_selfupdate = (None,)        # queued with the lock free
+    quiet(eng.kick_drain)                   # → the nas drainer
     a_runs = w.wait_for(lambda: ("nas", "a") in w.starts())
     tap = quiet(eng.claim_or_queue, "web")      # local busy now
     quiet(selfupdate.start, ctx)                # waits for local
@@ -575,7 +580,10 @@ class _MeetCtx(selfupdate.Context):
 eng, w, reg, cfg = build(pending=[("local", "web"), ("nas", "a")])
 said = []
 ctx = _MeetCtx(eng, cfg, say=lambda text, skip=(): said.append(text))
-ctx._meet = _Meet(eng._update_lock)
+# The meeting point goes in once the self-update is queued: since F4
+# `start` looks at the lock after queuing itself, and that look alone at
+# a barrier for two would break it for the releases.
+ctx._meet = eng._update_lock
 ran = []
 selfupdate.run = lambda c, target=None, reply_to=None: ran.append(1)
 after = lambda: selfupdate.run_queued(ctx)   # noqa: E731
@@ -584,6 +592,7 @@ try:
     _c1 = attempt(quiet, eng.claim_update, keys=["web"])
     _c2 = attempt(quiet, eng.claim_update, keys=["nas/a"])
     quiet(selfupdate.start, ctx)
+    ctx._meet = _Meet(eng._update_lock)
     su_waits_m = (_c1 == (True, True) and _c2 == (True, True)
                   and eng._queued_selfupdate is not None)
     if su_waits_m:

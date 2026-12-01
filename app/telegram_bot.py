@@ -3258,9 +3258,10 @@ class TelegramBot:
         finally:
             # Kept held once the helper is swapping the container, and
             # nothing in the release may raise — both live in the door
-            # now (see UpdateEngine.release_update for why). No `after`,
-            # as before: this path has never handed a queued self-update
-            # on.
+            # now (see UpdateEngine.release_update for why). No `after`:
+            # a /selfupdate queued during this check is handed on by the
+            # release itself, which falls back to the engine's hand-over
+            # when it is given none (F4, A02).
             self.engine.release_update()
 
     def _check_selfupdate_auto_locked(self, defer_check=False):
@@ -4042,16 +4043,23 @@ class TelegramBot:
         # (The alias is from the one long `_handle_callback`, where
         # `_pending` was the live stop offers.)
         import pending as pending_store
-        if self.hosts and getattr(self.hosts, "is_multi", False):
-            from container_store import LOCAL_HOST as _LOCAL
-            keep = [u for u in pending_store.read(self.config.pending_file)
-                    if pending_host(u) != _LOCAL]
-            if keep:
-                pending_store.write(self.config.pending_file, keep)
+        # Read and written under the pending list's lock, as every other
+        # writer that merges (F4, A92): measured on a5b226e, a single
+        # update's removal that landed between this read and this write
+        # was undone, and the container it had just updated was listed
+        # as pending again until its host's next check.
+        with pending_store.LOCK:
+            if self.hosts and getattr(self.hosts, "is_multi", False):
+                from container_store import LOCAL_HOST as _LOCAL
+                keep = [u for u in
+                        pending_store.read(self.config.pending_file)
+                        if pending_host(u) != _LOCAL]
+                if keep:
+                    pending_store.write(self.config.pending_file, keep)
+                else:
+                    pending_store.clear(self.config.pending_file)
             else:
                 pending_store.clear(self.config.pending_file)
-        else:
-            pending_store.clear(self.config.pending_file)
 
     def _cb_update_one(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
         # The payload is a host key (#7): `nginx` locally, `nas/nginx`

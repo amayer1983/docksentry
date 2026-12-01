@@ -214,15 +214,29 @@ def _cleanup_must_wait(engine):
     no host is held (C1): a queued cleanup waits (one asked for now must
     not prune past its gate), or updates are queued — unless the drain is
     held, which is the scheduled pass keeping its taps for after it, and
-    its own cleanups belong to the pass. Never raises."""
+    its own cleanups belong to the pass. Never raises.
+
+    Only the pass's own, though: those run on the thread that holds the
+    drain (`hold_drain`). Any other cleanup during a pass waits for its
+    end, as docs/configuration.md says (F4, A88). Measured on a5b226e: a
+    /cleanup between two hosts' batches pruned at once, holding every
+    host, and the next host's batch could not claim its own."""
     try:
         if getattr(engine, "_queued_cleanup", None) is not None:
             return True
         if getattr(engine, "_drain_holds", 0):
-            return False
+            return not _holds_drain_here(engine)
         return bool(engine.has_queued_updates())
     except Exception:                                       # noqa: BLE001
         return False
+
+
+def _holds_drain_here(engine):
+    """Whether this thread holds the drain (`hold_drain`). An engine that
+    keeps no list of holders (one assembled by hand) answers yes, as
+    every hold did before F4."""
+    holders = getattr(engine, "_drain_holders", None)
+    return holders is None or threading.get_ident() in holders
 
 
 def _result_line(engine, r):
@@ -634,6 +648,8 @@ class UpdateEngine:
         #: `_update_queue_lock`.
         self._drain_holds = 0
         self._held_kick = None
+        #: The threads those holds were taken on, one entry per hold.
+        self._drain_holders = []
         #: The local host's checker, for an engine built without a host
         #: registry. The drainer needs one for a local key and has nobody
         #: to hand it one; with a registry (main.py always passes one)
@@ -1041,7 +1057,9 @@ class UpdateEngine:
 
     def release_update(self, *, after=None, kick=True, keys=None,
                        hosts=None):
-        """Give the update lock back, then run `after` (if given).
+        """Give the update lock back, then run `after` — when none is
+        given, the engine's own hand-over of a queued self-update
+        (`_hand_on_selfupdate`).
 
         `keys` / `hosts` name the hosts the claim took (`claim_update`);
         naming nothing gives back the whole lock.
@@ -1092,6 +1110,14 @@ class UpdateEngine:
             swap = False
         # What the claim ran there is over (UX6).
         _forget_jobs(self, _claim_host_names(keys, hosts))
+        if after is None:
+            # A self-update queued behind this claim starts from here
+            # even when the caller hands nothing on (F4, A02). Measured
+            # on a5b226e: the automatic self-update check releases
+            # without `after`, and a /selfupdate asked during its pull
+            # stayed queued with the lock free — and a /cleanup asked
+            # with it waited behind that self-update with no end.
+            after = getattr(self, "_hand_on_selfupdate", None)
         if _being_stopped():
             if not swap:
                 print("release_update: this process is being stopped — "
@@ -1787,6 +1813,10 @@ class UpdateEngine:
         try:
             with lock:
                 self._drain_holds = getattr(self, "_drain_holds", 0) + 1
+                # Which thread holds: the pass's own cleanups run on it
+                # (`_cleanup_must_wait`).
+                self._drain_holders = (getattr(self, "_drain_holders", None)
+                                       or []) + [threading.get_ident()]
         except Exception as e:                              # noqa: BLE001
             print(f"Queue drain hold failed: {e}")
 
@@ -1802,6 +1832,13 @@ class UpdateEngine:
             with lock:
                 holds = getattr(self, "_drain_holds", 0)
                 self._drain_holds = holds - 1 if holds > 0 else 0
+                holders = list(getattr(self, "_drain_holders", None) or [])
+                me = threading.get_ident()
+                if me in holders:
+                    holders.remove(me)
+                elif holders:
+                    holders.pop(0)
+                self._drain_holders = holders
                 kept = getattr(self, "_held_kick", None)
                 # While another hold is left, the kick stays kept. Without
                 # this check `kick_drain` would keep it again (it looks at

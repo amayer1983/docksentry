@@ -491,10 +491,11 @@ checks["a drained entry that ran nothing, and a self-update that did not "
                "selfupdate_stopped_instead", "selfupdate_refused_stopping",
                "update_queue_dropped_stopping"}
     # Two since the follow-up of Q16i: a timed-out launch has its own
-    # sentence ("could not be confirmed"), with the seconds.
+    # sentence ("could not be confirmed"), with the seconds. Three since
+    # F4: a swap that breaks before the helper's pull says it too.
     and len(__import__("re").findall(
-        r'"selfupdate_not_happened",\s*error=', _src_su)) == 2
-    and _src_su.count('"selfupdate_not_happened"') == 2
+        r'"selfupdate_not_happened",\s*error=', _src_su)) == 3
+    and _src_su.count('"selfupdate_not_happened"') == 3
     and 'ctx.t("selfupdate_not_stopped", seconds=' in _src_su
     and 'ctx.t("selfupdate_not_confirmed",\n'
         '                               seconds=' in _src_su

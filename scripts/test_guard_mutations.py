@@ -6201,8 +6201,8 @@ GUARDED = [
 
     ('…and deletes the pending file on a single host',
      'app/telegram_bot.py',
-     '        else:\n            pending_store.clear(self.config.pending_file)\n',
-     '        else:\n            pass\n',
+     '            else:\n                pending_store.clear(self.config.pending_file)\n',
+     '            else:\n                pass\n',
      'test_telegram_callback_matrix.py'),
 
     ('pending.clear is fine with a file that is already gone',
@@ -10689,7 +10689,7 @@ GUARDED = [
     ("…except the scheduled pass's own cleanups during its hold",
      'app/update_engine.py',
      '        if getattr(engine, "_drain_holds", 0):\n'
-     '            return False\n',
+     '            return not _holds_drain_here(engine)\n',
      '',
      'test_scheduler_pass_queue.py'),
     ("a self-update's swap or a stop drops a waiting cleanup and says so",
@@ -14661,6 +14661,70 @@ GUARDED = [
      '  "web_setup_cron_invalid": ',
      '  "web_setup_cron_invalidx": ',
      'test_schedule_wizard_backup.py'),
+    # ── F4: a queued self-update, the swap's records, the cleanup queue
+    # and the pending list (test_selfupdate_cleanup_handover.py). Each
+    # mutation applied by hand in a copy, red without a traceback
+    # (scratchpad f4/runmut.py). ──
+    ('a queued self-update starts from a release that hands nothing on',
+     'app/update_engine.py',
+     '            after = getattr(self, "_hand_on_selfupdate", None)\n',
+     '            after = None\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ("…and from a direct /selfupdate's own release",
+     'app/selfupdate.py',
+     '            _hand_on(ctx)\n'
+     '            engine.kick_drain()\n',
+     '            engine.kick_drain()\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ('…and when the last release came between its claim and its queue line',
+     'app/selfupdate.py',
+     '        if free:\n'
+     '            _hand_on(ctx)\n',
+     '        if False:\n'
+     '            _hand_on(ctx)\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ('a swap that breaks before the helper pull says it did not happen',
+     'app/selfupdate.py',
+     '            ctx, config, own_name, own_image)\n'
+     '    except Exception as e:                                  # noqa: BLE001\n',
+     '            ctx, config, own_name, own_image)\n'
+     '    except ZeroDivisionError as e:\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ('…and takes its marker and history row back',
+     'app/selfupdate.py',
+     '                                 error=str(e)[:200]), reply_to,\n'
+     '                      own=own_name)\n',
+     '                                 error=str(e)[:200]), reply_to)\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ("a /cleanup during a scheduled pass waits for the pass's end",
+     'app/update_engine.py',
+     '            return not _holds_drain_here(engine)\n',
+     '            return False\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ("…the pass's own cleanups know their thread",
+     'app/update_engine.py',
+     '                                       or []) + [threading.get_ident()]\n',
+     '                                       or [])\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ("…and another thread's hold ending first leaves the pass's hold in place",
+     'app/update_engine.py',
+     '                if me in holders:\n'
+     '                    holders.remove(me)\n',
+     '                if False:\n'
+     '                    holders.remove(me)\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ("a cleanup is not queued during a self-update's swap",
+     'app/cleanup_queue.py',
+     '    if _being_stopped() or getattr(engine, "_swap_in_flight", False):\n'
+     '        return None\n',
+     '    if _being_stopped():\n'
+     '        return None\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ('"I\'ll do it manually" rewrites the pending list under its lock',
+     'app/telegram_bot.py',
+     '        with pending_store.LOCK:\n',
+     '        if True:\n',
+     'test_selfupdate_cleanup_handover.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

@@ -15,8 +15,9 @@ run an `nginx`, and a removal matching on the name alone would take both.
 
 The write is atomic, and since P1 the merge is too, for everyone who
 holds `LOCK` across their read and their write: `remove` does, and so
-do the single update's removal (`UpdateEngine.run_keys`) and the
-checker's merge (`check_all`). Until P1 two writers finishing at the
+do the single update's removal (`UpdateEngine.run_keys`), the
+checker's merge (`check_all`) and Telegram's "I'll do it manually"
+(`_cb_update_skip`, since F4). Until P1 two writers finishing at the
 same moment each read the old list and the later one won; with one
 update at a time that was a check racing an update, and with hosts
 updating side by side it is two updates, every time two of them end

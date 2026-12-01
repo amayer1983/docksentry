@@ -178,8 +178,10 @@ LOCK_OPS = {
     # design, because it keeps the lock past its own return once the
     # helper container is launched. RAW_CLAIMS below says it is the only
     # one outside the engine.
+    # Since F4 (A02) it also looks once after queuing itself: the last
+    # release may have come between its failed claim and the queue line.
     ("selfupdate.py", "start"):
-        ("CLAIM", ["acquire(blocking=False)", "release"]),
+        ("CLAIM", ["acquire(blocking=False)", "locked", "release"]),
     # The drain loop is the engine's since Q8; Telegram's
     # `_drain_update_queue` only hands it run_one, group_of, say and
     # after. A probe until Q10 (take, give straight back, let the run
@@ -407,6 +409,9 @@ LOCK_HELPER_CALLS = {
         (1, "Discord's hand-over"),
     ("update_engine.py", "UpdateEngine._hand_on_selfupdate", "run_queued"):
         (1, "the drainer's hand-over"),
+    ("selfupdate.py", "_hand_on", "run_queued"):
+        (1, "`start`'s own hand-over after its release by hand, and after "
+            "queuing itself into a free lock (F4, A02)"),
     ("cleanup_queue.py", "_gate", "blocked"):
         (1, "the waiting cleanup's gate steps aside while anything goes "
             "before it (C1)"),
