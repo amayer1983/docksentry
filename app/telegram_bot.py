@@ -3279,10 +3279,13 @@ class TelegramBot:
 
         Returns:
             True  — a self-update was applied; this process is about to
-                    be replaced by the helper container. Caller should
-                    return out of the current cron tick.
-            False — no update available, or the inspect/pull failed.
-                    Caller continues with the rest of the tick.
+                    be replaced by the helper container (or is being
+                    stopped anyway). Caller should return out of the
+                    current cron tick.
+            False — no update available, the inspect/pull failed, or
+                    the swap did not happen (said on every channel, the
+                    deferred-check marker removed). Caller continues
+                    with the rest of the tick.
         """
         # Robust self-resolution (see _handle_selfupdate / #41) — works even
         # where $HOSTNAME isn't directly inspect-resolvable.
@@ -3402,8 +3405,28 @@ class TelegramBot:
         # reached no channel (measured on 73505a7). With no asker the
         # context's replies go to the seam too, so a helper image that
         # cannot be pulled is no longer said in Telegram alone.
-        selfupdate.swap(self._selfupdate_ctx(), config, own_name, own_image)
-        return True
+        ctx = self._selfupdate_ctx()
+        selfupdate.swap(ctx, config, own_name, own_image)
+        # `swap` returns either way. The flag still up: the helper has it
+        # from here, or this process is being stopped. Down: the swap did
+        # not happen, `swap` has said so on every channel, and the check
+        # this tick came for runs now, here — so the marker that would
+        # hand it to the next boot goes. Until the F4 review this said
+        # "applied" whatever `swap` did, and the scheduler's loop ended
+        # with that tick: no scheduled check, disk check or monitor until
+        # a restart (measured on 5e04b2d, a `docker rm -f` of the helper
+        # that timed out; a helper that failed to start did the same).
+        if getattr(ctx, "_swap_in_flight", False):
+            return True
+        if defer_check:
+            import os
+            try:
+                os.remove(self.config.deferred_check_file)
+            except OSError:
+                pass
+        print("Selfupdate check: the self-update did not happen — going "
+              "on with this run.")
+        return False
 
     def run_updates(self, updater, updates=None, queued_note=None,
                     decided=None, keyboard=None):

@@ -8053,9 +8053,10 @@ GUARDED = [
     ('the automatic self-update swaps in the shared context, so a helper '
      'image that cannot be pulled reaches every channel',
      'app/telegram_bot.py',
-     '        selfupdate.swap(self._selfupdate_ctx(), config, own_name, '
-     'own_image)\n',
-     '        selfupdate.swap(self, config, own_name, own_image)\n',
+     '        ctx = self._selfupdate_ctx()\n'
+     '        selfupdate.swap(ctx, config, own_name, own_image)\n',
+     '        ctx = self\n'
+     '        selfupdate.swap(ctx, config, own_name, own_image)\n',
      'test_selfupdate_swap_queue.py'),
 
     ('…and the Telegram bot, where it stands in as the context, has the '
@@ -14733,6 +14734,28 @@ GUARDED = [
      'app/telegram_bot.py',
      '            self.engine.release_update()\n',
      '            self.engine.release_update(after=lambda: None)\n',
+     'test_selfupdate_cleanup_handover.py'),
+    # Second F4 review: a swap that did not happen is not "applied" —
+    # the scheduler's loop ended with that tick (measured on 5e04b2d).
+    ("the automatic check answers 'applied' only when the swap's flag is "
+     "still up, so the scheduler goes on after a swap that did not happen",
+     'app/telegram_bot.py',
+     '        if getattr(ctx, "_swap_in_flight", False):\n'
+     '            return True\n',
+     '        if True:\n'
+     '            return True\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ("…while a swap that went through still ends the tick",
+     'app/telegram_bot.py',
+     '        if getattr(ctx, "_swap_in_flight", False):\n'
+     '            return True\n',
+     '        if False:\n'
+     '            return True\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ("…and its deferred-check marker is taken back",
+     'app/telegram_bot.py',
+     '                os.remove(self.config.deferred_check_file)\n',
+     '                pass\n',
      'test_selfupdate_cleanup_handover.py'),
 ]
 

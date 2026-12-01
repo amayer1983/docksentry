@@ -214,7 +214,13 @@ def _auto(running, label, inspect=("sha256:new||2026-12-15T00:00:00Z", 0)):
         "Image": "sha256:old", "Created": "2026-11-29T00:00:00Z",
         "Name": "/docksentry"})
     UC.image_version_label = staticmethod(lambda *a, **k: label)
-    selfupdate.swap = lambda *a, **k: swapped.append(a)
+    def _swap(*a, **k):
+        # As a swap that launched its helper leaves it: the flag up. One
+        # that leaves it down did not happen, and the check then answers
+        # False (F4 review).
+        swapped.append(a)
+        a[0]._swap_in_flight = True
+    selfupdate.swap = _swap
     selfupdate.save_history = lambda *a, **k: None
     version.VERSION = running
     out = io.StringIO()

@@ -452,8 +452,12 @@ class Daemon:
     """`docker` for `run` and `swap`. `rm_raises`: the removal of a
     leftover helper times out."""
 
-    def __init__(self, rm_raises=True):
+    def __init__(self, rm_raises=True, run_rc=0, run_hangs=False,
+                 on_launch=None):
         self.rm_raises = rm_raises
+        self.run_rc = run_rc            # what the helper's launch answers
+        self.run_hangs = run_hangs      # …or it times out
+        self.on_launch = on_launch      # called when the helper launches
         self.launched = False
 
     def run(self, args, **kw):
@@ -465,7 +469,13 @@ class Daemon:
         if a == ["docker", "rm", "-f", HELPER] and self.rm_raises:
             raise subprocess.TimeoutExpired(a, 10)
         if a[:3] == ["docker", "run", "-d"]:
-            self.launched = True
+            if self.run_hangs:
+                raise subprocess.TimeoutExpired(a, 30)
+            self.launched = self.run_rc == 0
+            if self.on_launch is not None:
+                self.on_launch()
+            return R(self.run_rc, err="" if self.run_rc == 0
+                     else "Error: no such image docker:cli")
         return R(0)
 
 
@@ -545,6 +555,138 @@ for label, rm_raises, build_raises, err in (
         print(f"      → {label}: start raised {out2!r}; marker "
               f"{os.path.exists(cfg.selfupdate_marker_file)}, row "
               f"{last.get('success')} {last.get('detail')!r}", file=_OUT)
+
+# ═════ 2a. …the same in the automatic check, and the scheduler after it ═
+# F4 review: once `swap` stopped raising here (A87/A91), the automatic
+# check still answered "applied" after a swap that had not happened, and
+# the scheduler's loop ended with that tick: no more scheduled checks,
+# disk checks or monitor until a restart, while every channel had just
+# heard that the self-update did not happen, and the deferred-check
+# marker stayed behind. Measured on 5e04b2d (the review's probe): loop
+# sleeps after the tick 0, hosts walked none. On a5b226e `swap` raised,
+# the tick caught it and walked the hosts. The other ways `swap` says
+# "did not happen" (a helper that fails to start, a launch that times
+# out) already returned "applied" there.
+# Real `Scheduler._run` and `_tick`, the real `check_selfupdate_auto`
+# and its body on a stand-in bot, the real `swap`.
+import scheduler                                             # noqa: E402
+import telegram_bot                                          # noqa: E402
+
+
+def _auto_tick(d, build_raises=False):
+    """One scheduled tick with AUTO_SELFUPDATE on, a newer image found,
+    and `swap` meeting `d`. The loop is let round three times and then
+    stopped. What the body answered, what the loop did, what was said."""
+    eng, w, reg, cfg, clk = build(hosts=("local",))
+    told, answered, walked, sleeps = [], [], [], []
+    ctx = su_ctx(eng, cfg, told)
+    bot = types.SimpleNamespace(engine=eng, config=cfg, t=ctx.t,
+                                enabled=False, notifier=None)
+    bot.announce_urgent = told.append
+    bot._selfupdate_ctx = lambda: ctx
+
+    def _body(defer_check=False):
+        answered.append(TelegramBot._check_selfupdate_auto_locked(
+            bot, defer_check))
+        return answered[-1]
+    bot._check_selfupdate_auto_locked = _body
+    bot.check_selfupdate_auto = (
+        lambda defer_check=False:
+        TelegramBot.check_selfupdate_auto(bot, defer_check))
+    bot.handle_autoupdates = lambda u, c: 0
+
+    def _tg_run(args, **kw):
+        a = list(args)
+        if a[:2] == ["docker", "inspect"]:
+            return R(0, "sha256:new||2026-11-30")
+        return R(0)                     # the pull of our own image
+    cfg.auto_selfupdate = True
+    cfg.auto_cleanup = False
+    cfg.cron_schedule = "* * * * *"
+    cfg.monitor_enabled = False
+
+    class _Chk:
+        name = "local"
+
+        def check_all(self):
+            walked.append("local")
+            return []
+    s = scheduler.Scheduler(cfg, _Chk(), bot, hosts=None, engine=eng)
+    s._heartbeat = None
+    s._check_disk_space = lambda: None
+    s._post = lambda *a, **k: None
+
+    def _sleep(x):
+        sleeps.append(x)
+        if len(sleeps) >= 3:
+            s.running = False
+    saved = (telegram_bot.subprocess, scheduler.time,
+             selfupdate.older_than_running, selfupdate.HELPER_WAIT)
+    telegram_bot.subprocess = types.SimpleNamespace(
+        run=_tg_run, SubprocessError=subprocess.SubprocessError,
+        TimeoutExpired=subprocess.TimeoutExpired)
+    scheduler.time = types.SimpleNamespace(
+        sleep=_sleep, monotonic=time.monotonic, time=time.time)
+    selfupdate.older_than_running = lambda img: None
+    selfupdate.HELPER_WAIT = 0
+    out = io.StringIO()
+    try:
+        with daemon(d, build_raises=build_raises), \
+                contextlib.redirect_stdout(out):
+            s.running = True
+            t = threading.Thread(target=s._run, daemon=True)
+            t.start()
+            t.join(10)
+            s.running = False
+    finally:
+        (telegram_bot.subprocess, scheduler.time,
+         selfupdate.older_than_running, selfupdate.HELPER_WAIT) = saved
+        selfupdate.stopping.clear()
+    return types.SimpleNamespace(
+        answered=answered, walked=walked, sleeps=len(sleeps),
+        alive=t.is_alive(), told=told, log=out.getvalue(),
+        deferred=os.path.exists(cfg.deferred_check_file),
+        locked=eng._update_lock.locked(), flag=eng._swap_in_flight)
+
+
+_off = en("selfupdate_not_happened", error="").split("(")[0]
+_unsure = en("selfupdate_not_confirmed", seconds="30")[:40]
+for label, d, build_raises, said in (
+        ("the removal of a leftover helper times out",
+         Daemon(rm_raises=True), False, _off),
+        ("the run arguments cannot be built",
+         Daemon(rm_raises=False), True, _off),
+        ("the helper container does not start",
+         Daemon(rm_raises=False, run_rc=125), False, _off),
+        ("the helper's launch times out",
+         Daemon(rm_raises=False, run_hangs=True), False, _unsure)):
+    r = _auto_tick(d, build_raises=build_raises)
+    heard = any(t.startswith(said) for t in r.told)
+    checks[f"automatic self-update, {label}: the check answers that no "
+           f"update was applied"] = (r.answered == [False] and heard)
+    checks[f"…({label}) and the scheduler goes on: this tick checks the "
+           f"hosts, and the loop keeps running"] = (
+        r.walked == ["local"] and r.sleeps >= 3 and not r.alive)
+    checks[f"…({label}) the deferred-check marker is not left behind"] = (
+        r.answered == [False] and not r.deferred)
+    checks[f"…({label}) the lock is free and the swap flag down"] = (
+        not r.locked and r.flag is False)
+    if r.answered != [False] or r.walked != ["local"]:
+        print(f"      → {label}: answered {r.answered}, hosts walked "
+              f"{r.walked}, loop rounds {r.sleeps}, marker {r.deferred}, "
+              f"log {[l for l in r.log.splitlines() if 'elf' in l][-1:]}",
+              file=_OUT)
+
+# The control: a helper that starts and stops us is a swap. The tick
+# ends there, the marker stays for the new process, the lock stays held.
+r = _auto_tick(Daemon(rm_raises=False,
+                      on_launch=selfupdate.stopping.set))
+checks["automatic self-update whose helper starts and stops us: the check "
+       "answers applied, and the tick ends there"] = (
+    r.answered == [True] and r.walked == [] and r.sleeps == 0
+    and not r.alive)
+checks["…its deferred-check marker stays for the new process, and the "
+       "lock stays held"] = (r.deferred and r.locked and r.flag is True)
 
 # ═════ 3. A88: a /cleanup between two hosts' batches of a pass ═════════
 eng, w, reg, cfg, clk = build()
