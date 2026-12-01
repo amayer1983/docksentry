@@ -15605,6 +15605,35 @@ GUARDED = [
      '                    and earlier.get("ran") is True):\n'
      '                rec["ran"] = True\n',
      'test_dead_host_everywhere.py'),
+    # Review of 3a7ffd0: a later note cut before its rename carries the
+    # earlier backup's Id as `backup_id`; the start and the next update
+    # go by it.
+    ("a later note cut before its rename carries the earlier backup's Id",
+     'app/update_checker.py',
+     '                if earlier.get("rename_sent") is not False:\n'
+     '                    bid = earlier.get("backup_id") or earlier.get("id")\n',
+     '                if False:\n'
+     '                    bid = earlier.get("backup_id") or earlier.get("id")\n',
+     'test_rollback_flap.py'),
+    ("…passed on from note to note, not the Id of the later update's <name>",
+     'app/update_checker.py',
+     '                    bid = earlier.get("backup_id") or earlier.get("id")\n',
+     '                    bid = earlier.get("id")\n',
+     'test_rollback_flap.py'),
+    ("…the start names both where <name>_old carries it",
+     'app/recovery.py',
+     '        if (live and backup and path\n'
+     '                and _is(backend, old_name, rec.get("backup_id"))):\n',
+     '        if (live and backup and path\n'
+     '                and False):\n',
+     'test_rollback_flap.py'),
+    ("…and a later update leaves that <name>_old alone",
+     'app/update_checker.py',
+     '        if bid and got == bid:\n'
+     '            cid = bid\n',
+     '        if False:\n'
+     '            cid = bid\n',
+     'test_rollback_flap.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

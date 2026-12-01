@@ -2581,6 +2581,18 @@ class UpdateChecker:
                     rec["rename_sent"] = earlier["rename_sent"]
                 else:
                     rec.pop("rename_sent", None)
+                # And which container that backup is. This run's `id` is
+                # `<name>`'s, the earlier run's new one where both names
+                # are there, and the start read a `<name>` with that Id
+                # as "its rename never happened" and said it needs a
+                # hand, without naming the original beside it (review of
+                # 3a7ffd0, measured with the stand-in daemon of
+                # test_rollback_flap.py). The earlier note's own
+                # `backup_id` where it sent no rename either.
+                if earlier.get("rename_sent") is not False:
+                    bid = earlier.get("backup_id") or earlier.get("id")
+                    if bid:
+                        rec["backup_id"] = str(bid)
             atomic_write_json(src, rec)
         except (OSError, ValueError) as e:
             self._debug(f"  Could not carry the kept note over: {e}")
@@ -2598,8 +2610,8 @@ class UpdateChecker:
         test_rollback_flap.py: the original gone, the broken new one left
         under the name, "— rolled back" said to it). So it stays where a
         kept note younger than `recovery.INFLIGHT_TRUST_SECONDS` points to
-        it: `old_name` carries the note's Id, or whether it does cannot
-        be told — no answer, no Id read, or a note without an Id that
+        it: `old_name` carries the note's Id (or the `backup_id` a later
+        cut carried over), or whether it does cannot be told — no answer, no Id read, or a note without an Id that
         does not say its update sent no rename. A `<name>_old` no such
         note points to is cleared as before."""
         try:
@@ -2615,9 +2627,17 @@ class UpdateChecker:
                 note_age(rec) > INFLIGHT_TRUST_SECONDS):
             return ""
         cid = str(rec.get("id") or "")
+        # A later update cut before its rename carries the earlier
+        # note's backup over as `backup_id` (`_carry_over`); its own `id`
+        # is `<name>`'s. Without this, a third update cleared the
+        # original (review of 3a7ffd0, measured with the stand-in daemon
+        # of test_rollback_flap.py).
+        bid = str(rec.get("backup_id") or "")
         got = self._probe_id(old_name)
         if got == "":
             return ""
+        if bid and got == bid:
+            cid = bid
         if got is not None and got != "?":
             if cid and got != cid:
                 return ""

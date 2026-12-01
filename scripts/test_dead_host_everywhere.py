@@ -1397,6 +1397,9 @@ for _age, _want, _how in (
 # two days old, a later update cut at the stop: carried with the age
 # gate, `web_old` read as an old leftover and the start said `web` needs
 # a hand, without naming the original beside it. It says both now.
+# This stand-in has no Ids, so no note here carries one; the same cell
+# with real Ids, where only the carried `backup_id` tells the two apart,
+# is in test_rollback_flap.py (review of 3a7ffd0).
 _d, _data, _u = later(("run", "created"), ("stop", "lost"), age=2 * DAY)
 try:
     _said = start_on(_d, _data)

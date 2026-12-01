@@ -1028,6 +1028,90 @@ try:
 finally:
     shutil.rmtree(data, ignore_errors=True)
 
+# Both names there from an earlier update (the original stopped as
+# `web_old`, the new `web` created and never started), its note two
+# days old, so a later update gets past it and is cut at the stop. Its
+# note carries `web`'s Id, the new one's, and the start took that for
+# "the rename never happened" and said `web` needs a hand without naming
+# the original beside it (review of 3a7ffd0, scratchpad
+# fu_rev/probes/stopcut.py, measured on 3a7ffd0 and on 303e4ee). Only the
+# earlier note's Id tells `web_old` the original from an older leftover
+# (cell D, above), so the later note carries it, and the start names
+# both. A third update before that start holds too.
+BOTH = en("recovery_kept_both", name="web @nas", old="web_old")
+for how, cuts in (
+        ("cut at the stop", {("stop", "web"): "lost",
+                             ("kill", "web"): "lost"}),
+        ("the host quiet right after the stop",
+         {("rm", "web_old"): "lost"})):
+    data = tempfile.mkdtemp(prefix="fu-twoday-")
+    try:
+        kept_note(data, ran=True, id=ORIG)
+        age_kept(data, 2 * recovery.INFLIGHT_TRUST_SECONDS)
+        d = Flaky()
+        d.state = {"web_old": ["exited", ORIG], "web": ["exited", NEW]}
+        d.cuts = dict(cuts)
+        _ok, _msg = update_on(d, data)
+        _note = read_kept(data)
+        d.cuts.clear()
+        _said = start_on(d, data)
+        check(f"both names there, the earlier note two days old, a later "
+              f"update {how}: the note carries the original's Id, and the "
+              f"start names both and touches neither",
+              _ok is False and (_note or {}).get("backup_id") == ORIG
+              and _said == BOTH and d.where(ORIG) == ["web_old"]
+              and d.where(NEW) == ["web"] and not notes(data),
+              f"ok {_ok}, msg {str(_msg)[-120:]!r}, note {_note}, said "
+              f"{_said!r}, names {d.state}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+data = tempfile.mkdtemp(prefix="fu-twoday-third-")
+try:
+    kept_note(data, ran=True, id=ORIG)
+    age_kept(data, 2 * recovery.INFLIGHT_TRUST_SECONDS)
+    d = Flaky()
+    d.state = {"web_old": ["exited", ORIG], "web": ["exited", NEW]}
+    d.cuts = {("stop", "web"): "lost", ("kill", "web"): "lost"}
+    update_on(d, data)
+    d.cuts.clear()
+    del d.calls[:]
+    _ok, _msg = update_on(d, data)
+    _said = start_on(d, data)
+    check("…and a third update before that start leaves the original "
+          "alone, says so, and the start still names both",
+          _ok is False and "web_old" in str(_msg)
+          and not [k for k in d.calls if k[0] in TOUCH]
+          and d.where(ORIG) == ["web_old"] and _said == BOTH,
+          f"ok {_ok}, msg {str(_msg)!r}, said {_said!r}, names {d.state}, "
+          f"calls {[k for k in d.calls if k[0] in TOUCH]}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# Cut a third time, each note two days old when the next update comes:
+# the backup's Id passes from note to note, not the Id of the `web` the
+# second update started from.
+data = tempfile.mkdtemp(prefix="fu-twoday-chain-")
+try:
+    kept_note(data, ran=True, id=ORIG)
+    d = Flaky()
+    d.state = {"web_old": ["exited", ORIG], "web": ["exited", NEW]}
+    for _ in range(2):
+        age_kept(data, 2 * recovery.INFLIGHT_TRUST_SECONDS)
+        d.cuts = {("stop", "web"): "lost", ("kill", "web"): "lost"}
+        update_on(d, data)
+    _note = read_kept(data)
+    d.cuts.clear()
+    _said = start_on(d, data)
+    check("cut at the stop twice after an earlier update kept both, each "
+          "note two days old: the note still carries the original's Id, "
+          "and the start names both",
+          (_note or {}).get("backup_id") == ORIG and _said == BOTH
+          and d.where(ORIG) == ["web_old"] and d.where(NEW) == ["web"],
+          f"note {_note}, said {_said!r}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
 # The dependent recreate (review of 303e4ee, scratchpad
 # f7rev/probes/dep.py): `docker run` created the new `web` and its start
 # was refused (a port in use), and the inspect of `web_old` got no

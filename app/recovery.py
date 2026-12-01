@@ -260,6 +260,19 @@ def recover_interrupted_update(config, backend, t=None, host=None,
         # of af4aff3, measured). It is left alone either way.
         backup = old_name in present and rec.get("rename_sent") is not False
 
+        if (live and backup and path
+                and _is(backend, old_name, rec.get("backup_id"))):
+            # A later update, cut before its rename, carried an earlier
+            # note over (`_carry_over`): `old_name` is that earlier
+            # update's backup, the original, and `name` its new one —
+            # whose Id this note has as `id`, so the branch below took it
+            # for "the rename never happened" and said `name` needs a
+            # hand, without naming the original beside it (review of
+            # 3a7ffd0, measured with the stand-in daemon of
+            # test_rollback_flap.py). Both stay, said as both.
+            clear_inflight(config, host, path)
+            return _t("recovery_kept_both", name=label, old=old_name)
+
         if live and backup and path and _is(backend, name, rec.get("id")):
             # Both names, and `name` is still the container the update
             # started from: its rename never happened, and `old_name` is
