@@ -309,7 +309,8 @@ checks["…the password is back to none"] = (c.web_password or "") == ""
 checks["…and the instance is open again, as it was"] = (
     c.web_auth_disabled is True and _wui.open_right_now(c) is True
     and _wui.locked_without_password(c) is False)
-checks["…settings.json is as it was"] = _bytes(c.settings_file) == disk_before
+checks["…settings.json is as it was, byte for byte"] = (
+    _bytes(c.settings_file) == disk_before)
 
 
 # ── the three doors say it failed ───────────────────────────────────

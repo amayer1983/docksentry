@@ -513,7 +513,9 @@ class Row:
         elif kind == "age":
             for table in ("_pending_stops", "_pending_restores"):
                 for rec in (getattr(bot, table, None) or {}).values():
-                    rec["created"] = time.time() - bot.STOP_CONFIRM_TTL - 1
+                    # On the bot's own clock (monotonic since F6).
+                    rec["created"] = (getattr(bot, "_now", time.time)()
+                                      - bot.STOP_CONFIRM_TTL - 1)
         elif kind == "major":
             bot._store_for(args[0]).add_pending_major(args[1], {
                 "image": "nginx:1.25", "old_version": "1.25.0",

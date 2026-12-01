@@ -235,7 +235,8 @@ with contextlib.redirect_stdout(io.StringIO()):
 said = _said(row)
 checks["swept: the queued update is reported to the other channels once"] = (
     [r[0] for r in rec.results] == ["web"])
-checks["…and Telegram says it once"] = len(_results(said, "web")) == 1
+checks["…and Telegram says the swept one once"] = (
+    len(_results(said, "web")) == 1)
 _done(row)
 
 # ── a failure is reported once too, as a failure ─────────────────────
@@ -277,7 +278,7 @@ _cls.update_container = _ok
 said = _said(row)
 checks["an update that raises: one failure to the other channels"] = (
     rec.results == [("web", "nginx:1.25", False, "socket gone")])
-checks["…and one ❌ line on Telegram"] = (
+checks["…and one ❌ line on Telegram for it"] = (
     [s.split(": ", 1)[1] for s in _results(said, "web")] == ["socket gone"]
     and _results(said, "web")[0].startswith("❌"))
 checks["…and the entry still leaves the pending list"] = (
@@ -657,6 +658,25 @@ checks["…and the last entry out is all done, leaving []"] = (
     done is True and _pending_mod.load(pf) == [])
 checks["…calls `done` once for it, while the key is still in flight"] = (
     len(_dones) == 1 and "nas/web" in _dones[0] and eng.updating == {})
+
+# A pending file removed while the update runs has nothing left in it
+# (F6, A58): the write after the update must not bring back the entries
+# of the copy read before it.
+_pending_mod.write(pf, [{"name": "web", "image": "nginx:1.25"},
+                        {"name": "db", "image": "postgres:16"}])
+
+
+class _CkGone(_Ck):
+    def update_container(self, name, image, **kw):
+        os.unlink(pf)
+        return super().update_container(name, image, **kw)
+
+
+res, done = _rk(["web"], _CkGone((True, "ok")))
+checks["run_keys: a pending file removed during the update stays empty, "
+       "the entries read before it do not come back"] = (
+    [r[2:4] for r in res] == [(True, "ok")]
+    and (_pending_mod.load(pf) or []) == [])
 
 _pending_mod.write(pf, [{"name": "db", "image": "postgres:16"}])
 from errfmt import clip  # noqa: E402

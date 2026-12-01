@@ -91,8 +91,11 @@ def fields(html):
                                         sel.group(1) if sel else None)
         # A select only offers what it lists: a gap would be a value the
         # environment allows and the page cannot show.
+        # Every render has to hold, not only the last one (F6, A76).
         checks["the weekday select lists every day in its range, once"] = (
-            opts == list(range(min(opts), max(opts) + 1)))
+            checks.get("the weekday select lists every day in its range, "
+                       "once", True)
+            and opts == list(range(min(opts), max(opts) + 1)))
     return got
 
 

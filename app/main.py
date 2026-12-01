@@ -136,6 +136,11 @@ def docker_credentials_notes():
                      f"{path} have a token or password but no \"auth\" "
                      f"field: docker pull logs in with it, Docksentry's own "
                      f"update check asks without credentials")
+    # The name docker login writes is there with credentials: that is
+    # what docker pull reads, so the other spellings change nothing and
+    # are not worth a line that says pulls are anonymous.
+    if "docker.io" in both or "docker.io" in pull_only:
+        hub_unread = []
     for key in sorted(hub_unread):
         lines.append(f"Docker auth: {path} has Docker Hub credentials under "
                      f"\"{key}\", where docker pull does not look for them "

@@ -123,15 +123,23 @@ def render(head, lines, running=None, waiting=(), limit=LIMIT):
 
 
 def render_cut(head, lines, running=None, waiting=(), limit=LIMIT):
-    """`render`, and how many of the oldest finished lines it left out."""
+    """`render`, and how many of the oldest finished lines it left out.
+
+    A host's heading (`HOST_LINE`) that was cut off with the oldest lines
+    is put back above the lines of that host that are left: they carry
+    no `@host` under a heading (`shape`), and without it nothing said
+    whose they were (measured on f413747: 75 lines on `nas`, the status
+    read "… 9" and then `app08`, `app09`…). Not counted in the number."""
     lines = [str(x) for x in lines]
     tail = []
     if running:
         tail.append(f"{RUNNING} {running}")
     waiting = [f"{WAITING} {w}" for w in waiting]
+    _heading = HOST_LINE.split("{", 1)[0]
 
-    def build(done, dropped, wait):
-        body = ([f"… {dropped}"] if dropped else []) + done + tail + wait
+    def build(done, dropped, wait, carry=None):
+        body = (([f"… {dropped}"] if dropped else [])
+                + ([carry] if carry else []) + done + tail + wait)
         return head + ("\n\n" + "\n".join(body) if body else "")
 
     text = build(lines, 0, waiting)
@@ -141,10 +149,15 @@ def render_cut(head, lines, running=None, waiting=(), limit=LIMIT):
         waiting = waiting[:3] + [f"{WAITING} … +{len(waiting) - 3}"]
         text = build(lines, 0, waiting)
     dropped = 0
+    heading = None
     while len(text) > limit and lines:
+        if lines[0].startswith(_heading):
+            heading = lines[0]
         lines = lines[1:]
         dropped += 1
-        text = build(lines, dropped, waiting)
+        carry = (heading if heading and lines
+                 and not lines[0].startswith(_heading) else None)
+        text = build(lines, dropped, waiting, carry)
     return text[:limit], dropped
 
 
@@ -236,13 +249,18 @@ class BatchStatus:
     `total`). The opening is the first `step`, unless the caller opened
     the message itself and handed it to `opened` (the scheduled batch
     opens with its announcement, which the other channels get too).
+    `open_say(text)` sends the opening when it is not `say`: Telegram's
+    goes out once and is never held, like every later edit of it. Held,
+    a blip on the opening came back after the batch's result as a stale
+    "0/3" with a sound (measured on f413747).
     """
 
     def __init__(self, sender, *, t, say, progress_key="update_progress",
-                 auto=False, log=print, host=None):
+                 auto=False, log=print, host=None, open_say=None):
         self.sender = sender
         self.t = t
         self.say = say
+        self.open_say = open_say or say
         self.progress_key = progress_key
         self.auto = auto
         self.log = log
@@ -268,7 +286,7 @@ class BatchStatus:
             text = render(self.t(self.progress_key, done=done, total=total)
                           + where(self.host), shown, running, waiting)
             if self.live is None:
-                self.opened(text, self.say(text))
+                self.opened(text, self.open_say(text))
             else:
                 self.live.show(text)
             for line in self.live.new_failures(raw):
@@ -362,11 +380,15 @@ class CheckStatus:
                       self.lines, rest[0], rest[1:])
 
     def begin(self):
-        """Send the opening. It notifies: it is the answer to /check."""
+        """Send the opening. It notifies: it is the answer to /check.
+        One attempt, never held (`once`): held, it came back later as a
+        stale "0/N" after the hosts' own lines. Not sent, each host says
+        its line itself (`host`)."""
         try:
             text = self.text()
-            self.live = LiveStatus(self.sender,
-                                   self.sender.send_message(text), text)
+            self.live = LiveStatus(
+                self.sender, self.sender.send_message(text, once=True),
+                text)
         except Exception as e:                              # noqa: BLE001
             self.log(f"Check status could not be shown: {e}")
 

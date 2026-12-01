@@ -448,12 +448,60 @@ def escape_checks():
     return out
 
 
+def race_checks():
+    """A queued cleanup's result that arrives while the "queued" line is
+    still on its way (F6, A63): a stop drops the queue at once and tells
+    the askers. Written over by the click's own end, the banner said
+    "queued" for good and the result was lost."""
+    import cleanup_queue
+    out = []
+    with _row("one") as (row, _sink):
+        real = row.engine.queue_cleanup
+
+        def queue_then_stop(hs, **kw):
+            r = real(hs, **kw)
+            cleanup_queue.drop(row.engine, "cleanup_queue_dropped_stopping")
+            return r
+        row.engine.queue_cleanup = queue_then_stop
+        row.engine._update_lock.acquire()
+        try:
+            row.request("POST", "/api/cleanup", b"", {})
+            w._join()
+            cards = banners(_body(row.request(
+                "GET", "/settings?cleanup=started")))
+        finally:
+            row.engine._update_lock.release()
+    got = lines(cards[0][2]) if len(cards) == 1 else []
+    out.append(("[one] a result that arrives before the click's own end "
+                "stays on the banner, not 'queued'",
+                any(t("cleanup_queue_dropped_stopping") in g for g in got)
+                and not any(t("web_cleanup_queued") in g for g in got),
+                f"cards {cards!r}"))
+    return out
+
+
+def markdown_checks():
+    """The banner shows the chat's words without its Markdown (A64)."""
+    out = []
+    with _row("one") as (row, _sink):
+        row.bot.cleanup_guarded = (
+            lambda ck: (False, "❌ `web` is *not running*"))
+        row.request("POST", "/api/cleanup", b"", {})
+        w._join()
+        cards = banners(_body(row.request("GET", "/settings?cleanup=started")))
+    got = lines(cards[0][2]) if len(cards) == 1 else []
+    out.append(("[one] the banner shows a line without backticks or stars",
+                got == ["❌ web is not running"], f"lines {got!r}"))
+    return out
+
+
 def main():
     m._TMP_ROOT = tempfile.mkdtemp(prefix="web-cleanup-")
     failed = 0
     try:
         for part in (page_checks, press_checks, ask_checks, running_checks,
-                     queued_checks, stop_checks, escape_checks):
+                     queued_checks, stop_checks, escape_checks,
+                     race_checks, markdown_checks):
             try:
                 results = part()
             except Exception as e:                  # noqa: BLE001

@@ -941,6 +941,14 @@ class DiscordBot:
             return self.t("chan_unknown_button")
         _, action, token = parts
         if action == "cancel":
+            # The owner rule holds for Cancel too: somebody else's press
+            # took the asker's question away, and their own press then
+            # read "expired". A token that is gone already cancels
+            # nothing, and says so as before.
+            verdict, _rec = confirm.gate(
+                self._confirmations, token, self._invoker(data))
+            if verdict == confirm.NOT_YOURS:
+                return self.t("chan_confirm_not_yours")
             self._confirmations.pop(token, None)
             return self.t("chan_cancelled")
         # `confirm.claim`: a token issued for another action is gone; the

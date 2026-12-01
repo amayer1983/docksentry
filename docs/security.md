@@ -8,7 +8,7 @@
 - Docker credentials mounted read-only
 - Web UI password set in the interface is hashed with **scrypt** (n=16384, r=8, p=1, per-password salt) before it reaches `settings.json`
 - A password supplied as `WEB_PASSWORD` is **not** hashed — an environment variable is plain text by nature, and it is compared as such. Set it in the interface if you would rather it were not
-- Web UI sign-in pauses after repeated failures from one address, and the password or username only changes with the current password
+- Web UI sign-in pauses after repeated failures from one address, and the password or username changes in Settings only with the current password (from a signed-in browser, the "use the environment value" button and the unfinished setup wizard change it too)
 - Sensitive values (Bot Token, Chat ID) masked in Web UI
 - Backups people download or get in a chat leave out passwords, tokens and webhook addresses; the export with them asks for the current password
 - Web UI pages carry a Content-Security-Policy and can't be framed by another site, and every change is a POST; one whose Origin or Referer names a different host than the address it was sent to is refused

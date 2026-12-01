@@ -29,9 +29,10 @@ cases = {
         ("Dockge or Dockhand", "/app/data/stacks"),
 }
 for path, (owner, mount) in cases.items():
-    checks[f"recognises {owner} in {path.split('/')[2]}"] = (
-        cp.owner(path) == owner)
-    checks[f"…and points at {mount}"] = cp.mount_root(path) == mount
+    # The whole path in the name: two Portainer paths made the same name
+    # and the second verdict replaced the first (F6, A76).
+    checks[f"recognises {owner} in {path}"] = cp.owner(path) == owner
+    checks[f"…and points {path} at {mount}"] = cp.mount_root(path) == mount
 
 # A path we do not recognise gets no guess. A confident wrong name is
 # worse than no name: the generic advice is imperfect but true.

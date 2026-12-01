@@ -24,9 +24,9 @@ Without `WEB_PASSWORD`, the first visit opens the setup wizard. It asks for
 the setup code from the container's log (`docker logs docksentry`, a line
 starting with "Setup code for this start"); the code changes at every start
 and is needed until a password is set or "no password" is ticked. Until
-then every change through the Web UI asks for it: saving Settings or
-Connections (both have a field for it), a backup import, any button that
-changes something. Pages can be looked at without it. Neither the Telegram
+then every page takes you to the wizard, and every change the Web UI takes
+asks for the code — the wizard and the backup import on its first page
+have a field for it. Neither the Telegram
 nor the Discord bot accepts `/restore` before that.
 
 Moving to a new machine: during setup a new instance only takes a backup that
@@ -155,7 +155,7 @@ the same values, so they cannot disagree about a container's state.
 
 - Password protection via Basic Auth (`WEB_PASSWORD`)
 - After five failed sign-ins from one address — the login form and Basic Auth count together — sign-in from there pauses for a minute. Tries during the pause don't count, and it ends on its own: after it the count starts again, and the next pause from the same address is twice as long, up to 15 minutes, until an hour passes without a failure. A session that is already signed in keeps working. Behind a reverse proxy every visitor shares the proxy's address, so the pause applies to all of them at once
-- Changing the password or the username in Settings asks for the current password
+- Changing the password or the username in Settings asks for the current password. Two ways change the sign-in without it, both from a signed-in browser: the "use the environment value" button for a password saved in the UI over `WEB_PASSWORD` (it switches to the environment's), and the setup wizard while it is not finished
 - On a new instance, every change through the Web UI asks for the setup code from the container's log until a password is set or "no password" is ticked, and neither chat bot accepts `/restore` until then
 - A password set here is hashed with **scrypt** before it is stored; one supplied as `WEB_PASSWORD` stays plain text, because an environment variable is
 - Sensitive values (Bot Token, Chat ID) are masked in the UI, and so are the webhooks and a password or token inside a channel address (ntfy, Gotify, Apprise): an empty webhook field keeps the saved one, its box removes it, and an address sent back with the mask in it keeps its credential

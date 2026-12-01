@@ -234,13 +234,14 @@ class SessionStore:
 class SignInGuard:
     """Failed sign-ins per client address, and the pause they earn.
 
-    Five failures in a row are free — people mistype. The fifth starts a
-    pause of `first_pause` seconds. During a pause no password is tried
+    Four failures in a row are free — people mistype. The fifth starts a
+    pause of `first_pause` seconds (`free` is the count that starts it).
+    During a pause no password is tried
     at all: refusing only the wrong guesses would still tell a guesser
     which one was right, and those tries neither count nor lengthen it.
-    The pause ends on its own: once it is over the count starts again
-    with five free tries, and the pause the fifth of them starts is
-    twice the one before, up to `max_pause`. An hour without a failure
+    The pause ends on its own: once it is over the count starts again,
+    four free failures and a fifth that starts a pause twice the one
+    before, up to `max_pause`. An hour without a failure
     forgets the address, the length of its pauses with it.
 
     Counting again after a pause is what lets the right password in at
@@ -250,7 +251,7 @@ class SignInGuard:
     widget took the single try that opened and paused everybody again.
     Measured on 1dacd8a: 0 of 110 sign-ins of the owner got in.
 
-    That helps a slow poller only. A fast one uses up the five free
+    That helps a slow poller only. A fast one uses up the free
     tries within seconds after each pause, and the next pause can last
     15 minutes. Measured on this guard with a stepped clock, 4 h, the
     owner trying once a minute: 229 of 230 in with a widget every 60 s,

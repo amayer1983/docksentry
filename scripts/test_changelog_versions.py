@@ -50,7 +50,15 @@ checks["a later beta is newer than an earlier one"] = (
 checks["a plain stitched version still parses"] = (
     key("2.17.0") > key("2.16.1"))
 checks["garbage sorts to the bottom, never crashes"] = (
-    key("not-a-version") == (0, 0, 0, 0, 0))
+    key("not-a-version") == key("") and key("") < key("0.0.1-alpha.1"))
+# The word before the number counts (F6, A71): it was ignored, and
+# 3.0.0-rc.1 ranked below 3.0.0-beta.5.
+checks["a release candidate is newer than a later-numbered beta"] = (
+    key("3.0.0-rc.1") > key("3.0.0-beta.5")
+    and key("3.0.0-beta.5") > key("3.0.0-alpha.9"))
+checks["…and still older than its final, newer than the version before"] = (
+    key("3.0.0") > key("3.0.0-rc.2") > key("3.0.0-rc.1") > key("2.20.9"))
+checks["…the word in any case"] = key("3.0.0-RC.1") == key("3.0.0-rc.1")
 
 # ── the reported bug: on the newest beta, nothing is newer ───────────
 newer = changelog.parse_entries(SAMPLE, "2.18.0-beta.12")

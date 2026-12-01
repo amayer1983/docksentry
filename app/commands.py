@@ -34,9 +34,9 @@ Fields:
                 the bot ends up with NO commands at all, so required ones
                 come first (`scripts/test_discord_bot.py` asserts it)
   targeting     which hosts the command acts on (see TARGETING_MODES).
-                Telegram's dispatcher reads it and hands each command its
-                hosts (`TelegramBot._word_aim`); Discord still resolves
-                them in each command
+                Both dispatchers read it and hand each command its hosts
+                (`TelegramBot._word_aim`, `DiscordBot._targets` since
+                D13); a handler does not pick hosts of its own
   confirm       True when every channel asks before acting
   aliases       other command words for the same command. Only `dryrun`
                 (check's `/check --dry-run` as a word of its own; it is

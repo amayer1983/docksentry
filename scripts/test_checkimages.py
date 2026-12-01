@@ -78,45 +78,32 @@ def main():
                 raise RuntimeError("host unreachable")
             return self.val
 
-    sent = []
-    walked = [(FakeChecker(20 * 1024**3), "local"),
-              (FakeChecker(0, boom=True), "dock8520"),
-              (FakeChecker(5 * 1024**3), "docknas")]
-
-    class Bot3:
-        config = types.SimpleNamespace(disk_warn_auto_cleanup=False)
-        hosts = object()
-        _build_checkimages_msg = TelegramBot._build_checkimages_msg
-        def __init__(self):
-            self.t = get_translator("en")   # instance attr, not a method
-        def send_message(self, m):
-            sent.append(m)
-
-    # Drive the real branch body with a patched host_checkers.
-    import hosts as _hosts_mod
-    _orig = _hosts_mod.host_checkers
-    _hosts_mod.host_checkers = lambda h, c: walked
-    try:
-        b3 = Bot3()
-        from errfmt import clip
-        for host_checker, host_name in _hosts_mod.host_checkers(b3.hosts, None):
-            tag = f" @{host_name}" if host_name else ""
-            try:
-                reclaim = host_checker.reclaimable_bytes()
-            except Exception as e:
-                b3.send_message(f"❌{tag} {clip(e)}")
-                continue
-            b3.send_message(
-                b3._build_checkimages_msg(reclaim, False) + tag)
-    finally:
-        _hosts_mod.host_checkers = _orig
-
-    checks["walk: every host produces a line"] = len(sent) == 3
+    # The walk over the hosts is `container_flags.reclaimable`, the one
+    # every channel's /checkimages asks. These checks used to run a copy
+    # of an older walk written out here, so the real one could drop an
+    # unreachable host and they stayed green (audit A73, measured: the
+    # `host_check_failed` reply replaced by `continue`, every check ✅).
+    import container_flags
+    walked = {"local": FakeChecker(20 * 1024**3),
+              "dock8520": FakeChecker(0, boom=True),
+              "docknas": FakeChecker(5 * 1024**3)}
+    targets = [types.SimpleNamespace(name=n, is_local=(n == "local"))
+               for n in walked]
+    replies, total = container_flags.reclaimable(
+        targets, checker_for=lambda h: walked[h.name])
+    by_host = {getattr(r.host, "name", None): r for r in replies}
+    checks["walk: every host produces a line"] = (
+        sorted(by_host) == sorted(walked) and len(replies) == 3)
     checks["walk: the reachable hosts report their size"] = (
-        any("21.5 GB" in m and "@local" in m for m in sent)
-        and any("5.4 GB" in m and "@docknas" in m for m in sent))
+        (by_host.get("local") is not None
+         and by_host["local"].values.get("bytes") == 20 * 1024**3)
+        and (by_host.get("docknas") is not None
+             and by_host["docknas"].values.get("bytes") == 5 * 1024**3)
+        and total == 25 * 1024**3)
     checks["walk: the unreachable host is reported, not skipped"] = (
-        any("❌ @dock8520" in m for m in sent))
+        by_host.get("dock8520") is not None
+        and by_host["dock8520"].key == "host_check_failed"
+        and by_host["dock8520"].ok is False)
 
     # ── selfupdate hint via checker.has_selfupdate_available (not updates list) ──
     # Driven through the real /check (`TelegramBot._run_full_check`), the

@@ -218,7 +218,15 @@ class ContainerMonitor:
             names = [n for n in ps.stdout.strip().split("\n") if n]
             if not names:
                 return {}
-            ins = self.backend.inspect(names, timeout=30)
+            try:
+                ins = self.backend.inspect(names, timeout=30)
+            except subprocess.TimeoutExpired:
+                # The listing answered, so the daemon did: an inspect
+                # that takes too long is not held against the host
+                # (`_remember_host`). Before, it shared the listing's
+                # handler and put a host that answers in the memory as
+                # unreachable, for every read to skip.
+                return None
             if ins.returncode != 0:
                 return None
             data = json.loads(ins.stdout) or []

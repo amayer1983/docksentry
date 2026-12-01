@@ -987,7 +987,7 @@ out = call("update", container="web", host="all")
 checks["/update host:all on a free lock takes ONE claim for both hosts"] = (
     engine.claims == 1 and [b[1] for b in engine.batches]
     == [LOCAL_CHECKER, NAS_CHECKER])
-checks["…and queues nothing"] = engine.queued() == []
+checks["…and queues nothing on a free lock"] = engine.queued() == []
 checks["…and gives the lock back"] = not engine._update_lock.locked()
 _set_pending(BOTH_WEB)
 

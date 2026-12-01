@@ -147,8 +147,9 @@ gate = srcslice.section(src, "def _send_auth_required", "\n        def ",
                         label="web_ui.py: _send_auth_required")
 checks["a browser is sent to the login page"] = (
     gate is not None and "/login?next=" in gate and "302" in gate)
+# In the code, not in a comment or the docstring (F6, A75).
 checks["…and a script still gets 401 with WWW-Authenticate"] = (
-    gate is not None and "WWW-Authenticate" in gate)
+    "WWW-Authenticate" in (srcslice.code_only(gate) or ""))
 checks["…and /api and /metrics are never redirected"] = (
     gate is not None and '"/api/", "/metrics"' in gate)
 
@@ -291,7 +292,7 @@ checks["Basic Auth still authenticates"] = (
 checks["…and now checks the username as well"] = (
     auth is not None and "username_matches" in auth)
 checks["…and verifies through webauth, so a hash works"] = (
-    auth is not None and "webauth.verify" in auth)
+    "webauth.verify(" in (srcslice.code_only(auth) or ""))
 checks["a session is accepted as well"] = (
     auth is not None and "_session_user()" in auth)
 checks["no password set still means open"] = (

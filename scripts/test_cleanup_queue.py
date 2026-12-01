@@ -785,6 +785,51 @@ checks["…and the asker hears that host was not cleaned up"] = (
     done8 and ("cleanup_gate_host_skipped", "nas") in f8
     and ("pruned local", "local") in f8)
 
+# A host that answered when the cleanup was queued and goes silent before
+# the gate (F6, A32): its list of what ran is taken, so the gate asks its
+# `inspect` — which must count as no answer, not as every container down.
+eng, w, reg, cfg, clk = build()
+got = []
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+snapped(eng)
+_seen8b = dict(getattr(getattr(eng, "_queued_cleanup", None), "seen",
+                       {}) or {})
+reg.get("nas").checker.backend.dead = True
+t8b = clk.clock()
+quiet(eng.release_update, keys=["web"])
+done8b = settle(eng, got)
+f8b = flat(got)
+checks["a host that answered at the queue and not at the gate is left out, "
+       "the others are cleaned"] = (
+    done8b and bool(_seen8b.get("nas")) and w.pruned == ["local"]
+    and ("cleanup_gate_host_skipped", "nas") in f8b)
+checks["…within the stability window, not after the gate's 10 minutes"] = (
+    done8b and clk.clock() - t8b < 60)
+
+# What a host showed before a gap is no evidence for after it (A33): two
+# looks without an answer, then healthy again — it needs a fresh 30 s.
+eng, w, reg, cfg, clk = build()
+got = []
+_nasb = reg.get("nas").checker.backend
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local", "nas"], got)
+snapped(eng)
+
+
+def _gap(c, _b=_nasb):
+    _b.dead = c.sleeps in (1, 2)
+
+
+clk.on_sleep = _gap
+t8c = clk.clock()
+quiet(eng.release_update, keys=["web"])
+done8c = settle(eng, got)
+clk.on_sleep = None
+checks["a host that missed two looks needs a fresh 30 s after it answers "
+       "again"] = (done8c and clk.clock() - t8c >= 60
+                   and sorted(w.pruned) == ["local", "nas"])
+
 # ═════ 9. the scheduled cleanup after automatic updates queues too ═════
 eng, w, reg, cfg, clk = build(hosts=("local",))
 import scheduler as _sched  # noqa: E402

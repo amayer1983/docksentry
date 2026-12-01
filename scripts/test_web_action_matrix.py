@@ -1546,6 +1546,8 @@ def main():
 # ── new: POST /api/wizard_skip ×3, GET logout and cross-origin ─────
 # ── logout (15 rows); the security headers are out of the rows ──────
 # ── after F2: charset="UTF-8" on the 24 Basic Auth 401 rows ─────────
+# ── after F6: the 18 /api/test_webhook rows audit the address as ────
+# ── `webhook_url`, redacted (A28) ──────────────────────────────────
 EXPECTED = {
     # ── gate ────────────────────────────────────────────────────────
     # do_POST :2257 — /login first, then `_check_auth` (:938, Basic or
@@ -7716,7 +7718,7 @@ EXPECTED = {
                         'kind", "ok": false}'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "bogus", "url": "https://hook.invalid/ok"}, "source": '
+                         '{"kind": "bogus", "webhook_url": "<redacted:23>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('one', 'test_webhook: kind=bogus url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=bogus&url=https://hook.invalid/ok',
@@ -7724,7 +7726,7 @@ EXPECTED = {
                         'kind", "ok": false}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "bogus", "url": "https://hook.invalid/ok"}, "source": '
+                         '{"kind": "bogus", "webhook_url": "<redacted:23>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('headless', 'test_webhook: kind=bogus url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=bogus&url=https://hook.invalid/ok',
@@ -7732,7 +7734,7 @@ EXPECTED = {
                         'kind", "ok": false}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "bogus", "url": "https://hook.invalid/ok"}, "source": '
+                         '{"kind": "bogus", "webhook_url": "<redacted:23>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('multi', 'test_webhook: kind=webhook url='): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=',
@@ -7762,7 +7764,7 @@ EXPECTED = {
                         'message from Web UI (webhook)"}']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": "https://hook.invalid/ok"}, "source": '
+                         '{"kind": "webhook", "webhook_url": "<redacted:23>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('one', 'test_webhook: kind=webhook url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=https://hook.invalid/ok',
@@ -7771,7 +7773,7 @@ EXPECTED = {
                         'message from Web UI (webhook)"}']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": "https://hook.invalid/ok"}, "source": '
+                         '{"kind": "webhook", "webhook_url": "<redacted:23>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('headless', 'test_webhook: kind=webhook url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=https://hook.invalid/ok',
@@ -7780,7 +7782,7 @@ EXPECTED = {
                         'message from Web UI (webhook)"}']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": "https://hook.invalid/ok"}, "source": '
+                         '{"kind": "webhook", "webhook_url": "<redacted:23>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('multi', 'test_webhook: kind=discord url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=discord&url=https://hook.invalid/ok',
@@ -7789,7 +7791,7 @@ EXPECTED = {
                         'false}'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "discord", "url": "https://hook.invalid/ok"}, "source": '
+                         '{"kind": "discord", "webhook_url": "<redacted:23>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('one', 'test_webhook: kind=discord url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=discord&url=https://hook.invalid/ok',
@@ -7798,7 +7800,7 @@ EXPECTED = {
                         'false}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "discord", "url": "https://hook.invalid/ok"}, "source": '
+                         '{"kind": "discord", "webhook_url": "<redacted:23>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('headless', 'test_webhook: kind=discord url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=discord&url=https://hook.invalid/ok',
@@ -7807,7 +7809,7 @@ EXPECTED = {
                         'false}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "discord", "url": "https://hook.invalid/ok"}, "source": '
+                         '{"kind": "discord", "webhook_url": "<redacted:23>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('multi', 'test_webhook: kind=webhook url=https://hook.invalid/404'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=https://hook.invalid/404',
@@ -7817,8 +7819,8 @@ EXPECTED = {
                         '<log> Webhook error: HTTP 404']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": "https://hook.invalid/404"}, '
-                         '"source": "web"}'],
+                         '{"kind": "webhook", "webhook_url": "<redacted:24>"}, "source": '
+                         '"web"}'],
                'backups': 1}},
     ('one', 'test_webhook: kind=webhook url=https://hook.invalid/404'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=https://hook.invalid/404',
                 'http': '200 | Content-Type: application/json | body: {"ok": true}',
@@ -7827,8 +7829,8 @@ EXPECTED = {
                         '<log> Webhook error: HTTP 404']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": "https://hook.invalid/404"}, '
-                         '"source": "web"}'],
+                         '{"kind": "webhook", "webhook_url": "<redacted:24>"}, "source": '
+                         '"web"}'],
                'backups': 1}},
     ('headless', 'test_webhook: kind=webhook url=https://hook.invalid/404'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=https://hook.invalid/404',
                 'http': '200 | Content-Type: application/json | body: {"ok": true}',
@@ -7837,8 +7839,8 @@ EXPECTED = {
                         '<log> Webhook error: HTTP 404']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": "https://hook.invalid/404"}, '
-                         '"source": "web"}'],
+                         '{"kind": "webhook", "webhook_url": "<redacted:24>"}, "source": '
+                         '"web"}'],
                'backups': 1}},
     ('multi', 'test_webhook: kind=webhook url=http://169.254.169.254/latest/meta-data/'): {'steps': [{'do': 'POST /api/test_webhook '
                       'kind=webhook&url=http://169.254.169.254/latest/meta-data/',
@@ -7846,8 +7848,8 @@ EXPECTED = {
                         'metadata endpoint (169.254.169.254) is blocked", "ok": false}'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": '
-                         '"http://169.254.169.254/latest/meta-data/"}, "source": "web"}'],
+                         '{"kind": "webhook", "webhook_url": "<redacted:40>"}, "source": '
+                         '"web"}'],
                'backups': 1}},
     ('one', 'test_webhook: kind=webhook url=http://169.254.169.254/latest/meta-data/'): {'steps': [{'do': 'POST /api/test_webhook '
                       'kind=webhook&url=http://169.254.169.254/latest/meta-data/',
@@ -7855,8 +7857,8 @@ EXPECTED = {
                         'metadata endpoint (169.254.169.254) is blocked", "ok": false}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": '
-                         '"http://169.254.169.254/latest/meta-data/"}, "source": "web"}'],
+                         '{"kind": "webhook", "webhook_url": "<redacted:40>"}, "source": '
+                         '"web"}'],
                'backups': 1}},
     ('headless', 'test_webhook: kind=webhook url=http://169.254.169.254/latest/meta-data/'): {'steps': [{'do': 'POST /api/test_webhook '
                       'kind=webhook&url=http://169.254.169.254/latest/meta-data/',
@@ -7864,8 +7866,8 @@ EXPECTED = {
                         'metadata endpoint (169.254.169.254) is blocked", "ok": false}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": '
-                         '"http://169.254.169.254/latest/meta-data/"}, "source": "web"}'],
+                         '{"kind": "webhook", "webhook_url": "<redacted:40>"}, "source": '
+                         '"web"}'],
                'backups': 1}},
     ('multi', 'test_webhook: kind=webhook url=file:///etc/hostname'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=file:///etc/hostname',
                 'http': '200 | Content-Type: application/json | body: {"error": "Only '
@@ -7873,7 +7875,7 @@ EXPECTED = {
                         'false}'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": "file:///etc/hostname"}, "source": '
+                         '{"kind": "webhook", "webhook_url": "<redacted:20>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('one', 'test_webhook: kind=webhook url=file:///etc/hostname'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=file:///etc/hostname',
@@ -7882,7 +7884,7 @@ EXPECTED = {
                         'false}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": "file:///etc/hostname"}, "source": '
+                         '{"kind": "webhook", "webhook_url": "<redacted:20>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('headless', 'test_webhook: kind=webhook url=file:///etc/hostname'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=file:///etc/hostname',
@@ -7891,7 +7893,7 @@ EXPECTED = {
                         'false}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
-                         '{"kind": "webhook", "url": "file:///etc/hostname"}, "source": '
+                         '{"kind": "webhook", "webhook_url": "<redacted:20>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     # ── backup_import ───────────────────────────────────────────────

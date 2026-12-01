@@ -41,7 +41,8 @@ def main():
     # The overwhelming majority. Any change in shape here would show up in
     # every notification this project sends.
     for text in ("hello", "", "a\nb\nc", "x" * (TELEGRAM_LIMIT - 1)):
-        checks[f"unchanged at {len(text)} chars"] = split(text) == [text]
+        checks[f"unchanged at {len(text)} chars ({text[:8]!r})"] = (
+            split(text) == [text])
 
     # ── his report ───────────────────────────────────────────────
     block = ("Updating: cft-{i}-latest (cloudflare/cloudflared:latest)\n"

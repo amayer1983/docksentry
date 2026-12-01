@@ -108,8 +108,13 @@ def main():
         seg is not None and "ps(all=True" in seg)
     checks["…matched within one host, not across them"] = (
         seg is not None and "for _v in views" in seg)
+    # The card's own markup, not the comment in the loop above it, which
+    # mentions `docker rm` too and met this alone (F6, A75).
+    card = srcslice.section(web, 'leftover_banner = ""',
+                            '</div>"""',
+                            label="web_ui.py: the leftover card")
     checks["…and offers a command rather than removing anything"] = (
-        seg is not None and "docker rm" in seg)
+        card is not None and "<pre>docker rm {" in card)
     # The Web UI must not grow a quiet delete for this. Removing a
     # container this process did not create is the operator's call.
     checks["nothing in the Web UI removes them for you"] = (

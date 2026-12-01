@@ -121,11 +121,49 @@ def clear_inflight(config, host=None, path=None):
         pass
 
 
+def _hand_on_legacy_note(config):
+    """Move a note for a remote host out of the local journal into that
+    host's own (`inflight_path`). Never raises.
+
+    Until P1 every host wrote its note into the one file the local host
+    reads now, with the host in it. A version from before was killed
+    mid-swap of `web @nas`, the next start is this one: the note was read
+    as the local host's and acted on against the local daemon — a local
+    `web_old` renamed to `web` and started, or "nothing to do" and the
+    note deleted while `web` stayed stopped as `web_old` on nas (measured
+    on f413747). Moved, the host's own walk below finds it. A host that
+    is no longer managed keeps it in its file until it is again; a host
+    that already has a note of its own keeps that one and this stays."""
+    try:
+        local = inflight_path(config, None)
+        rec = read_inflight(config, None)
+        if not rec:
+            return
+        host = rec.get("host")
+        if not isinstance(host, str) or host in ("", "local"):
+            return
+        target = inflight_path(config, host)
+        if not target or os.path.abspath(target) == os.path.abspath(local):
+            return
+        if os.path.exists(target):
+            print(f"Recovery: the local journal holds a note for host "
+                  f"{host}, which has one of its own — both are left as "
+                  f"they are")
+            return
+        os.replace(local, target)
+        print(f"Recovery: a note for {rec.get('name') or '?'} @{host} from "
+              f"an earlier version moved to that host's journal")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Recovery: could not hand on an earlier version's note "
+              f"(non-fatal): {e}")
+
+
 def recover_interrupted_updates(config, hosts, t=None):
     """`recover_interrupted_update` for every managed host, each with
     its own journal and its own backend (P1). Returns the messages, one
     per line; "" when there is nothing to say. Never raises."""
     out = []
+    _hand_on_legacy_note(config)
     for h in hosts or ():
         # One wait per host that does not answer, not one per note: each
         # note listed the host again, so a dead host with k kept notes
@@ -171,6 +209,15 @@ def recover_interrupted_update(config, backend, t=None, host=None,
     """
     rec = read_inflight(config, host, path)
     if not rec:
+        return ""
+    _of = rec.get("host")
+    if (path is None and host in (None, "", "local")
+            and isinstance(_of, str) and _of not in ("", "local")):
+        # Another host's note in the local journal, one that
+        # `_hand_on_legacy_note` could not move: never acted on against
+        # this host's daemon, and not deleted either.
+        print(f"Recovery: the local journal holds a note for host {_of}; "
+              f"left alone")
         return ""
     name = rec.get("name") or ""
     old_name = rec.get("old_name") or f"{name}_old"

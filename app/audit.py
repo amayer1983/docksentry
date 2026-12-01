@@ -114,7 +114,10 @@ def redact(params):
         # Besides the names: the shared list of secret settings, which
         # also counts an address carrying a credential under any name at
         # all — an ntfy address with `user:pass@`, a Gotify one with
-        # `?token=`, a webhook sent as `url`. The export goes by the same.
+        # `?token=`, a Discord webhook sent as `url`. The export goes by
+        # the same. A webhook whose secret sits in the path (Slack,
+        # Teams, a generic one) is not seen by that rule; the Web UI
+        # records the webhook probe's `url` as `webhook_url` for that.
         from secret_settings import is_secret
         if (any(h in low for h in SECRET_HINTS)
                 or is_secret(key, text)):

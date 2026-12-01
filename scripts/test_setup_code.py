@@ -441,7 +441,7 @@ checks["…the Telegram allow-list among them"] = (
 r = inst.post_form("/connections", [
     ("conn_page", "1"), ("bot_label", "lab"),
     ("setup_code", code_of(inst.cfg))])
-checks["…which with the code is saved as before"] = (
+checks["…which with the code is saved on Connections as before"] = (
     r.status == 303 and r.headers.get("location") == "/connections?saved=1"
     and inst.cfg.bot_label == "lab" and not seen)
 inst, seen = with_restarts(w.Instance(w.real_config(password="hunter2")))

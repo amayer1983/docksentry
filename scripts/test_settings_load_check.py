@@ -174,7 +174,7 @@ checks["an allow list of no names is not emptied on load"] = (
     c.discord_allowed_users != [])
 checks["…a stranger does not pass the Discord gate"] = (
     _discord_lets_in(c, "999") is False)
-checks["…and the start log names it"] = bool(
+checks["…and the start log names the allow list"] = bool(
     _said(log, "discord_allowed_users"))
 for raw in ([12345.0], [None]):
     c, log = _load({"telegram_allowed_users": raw})

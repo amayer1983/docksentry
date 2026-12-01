@@ -40,6 +40,7 @@ BUDGET = {
     "count-threshold": 14,
     "and-or-precedence": 0,
     "dead-fstring-key": 0,
+    "dup-constant-key": 0,
 }
 
 WHY = {
@@ -49,6 +50,9 @@ WHY = {
     "and-or-precedence": "`A and B or C` binds as `(A and B) or C` and passes on C alone",
     "dead-fstring-key": "an f-string key with nothing to interpolate overwrites "
                         "itself on every loop pass, so only the last check runs",
+    "dup-constant-key": "the same check name written twice in a file: the "
+                        "second verdict replaces the first, which can then "
+                        "never fail",
 }
 
 
@@ -76,6 +80,70 @@ def _guarded_lines(tree):
     return out
 
 
+def _check_items(n):
+    """`(key node, value node)` for every check a statement writes:
+    `checks[k] = v`, the pairs of `checks = {k: v, …}` and of
+    `checks.update({k: v, …})`. The first form was all this saw until F6
+    (A72): a bare `True` or a dead f-string key in a dict literal or an
+    `update` went through."""
+    if (isinstance(n, ast.Assign) and len(n.targets) == 1
+            and _is_check_target(n.targets[0])):
+        return [(n.targets[0].slice, n.value)]
+    if (isinstance(n, ast.Assign) and len(n.targets) == 1
+            and isinstance(n.targets[0], ast.Name)
+            and n.targets[0].id == "checks" and isinstance(n.value, ast.Dict)):
+        return [(k, v) for k, v in zip(n.value.keys, n.value.values)
+                if k is not None]
+    if (isinstance(n, ast.Expr) and isinstance(n.value, ast.Call)
+            and isinstance(n.value.func, ast.Attribute)
+            and n.value.func.attr == "update"
+            and isinstance(n.value.func.value, ast.Name)
+            and n.value.func.value.id == "checks"):
+        out = []
+        for a in n.value.args:
+            if isinstance(a, ast.Dict):
+                out.extend((k, v) for k, v in zip(a.keys, a.values)
+                           if k is not None)
+        return out
+    return []
+
+
+def _branches(tree):
+    """`{id(statement): {(id(if/try/match), arm), …}}` — which arm of
+    which branching statement each statement sits in. Two writes of one
+    check name in different arms of the same statement (`try`/`except`,
+    `if`/`else`) are one verdict written either way, not an overwrite."""
+    out = {}
+
+    def walk(node, path):
+        arms = []
+        if isinstance(node, ast.If):
+            arms = [("body", node.body), ("else", node.orelse)]
+        elif isinstance(node, ast.Try) or type(node).__name__ == "TryStar":
+            arms = ([("body", node.body + node.orelse)]
+                    + [(f"h{i}", h.body) for i, h in enumerate(node.handlers)])
+        elif type(node).__name__ == "Match":
+            arms = [(f"c{i}", c.body) for i, c in enumerate(node.cases)]
+        if arms:
+            for arm, stmts in arms:
+                for s in stmts:
+                    walk(s, path | {(id(node), arm)})
+            for s in getattr(node, "finalbody", []) or []:
+                walk(s, path)
+            return
+        out[id(node)] = path
+        for child in ast.iter_child_nodes(node):
+            walk(child, path)
+    walk(tree, frozenset())
+    return out
+
+
+def _exclusive(a, b):
+    """Two arm sets that part at some branching statement."""
+    da, db = dict(a), dict(b)
+    return any(k in db and db[k] != v for k, v in da.items())
+
+
 def scan():
     """`{pattern: [file:line]}` over every test in this directory."""
     found = {k: [] for k in BUDGET}
@@ -90,12 +158,28 @@ def scan():
             continue
         name = os.path.basename(path)
         guarded = _guarded_lines(tree)
+        arms = _branches(tree)
+        written = {}
+        items = []
         for n in ast.walk(tree):
-            if not (isinstance(n, ast.Assign) and len(n.targets) == 1
-                    and _is_check_target(n.targets[0])):
-                continue
-            where = f"{name}:{n.lineno}"
-            key, val = n.targets[0].slice, n.value
+            items.extend((n, k, v) for k, v in _check_items(n))
+        # In file order, so the second of two equal names is the one
+        # reported.
+        items.sort(key=lambda x: (x[1].lineno, x[1].col_offset))
+        for n, key, val in items:
+            where = f"{name}:{key.lineno}"
+            if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                here = arms.get(id(n), frozenset())
+                before = [(ln, a) for ln, a, f in written.get(key.value, [])
+                          if not f and not _exclusive(a, here)]
+                if before:
+                    found["dup-constant-key"].append(
+                        f"{where} (first at {before[0][0]})")
+                # A first `= False` is the default a later write replaces
+                # when it gets that far: the failure arm, not a verdict.
+                written.setdefault(key.value, []).append(
+                    (key.lineno, here, isinstance(val, ast.Constant)
+                     and val.value is False))
 
             # `False` is never the problem: it cannot pass by accident,
             # and a lone one is somebody writing a failure arm by hand.

@@ -713,7 +713,7 @@ checks["…and the notice is still pending for the next message"] = _pend
 # notice that is no status and has no batch behind it).
 checks["…and the log says the notice comes with the next message, not "
        "the status message's line"] = (
-    "status message not sent again" not in _log
+    "Telegram: not sent, and not sent again" not in _log
     and "Telegram: the supergroup notice did not go out (no answer or a "
         "temporary status) — it goes out with the next message" in _log)
 _c, _sl, _h, _pend, _later, _log = _notice_while_down(_down_then_up)
@@ -747,7 +747,7 @@ checks["…the next message goes out without it"] = (
 checks["…and the log says it is refused and not sent again, with the "
        "new CHAT_ID"] = (
     "Telegram send failed: Bad Request: no" in _log
-    and "status message not sent again" not in _log
+    and "Telegram: not sent, and not sent again" not in _log
     and "Telegram: the supergroup notice was refused, so it is not sent "
         "again — set CHAT_ID=-1009" in _log)
 
@@ -782,7 +782,7 @@ checks["…the next message goes out without the 504 notice"] = (
 checks["…and the log says it may have arrived and is not sent again, "
        "not that it did not go out"] = (
     "did not go out" not in _log
-    and "status message not sent again" not in _log
+    and "Telegram: not sent, and not sent again" not in _log
     and "Telegram: the supergroup notice was answered 504, so it may "
         "have arrived — it is not sent again; if it is not in the chat, "
         "set CHAT_ID=-1009" in _log)

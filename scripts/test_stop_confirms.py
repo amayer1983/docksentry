@@ -266,7 +266,10 @@ checks["a record with no asker is refused, not waved through"] = (
 bot, ck = make_bot()
 btns = buttons(cmd(bot, "/stop web"))
 rec = _record(bot, btns)
-rec["created"] = _time.time() - (bot.STOP_CONFIRM_TTL + 1)
+# On the bot's own clock: monotonic since F6, so an NTP step cannot move
+# the deadline.
+rec["created"] = getattr(bot, "_now", _time.time)() - (
+    bot.STOP_CONFIRM_TTL + 1)
 out = press(bot, _go(btns))
 checks["a confirmation older than the TTL is dead"] = ck.stopped == []
 checks["…and says so"] = (
@@ -275,7 +278,7 @@ checks["…and says so"] = (
 bot, ck = make_bot()
 btns = buttons(cmd(bot, "/stop web"))
 _record(bot, btns)["created"] = (
-    _time.time() - (bot.STOP_CONFIRM_TTL - 60))
+    getattr(bot, "_now", _time.time)() - (bot.STOP_CONFIRM_TTL - 60))
 press(bot, _go(btns))
 checks["…but one just inside it still works"] = ck.stopped == ["web"]
 

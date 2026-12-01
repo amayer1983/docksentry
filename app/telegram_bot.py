@@ -43,6 +43,55 @@ TELEGRAM_LIMIT = 3900
 #: What one Telegram message holds at most.
 TELEGRAM_MAX = 4096
 
+#: What Telegram takes as `callback_data`: 1 to 64 bytes (Bot API).
+CALLBACK_DATA_MAX = 64
+
+
+def _fit_keyboard(markup):
+    """`markup` without the buttons whose `callback_data` is longer than
+    Telegram takes. One such button made Telegram refuse the message,
+    and a refused send is tried again without Markdown only, with the
+    same buttons: the whole message was lost over one long container
+    name. The container stays in the text; `/update <name>` reaches it.
+    Rows left empty go too. Anything that is not an inline keyboard is
+    handed back as it is."""
+    try:
+        rows = markup.get("inline_keyboard")
+        if not isinstance(rows, list):
+            return markup
+        kept, dropped = [], []
+        for row in rows:
+            if not isinstance(row, list):
+                kept.append(row)
+                continue
+            fit = []
+            for b in row:
+                cd = b.get("callback_data") if isinstance(b, dict) else None
+                if (isinstance(cd, str)
+                        and len(cd.encode("utf-8")) > CALLBACK_DATA_MAX):
+                    dropped.append(cd)
+                else:
+                    fit.append(b)
+            if fit:
+                kept.append(fit)
+        if not dropped:
+            return markup
+        print(f"Telegram: {len(dropped)} button(s) left out, their data is "
+              f"over {CALLBACK_DATA_MAX} bytes: "
+              f"{', '.join(d[:80] for d in dropped)}")
+        return dict(markup, inline_keyboard=kept)
+    except Exception:                                       # noqa: BLE001
+        return markup
+
+
+def _escape_underscores(text):
+    """`text` with every `_` outside a `code span` escaped for legacy
+    Markdown (`\\_`), where a pair of them is italics."""
+    parts = str(text).split("`")
+    for i in range(0, len(parts), 2):
+        parts[i] = parts[i].replace("_", "\\_")
+    return "`".join(parts)
+
 
 # ── a batch's status message (UX1) ────────────────────────────────────
 # "Update all" and the scheduled batch open one message, edit it as each
@@ -55,13 +104,17 @@ TELEGRAM_MAX = 4096
 def batch_status(bot, *, auto=False, progress_key="update_progress",
                  host=None):
     """A `BatchStatus` that speaks in `bot`'s chat. `auto` marks every
-    message of it unattended, so quiet hours hold them as they held the
-    batch's messages before. `host` is the one host it is about, named
-    in its headings (UX6); None for several or a single-host install."""
+    message of it unattended, so quiet hours drop them, as they dropped
+    the batch's messages before (`quiet_hours`: dropped, not held for
+    later). `host` is the one host it is about, named in its headings
+    (UX6); None for several or a single-host install. The opening is one
+    attempt and never held (`open_say`); the closing is an ordinary
+    send."""
     from live_status import BatchStatus
     return BatchStatus(
         bot, t=bot.t, progress_key=progress_key, auto=auto, host=host,
-        say=lambda text: bot.send_message(text, auto=auto))
+        say=lambda text: bot.send_message(text, auto=auto),
+        open_say=lambda text: bot.send_message(text, auto=auto, once=True))
 
 
 def batch_step(bot, status, lines, current, waiting, total):
@@ -1555,7 +1608,7 @@ class TelegramBot:
             # report, and hanging them off a middle piece would put them
             # above text they do not cover.
             if reply_markup and i == len(parts) - 1:
-                data["reply_markup"] = json.dumps(reply_markup)
+                data["reply_markup"] = json.dumps(_fit_keyboard(reply_markup))
             answer = {}
             result = self.api_call("sendMessage", data, timeout=timeout,
                                    once=_held or once, answer=answer)
@@ -1603,9 +1656,15 @@ class TelegramBot:
                   "answer or a temporary status) — it goes out with the "
                   "next message")
         elif unsent and once and not _held:
-            print("Telegram status message not sent again: no answer or "
-                  "a temporary status — not held, the batch's result "
-                  "follows on its own")
+            # Said with the message's first line: `once` is a status
+            # message, and also a failure said the moment it happens
+            # (`BatchStatus.alert`) — the log has to say which was lost.
+            # Not held either way: the batch's result follows and lists
+            # it.
+            _first = (str(text).strip().splitlines() or [""])[0][:80]
+            print(f"Telegram: not sent, and not sent again (no answer or "
+                  f"a temporary status): {_first!r} — the batch's result "
+                  f"follows on its own")
         elif rejected and _notice:
             print(f"Telegram: the supergroup notice was refused, so it is "
                   f"not sent again — set CHAT_ID="
@@ -1657,6 +1716,13 @@ class TelegramBot:
     #: side had none, so a question asked on Monday was still live on
     #: Friday.
     STOP_CONFIRM_TTL = confirm.TTL
+
+    #: The clock the questions' deadline runs on: monotonic, as on
+    #: Discord. On the wall clock an NTP step moved it — set back an hour,
+    #: a 70-minute-old /stop still stopped; forward 20 minutes, a
+    #: one-minute-old one was gone. The questions live in memory only,
+    #: so nothing outside this process reads the stamp.
+    _now = staticmethod(time.monotonic)
 
     def _offer_restore(self, doc, asker=None):
         """A file arrived. Say what it is and ask, do not act.
@@ -1710,7 +1776,7 @@ class TelegramBot:
         # 11.10.2026 and it was the wrong way round.
         token = confirm.offer(
             pending, {"bundle": bundle},
-            str(asker) if asker is not None else "", time.time(),
+            str(asker) if asker is not None else "", self._now(),
             single=True, nbytes=6)
 
         parts = [k for k in ("settings", "groups", "pinned", "autoupdate",
@@ -1750,7 +1816,7 @@ class TelegramBot:
         # on Friday when someone scrolled up and tapped.
         token = confirm.offer(
             pending, {"arg": arg, "raw": raw_arg},
-            str(asker) if asker is not None else "", time.time(),
+            str(asker) if asker is not None else "", self._now(),
             single=True, nbytes=6)
         self.send_message(
             self.t(question.key, **question.params) + hint,
@@ -1813,7 +1879,7 @@ class TelegramBot:
         rec = (getattr(self, "_pending_restores", {}) or {}).pop(token, None)
         if rec is None:
             return self.t("restore_expired"), False
-        if confirm.expired(rec, time.time(), self.STOP_CONFIRM_TTL):
+        if confirm.expired(rec, self._now(), self.STOP_CONFIRM_TTL):
             return self.t("restore_expired"), False
         bundle = rec.get("bundle")
         if not isinstance(bundle, dict):
@@ -1830,9 +1896,14 @@ class TelegramBot:
             return self.t("restore_failed", error=str(e)), False
         except Exception as e:
             return self.t("restore_failed", error=str(e)[:150]), False
+        # Setting and section names carry underscores (`discord_bot_token`,
+        # `update_windows`), and this goes out in legacy Markdown, where a
+        # pair of them is italics and the underscores vanish. Escaped
+        # outside code spans, so the name reads as it is typed.
         return (self.t("restore_done",
-                       parts=", ".join(restored) or "—",
-                       errors=("\n⚠️ " + "; ".join(errors)) if errors else ""),
+                       parts=_escape_underscores(", ".join(restored)) or "—",
+                       errors=("\n⚠️ " + _escape_underscores(
+                           "; ".join(errors))) if errors else ""),
                 bool(restored))
 
     def _hostcheck_text(self, endpoint):
@@ -3878,7 +3949,7 @@ class TelegramBot:
         pending = getattr(self, "_pending_restores", None)
         if not pending:
             return
-        confirm.sweep(pending, time.time(), self.STOP_CONFIRM_TTL)
+        confirm.sweep(pending, self._now(), self.STOP_CONFIRM_TTL)
 
     # Telegram's button presses, one method per family of callback
     # data (core split, D8). Each takes what `_handle_callback` has
@@ -3906,7 +3977,7 @@ class TelegramBot:
         # stop is not the place to be generous about who may answer.
         verdict, rec = confirm.claim(
             getattr(self, "_pending_stops", {}), data.split(":", 1)[1],
-            user_id, time.time(), ttl=self.STOP_CONFIRM_TTL)
+            user_id, self._now(), ttl=self.STOP_CONFIRM_TTL)
         if verdict == confirm.NOT_YOURS:
             self.answer_callback(callback["id"],
                                  self.t("chan_confirm_not_yours"))
@@ -4166,8 +4237,9 @@ class TelegramBot:
         # Manual restart-dependents cascade from /groups <name>.
         gid = data.split(":", 1)[1]
         # Local-host groups only — that is the only place the button is
-        # offered (see `_build_group_detail`), and the cascade behind it
-        # runs local `docker` commands.
+        # offered (`readouts.group_detail`). The callback carries the
+        # group id and no host, so the group is looked up in the local
+        # store and the cascade runs on the local checker it is handed.
         g = self._store_for(None).get_group(gid)
         members = (g or {}).get("containers") or []
         if not g or len(members) < 2:
@@ -5272,12 +5344,16 @@ class TelegramBot:
         parts = text.split(maxsplit=1)
         requested = parts[1].strip().lstrip("/").lower() if len(parts) > 1 else ""
         if not requested:
-            # Falls through to the generic /help below — shouldn't
-            # happen due to the startswith check but defensive.
-            requested = None
+            # `/help /`: nothing named, so the overview. It used to answer
+            # "Unknown command `/None`".
+            self._cmd_help("/help", checker, scheduler, user_id)
+            return
+        # A command's aliases are words Telegram answers (`/dryrun` is
+        # check's), so their help is the command's.
+        decl = commands.for_word(requested)
         match = None
         for cmd in _BOT_COMMANDS:
-            if cmd[0] == requested:
+            if decl is not None and cmd[0] == decl.name:
                 match = cmd
                 break
         if match is None:
@@ -5416,7 +5492,12 @@ class TelegramBot:
             targets, checker_for=lambda h: self._checker_for(h, checker),
             use_cache=True, raise_alone=False,
             debug_sink=self, on_host=_dry, t=self.t)
-        if not found and not pins_said and not (failed and not targets):
+        # "All up to date" only when every host it covered was checked:
+        # with one that could not be, nothing says it is. The status names
+        # each host that answered as up to date. Until F6 only the
+        # single-host case held back; `/dryrun @dead` on several hosts
+        # said the images were up to date (measured on f413747).
+        if not found and not pins_said and not failed:
             self.notify_no_updates()
 
     def _cmd_check_arg(self, text, checker, scheduler, user_id, *, aim):
@@ -5494,13 +5575,16 @@ class TelegramBot:
         # overwriting it, so the untouched entries stay put.
         scoped = {host: set(names) for host, names in selections}
 
+        failed = False
+
         def _scoped_check(hc):
-            nonlocal found, pins_said
+            nonlocal found, pins_said, failed
             updates = hc.updates
             name = getattr(hc.host, "name", "local")
             if hc.error is not None:
                 # One unreachable host must not swallow the others'
                 # results — same rule the scheduler follows.
+                failed = True
                 if container_flags.host_lost(hc.error):
                     _dead = self._dead_line(hc.host, hc.error)
                     self._check_line(status, _dead, _dead)
@@ -5533,7 +5617,9 @@ class TelegramBot:
             use_cache=True,
             only_for=scoped.__getitem__, debug_sink=self,
             on_host=_scoped_check, t=self.t)
-        if not found and not pins_said:
+        # Not with a host that could not be checked: its matches are in
+        # `matched` and nothing says they are up to date (F6).
+        if not found and not pins_said and not failed:
             self.send_message(self.t("check_scoped_uptodate",
                                      count=matched, pattern=arg))
 
@@ -5606,6 +5692,7 @@ class TelegramBot:
         import container_flags
         batches = []
         pins_unreadable = False
+        check_failed = False
         # Scope the check to the matched containers via `only=` (#53,
         # @LeeNX) instead of checking everything and filtering after.
         # A glob that hits nothing never reaches here — _select_containers
@@ -5620,9 +5707,10 @@ class TelegramBot:
         scoped = {host: set(names) for host, names in selections}
 
         def _batch(hc):
-            nonlocal pins_unreadable
+            nonlocal pins_unreadable, check_failed
             updates = hc.updates
             if hc.error is not None:
+                check_failed = True
                 if container_flags.host_lost(hc.error):
                     # A write's walk: no cache, no next try (W7).
                     self.send_message(self._dead_line(hc.host, hc.error,
@@ -5648,8 +5736,11 @@ class TelegramBot:
             self.send_message(self.t("update_refused_pin_list"))
             return
         if not batches:
-            self.send_message(self.t("update_scoped_none", pattern=arg)
-                              + self._local_hint(aim))
+            # "No pending updates" only when every host was checked; a
+            # host that could not be has said so above (F6).
+            if not check_failed:
+                self.send_message(self.t("update_scoped_none", pattern=arg)
+                                  + self._local_hint(aim))
             return
         total = sum(len(u) for _, u in batches)
         self.send_message(self.t("update_scoped_starting",
@@ -5824,21 +5915,6 @@ class TelegramBot:
             self._offer_restore(doc, asker=user_id)
             return
 
-        # Audit trail (v2.1). One seam, after the auth check so only
-        # accepted commands are recorded — same reasoning as the Web UI's
-        # single point in do_POST. Read-only commands land here too; for a
-        # trail "who looked" is as legitimate a question as "who changed".
-        if text.startswith("/"):
-            try:
-                cmd, _, rest = text.partition(" ")
-                audit = getattr(self, "audit", None)
-                if audit is not None:
-                    audit.record("telegram", user_id, cmd.strip(),
-                                 rest.strip().split(" ")[0] if rest.strip() else "",
-                                 {"args": rest.strip()} if rest.strip() else None)
-            except Exception:
-                pass
-
         # Telegram's group-multi-bot-disambiguation: in a group with
         # ≥ 2 bots, tapping a registered command in the picker sends
         # `/check@dockmox-bot` rather than `/check`. Three cases to
@@ -5865,6 +5941,27 @@ class TelegramBot:
                 return
             text = cmd.split("@", 1)[0] + text[len(cmd):]
             addressed_to_us = bool(own)
+
+        # Audit trail (v2.1). One seam, after the auth check and after
+        # the filter above, so only commands this bot takes are recorded
+        # — same reasoning as the Web UI's single point in do_POST. It
+        # sat before the filter, and `/stop@otherbot x` went into this
+        # instance's trail. Read-only commands land here too; for a trail
+        # "who looked" is as legitimate a question as "who changed". The
+        # command word ends at any whitespace, as `commands.command_word`
+        # reads it: `/stop\nweb` stops web and is recorded as /stop web.
+        if text.startswith("/"):
+            try:
+                _words = text.split(maxsplit=1)
+                cmd = _words[0]
+                rest = _words[1].strip() if len(_words) > 1 else ""
+                audit = getattr(self, "audit", None)
+                if audit is not None:
+                    audit.record("telegram", user_id, cmd,
+                                 rest.split()[0] if rest else "",
+                                 {"args": rest} if rest else None)
+            except Exception:
+                pass
 
         # `-?` as a per-command help alias (#15, @LeeNX): `/protect -?`
         # behaves exactly like `/help protect`, routed through the canonical

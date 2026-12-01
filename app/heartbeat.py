@@ -30,6 +30,10 @@ import time
 import urllib.parse
 import urllib.request
 
+#: How often the scheduler's loop goes round (`scheduler._run`), and with
+#: it the chance to ping.
+ROUND = 30
+
 #: Bounds for HEARTBEAT_INTERVAL. The loop goes round every 30 s, so a
 #: shorter interval would not be kept anyway.
 MIN_INTERVAL = 30
@@ -136,7 +140,17 @@ def startup_line(config):
     if beat is None:
         return ("Heartbeat: HEARTBEAT_URL is set but is not an http:// or "
                 "https:// URL with a host — no pings are sent")
-    return (f"Heartbeat: pinging {shown(beat.url)} every {beat.interval} s "
+    # A ping goes out on the first round of the loop after the interval
+    # is over, and the loop goes round every 30 s: an interval that is
+    # not a multiple of that is rounded up (measured with the loop's
+    # rounds stood in: 45 → 60 s, 61 → 90 s). Said, so the monitor's
+    # period is set to what arrives.
+    every = f"every {beat.interval} s"
+    if beat.interval % ROUND:
+        rounds = -(-beat.interval // ROUND) * ROUND
+        every += (f" (the loop goes round every {ROUND} s, so in practice "
+                  f"about every {rounds} s)")
+    return (f"Heartbeat: pinging {shown(beat.url)} {every} "
             f"while the scheduler runs")
 
 

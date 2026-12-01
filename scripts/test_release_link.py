@@ -37,7 +37,7 @@ for u in (
     "https://github.com/amayer1983",                              # org page, 1 segment
     "https://gitlab.com/group/subgroup/app",                      # 3 segments (subgroup)
 ):
-    checks[f"deeper/1-seg left alone: {u[:48]}"] = f(u) == u
+    checks[f"deeper/1-seg left alone: {u}"] = f(u) == u
 
 # ── Left ALONE: other hosts, product homepages, junk ────────────────
 # NOTE: `gitea.example.com` used to live in this list. It moved to the

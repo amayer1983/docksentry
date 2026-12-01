@@ -188,10 +188,13 @@ def group_detail(gid, group, running, *, remote):
     """The detail of `group` given the names `running` on its host.
 
     The button that restarts the dependents only for a local group of
-    two or more with restart-dependents on: the cascade behind it
-    (`_restart_group_dependents`) still shells out to a literal local
-    `docker`, so offering it for a remote group would restart whatever
-    happens to carry that name here."""
+    two or more with restart-dependents on. The cascade itself goes
+    through the checker it is handed (`_restart_group_dependents`, since
+    ca7e49d); what keeps the button local is its press: Telegram's
+    `_cb_restart_deps` carries only the group id, looks the group up in
+    the local store and runs it with the dispatcher's local checker, so
+    offered for a remote group it would restart whatever carries those
+    names here."""
     members = list(group.get("containers") or [])
     rd = bool(group.get("restart_dependents"))
     return GroupDetail(

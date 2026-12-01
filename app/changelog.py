@@ -44,16 +44,20 @@ def version_key(vstr):
     A final release ranks ABOVE its own prereleases and both above the
     previous version: 2.18.0 > 2.18.0-beta.12 > 2.18.0-beta.1 > 2.17.0.
     The fourth field is 1 for a final release and 0 for a prerelease, so a
-    beta sorts just below the release it leads up to.
+    beta sorts just below the release it leads up to. Between prereleases
+    of one version the word counts before the number, in the order semver
+    gives (by name, lower case): 3.0.0-rc.1 > 3.0.0-beta.5 > 3.0.0-alpha.9.
+    The word was ignored until F6, and an rc ranked below a later beta, so
+    the publish job left `beta` behind (`scripts/release_channel.py`).
     """
-    m = re.match(r"(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z]+\.?(\d+))?",
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z]+)\.?(\d+))?",
                  (vstr or "").strip())
     if not m:
-        return (0, 0, 0, 0, 0)
+        return (0, 0, 0, 0, "", 0)
     base = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-    if m.group(4) is None:
-        return base + (1, 0)                 # final release
-    return base + (0, int(m.group(4)))       # prerelease N
+    if m.group(5) is None:
+        return base + (1, "", 0)             # final release
+    return base + (0, m.group(4).lower(), int(m.group(5)))  # prerelease
 
 
 def parse_entries(text, after_version):

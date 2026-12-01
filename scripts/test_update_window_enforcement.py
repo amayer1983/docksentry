@@ -20,12 +20,19 @@ weekday the window OPENED on — so 02:00 on Sunday is inside a Saturday
 window. Getting that backwards means an update at two in the morning on
 a day the user did not pick.
 
-Fail-open is deliberate throughout: no window, a malformed one, or a
-zero-length one all mean "no restriction". The failure direction
-matters — an update that is skipped stays pending and happens later,
-but a window nobody can configure out of is a tool that stops working.
+No window and a zero-length one mean "no restriction". A window that
+is there but cannot be read — weekdays, a start or an end that do not
+parse — is closed: it is a restriction somebody set, and the failure
+direction matters — an update that is skipped stays pending and happens
+on a day that parses, an update on a day the user excluded cannot be
+taken back. Until F6 a start or end that did not parse opened the
+window on every day, weekday list or not (`{"start": "25:00", …,
+"weekdays": [5]}` updated on a Monday, measured on f413747). Every
+writer checks the times, so only a damaged file holds such a window.
 """
+import contextlib
 import datetime
+import io
 import os
 import sys
 import tempfile
@@ -50,11 +57,20 @@ def _open(window, when):
 
 
 # ── no window at all means no restriction ────────────────────────────
-for empty in (None, {}, {"start": "", "end": ""},
-              {"start": "nonsense", "end": "03:00"},
-              {"start": "09:00", "end": "09:00"}):
+for empty in (None, {}, {"start": "09:00", "end": "09:00"}):
     checks[f"{empty!r} is no restriction at all"] = (
         _open(empty, _at(MON, 14)) is True)
+# A start or end that cannot be read: closed on every day, with or
+# without a weekday list.
+for _bad in ({"start": "", "end": ""},
+             {"start": "nonsense", "end": "03:00"},
+             {"start": "25:00", "end": "06:00", "weekdays": [SAT]},
+             {"start": 22, "end": 6, "weekdays": [SAT]}):
+    with contextlib.redirect_stdout(io.StringIO()) as _said:
+        _any = any(_open(_bad, _at(_d, _h)) for _d in range(7)
+                   for _h in (0, 3, 12, 23))
+    checks[f"{_bad!r} cannot be read and is closed on every day"] = (
+        not _any and "cannot be read" in _said.getvalue())
 
 # ── a plain same-day window ──────────────────────────────────────────
 night = {"start": "02:00", "end": "04:00"}

@@ -151,7 +151,7 @@ fail_login(inst, 5, D2)
 inst.clock[0] += 61
 after = fail_login(inst, 5, D2)
 r = inst.login("admin", "hunter2", addr=D2)
-checks["…five free tries, and the fifth starts a pause twice as long "
+checks["…four failures free, and the fifth starts a pause twice as long "
        "(120 s)"] = (after == [401] * 5 and r.status == 429
                      and r.headers.get("retry-after") == "120")
 if after != [401] * 5:
@@ -255,6 +255,21 @@ checks["a failure decided during a pause neither counts nor lengthens "
 _t[0] = 61
 checks["…and after it the first failure is free again"] = (
     g.begin("k") == 0 and g.failed("k") == 0 and g.wait("k") == 0)
+
+# One try at a time is open with four failures behind it. A second
+# request that waits longer than its patience is answered like a
+# one-second pause — never with a try of its own beside the one in
+# flight (F6, A66: nothing held this).
+g2 = webauth.SignInGuard()
+g2._now = lambda: 0.0
+for _ in range(4):
+    g2.begin("a")
+    g2.failed("a")
+first = g2.begin("a")
+second = g2.begin("a", patience=0.2)
+checks["with four failures behind it, a second try while the first is "
+       "undecided waits and is then answered like a pause, not let in"] = (
+    first == 0 and second == 1 and g2._busy.get("a") == 1)
 
 # ── a malformed Basic Auth header ────────────────────────────────────
 # It counts like a wrong password, and its reserved try is decided. A

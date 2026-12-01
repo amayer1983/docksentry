@@ -2782,6 +2782,15 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 elif _ctype:
                     params = {"content_type": [_ctype.split(";")[0]],
                               "bytes": [str(len(body))]}
+            # The address `/api/test_webhook` is handed is a webhook: the
+            # address is the credential, whatever it looks like (a Slack
+            # or Teams hook carries its secret in the path, which
+            # `url_has_secret` cannot see). Recorded under the name the
+            # setting has, so the redaction hides it like the saved one.
+            # `/api/link` keeps its `url`: a container's link is no secret.
+            if path == "/api/test_webhook" and "url" in params:
+                params = dict(params)
+                params["webhook_url"] = params.pop("url")
             actor, source = self._audit_actor()
             target = ""
             for key in ("name", "container", "group", "id"):
@@ -5141,7 +5150,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             bad = any(not ln["ok"] or ln["skipped"] for ln in run["lines"])
             rows = []
             for ln in run["lines"]:
-                text = _e(ln["text"]).replace("\n", "<br>")
+                # The lines are the chat's words, Markdown and all; the
+                # page shows them without the markers.
+                text = _e(_strip_md(ln["text"])).replace("\n", "<br>")
                 if run["hosts"] and ln["host"]:
                     text = f'<strong>{_e(ln["host"])}</strong>: {text}'
                 rows.append(f'<li>{text}</li>')
@@ -8617,9 +8628,17 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             finally:
                 if run is not None:
                     with _cleanup_lock:
-                        run["lines"] = lines
-                        run["queued"] = queued
-                        run["done"] = not queued
+                        # A queued cleanup's result can arrive before
+                        # this (`_cleanup_said` from the gate's thread,
+                        # or at once when a stop or a swap drops the
+                        # queue) while the "queued" line was still being
+                        # sent. Written over, the banner said "queued"
+                        # for good and the result was lost (measured with
+                        # a slow send). The result stays.
+                        if not run.get("delivered"):
+                            run["lines"] = lines
+                            run["queued"] = queued
+                            run["done"] = not queued
 
         def _cleanup_said(self, outcome, run, done):
             """A queued cleanup's result (C1): told as an immediate one
@@ -8636,6 +8655,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     run["lines"] = [ln for ln in run["lines"]
                                     if not ln.get("queued")] + lines
                     run["done"] = done
+                    run["delivered"] = True
 
         def _cleanup_lines(self, outcome):
             """Each host's answer as /cleanup words it, with the host tag,
@@ -8866,8 +8886,8 @@ class WebUI:
             # of the lock's own line above.
             print(f"Web UI has no password: anyone who can reach it "
                   f"(container port {self.port}) can use it, and through it "
-                  f"Docker on this host. Set one in the setup wizard or "
-                  f"under Settings › General.")
+                  f"Docker on this host. Set one in the setup wizard "
+                  f"(once it is done, under Settings › General).")
             if needs_setup_code(self.config):
                 # The one place the code is shown; the wizard asks for it
                 # before the first password is set.

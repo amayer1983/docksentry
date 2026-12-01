@@ -494,6 +494,18 @@ ACCESS_KEYS = frozenset({"web_password", "web_username",
                          "telegram_allowed_users", "discord_allowed_users",
                          "discord_guild_id", "api_tokens"})
 
+#: The settings of ACCESS_KEYS that are edited on the Connections page;
+#: the others are under Settings.
+CONNECTIONS_ACCESS_KEYS = frozenset({"telegram_allowed_users",
+                                     "discord_allowed_users",
+                                     "discord_guild_id"})
+
+
+def page_of(key):
+    """The Web UI page a start-log line sends someone to for `key`."""
+    return "Connections" if key in CONNECTIONS_ACCESS_KEYS else "Settings"
+
+
 #: The allow lists: empty means everyone. A saved one whose entries are
 #: none of them names is not usable rather than emptied.
 OPEN_WHEN_EMPTY = frozenset({"telegram_allowed_users",
@@ -1162,8 +1174,9 @@ class Config:
         # the pull (#2). 1800s is ~11 MB/s sustained for that image, so
         # the limit is real on a slow line — it has to be settable.
         self.pull_timeout = pull_timeout
-        # A ping to an outside uptime monitor on every round of the
-        # scheduler's loop (`heartbeat.py`). Environment only, off while
+        # A ping to an outside uptime monitor every HEARTBEAT_INTERVAL
+        # seconds, from the scheduler's loop (`heartbeat.py`; at most one
+        # per round, none while the last one waits). Environment only, off while
         # empty; the URL usually carries the check's secret and is never
         # printed whole.
         self.heartbeat_url = heartbeat_url
@@ -1462,8 +1475,8 @@ class Config:
         where = os.path.basename(self.settings_file)
         if got is UNUSABLE and key in ACCESS_KEYS:
             print(f"WARNING: {where}: {key} {note} — left as it is, because "
-                  f"it decides who gets in; set it again under Settings.",
-                  flush=True)
+                  f"it decides who gets in; set it again under "
+                  f"{page_of(key)}.", flush=True)
             got = value
         elif got is UNUSABLE:
             print(f"WARNING: {where}: {_named(key, value)} {note} — "
@@ -1744,7 +1757,7 @@ class Config:
             if as_is:
                 print(f"WARNING: backup: {key} {_note} — restored as it "
                       f"is, because an empty list would let everyone in; "
-                      f"set it again under Settings.", flush=True)
+                      f"set it again under {page_of(key)}.", flush=True)
             elif got is UNUSABLE:
                 print(f"WARNING: backup: {_named(key, value)} "
                       f"{_note} — not restored.", flush=True)

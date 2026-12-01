@@ -366,7 +366,9 @@ NAS20 = [{"name": f"svc{i}", "image": f"img{i}:1", "host": "nas"}
          for i in range(20)]
 lc, nc = Ck("local"), Ck("nas", dead=True)
 sends, edits, enriched, removed, cards = update_all(NAS20, lc, nc)
-alerts = [t for t, k in sends if k.get("once")]
+# The opening goes out once too since F6 (A40); the alerts are the
+# one-try sends after it.
+alerts = [t for t, k in sends[1:] if k.get("once")]
 everything = "\n".join([t for t, _k in sends] + edits)
 check("Telegram Update all, 20 entries on a dead host: one netns read, "
       "not 20", nc.netns_asked == ["svc0"], f"asked {nc.netns_asked!r}")
@@ -417,7 +419,9 @@ LOCAL3 = [{"name": f"app{i}", "image": f"img{i}:1"} for i in range(3)]
 lc = Ck("local", dead=True)
 sends, edits, enriched, removed, cards = update_all(LOCAL3, lc, None,
                                                     one=True)
-alerts = [t for t, k in sends if k.get("once")]
+# The opening goes out once too since F6 (A40); the alerts are the
+# one-try sends after it.
+alerts = [t for t, k in sends[1:] if k.get("once")]
 check("a single-host install whose daemon hangs: asked once, one alert "
       "naming the three",
       lc.netns_asked == ["app0"] and len(alerts) == 1
@@ -446,7 +450,7 @@ sends, edits, enriched, removed, cards = update_all(NAS20[:3], lc, nc)
 check("…and a host that answers has every entry read and updated",
       nc.netns_asked == ["svc0", "svc1", "svc2"]
       and nc.updated == ["svc0", "svc1", "svc2"]
-      and not [t for t, k in sends if k.get("once")],
+      and not [t for t, k in sends[1:] if k.get("once")],
       f"asked {nc.netns_asked!r}, updated {nc.updated!r}")
 
 

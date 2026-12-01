@@ -11,8 +11,9 @@ later Discord) needs the same coordination.
 This is the first, deliberately smallest step of moving the orchestration
 into a neutral engine: the engine now OWNS the lock and the two flags, and
 `TelegramBot` mirrors them through properties so every existing call site
-keeps working unchanged. No orchestration logic moves yet — the engine is
-purely the lock/flag owner in this step.
+keeps working unchanged. That was the first step; since then the batch,
+the queue and its drainers, and the cleanup gate have moved in as well,
+so this is no longer only the lock and flag owner.
 
 The one hard invariant: there is exactly ONE lock object. The bot's
 `_update_lock` is a read-only view onto `self.engine._update_lock`; nothing
@@ -1083,8 +1084,8 @@ class UpdateEngine:
         cancels the queued self-update instead of restarting on top of it.
 
         Then the queue (Q13): whatever was queued while this was held is
-        worked off by the engine's one drainer, whoever released and on
-        every install. After `after`, so when a self-update and
+        worked off by the engine's drainers (one per host at most since
+        P1), whoever released and on every install. After `after`, so when a self-update and
         containers both waited, the self-update goes first — the order
         it always had (my decision of 18.11.2026). `after` goes along to
         the drainer, whose own releases hand it on in turn. Those pass
@@ -3294,8 +3295,11 @@ class UpdateEngine:
                 #    every image, and a batch that prunes after every
                 #    container spends longer pruning than updating.
                 #
-                # cleanup_images carries the grace-hours filter, so a
-                # just-pulled image for the NEXT entry is never eligible.
+                # What keeps a just-pulled image for the NEXT entry safe
+                # is not the grace-hours filter: `until=` goes by the
+                # image's build date, so an old image pulled a minute
+                # ago is eligible (Docker's documented `until`; not
+                # measured here). `_may_prune_local` is the guard.
                 try:
                     if not success and "no space left" in str(msg).lower():
                         _ok, _cmsg = u_checker.cleanup_images()

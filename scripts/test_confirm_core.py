@@ -91,7 +91,7 @@ def deadline():
         confirm.expired({"created": T0}, T0 + ttl) is False)
     checks["…and not a second past it"] = (
         confirm.expired({"created": T0}, T0 + ttl + 1) is True)
-    checks["…by the deadline the caller gives"] = (
+    checks["…and expired() by the deadline the caller gives"] = (
         confirm.expired({"created": T0}, T0 + 61, ttl=60) is True
         and confirm.expired({"created": T0}, T0 + 60, ttl=60) is False)
     checks["a record without a time is long gone"] = (

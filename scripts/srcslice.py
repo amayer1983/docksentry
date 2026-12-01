@@ -73,6 +73,37 @@ def section(src, start, end=None, *, label, length=None):
     return src[i:j]
 
 
+def code_only(piece):
+    """`piece` — one whole `def` cut out of a file — as the code that
+    runs: no comments, no docstrings (`ast.unparse`, so quoting may
+    differ from the file). A needle a comment or a docstring holds is
+    then no longer found (F6, A75: three checks were met by a comment
+    alone). None when the piece does not parse."""
+    import ast
+    import textwrap
+    if piece is None:
+        return None
+    lines = piece.split("\n")
+    indent = min((len(ln) - len(ln.lstrip()) for ln in lines[1:]
+                  if ln.strip()), default=0)
+    head = lines[0] if lines[0][:1].isspace() else " " * max(
+        0, indent - 4) + lines[0]
+    try:
+        tree = ast.parse(textwrap.dedent("\n".join([head] + lines[1:])))
+    except SyntaxError:
+        return None
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if (isinstance(body, list) and body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)):
+            body.pop(0)
+            if not body:
+                body.append(ast.Pass())
+    return ast.unparse(tree)
+
+
 def attr(owner, name, *, label=None):
     """`getattr(owner, name)`, or None with a FAIL line.
 

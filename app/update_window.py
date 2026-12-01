@@ -87,8 +87,17 @@ def is_window_open(window, now=None):
         return False
     start = _parse_hhmm(window.get("start", ""))
     end = _parse_hhmm(window.get("end", ""))
-    if start is None or end is None or start == end:
-        return True  # malformed → treat as "no restriction"
+    if start is None or end is None:
+        # The same rule for a start or end that cannot be read: until
+        # 01.12.2026 `{"start": "25:00", …, "weekdays": [5]}` was "no
+        # restriction" and updated on a Monday (measured). Every way in
+        # (Web, Telegram, Discord, restore) checks the times, so only a
+        # damaged file gets here.
+        print(f"Update window {str(window)[:80]!r} cannot be read — "
+              f"treated as closed until it is set again")
+        return False
+    if start == end:
+        return True  # an empty span: no restriction, as always
     # A weekday list that cannot be read must not quietly become "every
     # day". The filter used to drop whatever it did not understand, and
     # an empty list means no restriction — so `["Sat"]`, `[5.0]` and

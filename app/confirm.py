@@ -22,15 +22,16 @@ this module adds is what a record means:
   token single-use — atomic under the GIL, no lock of its own, and nothing
   to do with the one update mutex the engine owns.
 
-No channel words in here, and no clock: the caller passes `now` (Telegram
-the wall clock, Discord a monotonic one).
+No channel words in here, and no clock: the caller passes `now` (both
+channels a monotonic one).
 """
 import secrets
 
 #: How long a question stays answerable. The same 15 minutes Discord gives
-#: an interaction token: past that the button is dead on Discord's side
-#: anyway, and a stale "are you sure?" that still works an hour later is
-#: its own hazard.
+#: an interaction token, which is what editing the question afterwards
+#: needs. Whether Discord still takes a press on an older button I have not
+#: measured; this deadline is what refuses it either way. A stale "are you
+#: sure?" that still works an hour later is its own hazard.
 TTL = 15 * 60
 
 #: The press may go on — the record is the caller's now, and gone from the table.

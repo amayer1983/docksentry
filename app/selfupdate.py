@@ -556,7 +556,8 @@ def resolve_target(ctx, current_image, target):
         best = None
         for m in pat.finditer(content):
             v = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-            if v + (1, 0) < cur and (best is None or v > best):
+            if (changelog.version_key("%d.%d.%d" % v) < cur
+                    and (best is None or v > best)):
                 best = v
         if not best:
             return None, ctx.t("selfupdate_previous_none", current=VERSION)

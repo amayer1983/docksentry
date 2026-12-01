@@ -179,9 +179,13 @@ def read_history(path):
     `[]` when the file is missing (nothing said), and `[]` with one log
     line when it cannot be used: not readable, not UTF-8, not JSON, or
     not a list. Entries that are not objects are left out — every reader
-    does `.get` on them. The one reader for the file, so a stray byte or
-    a wrong shape is the same answer everywhere instead of an exception
-    in whichever page or update happened to read it first.
+    does `.get` on them. The pages and the reports read the file through
+    here, so a stray byte or a wrong shape is the same answer for all of
+    them instead of an exception in whichever happened to read it first.
+    One reader keeps its own: the queue's "already updated" check
+    (`UpdateEngine._updated_since`) opens the file itself and takes
+    anything it cannot use as no evidence — a rule change here does not
+    reach it.
     """
     if not path or not os.path.exists(path):
         return []

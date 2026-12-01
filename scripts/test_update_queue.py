@@ -1083,7 +1083,8 @@ checks["three keys on a held lock: three outcomes, in order"] = (
                     ("c", "update_queued", {"pos": 3})]))
 checks["…and the queue keeps the request's order"] = (
     e._update_queue == ["a", "b", "c"])
-checks["…and the holder keeps its lock"] = e._update_lock.locked()
+checks["…and the holder keeps its lock with three keys queued"] = (
+    e._update_lock.locked())
 
 e = engine()
 e._updating = {"run": ""}

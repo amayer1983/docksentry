@@ -46,7 +46,7 @@ for endpoint in ("tcp://pve1:2375", "tcp://192.168.1.5:2375",
 # none: it teaches people to ignore the next one.
 for endpoint in ("ssh://root@nas", "ssh://user@host/run/podman/podman.sock",
                  "unix:///var/run/docker.sock", "context://nas", "", None):
-    checks[f"stays quiet about {endpoint or '(empty)'}"] = not plaintext(endpoint)
+    checks[f"stays quiet about {endpoint!r}"] = not plaintext(endpoint)
 
 # Loopback does not cross a network, so there is nothing to intercept.
 for endpoint in ("tcp://localhost:2375", "tcp://127.0.0.1:2375",
