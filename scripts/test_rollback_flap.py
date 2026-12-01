@@ -82,12 +82,15 @@ class Flaky:
     """nas over a flapping link. `cuts` maps a call — (verb, target) —
     to how it times out, once: "lost" (it never reached the daemon) or
     "reply" (the daemon did it, the answer was lost). Every other call
-    answers. `refuse` holds calls the daemon refuses once (rc 1)."""
+    answers. `refuse` holds calls the daemon refuses once (rc 1);
+    `refuse_err` maps a call to the (rc, stderr) its refusal comes back
+    with instead, such as a link that failed fast."""
     name = "nas"
 
-    def __init__(self, cuts=None, stale=False, refuse=()):
+    def __init__(self, cuts=None, stale=False, refuse=(), refuse_err=None):
         self.cuts = dict(cuts or {})
         self.refuse = set(refuse)
+        self.refuse_err = dict(refuse_err or {})
         self.state = {"web": ["running", ORIG]}
         if stale:
             self.state["web_old"] = ["exited", STALE]
@@ -99,9 +102,16 @@ class Flaky:
         if how == "lost":
             raise subprocess.TimeoutExpired(
                 ["docker", "-H", "ssh://nas", verb, target], 30)
+        if how == "reply255":
+            # It went through and the link dropped before the answer: ssh
+            # exits 255 instead of raising a timeout.
+            act()
+            return R(255, "", "Connection to nas closed by remote host.")
         if (verb, target) in self.refuse:
             self.refuse.discard((verb, target))
-            return R(1, "", f"Error: could not {verb} {target}")
+            rc, err = self.refuse_err.get(
+                (verb, target), (1, f"Error: could not {verb} {target}"))
+            return R(rc, "", err)
         r = act()
         if how == "reply":
             raise subprocess.TimeoutExpired(
@@ -266,6 +276,11 @@ def claim(msg):
         return "stopped, as `web` or `web_old`", (
             lambda d: d.where(ORIG) in (["web"], ["web_old"])
             and not d.runs(ORIG))
+    if msg.endswith("was not renamed and runs again"):
+        # The rename refused, `web` started again under its name; an
+        # older `web_old` may stay beside it.
+        return "running as `web`, not renamed", (
+            lambda d: d.runs(ORIG) == ["web"])
     if msg.endswith("— rolled back") or " — " not in msg:
         # "rolled back", or an error that says nothing more: the
         # original must be running under its name again.
@@ -274,10 +289,47 @@ def claim(msg):
     return None, None
 
 
-def cell(cuts, stale=False, health="healthy", refuse=()):
+# What each thing the start can say claims about the original afterwards,
+# as a test on the cell. "Says something" was enough before: a start
+# that said "neither the container nor its backup is there any more"
+# beside a stopped `web_old` kept the promise (review of 616c382).
+def _both(c):
+    return c["then_where"] == ["web_old"] and "web" in c["then_names"]
+
+
+TOLD = {
+    "recovery_kept_started": lambda c: c["then_runs"] == ["web"],
+    "recovery_restored": lambda c: c["then_runs"] == ["web"],
+    "recovery_kept_stopped": lambda c: (c["then_where"] == ["web"]
+                                        and not c["then_runs"]),
+    "recovery_restored_not_started": lambda c: (c["then_where"] == ["web"]
+                                                and not c["then_runs"]),
+    "recovery_kept_start_unanswered": lambda c: c["then_where"] == ["web"],
+    "recovery_restored_start_unanswered": (
+        lambda c: c["then_where"] == ["web"]),
+    "recovery_kept_both": _both,
+    "recovery_rollback_unfinished": _both,
+    "recovery_failed": lambda c: c["then_where"] == ["web_old"],
+    "recovery_stale": lambda c: c["then_where"] == ["web_old"],
+    "recovery_gone": lambda c: not c["then_where"],
+}
+
+
+def told(c):
+    """The key the start said in cell `c` and whether the state after it
+    is what that says; ("", True) when it said nothing."""
+    if not c["said"]:
+        return "", True
+    for key, fits in TOLD.items():
+        if c["said"] == en(key, name="web @nas", old="web_old"):
+            return key, fits(c)
+    return "?", False
+
+
+def cell(cuts, stale=False, health="healthy", refuse=(), refuse_err=None):
     data = tempfile.mkdtemp(prefix="f7-cell-")
     try:
-        d = Flaky(cuts, stale=stale, refuse=refuse)
+        d = Flaky(cuts, stale=stale, refuse=refuse, refuse_err=refuse_err)
         ok, msg = update_on(d, data, health=health)
         msg = str(msg)
         out = {"ok": ok, "msg": msg, "kept": bool(notes(data)),
@@ -329,6 +381,10 @@ TRIGGERS = [
     ("the daemon refused the new container", {}, "refused"),
     ("the new container runs the old image", {}, "mismatch"),
 ]
+# The reasons that are the new container's, not the link's.
+FAILED = ("the new container failed its health check",
+          "the daemon refused the new container",
+          "the new container runs the old image")
 _rows = []
 for call_label, call in CALLS:
     # The start also refused outright: "rolled back" was said whatever
@@ -360,6 +416,180 @@ for call_label, call in CALLS:
                 _rows.append((label, cell(cuts, stale=stale, health=health,
                                           refuse=refuse)))
 
+# ── 2c. A refusal that is not the daemon's answer ──────────────────────
+# A link that fails fast instead of timing out comes back with a non-zero
+# exit and the link's own words. `_probe_id` took every refused inspect
+# for "not there". Measured on 616c382 with this stand-in: a rename of
+# `web` that timed out after it went through, then the inspect of
+# `web_old` refused by the link — the message said `web` was stopped
+# under its name (it was `web_old`), the next start said neither was
+# there and dropped the note. And after a failed health check the
+# rollback said there was no `web_old`, and the next start removed it
+# (the original) as a finished swap's leftover. Only "no such container"
+# / "no such object" says the container is not there (`hostcheck._gone`).
+LINK = [
+    ("error during connect", 1,
+     'error during connect: Get "http://docker.example/v1.45/containers/'
+     'web_old/json": dial tcp 10.0.0.2:2375: connect: connection refused'),
+    ("ssh exit 255", 255,
+     "ssh: connect to host nas port 22: Connection refused"),
+    ("Cannot connect", 1,
+     "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. "
+     "Is the docker daemon running?"),
+]
+_refusal_rows = []
+for kind, rc, err in LINK:
+    for trig_label, trig_cuts, health in (
+            [("its rename timed out, not received",
+              {("rename", "web"): "lost"}, "healthy"),
+             ("its rename timed out, received",
+              {("rename", "web"): "reply"}, "healthy")] + TRIGGERS[2:]):
+        for stale in (False, True):
+            refuse = {("inspect", "web_old")}
+            if stale and ("rename", "web") in trig_cuts:
+                refuse.add(("rm", "web_old"))
+            if health == "refused":
+                refuse.add(("run", "web"))
+            label = (f"the inspect of `web_old` refused by the link "
+                     f"({kind}), rollback because {trig_label}, older "
+                     f"`web_old` {'there' if stale else 'not there'}")
+            _c = cell(dict(trig_cuts), stale=stale, health=health,
+                      refuse=refuse,
+                      refuse_err={("inspect", "web_old"): (rc, err)})
+            _rows.append((label, _c))
+            _refusal_rows.append((label, _c))
+
+for label, c in _refusal_rows:
+    check(f"{label}: nothing is removed or renamed after it",
+          not [k for k in c["calls"][c["calls"].index(
+              ("inspect", "web_old")) + 1:]
+               if k[0] in ("rm", "rename")],
+          f"calls {c['calls']}")
+
+# The rename of `web` refused (F7 review): by the daemon, because an
+# older `web_old` it would not clear holds the name; by the link; or
+# done and its answer lost to an ssh exit 255. The update stopped there
+# with "Couldn't back up", and the host's journal stayed: the next start
+# took `web` beside `web_old` for a finished swap and removed `web_old`
+# without a word, `web` still stopped (measured on 69db614 and 616c382).
+for label, stale, refuse, refuse_err, cuts in (
+        ("the rename refused by the daemon, an older `web_old` there", True,
+         {("rm", "web_old")}, None, {}),
+        ("the rename refused by the link (error during connect), an "
+         "older `web_old` there", True, {("rm", "web_old"),
+                                         ("rename", "web")},
+         {("rename", "web"): (1, LINK[0][2])}, {}),
+        ("the rename refused by the link (ssh exit 255)", False,
+         {("rename", "web")}, {("rename", "web"): (255, LINK[1][2])}, {}),
+        ("the rename refused by the daemon, an older `web_old` there, "
+         "the start of `web` refused", True,
+         {("rm", "web_old"), ("start", "web")}, None, {}),
+        ("the rename refused by the daemon, an older `web_old` there, "
+         "the start of `web` lost", True, {("rm", "web_old")}, None,
+         {("start", "web"): "lost"}),
+        ("the rename refused by the daemon, an older `web_old` there, "
+         "the start of `web` answered and the answer lost", True,
+         {("rm", "web_old")}, None, {("start", "web"): "reply"}),
+        ("the rename went through, its answer an ssh exit 255", False,
+         set(), None, {("rename", "web"): "reply255"}),
+        ("the rename went through, its answer an ssh exit 255, the "
+         "inspect of `web` refused by the link", False,
+         {("inspect", "web")}, {("inspect", "web"): (255, LINK[1][2])},
+         {("rename", "web"): "reply255"})):
+    _c = cell(cuts, stale=stale, refuse=refuse, refuse_err=refuse_err)
+    _rows.append((label, _c))
+    if "the start" not in label and "went through" not in label:
+        check(f"{label}: the rename did not happen, `web` runs again and "
+              f"the next start has nothing to say",
+              _c["runs"] == ["web"] and not _c["kept"] and not _c["said"]
+              and "was not renamed and runs again" in _c["msg"],
+              f"runs {_c['runs']}, kept {_c['kept']}, said {_c['said']!r}, "
+              f"msg {_c['msg']!r}")
+    if stale:
+        check(f"{label}: the older `web_old` is left where it is",
+              _c["then_stale"] == ["web_old"],
+              f"older one after the start under {_c['then_stale']}, "
+              f"said {_c['said']!r}")
+
+# An earlier, cut-off update kept a note for `web`; this one finds the
+# rename refused and starts `web` again. `web` runs under its name, so
+# the old note has nothing left to promise: a `web` the user stops
+# afterwards stays stopped at the next start (`_drop_kept`, as at every
+# other end with `web` running).
+data = tempfile.mkdtemp(prefix="f7-dropkept-")
+try:
+    _cfg = types.SimpleNamespace(
+        inflight_file=os.path.join(data, "update_inflight.json"))
+    with open(recovery.kept_path(_cfg, "nas", "web"), "w",
+              encoding="utf-8") as f:
+        json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+                   "ran": True, "rename_sent": False, "id": ORIG,
+                   "ts": __import__("time").time()}, f)
+    d = Flaky(stale=True, refuse={("rm", "web_old")})
+    _ok, _msg = update_on(d, data)
+    _left = notes(data)
+    d.state["web"][0] = "exited"            # the user stops it
+    _said = start_on(d, data)
+    check("the rename refused, `web` started again: an earlier kept note "
+          "goes, and a `web` stopped afterwards stays stopped",
+          d.runs(ORIG) == [] and not _said and not _left,
+          f"msg {_msg!r}, notes after the update {_left}, said {_said!r}, "
+          f"runs {d.runs(ORIG)}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# `docker run` creates the container before it starts it, and a start
+# that fails (a port in use) leaves it there, created, with the run's
+# exit non-zero. The rollback after it with no answer about `web_old`:
+# the start finds the new `web` beside the original `web_old`.
+class Created(Flaky):
+    def run(self, args, timeout=None):
+        if args[:1] == ["run"] and ("run", args[-1]) in self.refuse:
+            self.state[args[-1]] = ["created", NEW]
+        return super().run(args, timeout=timeout)
+
+
+for how in ("lost", "link"):
+    data = tempfile.mkdtemp(prefix="f7-created-")
+    try:
+        d = Created({("inspect", "web_old"): "lost"} if how == "lost"
+                    else {},
+                    refuse={("run", "web")} | ({("inspect", "web_old")}
+                                               if how == "link" else set()),
+                    refuse_err={("inspect", "web_old"): (255, LINK[1][2])})
+        _ok, _msg = update_on(d, data)
+        d.cuts.clear()
+        d.refuse.clear()
+        _said = start_on(d, data)
+        check(f"the new container created and its start refused, the "
+              f"inspect of `web_old` {how}: the next start says the update "
+              f"failed and its rollback did not finish, both stay",
+              _said == en("recovery_rollback_unfinished", name="web @nas",
+                          old="web_old")
+              and d.where(ORIG) == ["web_old"] and "web" in d.state,
+              f"msg {_msg!r}, said {_said!r}, names {sorted(d.state)}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# `_probe_id` itself, against what the two engines say.
+for err, rc, want in (
+        ("Error: No such object: web_old", 1, ""),
+        ("Error response from daemon: No such container: web_old", 1, ""),
+        ('Error: no such container "web_old"', 125, ""),
+        ("Error: inspecting object: no such container web_old", 125, ""),
+        (LINK[0][2], 1, None), (LINK[1][2], 255, None),
+        (LINK[2][2], 1, None),
+        ("permission denied while trying to connect to the Docker daemon "
+         "socket", 1, None)):
+    _p = UpdateChecker.__new__(UpdateChecker)
+    _p._backend = types.SimpleNamespace(
+        run=lambda *a, _rc=rc, _e=err, **k: R(_rc, "", _e))
+    _p._lifecycle_timeout = lambda: 30
+    _got = _p._probe_id("web_old")
+    check(f"`_probe_id` on rc {rc} {err[:48]!r}: "
+          f"{'not there' if want == '' else 'no answer'}",
+          _got == want, f"got {_got!r}")
+
 for label, c in _rows:
     check(f"{label}: a copy of the original is there after the update "
           f"and after the next start",
@@ -382,16 +612,20 @@ for label, c in _rows:
               and ("rename", "web_old") not in _after,
               f"calls after the inspect {_after}")
     promised = PROMISE in c["msg"]
+    _key, _fits = told(c)
     check(f"{label}: the next start keeps what the message promised",
           (not promised or (c["kept"] and (c["said"]
                                            or c["then_runs"] == ["web"])))
+          and _fits
           and (promised or c["claim"] != "running as `web`"
                or (c["said"] == "" and c["then_runs"] == ["web"]))
           and not c["left"],
-          f"promised {promised}, kept {c['kept']}, said {c['said']!r}, "
-          f"runs {c['then_runs']}, note left {c['left']}")
+          f"promised {promised}, kept {c['kept']}, said {c['said']!r} "
+          f"({_key}, fits {_fits}), original then under "
+          f"{c['then_where']}, runs {c['then_runs']}, note left "
+          f"{c['left']}")
     if c["stale"] == ["web_old"] and c["where"] == ["web"] \
-            and not c["runs"]:
+            and not c["runs"] and promised:
         check(f"{label}: the original stopped beside an older `web_old` — "
               f"the next start starts the original and leaves the older "
               f"one",
@@ -400,6 +634,17 @@ for label, c in _rows:
               and c["then_stale"] == ["web_old"],
               f"said {c['said']!r}, runs {c['then_runs']}, older one "
               f"{c['then_stale']}")
+    if (any(f"because {t}" in label for t in FAILED)
+            and c["then_names"] == ["web", "web_old"]
+            and c["then_where"] == ["web_old"]):
+        # The new container failed and the rollback did not finish: the
+        # start said "cut off when its host stopped answering … the new
+        # one may never have started" (review of 616c382).
+        check(f"{label}: the next start says the update failed and its "
+              f"rollback did not finish",
+              c["said"] == en("recovery_rollback_unfinished",
+                              name="web @nas", old="web_old"),
+              f"said {c['said']!r}")
     check(f"{label}: where the original ends stopped, something said so",
           c["then_runs"] == ["web"] or c["said"]
           or (c["claim"] or "").endswith("stopped")
@@ -479,12 +724,40 @@ for kept in (False, True):
         finally:
             shutil.rmtree(data, ignore_errors=True)
 
+# "The update failed and its rollback did not finish" only where
+# `web_old` is the container the update started from: a note marked
+# failed, both names, `web_old` an older one (another Id) — the start
+# says what it said before, both stay.
+for old_id, key in ((ORIG, "recovery_rollback_unfinished"),
+                    (STALE, "recovery_kept_both")):
+    data = tempfile.mkdtemp(prefix="f7-failed-")
+    try:
+        _cfg = types.SimpleNamespace(
+            inflight_file=os.path.join(data, "update_inflight.json"))
+        with open(recovery.kept_path(_cfg, "nas", "web"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+                       "ran": True, "id": ORIG, "failed": True,
+                       "ts": __import__("time").time()}, f)
+        d = Flaky()
+        d.state = {"web": ["running", NEW], "web_old": ["exited", old_id]}
+        said = start_on(d, data)
+        check(f"a failed update's note, both names, `web_old` "
+              f"{'the original' if old_id == ORIG else 'an older one'}: "
+              f"the start says {key}, both stay",
+              said == en(key, name="web @nas", old="web_old")
+              and sorted(d.state) == ["web", "web_old"],
+              f"said {said!r}, names {sorted(d.state)}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
 # Every language says it, with the same placeholders as English.
 import re                                                   # noqa: E402
 _langs = sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
                 if f.endswith(".json"))
 for key in ("recovery_restored_not_started",
-            "recovery_restored_start_unanswered"):
+            "recovery_restored_start_unanswered",
+            "recovery_rollback_unfinished"):
     _en = json.load(open(os.path.join(APP, "lang", "en.json"),
                          encoding="utf-8")).get(key, "")
     _want = sorted(re.findall(r"\{\w+\}", _en))

@@ -2493,7 +2493,7 @@ class UpdateChecker:
         return inflight_path(self.config, getattr(
             getattr(self, "backend", None), "name", None))
 
-    def _keep_inflight(self, name):
+    def _keep_inflight(self, name, failed=False):
         """Move this update's journal to a file of its own
         (`recovery.kept_path`), so the next start still finds it.
 
@@ -2520,18 +2520,37 @@ class UpdateChecker:
         older one, under this run's fresh time, a note the start would
         have left with "needs a hand" made it start `name` (review of
         00272c0, measured with the stand-in daemon). An older note adds
-        nothing; this run's own reading stands."""
+        nothing; this run's own reading stands.
+
+        `failed`: the update failed on the new container and its rollback
+        did not finish (`_rollback_words`); written into the note as
+        `failed`."""
         try:
             from recovery import kept_path
             src = self._inflight_path()
             dst = kept_path(self.config, getattr(
                 getattr(self, "backend", None), "name", None), name)
             if src and dst and os.path.exists(src):
+                if failed:
+                    self._note_failed(src)
                 if os.path.exists(dst):
                     self._carry_over(src, dst)
                 os.replace(src, dst)
         except OSError as e:
             self._debug(f"  Could not keep the in-flight note: {e}")
+
+    def _note_failed(self, src):
+        """Mark the note at `src` `failed` (`_keep_inflight`).
+        Best-effort, like the note itself."""
+        try:
+            from container_store import atomic_write_json
+            with open(src, encoding="utf-8") as f:
+                rec = json.load(f)
+            if isinstance(rec, dict):
+                rec["failed"] = True
+                atomic_write_json(src, rec)
+        except (OSError, ValueError) as e:
+            self._debug(f"  Could not mark the note failed: {e}")
 
     def _carry_over(self, src, dst):
         """Write into the note at `src` what the earlier kept note at
@@ -2944,7 +2963,56 @@ class UpdateChecker:
         there = self._container_probe(name)
         return None if there is None else not there
 
-    def _rollback_words(self, name, old_name, back):
+    def _unrenamed_words(self, name, old_name, image, ran, orig_id):
+        """After a rename of `name` to `old_name` that came back non-zero:
+        what is done about `name`, as the end of the message, from " — ".
+
+        This stopped at "Couldn't back up the container" and left the
+        host's journal: `name` stayed stopped and nothing said so, and
+        where an older `old_name` the daemon would not clear was the
+        reason, the next start took the two names for a finished swap and
+        removed the older one without a word (review of 616c382, measured
+        with the stand-in daemon of test_rollback_flap.py). A non-zero
+        exit is not always the daemon's refusal either: ssh exits 255
+        when the link drops after the rename went through.
+
+        So ask: `name` still the container the update started from →
+        the rename did not happen; the journal goes, and `name` is
+        started again where it ran. No answer, or not that container →
+        the note is kept for the next start, which looks again."""
+        later = ("a restart of Docksentry within a day looks again, "
+                 "after that it needs a look by hand")
+        got = self._probe_id(name)
+        if not (orig_id and got == orig_id):
+            self._keep_inflight(name)
+            return (f" — `{name}` is stopped, as `{name}` or as "
+                    f"`{old_name}`; {later}")
+        self._clear_inflight()
+        if not ran:
+            return (f" — `{name}` was not renamed and is stopped under its "
+                    f"name, as it was before the update")
+        try:
+            start = self.backend.start(name,
+                                       timeout=self._lifecycle_timeout())
+        except subprocess.SubprocessError as e:
+            if not isinstance(e, subprocess.TimeoutExpired):
+                return (f" — `{name}` was not renamed, is stopped under its "
+                        f"name and did not start again; it needs a hand")
+            # The start may have reached the daemon. A note for the next
+            # start: it finds `name` running and drops it, or starts it.
+            self._mark_inflight(name, old_name, image, ran=ran,
+                                rename_sent=False, cid=orig_id)
+            self._keep_inflight(name)
+            return (f" — `{name}` was not renamed, but the host did not "
+                    f"answer its start, so whether it runs is not known; "
+                    f"{later}")
+        if getattr(start, "returncode", 1) != 0:
+            return (f" — `{name}` was not renamed, is stopped under its "
+                    f"name and did not start again; it needs a hand")
+        self._drop_kept(name)
+        return f" — `{name}` was not renamed and runs again"
+
+    def _rollback_words(self, name, old_name, back, failed=False):
         """How the rollback just run ended — `back`, what it returned, and
         `self._rollback_end` — as the end of the update message, from
         " — ". Keeps the note for the next start where that start has
@@ -2956,7 +3024,14 @@ class UpdateChecker:
         the next start took the new container for a finished swap and
         removed the backup; with the start unanswered `name` stayed
         stopped and nothing said so (both measured with the stand-in
-        daemon of test_rollback_flap.py)."""
+        daemon of test_rollback_flap.py).
+
+        `failed`: the update rolled back because the new container
+        failed — it was refused, failed its health check or runs the old
+        image — not because the host stopped answering. The kept note
+        says so, and a start that finds both names says that instead of
+        "cut off … the new one may never have started" (review of
+        616c382)."""
         end = getattr(self, "_rollback_end", None)
         later = ("a restart of Docksentry within a day looks again, "
                  "after that it needs a look by hand")
@@ -2967,7 +3042,7 @@ class UpdateChecker:
                     f"it needs a hand")
         if end == "none":
             return f" — not rolled back: there is no `{old_name}` to go back to"
-        self._keep_inflight(name)
+        self._keep_inflight(name, failed=failed)
         if end == "start_unanswered":
             return (f" — rolled back, but the host did not answer its "
                     f"start, so whether `{name}` runs is not known; {later}")
@@ -2978,7 +3053,7 @@ class UpdateChecker:
             return (f" — not rolled back: `{old_name}` is not the container "
                     f"this update renamed, so nothing was removed or "
                     f"renamed; {later}")
-        return (f" — not rolled back: the host did not answer whether "
+        return (f" — not rolled back: the host did not say whether "
                 f"`{old_name}` is there, so nothing was removed or renamed; "
                 f"{later}")
 
@@ -3044,16 +3119,30 @@ class UpdateChecker:
         return None if got is None else bool(got)
 
     def _probe_id(self, name):
-        """The container's Id; "" when the daemon says there is none
-        (any refusal counts, as in `_container_probe`); None when it does
-        not answer. "?" for a container that is there with no Id read."""
+        """The container's Id; "" when the daemon says there is none;
+        None when it does not answer. "?" for a container that is there
+        with no Id read.
+
+        "There is none" only in the daemon's words, "no such container"
+        or "no such object" (`hostcheck._gone`). Any refused inspect
+        counted, and a link that fails fast instead of timing out —
+        `error during connect`, ssh exit 255, "Cannot connect to the
+        Docker daemon" — is refused too: the rollback took `web_old` for
+        not there, said `web` was stopped under its name while it was
+        `web_old`, and after a failed health check said there was no
+        `web_old`, which the next start then removed (review of 616c382,
+        measured with the stand-in daemon of test_rollback_flap.py). Such
+        a refusal is no answer now."""
+        from hostcheck import _gone
         try:
             r = self.backend.run(["inspect", "--format", "{{.Id}}", name],
                                  timeout=self._lifecycle_timeout())
         except subprocess.SubprocessError:
             return None
         if getattr(r, "returncode", 1) != 0:
-            return ""
+            said = (f"{getattr(r, 'stderr', '') or ''}\n"
+                    f"{getattr(r, 'stdout', '') or ''}")
+            return "" if _gone(said) else None
         return (getattr(r, "stdout", "") or "").strip() or "?"
 
     def _renamed(self, src, dst):
@@ -5804,7 +5893,8 @@ class UpdateChecker:
                 # run's backup. Stopping here leaves the container stopped
                 # but intact and recoverable, which beats both.
                 err = clip(getattr(rename, "stderr", "") or "")
-                msg = f"Couldn't back up the container before recreating: {err}"
+                msg = (f"Couldn't back up the container before recreating: "
+                       f"{err}{self._unrenamed_words(name, old_name, image, ran, orig_id)}")
                 self._save_history(name, image, False, msg)
                 return False, msg
             renamed = True
@@ -5833,7 +5923,8 @@ class UpdateChecker:
                 back = self._rollback_to_old(name, old_name)
                 msg = f"Recreate failed: {clip(result.stderr)}"
                 if not back:
-                    msg += self._rollback_words(name, old_name, back)
+                    msg += self._rollback_words(name, old_name, back,
+                                                failed=True)
                 self._save_history(name, image, False, msg)
                 return False, msg
 
@@ -5873,7 +5964,8 @@ class UpdateChecker:
                 # exists). Replaces the old stop+rm+rename+start sequence
                 # that silently failed when the new container wouldn't stop.
                 back = self._rollback_to_old(name, old_name)
-                undo = self._rollback_words(name, old_name, back)
+                undo = self._rollback_words(name, old_name, back,
+                                            failed=True)
                 # An empty health value renders as a bare `health=`, which
                 # reads like a broken template rather than "this container
                 # has no health probe" — which is what it means, and which
@@ -5931,7 +6023,8 @@ class UpdateChecker:
             ok_img, mismatch = self._verify_running_image(name, image)
             if not ok_img:
                 back = self._rollback_to_old(name, old_name)
-                msg = f"{mismatch}{self._rollback_words(name, old_name, back)}"
+                msg = (f"{mismatch}"
+                       f"{self._rollback_words(name, old_name, back, failed=True)}")
                 self._save_history(name, image, False, msg)
                 return False, msg
 

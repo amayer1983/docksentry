@@ -679,6 +679,7 @@
   "recovery_gone": "⚠️ Une mise à jour de {name} a été interrompue et ni le conteneur ni sa sauvegarde ne sont encore là.",
   "recovery_host_unreachable": "⚠️ Une mise à jour de {name} a été interrompue et son hôte n'a pas répondu à ce démarrage, donc rien n'a encore été tenté. Tout reste tel quel ; le prochain démarrage de Docksentry réessaie.",
   "recovery_kept_both": "⚠️ Une mise à jour de {name} a été coupée quand son hôte a cessé de répondre, et le conteneur comme `{old}` sont maintenant là. Les deux restent tels quels — le nouveau n'a peut-être jamais démarré. Vérifiez lequel garder et supprimez l'autre.",
+  "recovery_rollback_unfinished": "⚠️ Une mise à jour de {name} a échoué et son retour arrière n'a pas abouti. Le nouveau conteneur et `{old}`, celui d'avant la mise à jour, sont tous deux là et restent tels quels. Vérifiez lequel garder et supprimez l'autre.",
   "recovery_kept_started": "🔧 Une mise à jour de {name} a été coupée quand son hôte a cessé de répondre, et le conteneur est resté arrêté. Il a été redémarré.",
   "recovery_kept_stopped": "⚠️ Une mise à jour de {name} a été coupée quand son hôte a cessé de répondre, et le conteneur est arrêté. Il n'a pas été redémarré — une intervention est nécessaire.",
   "recovery_kept_start_unanswered": "⚠️ Une mise à jour de {name} a été coupée quand son hôte a cessé de répondre, et le conteneur était arrêté. Un démarrage a été envoyé, mais l'hôte n'y a pas répondu, on ne sait donc pas s'il tourne. Le prochain démarrage de Docksentry revérifie.",

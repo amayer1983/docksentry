@@ -679,6 +679,7 @@
   "recovery_gone": "⚠️ Uma atualização de {name} foi interrompida e já não existe nem o contentor nem o seu backup.",
   "recovery_host_unreachable": "⚠️ Uma atualização de {name} foi interrompida e o host não respondeu neste arranque, por isso ainda nada foi tentado. Tudo fica como está; o próximo arranque do Docksentry tenta de novo.",
   "recovery_kept_both": "⚠️ Uma atualização de {name} foi cortada quando o host deixou de responder, e agora existem tanto o contentor como `{old}`. Ambos ficam como estão — o novo pode nunca ter arrancado. Verifique qual manter e remova o outro.",
+  "recovery_rollback_unfinished": "⚠️ Uma atualização de {name} falhou e a reversão não terminou. O contentor novo e `{old}`, o de antes da atualização, existem ambos e ficam como estão. Verifique qual manter e remova o outro.",
   "recovery_kept_started": "🔧 Uma atualização de {name} foi cortada quando o host deixou de responder, e o contentor ficou parado. Foi iniciado de novo.",
   "recovery_kept_stopped": "⚠️ Uma atualização de {name} foi cortada quando o host deixou de responder, e o contentor está parado. Não foi iniciado de novo — precisa de ajuda manual.",
   "recovery_kept_start_unanswered": "⚠️ Uma atualização de {name} foi cortada quando o host deixou de responder, e o contentor estava parado. Foi enviado um arranque, mas o host não respondeu, por isso não se sabe se está a correr. O próximo arranque do Docksentry volta a verificar.",

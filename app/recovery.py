@@ -270,6 +270,20 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             return _kept_alone(config, backend, rec, age, label, _t,
                                host, path)
 
+        if (live and backup and path and rec.get("failed") is True
+                and _is(backend, old_name, rec.get("id"))):
+            # The update's new container failed — refused, unhealthy or
+            # on the old image — and the rollback did not finish: the
+            # host did not say whether `old_name` was there, or would not
+            # rename it back. `old_name` is the container the update
+            # started from (same Id), `name` the new one. The start said
+            # "cut off when its host stopped answering … the new one may
+            # never have started" here (review of 616c382). Both stay;
+            # said as it was.
+            clear_inflight(config, host, path)
+            return _t("recovery_rollback_unfinished", name=label,
+                      old=old_name)
+
         if live and backup and path:
             # A kept note: the host stopped answering mid-update, and
             # `docker run` may have reached the daemon before it did —

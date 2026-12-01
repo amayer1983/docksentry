@@ -679,6 +679,7 @@
   "recovery_gone": "⚠️ Een update van {name} werd onderbroken en noch de container noch zijn back-up is er nog.",
   "recovery_host_unreachable": "⚠️ Een update van {name} werd onderbroken en de host antwoordde bij deze start niet, dus er is nog niets geprobeerd. Alles blijft zoals het is; de volgende start van Docksentry probeert het opnieuw.",
   "recovery_kept_both": "⚠️ Een update van {name} brak af toen de host niet meer antwoordde, en nu staan zowel de container als `{old}` er. Beide blijven zoals ze zijn — de nieuwe is misschien nooit gestart. Kijk welke je wilt houden en verwijder de andere.",
+  "recovery_rollback_unfinished": "⚠️ Een update van {name} is mislukt en het terugdraaien is niet afgerond. De nieuwe container en `{old}`, die van vóór de update, staan er allebei en blijven zoals ze zijn. Kijk welke je wilt houden en verwijder de andere.",
   "recovery_kept_started": "🔧 Een update van {name} brak af toen de host niet meer antwoordde, en de container bleef gestopt. Hij is weer gestart.",
   "recovery_kept_stopped": "⚠️ Een update van {name} brak af toen de host niet meer antwoordde, en de container is gestopt. Hij is niet weer gestart — hier moet je zelf naar kijken.",
   "recovery_kept_start_unanswered": "⚠️ Een update van {name} brak af toen de host niet meer antwoordde, en de container was gestopt. Er is een start verstuurd, maar de host antwoordde niet, dus of hij draait is niet bekend. De volgende start van Docksentry kijkt opnieuw.",

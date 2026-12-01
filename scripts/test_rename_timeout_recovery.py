@@ -80,8 +80,12 @@ class Daemon:
         if args[:1] == ["inspect"]:
             # Answer truthfully from what the daemon actually holds — the
             # rename check reads this, so a fixture that says "yes" to
-            # everything would hide the very thing being tested.
-            return R(0 if args[-1] in self.present else 1)
+            # everything would hide the very thing being tested. Absent
+            # in the daemon's words: since the F7 review a bare refusal
+            # is no answer (`_probe_id`).
+            if args[-1] in self.present:
+                return R(0)
+            return R(1, err=f"Error: No such object: {args[-1]}")
         return R(0)
 
 
@@ -225,11 +229,17 @@ d = Daemon(present={"there"})
 c2 = UpdateChecker.__new__(UpdateChecker)
 c2.config = types.SimpleNamespace(docker_stop_timeout=60, debug=False)
 c2._backend = types.SimpleNamespace(
-    run=lambda args, timeout=None: R(0 if args[-1] == "there" else 1))
+    run=lambda args, timeout=None: (
+        R(0) if args[-1] == "there"
+        else R(255, err="ssh: connect to host nas port 22: Connection "
+                        "refused") if args[-1] == "unreachable"
+        else R(1, err=f"Error: No such object: {args[-1]}")))
 checks["the probe says True for a container that is there"] = (
     c2._container_probe("there") is True)
 checks["…False for one that is not"] = (
     c2._container_probe("absent") is False)
+checks["…None for one the link refused to ask about"] = (
+    c2._container_probe("unreachable") is None)
 
 # ── the rollback path survives a timeout instead of escaping ────────
 src2 = open(os.path.join(os.path.dirname(__file__), "..", "app",

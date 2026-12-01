@@ -679,6 +679,7 @@
   "recovery_gone": "⚠️ Aktualizacja {name} została przerwana i nie ma już ani kontenera, ani jego kopii.",
   "recovery_host_unreachable": "⚠️ Aktualizacja {name} została przerwana, a jej host nie odpowiedział przy tym starcie, więc jeszcze niczego nie próbowano. Wszystko zostaje bez zmian; następny start Docksentry spróbuje ponownie.",
   "recovery_kept_both": "⚠️ Aktualizacja {name} urwała się, gdy jej host przestał odpowiadać, i teraz istnieją zarówno kontener, jak i `{old}`. Oba zostają bez zmian — nowy mógł nigdy nie wystartować. Sprawdź, który zostawić, i usuń drugi.",
+  "recovery_rollback_unfinished": "⚠️ Aktualizacja {name} nie powiodła się, a jej wycofanie nie zostało dokończone. Nowy kontener i `{old}`, ten sprzed aktualizacji, istnieją oba i zostają bez zmian. Sprawdź, który zostawić, i usuń drugi.",
   "recovery_kept_started": "🔧 Aktualizacja {name} urwała się, gdy jej host przestał odpowiadać, i kontener został zatrzymany. Uruchomiono go ponownie.",
   "recovery_kept_stopped": "⚠️ Aktualizacja {name} urwała się, gdy jej host przestał odpowiadać, i kontener jest zatrzymany. Nie uruchomiono go ponownie — potrzebna ręka.",
   "recovery_kept_start_unanswered": "⚠️ Aktualizacja {name} urwała się, gdy jej host przestał odpowiadać, i kontener był zatrzymany. Wysłano start, ale host nie odpowiedział, więc nie wiadomo, czy działa. Następny start Docksentry sprawdzi to ponownie.",

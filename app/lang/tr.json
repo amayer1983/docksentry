@@ -679,6 +679,7 @@
   "recovery_gone": "⚠️ {name} güncellemesi yarıda kesildi ve ne konteyner ne de yedeği artık yerinde.",
   "recovery_host_unreachable": "⚠️ {name} güncellemesi yarıda kesildi ve sunucusu bu başlangıçta yanıt vermedi, bu yüzden henüz hiçbir şey denenmedi. Her şey olduğu gibi kalıyor; Docksentry'nin bir sonraki başlangıcı yeniden deneyecek.",
   "recovery_kept_both": "⚠️ {name} güncellemesi, sunucusu yanıt vermeyi bıraktığında yarıda kaldı ve şimdi hem konteyner hem de `{old}` duruyor. İkisi de olduğu gibi kalıyor — yenisi hiç başlamamış olabilir. Hangisini tutacağını kontrol et ve diğerini kaldır.",
+  "recovery_rollback_unfinished": "⚠️ {name} güncellemesi başarısız oldu ve geri alma işlemi tamamlanmadı. Yeni konteyner ve güncellemeden önceki `{old}` ikisi de duruyor ve olduğu gibi kalıyor. Hangisini tutacağını kontrol et ve diğerini kaldır.",
   "recovery_kept_started": "🔧 {name} güncellemesi, sunucusu yanıt vermeyi bıraktığında yarıda kaldı ve konteyner durmuş halde kaldı. Yeniden başlatıldı.",
   "recovery_kept_stopped": "⚠️ {name} güncellemesi, sunucusu yanıt vermeyi bıraktığında yarıda kaldı ve konteyner duruyor. Yeniden başlatılmadı — elle müdahale gerekiyor.",
   "recovery_kept_start_unanswered": "⚠️ {name} güncellemesi, sunucusu yanıt vermeyi bıraktığında yarıda kaldı ve konteyner durmuş halde bulundu. Başlatma komutu gönderildi ama sunucu yanıt vermedi, bu yüzden çalışıp çalışmadığı bilinmiyor. Docksentry'nin bir sonraki başlangıcı yeniden bakacak.",

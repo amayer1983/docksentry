@@ -679,6 +679,7 @@
   "recovery_gone": "⚠️ Un aggiornamento di {name} è stato interrotto e non ci sono più né il container né il suo backup.",
   "recovery_host_unreachable": "⚠️ Un aggiornamento di {name} è stato interrotto e il suo host non ha risposto a questo avvio, quindi non è stato ancora tentato nulla. Tutto resta com'è; il prossimo avvio di Docksentry ci riprova.",
   "recovery_kept_both": "⚠️ Un aggiornamento di {name} si è interrotto quando il suo host ha smesso di rispondere, e ora ci sono sia il container sia `{old}`. Restano entrambi come sono — il nuovo forse non è mai partito. Controlla quale tenere e rimuovi l'altro.",
+  "recovery_rollback_unfinished": "⚠️ Un aggiornamento di {name} non è riuscito e il ripristino non è stato completato. Il nuovo container e `{old}`, quello di prima dell'aggiornamento, ci sono entrambi e restano come sono. Controlla quale tenere e rimuovi l'altro.",
   "recovery_kept_started": "🔧 Un aggiornamento di {name} si è interrotto quando il suo host ha smesso di rispondere, e il container era rimasto fermo. È stato riavviato.",
   "recovery_kept_stopped": "⚠️ Un aggiornamento di {name} si è interrotto quando il suo host ha smesso di rispondere, e il container è fermo. Non è stato riavviato — serve una mano.",
   "recovery_kept_start_unanswered": "⚠️ Un aggiornamento di {name} si è interrotto quando il suo host ha smesso di rispondere, e il container era fermo. È stato inviato un avvio, ma l'host non ha risposto, quindi non si sa se è in esecuzione. Il prossimo avvio di Docksentry ricontrolla.",

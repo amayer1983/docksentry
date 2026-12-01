@@ -679,6 +679,7 @@
   "recovery_gone": "⚠️ {name} 的一次更新被中断，现在容器和它的备份都已不在了。",
   "recovery_host_unreachable": "⚠️ {name} 的一次更新被中断，且本次启动时其主机没有响应，所以还没有做任何尝试。一切保持原样；Docksentry 下次启动时会再试。",
   "recovery_kept_both": "⚠️ {name} 的一次更新在其主机停止响应时中断，现在容器和 `{old}` 都存在。两者都保持原样 — 新的可能从未启动过。请确认保留哪一个，并删除另一个。",
+  "recovery_rollback_unfinished": "⚠️ {name} 的一次更新失败，回滚未能完成。新容器和更新前的 `{old}` 都存在，两者都保持原样。请确认保留哪一个，并删除另一个。",
   "recovery_kept_started": "🔧 {name} 的一次更新在其主机停止响应时中断，容器一直处于停止状态。现已重新启动。",
   "recovery_kept_stopped": "⚠️ {name} 的一次更新在其主机停止响应时中断，容器处于停止状态。未重新启动 — 需要人工处理。",
   "recovery_kept_start_unanswered": "⚠️ {name} 的一次更新在其主机停止响应时中断，容器处于停止状态。已发送启动命令，但主机没有响应，所以不确定它是否在运行。Docksentry 下次启动时会再检查。",

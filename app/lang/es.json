@@ -679,6 +679,7 @@
   "recovery_gone": "⚠️ Una actualización de {name} se interrumpió y ya no están ni el contenedor ni su copia.",
   "recovery_host_unreachable": "⚠️ Una actualización de {name} se interrumpió y su host no respondió en este arranque, así que todavía no se intentó nada. Todo se queda como está; el próximo arranque de Docksentry lo vuelve a intentar.",
   "recovery_kept_both": "⚠️ Una actualización de {name} se cortó cuando su host dejó de responder, y ahora están tanto el contenedor como `{old}`. Ambos se quedan como están: puede que el nuevo nunca haya arrancado. Comprueba cuál conservar y elimina el otro.",
+  "recovery_rollback_unfinished": "⚠️ Una actualización de {name} falló y su reversión no terminó. El contenedor nuevo y `{old}`, el de antes de la actualización, están los dos y se quedan como están. Comprueba cuál conservar y elimina el otro.",
   "recovery_kept_started": "🔧 Una actualización de {name} se cortó cuando su host dejó de responder, y el contenedor quedó parado. Se ha vuelto a iniciar.",
   "recovery_kept_stopped": "⚠️ Una actualización de {name} se cortó cuando su host dejó de responder, y el contenedor está parado. No se ha vuelto a iniciar: necesita una mano.",
   "recovery_kept_start_unanswered": "⚠️ Una actualización de {name} se cortó cuando su host dejó de responder, y el contenedor estaba parado. Se envió un arranque, pero el host no respondió, así que no se sabe si está en marcha. El próximo arranque de Docksentry lo vuelve a mirar.",

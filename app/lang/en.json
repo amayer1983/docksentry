@@ -679,6 +679,7 @@
   "recovery_gone": "⚠️ An update to {name} was interrupted and neither the container nor its backup is there any more.",
   "recovery_host_unreachable": "⚠️ An update to {name} was interrupted, and its host did not answer at this start, so nothing was tried yet. Everything stays as it is; the next start of Docksentry tries again.",
   "recovery_kept_both": "⚠️ An update to {name} was cut off when its host stopped answering, and now both the container and `{old}` are there. Both stay as they are — the new one may never have started. Check which one to keep and remove the other.",
+  "recovery_rollback_unfinished": "⚠️ An update to {name} failed and its rollback did not finish. Both the new container and `{old}`, the one from before the update, are there and stay as they are. Check which one to keep and remove the other.",
   "recovery_kept_started": "🔧 An update to {name} was cut off when its host stopped answering, and the container was left stopped. It has been started again.",
   "recovery_kept_stopped": "⚠️ An update to {name} was cut off when its host stopped answering, and the container is stopped. It was not started again — it needs a hand.",
   "recovery_kept_start_unanswered": "⚠️ An update to {name} was cut off when its host stopped answering, and the container was found stopped. A start was sent, but the host did not answer it, so whether it runs is not known. The next start of Docksentry looks again.",
