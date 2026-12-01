@@ -321,6 +321,7 @@ TOLD = {
     "recovery_restore_unanswered": (
         lambda c: c["then_where"] in (["web"], ["web_old"])),
     "recovery_stale": lambda c: c["then_where"] == ["web_old"],
+    "recovery_kept_running_beside": _both,
     "recovery_gone": lambda c: not c["then_where"],
 }
 
@@ -1112,6 +1113,106 @@ try:
 finally:
     shutil.rmtree(data, ignore_errors=True)
 
+# The same, but `web` ran before the later update (started by hand, or it
+# ran unhealthy): its note says `ran`, and the update message promised
+# that a restart within a day looks again. 84e1219 said "both there — the
+# new one may never have started" and left `web` stopped, also where the
+# stop never reached the daemon and `web` still ran; 3a7ffd0 started it
+# again but did not name `web_old` (review of 84e1219, scratchpad
+# rv2/p/ran.py and ran_rm.py). Now `web` as `_kept_alone` has it, and
+# `web_old` named beside it.
+BESIDE = en("recovery_old_beside", old="web_old")
+for how, cuts, refuse, said in (
+        ("its stop went through, the answer lost",
+         {("stop", "web"): "reply", ("kill", "web"): "reply"}, (),
+         en("recovery_kept_started", name="web @nas") + " " + BESIDE),
+        ("the host quiet right after the stop",
+         {("rm", "web_old"): "lost"}, (),
+         en("recovery_kept_started", name="web @nas") + " " + BESIDE),
+        ("its stop went through, the start refused",
+         {("stop", "web"): "reply", ("kill", "web"): "reply"},
+         {("start", "web")},
+         en("recovery_kept_stopped", name="web @nas") + " " + BESIDE),
+        ("its stop never reached the daemon",
+         {("stop", "web"): "lost", ("kill", "web"): "lost"}, (),
+         en("recovery_kept_running_beside", name="web @nas",
+            old="web_old"))):
+    data = tempfile.mkdtemp(prefix="fu-twoday-ran-")
+    try:
+        kept_note(data, ran=True, id=ORIG)
+        age_kept(data, 2 * recovery.INFLIGHT_TRUST_SECONDS)
+        d = Flaky()
+        d.state = {"web_old": ["exited", ORIG], "web": ["running", NEW]}
+        d.cuts = dict(cuts)
+        _ok, _msg = update_on(d, data)
+        _note = read_kept(data)
+        d.cuts.clear()
+        d.refuse = set(refuse)
+        _said = start_on(d, data)
+        _up = "refused" not in how
+        check(f"both names there, the earlier note two days old, `web` "
+              f"running, a later update cut ({how}): the start says "
+              f"{'it runs' if _up else 'it is stopped'} and names "
+              f"`web_old` beside it",
+              _ok is False and (_note or {}).get("ran") is True
+              and _said == said and d.where(ORIG) == ["web_old"]
+              and d.where(NEW) == ["web"]
+              and (d.runs(NEW) == ["web"]) is _up and not notes(data),
+              f"ok {_ok}, msg {str(_msg)[-120:]!r}, note {_note}, said "
+              f"{_said!r}, names {d.state}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# The start of `web` there gets no answer: the note stays, said as such
+# without naming `web_old` yet, and the start after that names both.
+data = tempfile.mkdtemp(prefix="fu-twoday-ran-lost-")
+try:
+    kept_note(data, ran=True, id=ORIG)
+    age_kept(data, 2 * recovery.INFLIGHT_TRUST_SECONDS)
+    d = Flaky()
+    d.state = {"web_old": ["exited", ORIG], "web": ["running", NEW]}
+    d.cuts = {("stop", "web"): "reply", ("kill", "web"): "reply"}
+    update_on(d, data)
+    d.cuts = {("start", "web"): "reply"}
+    _said = start_on(d, data)
+    _kept = bool(notes(data))
+    _again = start_on(d, data)
+    check("…and where the start of `web` gets no answer, the note stays, "
+          "and the start after that says it runs and names `web_old`",
+          _said == en("recovery_kept_start_unanswered", name="web @nas")
+          and _kept and not notes(data)
+          and _again == en("recovery_kept_running_beside", name="web @nas",
+                           old="web_old")
+          and d.runs(NEW) == ["web"] and d.where(ORIG) == ["web_old"],
+          f"said {_said!r}, kept {_kept}, again {_again!r}, names "
+          f"{d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# `web` started by hand after a later update cut at the stop, before the
+# start: "the new one may never have started" is not true of it either.
+data = tempfile.mkdtemp(prefix="fu-twoday-hand-")
+try:
+    kept_note(data, ran=True, id=ORIG)
+    age_kept(data, 2 * recovery.INFLIGHT_TRUST_SECONDS)
+    d = Flaky()
+    d.state = {"web_old": ["exited", ORIG], "web": ["exited", NEW]}
+    d.cuts = {("stop", "web"): "lost", ("kill", "web"): "lost"}
+    update_on(d, data)
+    _note = read_kept(data)
+    d.cuts.clear()
+    d.state["web"][0] = "running"
+    _said = start_on(d, data)
+    check("…and where `web` was started by hand before the start, the "
+          "start says it runs and names `web_old` beside it",
+          (_note or {}).get("ran") is not True
+          and _said == en("recovery_kept_running_beside", name="web @nas",
+                          old="web_old")
+          and d.runs(NEW) == ["web"] and d.where(ORIG) == ["web_old"],
+          f"note {_note}, said {_said!r}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
 # The dependent recreate (review of 303e4ee, scratchpad
 # f7rev/probes/dep.py): `docker run` created the new `web` and its start
 # was refused (a port in use), and the inspect of `web_old` got no
@@ -1324,7 +1425,9 @@ _langs = sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
 for key in ("recovery_restored_not_started",
             "recovery_restored_start_unanswered",
             "recovery_rollback_unfinished",
-            "recovery_restore_unanswered"):
+            "recovery_restore_unanswered",
+            "recovery_old_beside",
+            "recovery_kept_running_beside"):
     _en = json.load(open(os.path.join(APP, "lang", "en.json"),
                          encoding="utf-8")).get(key, "")
     _want = sorted(re.findall(r"\{\w+\}", _en))

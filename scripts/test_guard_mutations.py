@@ -15634,6 +15634,38 @@ GUARDED = [
      '        if False:\n'
      '            cid = bid\n',
      'test_rollback_flap.py'),
+    # Review of 84e1219: where `<name>` ran before that later update, or
+    # runs now, the start does for it what `_kept_alone` does and names
+    # `<name>_old` beside it.
+    ("…where <name> ran before that later update, the start starts it again",
+     'app/recovery.py',
+     '            if rec.get("ran") is True or _runs(backend, name) is True:\n',
+     '            if False:\n',
+     'test_rollback_flap.py'),
+    ("…and where it was started by hand since, says it runs",
+     'app/recovery.py',
+     '            if rec.get("ran") is True or _runs(backend, name) is True:\n',
+     '            if rec.get("ran") is True:\n',
+     'test_rollback_flap.py'),
+    ("…naming <name>_old beside it where <name> runs",
+     'app/recovery.py',
+     '                if not said:\n'
+     '                    return _t("recovery_kept_running_beside", name=label,\n',
+     '                if False:\n'
+     '                    return _t("recovery_kept_running_beside", name=label,\n',
+     'test_rollback_flap.py'),
+    ("…and beside a <name> started again or left stopped",
+     'app/recovery.py',
+     '                return f"{said} {_t(\'recovery_old_beside\', old=old_name)}"\n',
+     '                return said\n',
+     'test_rollback_flap.py'),
+    ("…but not while the note stays for the next start",
+     'app/recovery.py',
+     '                if read_inflight(config, host, path):\n'
+     '                    # The note stays (no answer); the next start says it.\n',
+     '                if False:\n'
+     '                    # The note stays (no answer); the next start says it.\n',
+     'test_rollback_flap.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

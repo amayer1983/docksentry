@@ -684,6 +684,8 @@
   "recovery_kept_started": "🔧 Un aggiornamento di {name} si è interrotto quando il suo host ha smesso di rispondere, e il container era rimasto fermo. È stato riavviato.",
   "recovery_kept_stopped": "⚠️ Un aggiornamento di {name} si è interrotto quando il suo host ha smesso di rispondere, e il container è fermo. Non è stato riavviato — serve una mano.",
   "recovery_kept_start_unanswered": "⚠️ Un aggiornamento di {name} si è interrotto quando il suo host ha smesso di rispondere, e il container era fermo. È stato inviato un avvio, ma l'host non ha risposto, quindi non si sa se è in esecuzione. Il prossimo avvio di Docksentry ricontrolla.",
+  "recovery_kept_running_beside": "⚠️ Un aggiornamento di {name} si è interrotto quando il suo host ha smesso di rispondere; il container è in esecuzione. `{old}`, quello di prima di un aggiornamento precedente, è ancora lì accanto e resta com'è. Controlla se tenerlo.",
+  "recovery_old_beside": "`{old}`, il container di prima di un aggiornamento precedente, è ancora lì accanto e resta com'è. Controlla se tenerlo.",
   "web_badge_newer_tt": "Fissato a {current}. Sul registry esiste la versione {newer} — Docksentry non ci passerà, perché continua a far girare il tag che hai fissato. Cambia il tag nel tuo file compose per spostarti.",
   "web_discord_bot_title": "Bot Discord (comandi slash)",
   "web_discord_bot_intro": "Facoltativo e separato dal webhook qui sopra. Un token bot consente a Docksentry di ricevere comandi in Discord — /status, /update, /logs e altri 19 — invece di inviare solo notifiche. Crea l'applicazione su discord.com/developers/applications.",

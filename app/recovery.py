@@ -270,6 +270,26 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             # hand, without naming the original beside it (review of
             # 3a7ffd0, measured with the stand-in daemon of
             # test_rollback_flap.py). Both stay, said as both.
+            #
+            # Except where `name` ran before that later update (`ran`)
+            # or runs now: "the new one may never have started" is not
+            # true of it, and the update message promised a restart
+            # within a day looks again. Said as both, `name` stayed
+            # stopped where the stop went through (review of 84e1219,
+            # measured with the same stand-in). So `name` as
+            # `_kept_alone` has it — started again, or found running —
+            # with `old_name` named beside it, since the earlier note
+            # that would have named it was carried into this one.
+            if rec.get("ran") is True or _runs(backend, name) is True:
+                said = _kept_alone(config, backend, rec, age, label, _t,
+                                   host, path)
+                if read_inflight(config, host, path):
+                    # The note stays (no answer); the next start says it.
+                    return said
+                if not said:
+                    return _t("recovery_kept_running_beside", name=label,
+                              old=old_name)
+                return f"{said} {_t('recovery_old_beside', old=old_name)}"
             clear_inflight(config, host, path)
             return _t("recovery_kept_both", name=label, old=old_name)
 

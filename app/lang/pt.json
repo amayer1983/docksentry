@@ -684,6 +684,8 @@
   "recovery_kept_started": "🔧 Uma atualização de {name} foi cortada quando o host deixou de responder, e o contentor ficou parado. Foi iniciado de novo.",
   "recovery_kept_stopped": "⚠️ Uma atualização de {name} foi cortada quando o host deixou de responder, e o contentor está parado. Não foi iniciado de novo — precisa de ajuda manual.",
   "recovery_kept_start_unanswered": "⚠️ Uma atualização de {name} foi cortada quando o host deixou de responder, e o contentor estava parado. Foi enviado um arranque, mas o host não respondeu, por isso não se sabe se está a correr. O próximo arranque do Docksentry volta a verificar.",
+  "recovery_kept_running_beside": "⚠️ Uma atualização de {name} foi cortada quando o host deixou de responder; o contentor está a correr. `{old}`, o de antes de uma atualização anterior, continua ao lado e fica como está. Verifique se o quer manter.",
+  "recovery_old_beside": "`{old}`, o contentor de antes de uma atualização anterior, continua ao lado e fica como está. Verifique se o quer manter.",
   "web_badge_newer_tt": "Fixado em {current}. A versão {newer} existe no registry — o Docksentry não muda para ela, porque mantém a correr a etiqueta que fixou. Mude a etiqueta no seu ficheiro compose para avançar.",
   "web_discord_bot_title": "Bot do Discord (comandos de barra)",
   "web_discord_bot_intro": "Opcional e separado do webhook acima. Um token de bot faz o Docksentry receber comandos no Discord — /status, /update, /logs e mais 19 — em vez de apenas enviar notificações. Crie a aplicação em discord.com/developers/applications.",
