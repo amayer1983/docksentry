@@ -672,6 +672,8 @@
   "monitor_oom_flag_no": "不是 OOM 终止 — 退出码另有原因。",
   "startup_hard_kill": "⚠️ 上一次运行是被杀掉的，而不是正常停止 — 没有记录到干净的关闭过程。退出码 137 通常意味着内核或运行时结束了它：请检查那段时间的主机内存和 CPU 负载。",
   "recovery_restored": "🔧 一次更新在切换过程中被中断。{name} 以备份名停在那里，现已恢复并启动。",
+  "recovery_restored_not_started": "⚠️ 一次更新在切换过程中被中断。{name} 以备份名停在那里，现已恢复，但没有启动。需要人工处理。",
+  "recovery_restored_start_unanswered": "⚠️ 一次更新在切换过程中被中断。{name} 以备份名停在那里，现已恢复，但主机没有响应启动命令，所以不确定它是否在运行。请检查一下。",
   "recovery_stale": "🔧 {name} 的一次更新在一天多以前被中断，`{old}` 仍然存在。未做处理 — 时间太久，安全起见不自动操作。",
   "recovery_failed": "⚠️ {name} 的一次更新被中断，且 `{old}` 无法自动恢复。需要人工处理。",
   "recovery_gone": "⚠️ {name} 的一次更新被中断，现在容器和它的备份都已不在了。",

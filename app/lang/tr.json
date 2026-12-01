@@ -672,6 +672,8 @@
   "monitor_oom_flag_no": "OOM sonlandırması değil — çıkış kodu başka bir şeyden geldi.",
   "startup_hard_kill": "⚠️ Önceki çalışma durdurulmak yerine öldürüldü — temiz bir kapanış kaydedilmedi. 137 çıkışı genelde çekirdeğin ya da çalışma zamanının sonlandırdığı anlamına gelir: o sıradaki ana makine belleğine ve CPU yüküne bakın.",
   "recovery_restored": "🔧 Bir güncelleme takas sırasında yarıda kesildi. {name} yedek adı altında durdurulmuş halde kalmıştı; geri getirildi ve başlatıldı.",
+  "recovery_restored_not_started": "⚠️ Bir güncelleme takas sırasında yarıda kesildi. {name} yedek adı altında durdurulmuş halde kalmıştı; geri getirildi ama başlamadı. Elle müdahale gerekiyor.",
+  "recovery_restored_start_unanswered": "⚠️ Bir güncelleme takas sırasında yarıda kesildi. {name} yedek adı altında durdurulmuş halde kalmıştı; geri getirildi ama sunucu başlatma komutuna yanıt vermedi, bu yüzden çalışıp çalışmadığı bilinmiyor. Kontrol edin.",
   "recovery_stale": "🔧 {name} güncellemesi bir günden uzun süre önce yarıda kesildi ve `{old}` hâlâ duruyor. Dokunulmadı — güvenle işlem yapmak için fazla eski.",
   "recovery_failed": "⚠️ {name} güncellemesi yarıda kesildi ve `{old}` kendiliğinden geri getirilemedi. Elle müdahale gerekiyor.",
   "recovery_gone": "⚠️ {name} güncellemesi yarıda kesildi ve ne konteyner ne de yedeği artık yerinde.",

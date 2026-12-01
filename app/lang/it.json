@@ -672,6 +672,8 @@
   "monitor_oom_flag_no": "Non è un kill per OOM — il codice di uscita viene da altro.",
   "startup_hard_kill": "⚠️ L'esecuzione precedente è stata uccisa invece che fermata — non è stato registrato alcuno spegnimento pulito. L'uscita 137 di solito significa che l'ha terminata il kernel o il runtime: controlla memoria e carico CPU dell'host in quel momento.",
   "recovery_restored": "🔧 Un aggiornamento è stato interrotto a metà scambio. {name} era rimasto fermo sotto un nome di backup ed è stato ripristinato e avviato.",
+  "recovery_restored_not_started": "⚠️ Un aggiornamento è stato interrotto a metà scambio. {name} era rimasto fermo sotto un nome di backup ed è stato ripristinato, ma non si è avviato. Serve una mano.",
+  "recovery_restored_start_unanswered": "⚠️ Un aggiornamento è stato interrotto a metà scambio. {name} era rimasto fermo sotto un nome di backup ed è stato ripristinato, ma l'host non ha risposto all'avvio, quindi non si sa se è in esecuzione. Controllalo.",
   "recovery_stale": "🔧 Un aggiornamento di {name} è stato interrotto più di un giorno fa e `{old}` è ancora lì. Non toccato — troppo vecchio per intervenire in sicurezza.",
   "recovery_failed": "⚠️ Un aggiornamento di {name} è stato interrotto e non è stato possibile ripristinare `{old}` automaticamente. Serve una mano.",
   "recovery_gone": "⚠️ Un aggiornamento di {name} è stato interrotto e non ci sono più né il container né il suo backup.",

@@ -46,8 +46,11 @@ ROOT = os.path.join(os.path.dirname(__file__), "..")
 class _Backend:
     """A host that remembers what it was asked to do."""
 
-    def __init__(self, existing=(), fail=(), raises=()):
+    def __init__(self, existing=(), fail=(), raises=(), deaf=(),
+                 ids=None):
         self.existing = set(existing)
+        self.deaf = set(deaf)        # names an inspect gets no answer for
+        self.ids = dict(ids or {})   # name → Id, where it matters
         self.fail = set(fail)        # verbs that return non-zero
         self.raises = set(raises)    # verbs that blow up
         self.did = []                # (verb, args…)
@@ -92,7 +95,11 @@ def _checker(backend):
     c.config = types.SimpleNamespace(docker_stop_timeout=10)
     c._debug = lambda *_a, **_k: None
     c._lifecycle_timeout = lambda: 30
-    c._container_exists = lambda n: n in backend.existing
+    # The rollback asks in three states (F7): an Id, "" for not there,
+    # None for no answer.
+    c._probe_id = lambda n: (
+        None if n in backend.deaf
+        else (backend.ids.get(n, "?") if n in backend.existing else ""))
     c._rename_container = lambda src, dst: (
         backend.rename(src, dst).returncode == 0)
     return c
@@ -112,6 +119,46 @@ checks["with no backup, nothing is touched"] = b.did == []
 checks["…and it says the rollback did not happen"] = restored is False
 checks["…and the container the user still has is still there"] = (
     "web" in b.existing)
+
+# ── 1b. no answer about the backup: do not guess (F7) ───────────────
+# `_container_exists` said "there" when its inspect got no answer, and on
+# a flapping link that removed the user's only `web`.
+b = _Backend(existing={"web"}, deaf={"web_old"})
+c = _checker(b)
+restored = c._rollback_to_old("web", "web_old")
+checks["with no answer whether a backup is there, nothing is touched"] = (
+    b.did == [] and restored is False and "web" in b.existing)
+checks["…and the backup is said to be possibly still under its name"] = (
+    getattr(c, "_rollback_left", None) == "web_old" and getattr(c, "_rollback_end", None) == "unknown")
+
+# A backup under another Id than the container this run renamed is an
+# earlier run's: never put in `web`'s place.
+b = _Backend(existing={"web", "web_old"}, ids={"web_old": "id-earlier"})
+c = _checker(b)
+restored = c._rollback_to_old("web", "web_old", expect_id="id-this",
+                              confirmed=False)
+checks["an earlier run's backup (another Id) is left alone"] = (
+    b.did == [] and restored is False and getattr(c, "_rollback_end", None) == "other")
+b = _Backend(existing={"web_old"}, ids={"web_old": "id-this"})
+restored = _checker(b)._rollback_to_old("web", "web_old", expect_id="id-this",
+                                        confirmed=False)
+checks["…this run's (same Id) is put back, rename confirmed or not"] = (
+    restored is True and ("rename", "web_old", "web") in b.did)
+# No Id to compare and the rename not confirmed: the backup is this
+# run's only where `web` is known to be gone.
+for _there, _want in (({"web", "web_old"}, False), ({"web_old"}, True)):
+    b = _Backend(existing=_there)
+    restored = _checker(b)._rollback_to_old("web", "web_old",
+                                            confirmed=False)
+    checks[f"no Id, rename not confirmed, `web` "
+           f"{'still there' if 'web' in _there else 'gone'}: "
+           f"{'put back' if _want else 'nothing touched'}"] = (
+        restored is _want and (bool(b.did) is _want))
+b = _Backend(existing={"web_old"}, deaf={"web"})
+c = _checker(b)
+restored = c._rollback_to_old("web", "web_old", confirmed=False)
+checks["…and no answer about `web`: nothing touched"] = (
+    b.did == [] and restored is False and getattr(c, "_rollback_end", None) == "unknown")
 
 # ── 2. the ordinary case ─────────────────────────────────────────────
 b = _Backend(existing={"web", "web_old"})
@@ -138,10 +185,16 @@ checks["a failed remove does not abandon the rollback"] = (
 
 # ── 4. the rename fails — stop, and admit it ─────────────────────────
 b = _Backend(existing={"web", "web_old"}, fail={"rename"})
-restored = _checker(b)._rollback_to_old("web", "web_old")
+c = _checker(b)
+restored = c._rollback_to_old("web", "web_old")
 checks["a failed rename ends the rollback"] = restored is False
 checks["…and nothing is started on top of the wreckage"] = (
     "start" not in _verbs(b))
+# The caller words its message from these: the backup is still under
+# its own name.
+checks["…and it says the backup is left as web_old"] = (
+    getattr(c, "_rollback_left", None) == "web_old"
+    and getattr(c, "_rollback_end", None) == "left")
 
 # ── 5. restored but not started ──────────────────────────────────────
 # Honesty matters more than the return value here: claiming a rollback

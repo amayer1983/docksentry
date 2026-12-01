@@ -28,6 +28,8 @@ When updates are found, you receive a Telegram message with image sizes, dates, 
 5. On success: remove the backup and log the update to history
 6. On failure: **automatically roll back** to the previous container
 
+The rollback only removes the new container and renames the backup back when the host confirms the backup is there and is the one this update renamed. If the host doesn't answer that question, or the `<name>_old` it finds is an older leftover, nothing is removed or renamed: the result says where the container is, and a restart of Docksentry within a day looks again. "Rolled back" is only said when the old container is back under its name and its start was answered; otherwise the result says it was put back but didn't start, or that the start got no answer.
+
 ## Auto-Update Mode
 
 Containers set to auto-update (`/autoupdate nginx` or via Web UI toggle) are updated automatically during scheduled checks — no confirmation needed. The bot sends a summary after completion. All other containers still show the usual notification with buttons.

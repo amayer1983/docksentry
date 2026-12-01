@@ -260,6 +260,16 @@ def recover_interrupted_update(config, backend, t=None, host=None,
         # of af4aff3, measured). It is left alone either way.
         backup = old_name in present and rec.get("rename_sent") is not False
 
+        if live and backup and path and _is(backend, name, rec.get("id")):
+            # Both names, and `name` is still the container the update
+            # started from: its rename never happened, and `old_name` is
+            # an earlier run's (the daemon cannot rename onto a name in
+            # use). Said "the new one may never have started" and left
+            # `name` stopped (F7, measured with the stand-in daemon of
+            # test_rollback_flap.py). Looked at alone instead.
+            return _kept_alone(config, backend, rec, age, label, _t,
+                               host, path)
+
         if live and backup and path:
             # A kept note: the host stopped answering mid-update, and
             # `docker run` may have reached the daemon before it did —
@@ -317,8 +327,23 @@ def recover_interrupted_update(config, backend, t=None, host=None,
         if getattr(r, "returncode", 1) != 0:
             clear_inflight(config, host, path)
             return _t("recovery_failed", name=label, old=old_name)
-        backend.run(["start", name], timeout=60)
+        # "Restored and started" only where the start said so (F7). A
+        # start the daemon refused read as a running container; one that
+        # got no answer said `old_name` could not be restored, after it
+        # had been (both measured with the stand-in daemon of
+        # test_rollback_flap.py).
+        try:
+            s = backend.run(["start", name], timeout=60)
+        except subprocess.TimeoutExpired as e:
+            print(f"Recovery of {label}: restored, the start got no answer "
+                  f"({str(e)[:200]})")
+            clear_inflight(config, host, path)
+            return _t("recovery_restored_start_unanswered", name=label)
         clear_inflight(config, host, path)
+        if getattr(s, "returncode", 1) != 0:
+            print(f"Recovery of {label}: restored, the start was refused "
+                  f"({str(getattr(s, 'stderr', '') or '')[:200]})")
+            return _t("recovery_restored_not_started", name=label)
         return _t("recovery_restored", name=label)
     except Exception as e:                                  # pragma: no cover
         clear_inflight(config, host, path)
@@ -379,6 +404,19 @@ def _kept_alone(config, backend, rec, age, label, _t, host, path):
             return _t("recovery_kept_started", name=label)
     clear_inflight(config, host, path)
     return _t("recovery_kept_stopped", name=label)
+
+
+def _is(backend, name, cid):
+    """Is `name` the container with Id `cid`? False where there is no
+    Id to compare, or no answer."""
+    if not cid:
+        return False
+    try:
+        r = backend.run(["inspect", "--format", "{{.Id}}", name], timeout=30)
+    except Exception:                                       # noqa: BLE001
+        return False
+    return (getattr(r, "returncode", 1) == 0
+            and (getattr(r, "stdout", "") or "").strip() == cid)
 
 
 def _names(backend):

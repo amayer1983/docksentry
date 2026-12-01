@@ -672,6 +672,8 @@
   "monitor_oom_flag_no": "Não foi por falta de memória — o código de saída veio de outra coisa.",
   "startup_hard_kill": "⚠️ A execução anterior foi terminada à força em vez de parada — não ficou registado um encerramento limpo. O código 137 costuma significar que foi o kernel ou o runtime a acabar com ela: verifique a memória e a carga de CPU do host por essa altura.",
   "recovery_restored": "🔧 Uma atualização foi interrompida a meio da troca. {name} tinha ficado parado com um nome de backup e foi reposto e iniciado.",
+  "recovery_restored_not_started": "⚠️ Uma atualização foi interrompida a meio da troca. {name} tinha ficado parado com um nome de backup e foi reposto, mas não arrancou. Precisa de ajuda manual.",
+  "recovery_restored_start_unanswered": "⚠️ Uma atualização foi interrompida a meio da troca. {name} tinha ficado parado com um nome de backup e foi reposto, mas o host não respondeu ao arranque, por isso não se sabe se está a correr. Verifique-o.",
   "recovery_stale": "🔧 Uma atualização de {name} foi interrompida há mais de um dia e `{old}` ainda lá está. Não foi tocado — demasiado antigo para se agir com segurança.",
   "recovery_failed": "⚠️ Uma atualização de {name} foi interrompida e não foi possível repor `{old}` automaticamente. Precisa de ajuda manual.",
   "recovery_gone": "⚠️ Uma atualização de {name} foi interrompida e já não existe nem o contentor nem o seu backup.",

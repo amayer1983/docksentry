@@ -725,18 +725,34 @@ try:
           ok is False and not kept and "renamed to" not in msg
           and "within a day" not in msg,
           f"ok {ok!r}, kept {kept}, msg {msg!r}")
-    # A host that answers and refuses the rename back: not this case. The
-    # journal goes as before — kept, the next start would find whatever
-    # holds `web` and remove the backup.
+    # A host that answers and refuses the rename back. Until F7 the
+    # journal went and the message was the error alone, with `web` left
+    # stopped as `web_old` and nothing looking again. The note is kept
+    # now (a kept note, not the host's journal: where both names are
+    # there, the start leaves both), the message says where `web` is,
+    # and the next start puts it back.
     _data3 = tempfile.mkdtemp(prefix="f1-a17-", dir=_data)
-    ok, msg, kept = standalone(
-        Link(cut=False, fail_run=RuntimeError("no such image"),
-             refuse_back=True), _data3)
-    check("…and a host that answers but refuses the rename back keeps the "
-          "old way: no journal left, no such clause",
-          ok is False and not kept and "renamed to" not in msg
-          and "stopped, as" not in msg and "within a day" not in msg,
+    _l3 = Link(cut=False, fail_run=RuntimeError("no such image"),
+               refuse_back=True)
+    ok, msg, kept = standalone(_l3, _data3)
+    check("…and a host that answers but refuses the rename back: the note "
+          "is kept, and the message says `web_old` is left stopped",
+          ok is False and kept and "renamed to" not in msg
+          and "`web_old` could not be put back as `web` and is left "
+              "stopped" in msg and "within a day" in msg,
           f"ok {ok!r}, kept {kept}, msg {msg!r}")
+    _l3.refuse_back = False
+    _cfg3 = types.SimpleNamespace(
+        inflight_file=os.path.join(_data3, "update_inflight.json"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        said = recovery.recover_interrupted_updates(
+            _cfg3, [types.SimpleNamespace(name="nas", backend=_l3)], en)
+    check("…and the next start puts it back",
+          said == en("recovery_restored", name="web @nas")
+          and "web" in _l3.names and "web_old" not in _l3.names
+          and notes(_data3) == {},
+          f"said {said!r}, names {sorted(_l3.names)}, notes "
+          f"{notes(_data3)}")
 finally:
     shutil.rmtree(_data, ignore_errors=True)
 

@@ -672,6 +672,8 @@
   "monitor_oom_flag_no": "No fue una muerte por OOM — el código de salida vino de otra cosa.",
   "startup_hard_kill": "⚠️ La ejecución anterior fue matada, no detenida — no se registró un apagado limpio. El código 137 suele significar que la terminó el kernel o el runtime: revisa la memoria y la carga de CPU del host en ese momento.",
   "recovery_restored": "🔧 Una actualización se interrumpió a mitad del cambio. {name} quedó parado con un nombre de copia y se ha restaurado e iniciado.",
+  "recovery_restored_not_started": "⚠️ Una actualización se interrumpió a mitad del cambio. {name} quedó parado con un nombre de copia y se ha restaurado, pero no arrancó. Necesita una mano.",
+  "recovery_restored_start_unanswered": "⚠️ Una actualización se interrumpió a mitad del cambio. {name} quedó parado con un nombre de copia y se ha restaurado, pero el host no respondió al arranque, así que no se sabe si está en marcha. Compruébalo.",
   "recovery_stale": "🔧 Una actualización de {name} se interrumpió hace más de un día y `{old}` sigue ahí. No se ha tocado: es demasiado antiguo para actuar sobre él con seguridad.",
   "recovery_failed": "⚠️ Una actualización de {name} se interrumpió y `{old}` no se pudo restaurar automáticamente. Necesita una mano.",
   "recovery_gone": "⚠️ Una actualización de {name} se interrumpió y ya no están ni el contenedor ni su copia.",

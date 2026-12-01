@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""The rollback never removes the only copy of a container (F7).
+
+A flapping link: single calls time out, the ones around them answer.
+Measured on 69db614 with a stand-in daemon and the real
+`_update_standalone`: `rename web web_old` and `inspect web_old` ran
+into the timeout without reaching the daemon, everything else
+answered. The rollback took the unanswered inspect for "the backup is
+there" (`_container_exists` says yes when in doubt), sent `rm -f web`,
+and the user's only `web` was gone; the next start said that neither
+the container nor its backup is there any more.
+
+The rollback asks in three states now — there, not there, no answer —
+and removes and renames only when `<name>_old` is known to be there
+and known to be this run's backup: a `web_old` an earlier run left is
+never promoted to `web`. With no answer nothing is touched, the note
+stays for the next start, and the message says what is known.
+
+The matrix: which call runs into the timeout {the rename, the inspect
+of `web_old`, the remove, the rename back, the start} — each lost on
+the way or answered and the answer lost — × what made the update roll
+back {its own rename timed out, not received / received; the new
+container failed its health check} × an older `web_old` there before
+the update {no, yes}. In each cell:
+
+  * a copy of the original container exists at the end, after the
+    update and after the next start;
+  * the update message fits what is there: "rolled back" only where the
+    original runs under its name again, and where it does not, the
+    message says where it is;
+  * the next start keeps what the message promised, never removes the
+    original, and never leaves it stopped without a word.
+
+Then the restore branch of the start: "restored and started" only where
+the start answered.
+
+What is real: `_update_standalone` with its real rollback, rename
+helper, stop, journal and kept notes; `recovery` at the next start; the
+language files. Stood in: the daemon (a dict of containers with their
+Ids) and the parts of the update that read images.
+
+Exits non-zero on any failure.
+"""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+APP = os.path.join(HERE, "..", "app")
+sys.path.insert(0, APP)
+
+import recovery                                             # noqa: E402
+import update_checker                                       # noqa: E402
+from i18n import get_translator                             # noqa: E402
+from update_checker import UpdateChecker                    # noqa: E402
+
+checks = {}
+en = get_translator("en")
+
+
+def check(label, ok, why=""):
+    checks[label] = bool(ok)
+    if not ok and why:
+        print(f"      → {label}: {why}")
+
+
+def R(rc=0, out="", err=""):
+    return types.SimpleNamespace(returncode=rc, stdout=out, stderr=err)
+
+
+ORIG, STALE, NEW = "id-web-original", "id-web-earlier", "id-web-new"
+
+
+class Flaky:
+    """nas over a flapping link. `cuts` maps a call — (verb, target) —
+    to how it times out, once: "lost" (it never reached the daemon) or
+    "reply" (the daemon did it, the answer was lost). Every other call
+    answers. `refuse` holds calls the daemon refuses once (rc 1)."""
+    name = "nas"
+
+    def __init__(self, cuts=None, stale=False, refuse=()):
+        self.cuts = dict(cuts or {})
+        self.refuse = set(refuse)
+        self.state = {"web": ["running", ORIG]}
+        if stale:
+            self.state["web_old"] = ["exited", STALE]
+        self.calls = []
+
+    def _do(self, verb, target, act):
+        self.calls.append((verb, target))
+        how = self.cuts.pop((verb, target), None)
+        if how == "lost":
+            raise subprocess.TimeoutExpired(
+                ["docker", "-H", "ssh://nas", verb, target], 30)
+        if (verb, target) in self.refuse:
+            self.refuse.discard((verb, target))
+            return R(1, "", f"Error: could not {verb} {target}")
+        r = act()
+        if how == "reply":
+            raise subprocess.TimeoutExpired(
+                ["docker", "-H", "ssh://nas", verb, target], 30)
+        return r
+
+    def _set(self, n, s):
+        if n not in self.state:
+            return R(1, "", f"Error: No such container: {n}")
+        self.state[n][0] = s
+        return R()
+
+    def stop(self, n, **k):
+        return self._do("stop", n, lambda: self._set(n, "exited"))
+
+    def kill(self, n, **k):
+        return self._do("kill", n, lambda: self._set(n, "exited"))
+
+    def start(self, n, **k):
+        return self._do("start", n, lambda: self._set(n, "running"))
+
+    def pull(self, *a, **k):
+        return self._do("pull", "", lambda: R())
+
+    def ps(self, **k):
+        return self._do("ps", "", lambda: R(
+            0, "\n".join(sorted(self.state)) + "\n"))
+
+    def rm(self, n, **k):
+        def act():
+            self.state.pop(n, None)
+            return R()
+        return self._do("rm", n, act)
+
+    def rename(self, src, dst, **k):
+        def act():
+            if src not in self.state or dst in self.state:
+                return R(1, "", "Error: name in use or missing")
+            self.state[dst] = self.state.pop(src)
+            return R()
+        return self._do("rename", src, act)
+
+    def run(self, args, timeout=None):
+        verb = args[0] if args else "?"
+        target = args[-1] if args else ""
+        if verb == "run":
+            def act():
+                self.state[target] = ["running", NEW]
+                return R()
+            return self._do("run", target, act)
+        if verb == "start":
+            return self.start(target)
+        if verb == "inspect" and "--format" in args:
+            fmt = args[args.index("--format") + 1]
+
+            def act():
+                if target not in self.state:
+                    return R(1, "", f"Error: No such object: {target}")
+                s, cid = self.state[target]
+                if fmt == "{{.State.Running}}":
+                    return R(0, "true\n" if s == "running" else "false\n")
+                if fmt == "{{.State.ExitCode}}":
+                    return R(0, "0\n")
+                if fmt == "{{.Id}}":
+                    return R(0, cid + "\n")
+                return R(0, "\n")
+            return self._do("inspect", target, act)
+        if verb == "inspect":
+            def act():
+                s, cid = self.state["web"]
+                return R(0, json.dumps([{
+                    "Id": cid, "Name": "/web",
+                    "State": {"Running": s == "running"},
+                    "Config": {"Image": "nginx:1.25", "Env": [],
+                               "Labels": {}},
+                    "HostConfig": {"RestartPolicy": {"Name": "no"},
+                                   "Binds": [], "PortBindings": {}},
+                    "Mounts": []}]))
+            return self._do("inspect-json", target, act)
+        return self._do(verb, target, lambda: R())
+
+    # What is there, by Id.
+    def where(self, cid):
+        return [n for n, (s, i) in self.state.items() if i == cid]
+
+    def runs(self, cid):
+        return [n for n, (s, i) in self.state.items()
+                if i == cid and s == "running"]
+
+
+def notes(data):
+    return sorted(f for f in os.listdir(data) if f.startswith(
+        "update_inflight"))
+
+
+def update_on(d, data, health="healthy"):
+    """The real `_update_standalone` of `web` on `d`, notes under
+    `data`; `health` is what the new container's health check says."""
+    c = UpdateChecker.__new__(UpdateChecker)
+    c.config = types.SimpleNamespace(
+        docker_stop_timeout=10, container_cli="docker", debug=False,
+        inflight_file=os.path.join(data, "update_inflight.json"))
+    c._backend = d
+    for n in ("_debug", "_trace", "_save_history",
+              "_attach_extra_networks"):
+        setattr(c, n, lambda *a, **k: None)
+    c._lifecycle_timeout = lambda: 30
+    c._get_image_defaults = lambda img: {}
+    c._image_config = lambda img: {}
+    c._cgroup_version = lambda backend: 2
+    c._build_run_args = lambda *a, **k: ["docker", "run", "-d", "web"]
+    c._before_ref = lambda n, i: i
+    c._layer_farewell = lambda n: ""
+    c._tail_logs = lambda n, lines=10: ""
+    c._health_output = lambda n: ""
+    c._verify_running_image = lambda n, i: (
+        health != "mismatch", "`web` is still running the old image")
+    c._wait_healthy = lambda name, **kw: (health, "running", health)
+    c._format_version_arrow = lambda a, b: ""
+    c._audit_inspect_coverage = lambda config: None
+    sleep = update_checker.time.sleep
+    update_checker.time.sleep = lambda s: None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return c._update_standalone("web", "nginx:1.26")
+    except Exception as e:                          # noqa: BLE001
+        return None, f"raised {type(e).__name__}: {e}"
+    finally:
+        update_checker.time.sleep = sleep
+
+
+def start_on(d, data):
+    cfg = types.SimpleNamespace(
+        inflight_file=os.path.join(data, "update_inflight.json"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        return recovery.recover_interrupted_updates(
+            cfg, [types.SimpleNamespace(name="nas", backend=d)], en)
+
+
+PROMISE = "a restart of Docksentry within a day looks again"
+
+
+def claim(msg):
+    """What the update message says about the original container, as a
+    test on the daemon `d`, or None when it says nothing about it."""
+    if "stopped under its name" in msg:
+        return "under `web`, stopped", (
+            lambda d: d.where(ORIG) == ["web"] and not d.runs(ORIG))
+    if "did not start again" in msg:
+        return "put back as `web`, not running", (
+            lambda d: d.where(ORIG) == ["web"] and not d.runs(ORIG))
+    if "did not answer its start" in msg:
+        return "put back as `web`", (lambda d: d.where(ORIG) == ["web"])
+    if "nothing was removed or renamed" in msg:
+        # Not rolled back after a rename that was confirmed: the
+        # original is the backup.
+        return "stopped as `web_old`", (
+            lambda d: d.where(ORIG) == ["web_old"] and not d.runs(ORIG))
+    if ("stopped, as `web` or as `web_old`" in msg
+            or "could not be put back" in msg
+            or "renamed to `web_old`, so it may be stopped" in msg):
+        return "stopped, as `web` or `web_old`", (
+            lambda d: d.where(ORIG) in (["web"], ["web_old"])
+            and not d.runs(ORIG))
+    if msg.endswith("— rolled back") or " — " not in msg:
+        # "rolled back", or an error that says nothing more: the
+        # original must be running under its name again.
+        return "running as `web`", (
+            lambda d: d.runs(ORIG) == ["web"] and "web_old" not in d.state)
+    return None, None
+
+
+def cell(cuts, stale=False, health="healthy", refuse=()):
+    data = tempfile.mkdtemp(prefix="f7-cell-")
+    try:
+        d = Flaky(cuts, stale=stale, refuse=refuse)
+        ok, msg = update_on(d, data, health=health)
+        msg = str(msg)
+        out = {"ok": ok, "msg": msg, "kept": bool(notes(data)),
+               "where": d.where(ORIG), "runs": d.runs(ORIG),
+               "names": sorted(d.state), "stale": d.where(STALE),
+               "calls": list(d.calls)}
+        what, fits = claim(msg)
+        out["claim"] = what
+        out["fits"] = bool(fits and fits(d))
+        d.cuts.clear()
+        d.refuse.clear()
+        out["said"] = start_on(d, data)
+        out["then_where"] = d.where(ORIG)
+        out["then_runs"] = d.runs(ORIG)
+        out["then_names"] = sorted(d.state)
+        out["then_stale"] = d.where(STALE)
+        out["left"] = bool(notes(data))
+        return out
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+
+# ── 1. The probe, as measured ───────────────────────────────────────────
+_c = cell({("rename", "web"): "lost", ("inspect", "web_old"): "lost"})
+check("the flap probe: the rename and the inspect of `web_old` time out "
+      "— `web` is not removed",
+      _c["where"] == ["web"],
+      f"names {_c['names']}, msg {_c['msg']!r}")
+check("…the note stays and the next start brings it back",
+      _c["kept"] and _c["then_runs"] == ["web"]
+      and _c["said"] == en("recovery_kept_started", name="web @nas"),
+      f"kept {_c['kept']}, said {_c['said']!r}, runs {_c['then_runs']}")
+
+# ── 2. The matrix ───────────────────────────────────────────────────────
+CALLS = [
+    ("the rename", ("rename", "web")),
+    ("the inspect of `web_old`", ("inspect", "web_old")),
+    ("the remove", ("rm", "web")),
+    ("the rename back", ("rename", "web_old")),
+    ("the start", ("start", "web")),
+]
+TRIGGERS = [
+    # (label, cuts that make the update roll back, health)
+    ("its rename timed out, not received", {("rename", "web"): "lost"},
+     "healthy"),
+    ("its rename timed out, received", {("rename", "web"): "reply"},
+     "healthy"),
+    ("the new container failed its health check", {}, "unhealthy"),
+    ("the daemon refused the new container", {}, "refused"),
+    ("the new container runs the old image", {}, "mismatch"),
+]
+_rows = []
+for call_label, call in CALLS:
+    # The start also refused outright: "rolled back" was said whatever
+    # the start answered.
+    hows = (("lost", "reply", "refused") if call == ("start", "web")
+            else ("lost", "reply"))
+    for how in hows:
+        triggers = (TRIGGERS if call != ("rename", "web")
+                    else [("it timed out", {}, "healthy")])
+        for trig_label, trig_cuts, health in triggers:
+            for stale in (False, True):
+                cuts = dict(trig_cuts)
+                if how != "refused":
+                    cuts[call] = how
+                # An older `web_old` survives to the rollback only where
+                # the daemon refused to clear it; then a rename of `web`
+                # onto it is refused as well, and only a rename that
+                # timed out still reaches the rollback.
+                refuse = set()
+                if stale and ("rename", "web") in cuts:
+                    refuse.add(("rm", "web_old"))
+                if health == "refused":
+                    refuse.add(("run", "web"))
+                if how == "refused":
+                    refuse.add(call)
+                label = (f"{call_label} {how}, rollback because "
+                         f"{trig_label}, older `web_old` "
+                         f"{'there' if stale else 'not there'}")
+                _rows.append((label, cell(cuts, stale=stale, health=health,
+                                          refuse=refuse)))
+
+for label, c in _rows:
+    check(f"{label}: a copy of the original is there after the update "
+          f"and after the next start",
+          c["where"] and c["then_where"],
+          f"after update {c['names']}, after start {c['then_names']}, "
+          f"msg {c['msg']!r}")
+    check(f"{label}: the message fits what is there",
+          c["claim"] is not None and c["fits"],
+          f"claims {c['claim']!r}, original under {c['where']} running "
+          f"{c['runs']}, names {c['names']}, msg {c['msg']!r}")
+    check(f"{label}: an older `web_old` is never put in `web`'s place, "
+          f"by the update or by the next start",
+          "web" not in c["stale"] and "web" not in c["then_stale"],
+          f"older one under {c['stale']}, after start {c['then_stale']}")
+    if "inspect of `web_old`" in label:
+        _after = c["calls"][c["calls"].index(("inspect", "web_old")) + 1:]
+        check(f"{label}: with no answer whether `web_old` is there, "
+              f"nothing is removed or renamed",
+              ("rm", "web") not in _after
+              and ("rename", "web_old") not in _after,
+              f"calls after the inspect {_after}")
+    promised = PROMISE in c["msg"]
+    check(f"{label}: the next start keeps what the message promised",
+          (not promised or (c["kept"] and (c["said"]
+                                           or c["then_runs"] == ["web"])))
+          and (promised or c["claim"] != "running as `web`"
+               or (c["said"] == "" and c["then_runs"] == ["web"]))
+          and not c["left"],
+          f"promised {promised}, kept {c['kept']}, said {c['said']!r}, "
+          f"runs {c['then_runs']}, note left {c['left']}")
+    if c["stale"] == ["web_old"] and c["where"] == ["web"] \
+            and not c["runs"]:
+        check(f"{label}: the original stopped beside an older `web_old` — "
+              f"the next start starts the original and leaves the older "
+              f"one",
+              c["said"] == en("recovery_kept_started", name="web @nas")
+              and c["then_runs"] == ["web"]
+              and c["then_stale"] == ["web_old"],
+              f"said {c['said']!r}, runs {c['then_runs']}, older one "
+              f"{c['then_stale']}")
+    check(f"{label}: where the original ends stopped, something said so",
+          c["then_runs"] == ["web"] or c["said"]
+          or (c["claim"] or "").endswith("stopped")
+          or "did not start again" in c["msg"],
+          f"said {c['said']!r}, runs {c['then_runs']}, msg {c['msg']!r}")
+
+if os.environ.get("F7_MATRIX"):
+    for label, c in _rows:
+        print(f"{label}\n  update: {c['msg']!r}\n  original under "
+              f"{c['where']} running {c['runs']}, names {c['names']}, "
+              f"kept {c['kept']}\n  start: said {c['said']!r}, original "
+              f"under {c['then_where']} running {c['then_runs']}, names "
+              f"{c['then_names']}, note left {c['left']}")
+
+# ── 2b. The dependent recreate ──────────────────────────────────────────
+# A `--rm` sidecar vanishes at its stop, so nothing is renamed; the clear
+# of an earlier `web_old` was refused and the new container too. The
+# rollback renamed the earlier one into `web`'s place and started it.
+class Vanishing(Flaky):
+    def stop(self, n, **k):
+        r = super().stop(n, **k)
+        if n == "web":
+            self.state.pop("web", None)
+        return r
+
+
+d = Vanishing(stale=True, refuse={("rm", "web_old"), ("run", "web")})
+c = UpdateChecker.__new__(UpdateChecker)
+c.config = types.SimpleNamespace(docker_stop_timeout=10, debug=False)
+c._backend = d
+for n in ("_debug", "_trace"):
+    setattr(c, n, lambda *a, **k: None)
+c._lifecycle_timeout = lambda: 30
+c._get_image_defaults = lambda img: {}
+c._image_config = lambda img: {}
+c._cgroup_version = lambda backend: 2
+c._build_run_args = lambda *a, **k: ["docker", "run", "-d", "web"]
+with contextlib.redirect_stdout(io.StringIO()):
+    _r = c.recreate_dependent("web", "gluetun")
+check("a dependent recreate that renamed nothing does not put an earlier "
+      "`web_old` in `web`'s place",
+      d.where(STALE) == ["web_old"] and "web" not in d.state,
+      f"returned {_r!r}, names {sorted(d.state)}, earlier one under "
+      f"{d.where(STALE)}")
+
+# ── 3. The restore branch of the start ──────────────────────────────────
+# A note, only `web_old` there: the start renames it back and starts it.
+# It said "restored and started" without reading the start's answer.
+for kept in (False, True):
+    for how, key in ((None, "recovery_restored"),
+                     ("refused", "recovery_restored_not_started"),
+                     ("lost", "recovery_restored_start_unanswered"),
+                     ("reply", "recovery_restored_start_unanswered")):
+        data = tempfile.mkdtemp(prefix="f7-start-")
+        try:
+            cfg = types.SimpleNamespace(
+                inflight_file=os.path.join(data, "update_inflight.json"))
+            path = (recovery.kept_path(cfg, "nas", "web") if kept
+                    else recovery.inflight_path(cfg, "nas"))
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"name": "web", "old_name": "web_old",
+                           "host": "nas", "ran": True,
+                           "ts": __import__("time").time()}, f)
+            d = Flaky()
+            d.state = {"web_old": ["exited", ORIG]}
+            if how == "refused":
+                d.refuse.add(("start", "web"))
+            elif how:
+                d.cuts[("start", "web")] = how
+            said = start_on(d, data)
+            want = en(key, name="web @nas")
+            check(f"the start restores `web` from a "
+                  f"{'kept note' if kept else 'journal'}, its start "
+                  f"{how or 'answered'}: says {key}",
+                  said == want and d.where(ORIG) == ["web"],
+                  f"said {said!r}, names {sorted(d.state)}")
+        finally:
+            shutil.rmtree(data, ignore_errors=True)
+
+# Every language says it, with the same placeholders as English.
+import re                                                   # noqa: E402
+_langs = sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
+                if f.endswith(".json"))
+for key in ("recovery_restored_not_started",
+            "recovery_restored_start_unanswered"):
+    _en = json.load(open(os.path.join(APP, "lang", "en.json"),
+                         encoding="utf-8")).get(key, "")
+    _want = sorted(re.findall(r"\{\w+\}", _en))
+    _bad = []
+    for lang in _langs:
+        s = json.load(open(os.path.join(APP, "lang", f"{lang}.json"),
+                           encoding="utf-8")).get(key)
+        if not s or sorted(re.findall(r"\{\w+\}", s)) != _want:
+            _bad.append(lang)
+    check(f"{key} in all {len(_langs)} languages, placeholders as in "
+          f"English", _en and not _bad, f"missing or off: {_bad}")
+
+print()
+failed = [k for k, v in checks.items() if not v]
+for k, v in checks.items():
+    print(f"  {'✅' if v else '❌'} {k}")
+print(f"\n{len(checks) - len(failed)}/{len(checks)} passed")
+print("FAIL" if failed else "PASS")
+sys.exit(1 if failed else 0)

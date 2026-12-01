@@ -2445,7 +2445,7 @@ class UpdateChecker:
         return out
 
     def _mark_inflight(self, name, old_name, image, ran=None,
-                       rename_sent=None):
+                       rename_sent=None, cid=""):
         """Record that this container is between its two names.
 
         Best-effort: a failed write must never stop the update it was
@@ -2461,6 +2461,10 @@ class UpdateChecker:
         after the stop, before any rename was sent. A `<name>_old` the
         next start finds then is not this update's backup, but one left
         from an earlier run (review of af4aff3).
+
+        `cid`: the Id `name` had before the update. A start that finds
+        both names tells by it whether `name` is still the container the
+        update started from (F7).
         """
         try:
             from container_store import atomic_write_json
@@ -2475,6 +2479,8 @@ class UpdateChecker:
                     rec["ran"] = bool(ran)
                 if rename_sent is not None:
                     rec["rename_sent"] = bool(rename_sent)
+                if cid:
+                    rec["id"] = cid
                 atomic_write_json(path, rec)
         except Exception as e:
             self._debug(f"  Could not journal the in-flight update: {e}")
@@ -2808,7 +2814,8 @@ class UpdateChecker:
             # don't trigger a spurious recreate of a container that's fine.
             return True
 
-    def _rollback_to_old(self, name, old_name):
+    def _rollback_to_old(self, name, old_name, expect_id="",
+                         confirmed=True):
         """Restore the pre-update container after a failed recreate.
 
         Single source of truth for all rollback paths (run-failed,
@@ -2830,15 +2837,56 @@ class UpdateChecker:
              or wedged container — then rename the backup into place and
              start it.
 
+        Three answers about the backup, not two (F7). This asked
+        `_container_exists`, which says "there" when its inspect gets no
+        answer. On a flapping link — the rename of `name` and the inspect
+        of `old_name` timed out, everything else answered — that sent
+        `rm -f name` at the user's only container (measured on 69db614
+        with a stand-in daemon and the real `_update_standalone`). And
+        with a `<name>_old` an earlier run left, which the daemon would
+        not clear, a rename of `name` that timed out was enough: the
+        current `name` was removed and the earlier one renamed into its
+        place and started (test_rollback_flap.py on the same commit).
+        Now the remove and the rename back go out only
+        when `old_name` is known to be there and known to be this run's
+        backup; with no answer nothing is touched.
+
+        `expect_id`: the Id `name` had before this run renamed it; a
+        backup under another Id is an earlier run's. `confirmed`: whether
+        this run's rename is known to have happened. Without both, the
+        backup counts as this run's only when `name` is known to be gone
+        (the daemon cannot rename onto a name in use).
+
         Returns True when the old container was restored and started.
         `self._rollback_left` is `old_name` afterwards when the backup is
         still under that name because the rename back did not happen (or
-        could not be confirmed), None otherwise.
+        could not be confirmed), or may be because the host did not say,
+        None otherwise. `self._rollback_end` names how it ended, for
+        `_rollback_words`: "restored", "not_started", "start_unanswered",
+        "left", "unknown", "other" or "none".
         """
         self._rollback_left = None
-        if not self._container_exists(old_name):
+        self._rollback_end = "none"
+        got = self._probe_id(old_name)
+        if got is None:
+            self._debug(f"  Rollback: no answer whether {old_name} is "
+                        f"there — nothing removed, nothing renamed")
+            self._rollback_left, self._rollback_end = old_name, "unknown"
+            return False
+        if not got:
             self._debug(f"  Rollback: no {old_name} backup to restore — "
                         f"leaving {name} untouched")
+            return False
+        ours = self._backup_ours(name, got, expect_id, confirmed)
+        if ours is None:
+            self._debug(f"  Rollback: no answer whether {name} is still "
+                        f"there — nothing removed, nothing renamed")
+            self._rollback_left, self._rollback_end = old_name, "unknown"
+            return False
+        if not ours:
+            self._debug(f"  Rollback: {old_name} is not this run's backup "
+                        f"— nothing removed, nothing renamed")
+            self._rollback_end = "other"
             return False
         # -f so a wedged/running broken new container can't block the
         # rename the way the old non-forced `docker rm` did.
@@ -2861,17 +2909,23 @@ class UpdateChecker:
         if not self._rename_container(old_name, name):
             self._debug(f"  Rollback: could not restore {old_name} → {name}")
             self._rollback_left = old_name
+            self._rollback_end = "left"
             return False
         try:
             start = self.backend.start(name,
                                        timeout=self._lifecycle_timeout())
             ok = start.returncode == 0
+            self._rollback_end = "restored" if ok else "not_started"
         except subprocess.SubprocessError as e:
             # Restored but not started. Say so honestly rather than
             # claiming a rollback that left the service down — and never
             # raise, or the caller's own cleanup is skipped again.
             self._debug(f"  Rollback: restored {name} but start failed ({e})")
             ok = False
+            self._rollback_end = (
+                "start_unanswered"
+                if isinstance(e, subprocess.TimeoutExpired)
+                else "not_started")
         self._debug(f"  Rollback: restored {old_name} → {name} "
                     f"({'started' if ok else 'start failed'})")
         if ok:
@@ -2879,6 +2933,54 @@ class UpdateChecker:
             # cut-off update kept for it has nothing left to promise.
             self._drop_kept(name)
         return ok
+
+    def _backup_ours(self, name, got, expect_id, confirmed):
+        """Is the `<name>_old` with Id `got` this run's backup? True,
+        False, or None when the host did not say (`_rollback_to_old`)."""
+        if expect_id and got != "?":
+            return got == expect_id
+        if confirmed:
+            return True
+        there = self._container_probe(name)
+        return None if there is None else not there
+
+    def _rollback_words(self, name, old_name, back):
+        """How the rollback just run ended — `back`, what it returned, and
+        `self._rollback_end` — as the end of the update message, from
+        " — ". Keeps the note for the next start where that start has
+        something to look at.
+
+        "Rolled back" was said whatever the rollback did: with the remove
+        unanswered and the new container still holding the name, the
+        backup stayed `<name>_old`, the message said "rolled back", and
+        the next start took the new container for a finished swap and
+        removed the backup; with the start unanswered `name` stayed
+        stopped and nothing said so (both measured with the stand-in
+        daemon of test_rollback_flap.py)."""
+        end = getattr(self, "_rollback_end", None)
+        later = ("a restart of Docksentry within a day looks again, "
+                 "after that it needs a look by hand")
+        if back:
+            return " — rolled back"
+        if end == "not_started":
+            return (f" — rolled back, but `{name}` did not start again; "
+                    f"it needs a hand")
+        if end == "none":
+            return f" — not rolled back: there is no `{old_name}` to go back to"
+        self._keep_inflight(name)
+        if end == "start_unanswered":
+            return (f" — rolled back, but the host did not answer its "
+                    f"start, so whether `{name}` runs is not known; {later}")
+        if end == "left":
+            return (f" — not rolled back: `{old_name}` could not be put "
+                    f"back as `{name}` and is left stopped; {later}")
+        if end == "other":
+            return (f" — not rolled back: `{old_name}` is not the container "
+                    f"this update renamed, so nothing was removed or "
+                    f"renamed; {later}")
+        return (f" — not rolled back: the host did not answer whether "
+                f"`{old_name}` is there, so nothing was removed or renamed; "
+                f"{later}")
 
     def _rename_container(self, src, dst):
         """Rename `src` to `dst`. Returns True if it ended up renamed.
@@ -2938,12 +3040,21 @@ class UpdateChecker:
         wrong one for deciding whether a rename completed. This keeps the
         three states apart so a caller can tell not-there from don't-know.
         """
+        got = self._probe_id(name)
+        return None if got is None else bool(got)
+
+    def _probe_id(self, name):
+        """The container's Id; "" when the daemon says there is none
+        (any refusal counts, as in `_container_probe`); None when it does
+        not answer. "?" for a container that is there with no Id read."""
         try:
             r = self.backend.run(["inspect", "--format", "{{.Id}}", name],
                                  timeout=self._lifecycle_timeout())
-            return r.returncode == 0
         except subprocess.SubprocessError:
             return None
+        if getattr(r, "returncode", 1) != 0:
+            return ""
+        return (getattr(r, "stdout", "") or "").strip() or "?"
 
     def _renamed(self, src, dst):
         """Did `src` end up as `dst`? True / False / None if unknowable."""
@@ -3411,10 +3522,12 @@ class UpdateChecker:
         # what actually happened. Called bare, a `TimeoutExpired` escaped
         # this whole function: no rebuild, no rollback, and the container
         # left under `<name>_old` for good (#2, @famewolf).
+        renamed = False
         if self._container_exists(name):
             if not self._rename_container(name, old_name):
                 return False, ("could not rename to " + old_name +
                                " — container left untouched")
+            renamed = True
 
         cmd = self._build_run_args(config, image, name,
                                    self._get_image_defaults(image),
@@ -3427,7 +3540,12 @@ class UpdateChecker:
         if run.returncode != 0:
             err = clip(run.stderr)
             self._debug(f"  Dependent recreate failed for {name}: {err}")
-            self._rollback_to_old(name, old_name)
+            # With its Id, so a `<name>_old` an earlier run left (where
+            # the clear above was refused, or nothing was renamed) is not
+            # put in its place (F7).
+            self._rollback_to_old(name, old_name,
+                                  expect_id=str(config.get("Id") or ""),
+                                  confirmed=renamed)
             return False, err
         self.backend.rm(old_name, force=True, timeout=self._lifecycle_timeout())
         return True, "recreated"
@@ -5512,6 +5630,9 @@ class UpdateChecker:
         # `<name>_old` is known to have happened: the `except` below
         # keeps the journal when the rollback could not undo that (F1).
         journaled = renamed = False
+        # The Id `name` had, so the rollback can tell this run's backup
+        # from an older `<name>_old` (F7).
+        orig_id = ""
         # Whether the stop answered, so the `except` knows `name` is
         # stopped and not renamed yet; and whether it ran before (F1
         # Nachtrag).
@@ -5534,6 +5655,7 @@ class UpdateChecker:
 
             config = json.loads(inspect_raw.stdout)[0]
             ran = bool((config.get("State") or {}).get("Running"))
+            orig_id = str(config.get("Id") or "")
             self._debug(f"  Recreating container: {name}")
 
             # v1.19.0: surface any inspect keys we don't restore so
@@ -5672,7 +5794,7 @@ class UpdateChecker:
             # suffix, because a user may legitimately have a container
             # named that way and renaming theirs would be worse than the
             # bug.
-            self._mark_inflight(name, old_name, image, ran=ran)
+            self._mark_inflight(name, old_name, image, ran=ran, cid=orig_id)
             journaled = True
             rename = self.backend.rename(name, old_name, timeout=self._lifecycle_timeout())
             if getattr(rename, "returncode", 0) != 0:
@@ -5708,8 +5830,10 @@ class UpdateChecker:
             if result.returncode != 0:
                 self._debug(f"  Run failed: {result.stderr[:300]}")
                 # Rollback: restore old container (safe — see _rollback_to_old)
-                self._rollback_to_old(name, old_name)
+                back = self._rollback_to_old(name, old_name)
                 msg = f"Recreate failed: {clip(result.stderr)}"
+                if not back:
+                    msg += self._rollback_words(name, old_name, back)
                 self._save_history(name, image, False, msg)
                 return False, msg
 
@@ -5748,7 +5872,8 @@ class UpdateChecker:
                 # backup — safely (won't destroy `name` if no backup
                 # exists). Replaces the old stop+rm+rename+start sequence
                 # that silently failed when the new container wouldn't stop.
-                self._rollback_to_old(name, old_name)
+                back = self._rollback_to_old(name, old_name)
+                undo = self._rollback_words(name, old_name, back)
                 # An empty health value renders as a bare `health=`, which
                 # reads like a broken template rather than "this container
                 # has no health probe" — which is what it means, and which
@@ -5756,12 +5881,12 @@ class UpdateChecker:
                 # own tika rollback).
                 if outcome == "crashloop":
                     msg = (f"Update produced a crash-restart loop "
-                           f"({self._state_note(state, health)}) "
-                           f"— rolled back")
+                           f"({self._state_note(state, health)})"
+                           f"{undo}")
                 else:
                     msg = (f"Health check failed "
-                           f"({self._state_note(state, health)}) "
-                           f"— rolled back")
+                           f"({self._state_note(state, health)})"
+                           f"{undo}")
                 if probe:
                     msg += f"\nHealth check said:\n```\n{probe}\n```"
                 if tail:
@@ -5805,8 +5930,8 @@ class UpdateChecker:
             # `<name>_old` still exists, so a mismatch can be undone.
             ok_img, mismatch = self._verify_running_image(name, image)
             if not ok_img:
-                self._rollback_to_old(name, old_name)
-                msg = f"{mismatch} — rolled back"
+                back = self._rollback_to_old(name, old_name)
+                msg = f"{mismatch}{self._rollback_words(name, old_name, back)}"
                 self._save_history(name, image, False, msg)
                 return False, msg
 
@@ -5853,10 +5978,14 @@ class UpdateChecker:
             # `inspect web_old` for "there" and removed the user's only
             # `web` (review of af4aff3, measured with a stand-in where
             # only `rm web` got through).
-            self._rollback_left = None
+            self._rollback_left = self._rollback_end = None
+            back = False
             if journaled:
-                self._rollback_to_old(name, f"{name}_old")
+                back = self._rollback_to_old(name, f"{name}_old",
+                                             expect_id=orig_id,
+                                             confirmed=renamed)
             left = getattr(self, "_rollback_left", None)
+            end = getattr(self, "_rollback_end", None)
             from container_flags import host_lost
             if stopped and not journaled and host_lost(e):
                 # Stopped, not renamed: the host went quiet in between
@@ -5904,6 +6033,40 @@ class UpdateChecker:
                 msg = f"Error: {clip(e)} — {where}"
                 self._keep_inflight(name)
                 self._save_history(name, image, False, msg)
+                return False, msg
+            if (journaled and not renamed and end in ("none", "other")
+                    and host_lost(e)):
+                # The rename got no answer, and `<name>_old` is known not
+                # to be it: not there, or an older one the daemon would
+                # not have renamed onto. So it did not happen, and `name`
+                # is stopped under its name. The message was the timeout
+                # alone, the journal went, and `name` stayed stopped
+                # (measured with the stand-in daemon of
+                # test_rollback_flap.py). As at the stop: a note for the
+                # next start, which starts it again; an older
+                # `<name>_old` is not this run's backup.
+                self._mark_inflight(name, f"{name}_old", image, ran=ran,
+                                    rename_sent=False)
+                self._keep_inflight(name)
+                older = (f", and the `{name}_old` there is an older "
+                         f"container, left as it is" if end == "other"
+                         else "")
+                msg = (f"Error: {clip(e)} — `{name}` is stopped under its "
+                       f"name: the rename to `{name}_old` did not go "
+                       f"through{older}; a restart of Docksentry within a "
+                       f"day looks again, after that it needs a look by "
+                       f"hand")
+                self._save_history(name, image, False, msg)
+                return False, msg
+            if journaled and end not in (None, "none"):
+                # Rolled back, or not, or only half: said as it ended,
+                # with the note kept where the next start must look.
+                msg = (f"Error: {clip(e)}"
+                       f"{self._rollback_words(name, f'{name}_old', back)}")
+                self._save_history(name, image, False, msg)
+                if end in ("restored", "not_started"):
+                    # Nothing left for the next start to look at.
+                    self._clear_inflight()
                 return False, msg
             self._save_history(name, image, False, clip(e))
             self._clear_inflight()
