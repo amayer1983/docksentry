@@ -230,10 +230,7 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             return key
         return t(key, **kw)
 
-    try:
-        age = time.time() - float(rec.get("ts") or 0)
-    except (TypeError, ValueError):
-        age = 0
+    age = note_age(rec)
 
     # Which `web` it was, on an install where every host may have one.
     label = name if host in (None, "", "local") else f"{name} @{host}"
@@ -326,6 +323,16 @@ def recover_interrupted_update(config, backend, t=None, host=None,
     except Exception as e:                                  # pragma: no cover
         clear_inflight(config, host, path)
         return _t("recovery_failed", name=label, old=old_name) + f" ({e})"[:120]
+
+
+def note_age(rec):
+    """Seconds since the note `rec` was written; 0 where its time cannot
+    be read. Checked against `INFLIGHT_TRUST_SECONDS` here and where a
+    later update carries a kept note over (`_carry_over`)."""
+    try:
+        return time.time() - float(rec.get("ts") or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _kept_alone(config, backend, rec, age, label, _t, host, path):

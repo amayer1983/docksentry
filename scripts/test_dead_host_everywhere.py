@@ -1239,16 +1239,39 @@ class Refusing(Daemon):
         return super().run(args, timeout=timeout)
 
 
-def later(first, second, refuse=None, tweak=None, remove_on_stop=False):
+def age_kept(data, secs):
+    """Move the time on the kept note of `web` under `data` back by
+    `secs`: a note that has waited that long for a restart. No note, no
+    change: the checks that need one say so, red, without a traceback."""
+    p = recovery.kept_path(types.SimpleNamespace(
+        inflight_file=os.path.join(data, "update_inflight.json")),
+        "nas", "web")
+    if not os.path.exists(p):
+        return
+    with open(p, encoding="utf-8") as f:
+        rec = json.load(f)
+    rec["ts"] -= secs
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(rec, f)
+
+
+def later(first, second, refuse=None, tweak=None, remove_on_stop=False,
+          age=0, between=None):
     """An update of `web` cut at `first`, the host back, a later update of
     `web` (cut at `second`, or refused where `refuse` says), the host
-    back. Returns the daemon, the notes' folder (the caller runs the
+    back. `age`: seconds the first update's kept note has waited before
+    the later one; `between(d)`: what happens to the containers in
+    between. Returns the daemon, the notes' folder (the caller runs the
     start and removes the folder) and what the later update did."""
     data = tempfile.mkdtemp(prefix="f1-later-")
     try:
         d = Refusing(first)
         update_on(d, data)
         kept = "web" in notes(data)
+        if age:
+            age_kept(data, age)
+        if between:
+            between(d)
         d.down = False
         d.cut = second
         d.refuse = refuse
@@ -1308,6 +1331,85 @@ for _second in (("rename", "lost"), ("stop", "after")):
               f"notes {notes(_data)}")
     finally:
         shutil.rmtree(_data, ignore_errors=True)
+
+
+# What the earlier note knew carries over only while the start would
+# still act on it, within `recovery.INFLIGHT_TRUST_SECONDS` (follow-up to
+# the review of 00272c0, measured with its probe: a note two days old
+# alone says "needs a hand", carried into a fresh note it said "started
+# again"). An older note adds nothing; the later update's own reading
+# stands.
+DAY = recovery.INFLIGHT_TRUST_SECONDS
+STOPPED = en("recovery_kept_stopped", name="web @nas")
+_data = tempfile.mkdtemp(prefix="f1-stale-")
+try:
+    _d = Refusing(("rename", "lost"))
+    update_on(_d, _data)
+    age_kept(_data, 2 * DAY)
+    _d.down = False
+    _d.cut = None
+    _said = start_on(_d, _data)
+    check("a kept note two days old, alone: the start says `web` needs a "
+          "hand and leaves it stopped",
+          _said == STOPPED and _d.running() == []
+          and "web" not in notes(_data),
+          f"said {_said!r}, running {_d.running()}, notes {notes(_data)}")
+finally:
+    shutil.rmtree(_data, ignore_errors=True)
+for _age, _want, _how in (
+        (2 * DAY, STOPPED, "says it needs a hand, `web` stays stopped"),
+        (DAY - 3600, SAID["kept_started"], "brings `web` back")):
+    _d, _data, _u = later(("rename", "lost"), ("rename", "lost"), age=_age)
+    try:
+        _said = start_on(_d, _data)
+        _up = ["web"] if _want == SAID["kept_started"] else []
+        check(f"cut at the rename, the note {_age // 3600} h old, then cut "
+              f"again: the start {_how}",
+              _u["left"] and _said == _want and _d.running() == _up
+              and "web" not in notes(_data),
+              f"left {_u['left']}, said {_said!r}, running {_d.running()}, "
+              f"notes {notes(_data)}")
+    finally:
+        shutil.rmtree(_data, ignore_errors=True)
+# The same for `rename_sent`: both names there, the note two days old,
+# a later update cut at the stop. Nothing carries, so `web_old` reads
+# as an old leftover; this run saw `web` (created, never started) not
+# running. Nothing is touched, and the start says `web` needs a hand.
+_d, _data, _u = later(("run", "created"), ("stop", "lost"), age=2 * DAY)
+try:
+    _said = start_on(_d, _data)
+    check("both names there, the note two days old, a later update cut at "
+          "the stop: nothing carries, nothing is touched, `web` needs a hand",
+          _u["left"] and _said == STOPPED and _d.running() == []
+          and "web_old" in _d.state and "web" in _d.state
+          and "web" not in notes(_data),
+          f"left {_u['left']}, said {_said!r}, state {_d.state}, "
+          f"notes {notes(_data)}")
+finally:
+    shutil.rmtree(_data, ignore_errors=True)
+
+
+# A trade-off, measured and kept: the user starts `web` by hand after the
+# first cut and stops it on purpose, and a later update of the stopped
+# `web` is cut again. The earlier note is fresh, so its `ran` carries,
+# and the start brings `web` back. From the notes this is the same as
+# being cut twice in a row (above), where `web` did run before the first.
+def _user_ran_and_stopped(d):
+    d.state["web"] = "running"
+    d.state["web"] = "exited"
+
+
+_d, _data, _u = later(("rename", "lost"), ("rename", "lost"),
+                      between=_user_ran_and_stopped)
+try:
+    _said = start_on(_d, _data)
+    check("cut at the rename, the user ran and stopped `web`, cut again: "
+          "the start brings it back (same notes as cut twice)",
+          _u["left"] and _said == SAID["kept_started"]
+          and _d.running() == ["web"],
+          f"left {_u['left']}, said {_said!r}, running {_d.running()}")
+finally:
+    shutil.rmtree(_data, ignore_errors=True)
 
 
 def _starting(c):

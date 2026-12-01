@@ -14597,6 +14597,23 @@ GUARDED = [
      '            if rec.get("rename_sent") is False:\n',
      '            if False:\n',
      'test_dead_host_everywhere.py'),
+    ('…but only from a note the start would still act on, younger than a day',
+     'app/update_checker.py',
+     '            if note_age(earlier) > INFLIGHT_TRUST_SECONDS:\n'
+     '                return\n',
+     '            if False:\n'
+     '                return\n',
+     'test_dead_host_everywhere.py'),
+    ('…and still from one just under a day old',
+     'app/update_checker.py',
+     '            if note_age(earlier) > INFLIGHT_TRUST_SECONDS:\n',
+     '            if note_age(earlier) > INFLIGHT_TRUST_SECONDS // 2:\n',
+     'test_dead_host_everywhere.py'),
+    ('a kept note\'s age is counted from its own time',
+     'app/recovery.py',
+     '        return time.time() - float(rec.get("ts") or 0)\n',
+     '        return 0\n',
+     'test_dead_host_everywhere.py'),
     # ── F3: the schedule, the setup wizard, the backup sentences, a
     # restore's rollback (test_schedule_wizard_backup.py) ──
     ('validate_cron turns away a step of 0 (*/0)',

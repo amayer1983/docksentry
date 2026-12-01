@@ -2507,7 +2507,14 @@ class UpdateChecker:
         rename (`rename_sent` False), whether `<name>_old` is the earlier
         run's backup — taken for an old leftover, it was never named at
         the start. Both carry over; the time is this run's, the one its
-        message counts the day from."""
+        message counts the day from.
+
+        Only from a note younger than `recovery.INFLIGHT_TRUST_SECONDS`,
+        the age up to which the start still acts on it. Carried from an
+        older one, under this run's fresh time, a note the start would
+        have left with "needs a hand" made it start `name` (review of
+        00272c0, measured with the stand-in daemon). An older note adds
+        nothing; this run's own reading stands."""
         try:
             from recovery import kept_path
             src = self._inflight_path()
@@ -2526,11 +2533,14 @@ class UpdateChecker:
         either side leaves `src` as it is."""
         try:
             from container_store import atomic_write_json
+            from recovery import INFLIGHT_TRUST_SECONDS, note_age
             with open(dst, encoding="utf-8") as f:
                 earlier = json.load(f)
             with open(src, encoding="utf-8") as f:
                 rec = json.load(f)
             if not (isinstance(earlier, dict) and isinstance(rec, dict)):
+                return
+            if note_age(earlier) > INFLIGHT_TRUST_SECONDS:
                 return
             if earlier.get("ran") is True:
                 rec["ran"] = True
