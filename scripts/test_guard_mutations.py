@@ -15429,6 +15429,18 @@ GUARDED = [
      '"recovery_rollback_unfinished": "⚠️ Ein Update von {name}',
      '"recovery_rollback_unfinished": "⚠️ Ein Update von {Name}',
      'test_rollback_flap.py'),
+    # F7 review of b6a5aed: the weekly report counts as rolled back only
+    # what the message says is back and started.
+    ("F7: the weekly report does not count '— not rolled back: …' as a rollback",
+     'app/weekly_report.py',
+     '_ROLLED_BACK = re.compile(r" — rolled back(?!,)", re.IGNORECASE)\n',
+     '_ROLLED_BACK = re.compile(r"rolled back(?!,)", re.IGNORECASE)\n',
+     'test_rollback_flap.py'),
+    ("…nor '— rolled back, but …'",
+     'app/weekly_report.py',
+     '_ROLLED_BACK = re.compile(r" — rolled back(?!,)", re.IGNORECASE)\n',
+     '_ROLLED_BACK = re.compile(r" — rolled back", re.IGNORECASE)\n',
+     'test_rollback_flap.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

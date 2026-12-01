@@ -51,6 +51,7 @@ import subprocess
 import sys
 import tempfile
 import types
+from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "..", "app")
@@ -58,6 +59,7 @@ sys.path.insert(0, APP)
 
 import recovery                                             # noqa: E402
 import update_checker                                       # noqa: E402
+import weekly_report                                        # noqa: E402
 from i18n import get_translator                             # noqa: E402
 from update_checker import UpdateChecker                    # noqa: E402
 
@@ -585,6 +587,10 @@ for err, rc, want in (
     _p._backend = types.SimpleNamespace(
         run=lambda *a, _rc=rc, _e=err, **k: R(_rc, "", _e))
     _p._lifecycle_timeout = lambda: 30
+    if not hasattr(_p, "_probe_id"):
+        # Before F7 there is no `_probe_id`: red, not a traceback.
+        check("`_probe_id` exists", False, "no `_probe_id` on UpdateChecker")
+        break
     _got = _p._probe_id("web_old")
     check(f"`_probe_id` on rc {rc} {err[:48]!r}: "
           f"{'not there' if want == '' else 'no answer'}",
@@ -650,6 +656,56 @@ for label, c in _rows:
           or (c["claim"] or "").endswith("stopped")
           or "did not start again" in c["msg"],
           f"said {c['said']!r}, runs {c['then_runs']}, msg {c['msg']!r}")
+
+# The weekly report's "↩️ N rolled back" counts what the messages say.
+# It took every detail with "rolled back" in it, so "— not rolled back:
+# …" and "— rolled back, but `web` did not start again" counted as
+# rollbacks (review of b6a5aed). Counted: a failure whose message says
+# the original runs under its name again, in the message's own words.
+def weekly_counts(details):
+    data = tempfile.mkdtemp(prefix="f7-weekly-")
+    try:
+        hist = os.path.join(data, "update_history.json")
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(hist, "w", encoding="utf-8") as f:
+            json.dump([{"timestamp": now, "container": "web",
+                        "image": "nginx:1.26", "success": False,
+                        "detail": t} for t in details], f)
+        return weekly_report.collect_stats(types.SimpleNamespace(
+            history_file=hist, data_dir=data))["rolled_back"]
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+
+_off = []
+for label, c in _rows:
+    if c["ok"]:
+        continue
+    _want = int(c["claim"] == "running as `web`"
+                and "rolled back" in c["msg"])
+    _got = weekly_counts([c["msg"]])
+    if _got != _want:
+        _off.append(f"{label}: counted {_got}, msg {c['msg']!r}")
+check("the weekly report counts a failed update as rolled back exactly "
+      "where its message says the original runs again",
+      not _off, "; ".join(_off[:4]) + (f" (+{len(_off) - 4} more)"
+                                       if len(_off) > 4 else ""))
+for detail, want in (
+        # Before F7, still in a week's history.
+        ("Health check failed (running, health=unhealthy) — rolled back"
+         "\nLast logs:\n```\nboom\n```", 1),
+        ("Error: no such image — rolled back", 1),
+        ("Recreate failed: x — rolled back, but `web` did not start "
+         "again; it needs a hand", 0),
+        ("Error: no such image — not rolled back: `web_old` could not be "
+         "put back as `web` and is left stopped", 0),
+        ("Health check failed (running, health=unhealthy) — not rolled "
+         "back: the host did not say whether `web_old` is there", 0),
+        ("Error: x — rolled back, but the host did not answer its start, "
+         "so whether `web` runs is not known", 0)):
+    check(f"weekly report: {detail[:60]!r}… counts {want}",
+          weekly_counts([detail]) == want,
+          f"counted {weekly_counts([detail])}")
 
 if os.environ.get("F7_MATRIX"):
     for label, c in _rows:

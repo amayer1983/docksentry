@@ -12,8 +12,11 @@ to prevent duplicates within the same day.
 
 import json
 import os
+import re
 import shutil
 from datetime import datetime, timedelta
+
+_ROLLED_BACK = re.compile(r" — rolled back(?!,)", re.IGNORECASE)
 
 
 def _load_history(history_file):
@@ -42,7 +45,12 @@ def collect_stats(config):
     successes = [h for h in recent if h.get("success")]
     failures = [h for h in recent if not h.get("success")]
 
-    rolled_back = [h for h in failures if "rolled back" in (h.get("detail", "") or "").lower()]
+    # The update message ends in " — rolled back" only where the old
+    # container is back under its name and started. "— not rolled back:
+    # …" and "— rolled back, but …" say it is not, or not known; a plain
+    # "rolled back" in the text counted those too.
+    rolled_back = [h for h in failures
+                   if _ROLLED_BACK.search(h.get("detail", "") or "")]
     by_container = {}
     for h in successes:
         n = h.get("container", "?")
