@@ -180,7 +180,8 @@ def _strip_md(text):
     of that into markup is how you grow an injection hole.
 
     A star pair counts only around text that starts and ends without a
-    space, the way `*head*` is written. A cron schedule is not markup:
+    space or a star, the way `*head*` is written. A run of stars in a
+    log (`***`, `********`) is left as it is. A cron schedule is not markup:
     `0 18 * * *` in the schedule help came out as `0 18   *` on the
     wizard and the Settings page (measured, all 16 languages).
     """
@@ -189,7 +190,7 @@ def _strip_md(text):
     import re
     text = text.replace("```", "")
     text = re.sub(r"`([^`]*)`", r"\1", text)
-    text = re.sub(r"\*(?=\S)([^*\n]*?\S)\*", r"\1", text)
+    text = re.sub(r"\*([^*\s](?:[^*\n]*[^*\s])?)\*", r"\1", text)
     return text
 
 
@@ -4002,7 +4003,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # password: saved settings and no password is the locked
                 # state, and the normal export carries none. The file is
                 # turned away before anything is written, and the sentence
-                # says the two ways that work.
+                # says the way that works: finish the wizard, then restore
+                # under Settings.
                 _bs = bundle.get("settings")
                 if (needs_setup_code(config) and isinstance(_bs, dict)
                         and not (isinstance(_bs.get("web_password"), str)

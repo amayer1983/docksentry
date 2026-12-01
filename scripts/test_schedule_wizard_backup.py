@@ -30,6 +30,7 @@ directories. A read-only directory is stood in for by `tempfile.mkstemp`
 refusing that directory, the way it refuses on a ro volume, so it fails
 the same for root and on a CI runner.
 """
+import atexit
 import base64
 import contextlib
 import errno
@@ -38,6 +39,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -72,8 +74,14 @@ EN = _lang("en")
 LANGS = sorted(n[:-5] for n in os.listdir(LANG_DIR) if n.endswith(".json"))
 
 
+# Every directory this run makes sits under one root that goes when the
+# run ends, pass or fail — the ratchet runs this file once per entry.
+_ROOT = tempfile.mkdtemp(prefix="ds-f3-")
+atexit.register(shutil.rmtree, _ROOT, True)
+
+
 def _data_dir():
-    return tempfile.mkdtemp(prefix="ds-f3-")
+    return tempfile.mkdtemp(dir=_ROOT)
 
 
 def _boot(work, password=None, log=None):
@@ -236,7 +244,7 @@ def run_loop(cron, passes=4):
     rounds. Returns what happened, the log and what ended the thread."""
     done = {"rounds": 0, "check_all": 0, "disk": 0, "monitor": 0,
             "died": []}
-    tmp = tempfile.mkdtemp()
+    tmp = tempfile.mkdtemp(dir=_ROOT)
     cfg = types.SimpleNamespace(
         cron_schedule=cron, auto_selfupdate=False, auto_cleanup=False,
         monitor_enabled=True, monitor_interval_seconds=30,
@@ -385,6 +393,17 @@ for code in LANGS:
 checks["…while a bold word still loses its markers"] = (
     web_ui._strip_md("the first container is the *head*")
     == "the first container is the head")
+# History details carry raw container logs. A run of stars is not a
+# pair around text: before F3 `***` and `********` came through as they
+# were, and they still must (the first star fix took a star as the
+# text and turned `***` into `*`).
+_runs = {"***": "***", "********": "********",
+         "=== *** WARNING *** ===": "=== *** WARNING *** ===",
+         "a *b* and **": "a b and **"}
+_runs_got = {s: web_ui._strip_md(s) for s in _runs}
+checks["…and a run of stars in a log stays as it is"] = _runs_got == _runs
+if _runs_got != _runs:
+    print(f"      → star runs: {_runs_got!r}")
 
 
 # ── A08/A09: what a normal export can do on a new machine ─────────────
