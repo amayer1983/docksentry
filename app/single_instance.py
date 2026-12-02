@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Never two Docksentry on the same data (F11).
+
+The self-update stops `<own>`, renames it to `<own>_old`, starts the new
+version as `<own>` and has a `--rm` helper watch it before `<own>_old`
+goes (F8). A host reboot or a Docker restart inside that watch kills the
+helper. With `restart: always` (or Podman's boot unit for it) both
+containers come back up, on the same data directory: both poll Telegram,
+both schedule updates.
+
+So the start looks at its own pair first, before anything else runs:
+
+- I am `<n>_old` and `<n>` runs: I step down. My restart policy goes to
+  `no`, a note for `<n>` goes into the data directory, and I exit. Where
+  the daemon will not change the policy (Podman 4.9 has no
+  `update --restart`, measured 02.12.2026) I have the daemon stop me
+  instead, which a restart policy leaves alone until the next boot.
+- I am `<n>` and `<n>_old` runs: its restart policy goes to `no` and it
+  is stopped, never removed — it is the only copy of the version before.
+  The start message says so.
+- A helper still watching (`selfupdate.helper_watching`) is the normal
+  window: nothing happens.
+- A daemon that does not answer one of the questions: nothing happens,
+  one log line. No stepping down on a suspicion.
+
+Only the own pair on the local daemon, and only when the other one
+keeps its data where I keep mine (the same mount under `DATA_DIR`): a
+`<n>_old` on other data is somebody else's business.
+"""
+import json
+import os
+import signal
+import subprocess
+import time
+
+#: The note a stepped-down `<n>_old` leaves for `<n>`, in the data
+#: directory: the only thing it writes there.
+NOTE_NAME = "pair_stepped_down.json"
+
+#: How old a note may be and still be said at the start of `<n>`.
+NOTE_TRUST_SECONDS = 24 * 3600
+
+
+class _NoAnswer(Exception):
+    """The daemon did not answer, or answered something I cannot read."""
+
+
+def note_path(config):
+    return os.path.join(getattr(config, "data_dir", "") or ".", NOTE_NAME)
+
+
+def _inspect(run, name):
+    """The inspect dict of `name`, None when the daemon says there is no
+    such container; `_NoAnswer` for anything else."""
+    try:
+        r = run(["inspect", name], timeout=10)
+    except Exception as e:                                  # noqa: BLE001
+        raise _NoAnswer(f"inspect {name}: {e}")
+    if getattr(r, "returncode", 1) == 0:
+        try:
+            data = json.loads(r.stdout or "")
+            return data[0]
+        except (ValueError, IndexError, KeyError, TypeError) as e:
+            raise _NoAnswer(f"inspect {name}: {e}")
+    from hostcheck import _gone
+    said = f"{getattr(r, 'stderr', '') or ''} {getattr(r, 'stdout', '') or ''}"
+    if _gone(said):
+        return None
+    raise _NoAnswer(f"inspect {name}: {said.strip()[:200]}")
+
+
+def _state(ins):
+    st = (ins or {}).get("State") or {}
+    return bool(st.get("Running")), bool(st.get("Restarting"))
+
+
+def _data_home(ins, data_dir):
+    """`(source, path below it)` of the mount that holds `data_dir` in
+    `ins`, the deepest one; None when no mount holds it."""
+    best = None
+    for m in (ins or {}).get("Mounts") or []:
+        src = m.get("Source") or m.get("Name") or ""
+        if not src or not m.get("Destination"):
+            continue
+        dest = m["Destination"].rstrip("/") or "/"
+        if data_dir == dest or data_dir.startswith(dest.rstrip("/") + "/"):
+            if best is None or len(dest) > len(best[0]):
+                best = (dest, src, data_dir[len(dest):].strip("/"))
+    return None if best is None else (best[1], best[2])
+
+
+def _name(ins):
+    return ((ins or {}).get("Name") or "").lstrip("/")
+
+
+def _write_note(config, name, old, restart_off, clock):
+    from container_store import atomic_write_json
+    atomic_write_json(note_path(config),
+                      {"name": name, "old": old, "ts": clock(),
+                       "restart_off": bool(restart_off)})
+
+
+def take_note(config, name, clock=time.time):
+    """The note a stepped-down `<name>_old` left, read and removed; None
+    when there is none, it is about another pair, or older than
+    NOTE_TRUST_SECONDS."""
+    path = note_path(config)
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = None
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    if not isinstance(data, dict) or data.get("name") != name:
+        return None
+    try:
+        if clock() - float(data.get("ts")) > NOTE_TRUST_SECONDS:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return data
+
+
+def _keep_exit_marker(config):
+    """The previous run's exit marker as it is now, and a function that
+    puts it back. Stopping `<n>_old` runs its shutdown, which writes the
+    same file in the same data directory; without this the start read
+    that stop as its own restart cause."""
+    path = getattr(config, "last_exit_file", "") or ""
+    try:
+        with open(path, "rb") as f:
+            before = f.read()
+    except OSError:
+        before = None
+
+    def put_back():
+        if not path:
+            return
+        try:
+            if before is None:
+                if os.path.exists(path):
+                    os.unlink(path)
+            else:
+                with open(path, "wb") as f:
+                    f.write(before)
+        except OSError as e:
+            print(f"Could not put the exit marker back (non-fatal): {e}")
+    return put_back
+
+
+def check(config, backend=None, inspect_self=None, clock=time.time):
+    """Look at my own pair and act. Returns what happened:
+
+    - `{"step_down": True, ...}`: I am `<n>_old`, `<n>` runs; the caller
+      exits.
+    - `{"stopped": bool, "restart_off": bool, "name", "old"}`: I am `<n>`
+      and found `<n>_old` running (or its note); `stopped` False means it
+      still runs.
+    - `{}`: nothing to do or nothing known.
+
+    Never raises."""
+    try:
+        return _check(config, backend, inspect_self, clock)
+    except _NoAnswer as e:
+        print(f"Single-instance check: the daemon did not answer ({e}) — "
+              f"starting normally.")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check failed ({e}) — starting normally.")
+    return {}
+
+
+def _check(config, backend, inspect_self, clock):
+    import container_backend
+    if backend is None:
+        backend = container_backend.default_backend()
+    run = backend.run
+    if inspect_self is None:
+        from update_checker import UpdateChecker
+        inspect_self = UpdateChecker.inspect_self
+    me = inspect_self()
+    if not me:
+        raise _NoAnswer("no answer about my own container")
+    mine = _name(me)
+    if not mine:
+        raise _NoAnswer("my own container has no name")
+    data_dir = (getattr(config, "data_dir", "") or "").rstrip("/") or "/"
+    home = _data_home(me, data_dir)
+
+    def same_data(other):
+        return home is not None and _data_home(other, data_dir) == home
+
+    def watching(base):
+        import selfupdate
+        return selfupdate.helper_watching(config, base, run=run)
+
+    if mine.endswith("_old") and len(mine) > 4:
+        base = mine[:-4]
+        other = _inspect(run, base)
+        running, restarting = _state(other)
+        if other and running and not restarting and same_data(other):
+            if watching(base):
+                return {}
+            return _step_down(config, run, mine, base, clock)
+
+    old = f"{mine}_old"
+    other = _inspect(run, old)
+    note = take_note(config, mine, clock)
+    running, restarting = _state(other)
+    if other and (running or restarting) and same_data(other):
+        if watching(mine):
+            return {}
+        return _stop_old(config, run, mine, old)
+    if note:
+        return {"stopped": True, "restart_off": bool(note.get("restart_off")),
+                "name": mine, "old": note.get("old") or old}
+    return {}
+
+
+def _restart_off(run, name):
+    try:
+        r = run(["update", "--restart=no", name], timeout=20)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: no answer to the restart policy of "
+              f"{name} ({e})")
+        return False
+    if getattr(r, "returncode", 1) != 0:
+        print(f"Single-instance check: the daemon would not set the restart "
+              f"policy of {name} to no: "
+              f"{(getattr(r, 'stderr', '') or '').strip()[:200]}")
+        return False
+    return True
+
+
+def _step_down(config, run, mine, base, clock):
+    print(f"Single-instance check: I am {mine}, and {base} runs on the same "
+          f"data — an interrupted self-update brought us both up. Stepping "
+          f"down, {base} stays.")
+    off = _restart_off(run, mine)
+    try:
+        _write_note(config, base, mine, off, clock)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not leave a note for {base} (non-fatal): {e}")
+    if not off:
+        # An exit alone comes straight back under `always` or
+        # `unless-stopped`. A stop by the daemon does not, until the next
+        # boot. Its SIGTERM reaches PID 1 only with a handler set.
+        print(f"Single-instance check: asking the daemon to stop {mine}.")
+        try:
+            signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+        except (ValueError, OSError):
+            pass
+        try:
+            run(["stop", mine], timeout=60)
+        except Exception as e:                              # noqa: BLE001
+            print(f"Single-instance check: the stop of {mine} did not "
+                  f"answer ({e}); exiting.")
+    return {"step_down": True, "restart_off": off, "name": base, "old": mine}
+
+
+def _stop_old(config, run, mine, old):
+    print(f"Single-instance check: {old} runs beside me on the same data — "
+          f"an interrupted self-update brought both up. Stopping it and "
+          f"keeping it.")
+    off = _restart_off(run, old)
+    wait = int(getattr(config, "docker_stop_timeout", 60) or 60)
+    put_back = _keep_exit_marker(config)
+    stopped = False
+    try:
+        r = run(["stop", "--time", str(wait), old], timeout=wait + 30)
+        stopped = getattr(r, "returncode", 1) == 0
+        if not stopped:
+            print(f"Single-instance check: the daemon would not stop {old}: "
+                  f"{(getattr(r, 'stderr', '') or '').strip()[:200]}")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: no answer to the stop of {old} ({e})")
+    if stopped:
+        put_back()
+    return {"stopped": stopped, "restart_off": off, "name": mine, "old": old}
+
+
+def message(t, result):
+    """The start's sentence for what `check` did, or ""."""
+    if not result or result.get("step_down") or "stopped" not in result:
+        return ""
+    if not result.get("stopped"):
+        key = "pair_old_running"
+    elif result.get("restart_off"):
+        key = "pair_old_stopped"
+    else:
+        key = "pair_old_stopped_policy"
+    return t(key, name=result.get("name", ""), old=result.get("old", ""))

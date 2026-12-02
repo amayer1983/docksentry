@@ -239,6 +239,16 @@ def _announce_heartbeat(config):
 
 def main():
     config = Config.from_env()
+    # Never two of us on the same data (F11). A reboot inside the
+    # self-update watch brings `<own>` and `<own>_old` back up together;
+    # this looks at the pair before anything else here runs. The local
+    # backend is built first so the question goes to the CLI configured.
+    import container_backend
+    import single_instance
+    container_backend.get_backend(config)
+    pair = single_instance.check(config)
+    if pair.get("step_down"):
+        sys.exit(0)
     # Wire up Docker registry auth before any subprocess that calls
     # `docker pull` — registry / scheduler / etc. all rely on it.
     try:
@@ -1073,12 +1083,23 @@ def main():
     # pull both land the user on a new version, and both deserve the note.
     # Said even when a self-update restart suppresses the ordinary startup
     # line: "we were killed" is never the story that message tells.
-    if hard_kill or recovery_msg or killed_stopping:
+    # `<own>_old` found running beside us, or stepped down (F11): said
+    # with the other start notices, a self-update restart included.
+    pair_msg = ""
+    try:
+        pair_msg = single_instance.message(t, pair)
+        if pair_msg:
+            print(f"Single instance: {pair_msg}")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not word the single-instance notice (non-fatal): {e}")
+    if hard_kill or recovery_msg or killed_stopping or pair_msg:
         parts = []
         if hard_kill:
             parts.append(t("startup_hard_kill"))
         elif killed_stopping:
             parts.append(t("startup_killed_stopping"))
+        if pair_msg:
+            parts.append(pair_msg)
         if recovery_msg:
             parts.append(recovery_msg)
         killed_msg = "\n".join(parts)
