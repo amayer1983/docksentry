@@ -13128,8 +13128,8 @@ The mutation ratchet copies the program, not my local files, and cleans up after
 - read_events: ev_badbyte reads as stored
 - read_events: None is no events
 - read_events: '' is no events
-- read_events: '/tmp/tmph5tg09ll/missing.json' is no events
-- read_events: '/tmp/tmph5tg09ll' is no events
+- read_events: '/tmp/tmpsj189cyk/missing.json' is no events
+- read_events: '/tmp/tmpsj189cyk' is no events
 - latest: the last 15, newest first
 - latest: fewer than the limit, all of them
 - entries: only the objects

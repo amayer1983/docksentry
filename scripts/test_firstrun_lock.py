@@ -427,7 +427,8 @@ checks["…WEB_PASSWORD and a restart signs in (pre-3.0, moved aside, "
 c1 = boot(work)
 c1.settings_file = os.path.join(work, "gone", "settings.json")
 checks["…a data directory that can't be listed counts as one with a copy "
-       "moved aside"] = quiet(c1._settings_moved_aside) is True
+       "moved aside"] = quiet(getattr(c1, "_settings_moved_aside",
+                                   lambda: None)) is True
 
 # A copy moved aside on 3.0 claims nothing: the state on record rules.
 work, cfg = fresh()
