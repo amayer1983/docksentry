@@ -163,7 +163,7 @@
   "selfupdate_recreate_hint": "💡 当容器请求新镜像中已不存在的入口点时会这样。重新创建一次 — `docker compose up -d --force-recreate` — 之后自我更新即可正常工作。你的数据保存在命名卷中，不受影响。",
   "selfupdate_not_alive": "⚠️ 自我更新已回滚：新版本（{new}）启动后未能保持运行，因此 Docksentry 已回到 {old} 并重新运行。",
   "selfupdate_not_alive_log": "辅助容器在删除新容器之前看到的内容：\n```\n{detail}\n```",
-  "selfupdate_not_alive_skip": "自动自我更新会跳过这个镜像，直到有更新的镜像出现；如有需要，/selfupdate 可以再试一次。",
+  "selfupdate_not_alive_skip": "自动自我更新会跳过这个镜像，直到有更新的镜像出现；如有需要，/selfupdate 或 Web UI 中的维护按钮可以再试一次。",
   "selfupdate_helper_watching": "⏳ 现在不行：自我更新仍在检查此版本能否保持运行，此时再开始一次会打断这项检查。请几分钟后再试。",
   "startup_message": "🚀 *Docksentry 已启动* (v{version})",
   "check_scoped_uptodate": "✅ 匹配 `{pattern}` 的 {count} 个容器均为最新。",

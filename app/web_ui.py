@@ -8711,7 +8711,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     # pull failed / busy) to the container log; on headless
                     # installs that log is the user's only feedback channel
                     # (#43, @LeeNX pressed this button and got silence).
-                    applied = bot.check_selfupdate_auto()
+                    # `asked`: a press takes an image a rollback left out
+                    # of the automatic self-update, as /selfupdate does.
+                    applied = bot.check_selfupdate_auto(asked=True)
                     print(f"Web UI selfupdate (headless): "
                           f"{'update started' if applied else 'no update applied — see lines above for the reason'}")
             except Exception as e:

@@ -163,7 +163,7 @@
   "selfupdate_recreate_hint": "💡 Dzieje się tak, gdy kontener prosi o entrypoint, którego nowy obraz już nie ma. Utwórz go raz na nowo — `docker compose up -d --force-recreate` — potem samoaktualizacja znów działa. Dane są w nazwanym wolumenie i pozostają nietknięte.",
   "selfupdate_not_alive": "⚠️ Samoaktualizacja wycofana: nowa wersja ({new}) nie utrzymała się po uruchomieniu, więc Docksentry wrócił do {old} i znów na niej działa.",
   "selfupdate_not_alive_log": "Co kontener pomocniczy zobaczył przed usunięciem nowego kontenera:\n```\n{detail}\n```",
-  "selfupdate_not_alive_skip": "Automatyczna samoaktualizacja pomija dokładnie ten obraz, dopóki nie pojawi się nowszy; /selfupdate spróbuje go ponownie, jeśli chcesz.",
+  "selfupdate_not_alive_skip": "Automatyczna samoaktualizacja pomija dokładnie ten obraz, dopóki nie pojawi się nowszy; /selfupdate albo przycisk w Konserwacji w Web UI spróbuje go ponownie, jeśli chcesz.",
   "selfupdate_helper_watching": "⏳ Nie teraz: samoaktualizacja wciąż sprawdza, czy ta wersja się utrzymuje, a uruchomienie kolejnej przerwałoby to sprawdzanie. Spróbuj ponownie za kilka minut.",
   "startup_message": "🚀 *Docksentry uruchomiony* (v{version})",
   "check_scoped_uptodate": "✅ {count} kontener(ów) pasujących do `{pattern}` jest aktualnych.",

@@ -163,7 +163,7 @@
   "selfupdate_recreate_hint": "💡 컨테이너가 새 이미지에 없는 엔트리포인트를 요구할 때 생깁니다. 한 번만 다시 만드세요 — `docker compose up -d --force-recreate` — 이후에는 자체 업데이트가 정상 작동합니다. 데이터는 명명된 볼륨에 그대로 있습니다.",
   "selfupdate_not_alive": "⚠️ 자체 업데이트 롤백: 새 버전({new})이 시작 후 계속 실행되지 않아 Docksentry가 {old}(으)로 돌아가 다시 실행 중입니다.",
   "selfupdate_not_alive_log": "헬퍼가 새 컨테이너를 제거하기 전에 본 내용:\n```\n{detail}\n```",
-  "selfupdate_not_alive_skip": "자동 자체 업데이트는 더 새로운 이미지가 나올 때까지 바로 이 이미지를 건너뜁니다. 원하면 /selfupdate 로 다시 시도할 수 있습니다.",
+  "selfupdate_not_alive_skip": "자동 자체 업데이트는 더 새로운 이미지가 나올 때까지 바로 이 이미지를 건너뜁니다. 원하면 /selfupdate나 Web UI의 유지 보수 버튼으로 다시 시도할 수 있습니다.",
   "selfupdate_helper_watching": "⏳ 지금은 안 됩니다: 자체 업데이트가 아직 이 버전이 계속 실행되는지 확인 중이며, 다른 업데이트를 시작하면 그 확인이 끊깁니다. 몇 분 후에 다시 시도하세요.",
   "startup_message": "🚀 *Docksentry 시작됨* (v{version})",
   "check_scoped_uptodate": "✅ `{pattern}`과(와) 일치하는 컨테이너 {count}개가 최신 상태입니다.",

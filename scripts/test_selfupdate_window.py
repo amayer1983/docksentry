@@ -416,9 +416,11 @@ for _state, _log, _why in (("gone", WATCH, "a watch log, no helper left"),
         and "<selfupdate_helper_watching>" not in _s)
 
 
-def auto_now(helper, log, refused=None, running=OLD_ID):
+def auto_now(helper, log, refused=None, running=OLD_ID, asked=False):
     """The real `_check_selfupdate_auto_locked` (AUTO_SELFUPDATE, and the
-    Web UI button with Telegram off). (swapped, calls, printed, cfg)."""
+    Web UI button with Telegram off). `asked`: through the real
+    `check_selfupdate_auto(asked=True)`, as the Web UI button calls it.
+    (swapped, calls, printed, cfg)."""
     set_log(log)
     _clean()
     calls, swapped = [], []
@@ -451,7 +453,21 @@ def auto_now(helper, log, refused=None, running=OLD_ID):
                 base["Image"] = running
                 _UC.inspect_self = staticmethod(lambda *a, **k: base)
             try:
-                telegram_bot.TelegramBot._check_selfupdate_auto_locked(fake)
+                if asked:
+                    fake.engine = types.SimpleNamespace(
+                        claim_update=lambda: True,
+                        release_update=lambda: None)
+                    fake._check_selfupdate_auto_locked = (
+                        lambda *a, **k: telegram_bot.TelegramBot.
+                        _check_selfupdate_auto_locked(fake, *a, **k))
+                    try:
+                        telegram_bot.TelegramBot.check_selfupdate_auto(
+                            fake, asked=True)
+                    except TypeError as e:
+                        print(f"not asked: {e}")
+                else:
+                    telegram_bot.TelegramBot._check_selfupdate_auto_locked(
+                        fake)
             finally:
                 _UC.inspect_self = real_self
     finally:
@@ -561,6 +577,109 @@ _beside = [n for n in ast.walk(_rec) if isinstance(n, ast.Call)
 checks["recovery.py hands recovery_old_beside the container's name"] = (
     bool(_beside) and all(any(k.arg == "name" for k in n.keywords)
                           for n in _beside))
+
+# ── the Web UI button with Telegram off is somebody asking ───────────
+# Headless, the button runs the automatic check, which left the
+# rolled-back image out — while the rollback message said it could be
+# tried again (should-fix batch to 3610468).
+_sw, _c, _p, _ = auto_now("gone", WATCH, refused=NEW_ID, asked=True)
+checks["the Web UI button with Telegram off takes a rolled-back image "
+       "again"] = _sw and _pulled(_c)
+checks["…and the log says it was rolled back before"] = "rolled back" in _p
+_sw, _c, _p, _ = auto_now("gone", WATCH, refused=NEW_ID)
+checks["AUTO_SELFUPDATE itself still leaves that image out"] = (
+    not _sw and "skipped" in _p)
+_sw, _c, _p, _ = auto_now("runs", WATCH, refused=NEW_ID, asked=True)
+checks["…the button does not go past a helper that still watches"] = (
+    not _sw and not _pulled(_c))
+
+
+def _calls_to(path, attr):
+    tree = ast.parse(open(os.path.join(APP, path), encoding="utf-8").read())
+    return [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+            and getattr(n.func, "attr", "") == attr]
+
+
+def _asked(call):
+    return any(k.arg == "asked" and isinstance(k.value, ast.Constant)
+               and k.value.value is True for k in call.keywords)
+
+
+_web = _calls_to("web_ui.py", "check_selfupdate_auto")
+checks["web_ui.py: the headless button asks with asked=True"] = (
+    bool(_web) and all(_asked(n) for n in _web))
+_sched = _calls_to("scheduler.py", "check_selfupdate_auto")
+checks["scheduler.py: the scheduled check does not"] = (
+    bool(_sched) and not any(_asked(n) for n in _sched))
+
+#: How each language names the Web UI (as its other texts do).
+WEB_UI = {"en": "Web UI", "de": "Web-UI", "es": "interfaz web",
+          "fr": "interface web", "it": "interfaccia web",
+          "nl": "webinterface", "pl": "Web UI", "pt": "interface web",
+          "ru": "веб-интерфейс", "uk": "вебінтерфейс", "tr": "web arayüz",
+          "ar": "واجهة الويب", "hi": "वेब UI", "ja": "Web UI",
+          "ko": "Web UI", "zh": "Web UI"}
+checks["selfupdate_not_alive_skip names /selfupdate and the Web UI "
+       "button, in every language"] = set(_langs) == set(WEB_UI) and all(
+    "/selfupdate" in d.get("selfupdate_not_alive_skip", "")
+    and WEB_UI[lang] in d.get("selfupdate_not_alive_skip", "")
+    for lang, d in _langs.items())
+_with = selfupdate.rollback_message(EN, _note, "3.0.0", "", skipped=True)
+checks["…and the English rollback message says so"] = (
+    "/selfupdate" in _with and "Web UI" in _with)
+
+
+# ── one CLI asks whether the helper runs ─────────────────────────────
+# /restart and the automatic check asked the bot's backend, /selfupdate
+# and `_prepare_helper` a plain `docker` of their own. Here the two
+# disagree: every gate is to give the local backend's answer.
+import container_backend as _cb  # noqa: E402
+
+
+class LocalCLI:
+    """The local backend: the helper as `helper` says, everything else
+    handed on as plain `docker` (the stood-in daemon)."""
+
+    def __init__(self, helper):
+        self.helper = helper
+
+    def run(self, args, timeout=None, **kw):
+        if _asks_helper(args):
+            return _answer(self.helper, args)
+        return subprocess.run(["docker", *args], capture_output=True,
+                              text=True, timeout=timeout)
+
+
+@contextlib.contextmanager
+def _local_backend(helper):
+    saved = _cb._default_backend
+    _cb._default_backend = LocalCLI(helper)
+    try:
+        yield
+    finally:
+        _cb._default_backend = saved
+
+
+for _backend_says, _docker_says, _watching in (("runs", "gone", True),
+                                               ("gone", "runs", False)):
+    _r = restart_both(_backend_says, WATCH)
+    _restart_up = not any(down for down, _said in _r.values())
+    with _local_backend(_backend_says):
+        _c, _s, _x = selfupdate_now(_docker_says, WATCH)
+        _su_refused = not _pulled(_c)
+        _sw, _ac, _p, _ = auto_now(_docker_says, WATCH)
+        _c2, _s2, _x2 = swap_now(_docker_says)
+        _swap_refused = "<selfupdate_helper_watching>" in _s2
+    _why = (f"local backend says the helper is {_backend_says}, plain "
+            f"docker says {_docker_says}")
+    checks[f"{_why}: /restart {'stays up' if _watching else 'goes down'}"] \
+        = _restart_up is _watching
+    checks[f"…/selfupdate {'refuses' if _watching else 'goes on'} the same"] \
+        = _su_refused is _watching
+    checks[f"…AUTO_SELFUPDATE {'waits' if _watching else 'goes on'} the "
+           f"same"] = (not _sw) is _watching
+    checks[f"…and the swap {'leaves' if _watching else 'replaces'} the "
+           f"helper the same"] = _swap_refused is _watching
 
 shutil.rmtree(WDIR, ignore_errors=True)
 

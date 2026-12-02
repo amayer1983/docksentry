@@ -3334,13 +3334,17 @@ class TelegramBot:
 
 
 
-    def check_selfupdate_auto(self, defer_check=False):
+    def check_selfupdate_auto(self, defer_check=False, asked=False):
         """Automatic selfupdate check — triggered by the scheduler when
         AUTO_SELFUPDATE=true. Skips the cycle (returns False) when any
         update flow holds the lock — killing a manual batch mid-flight is
         the same hazard as the manual /selfupdate case (#2, @famewolf);
         the next scheduled tick simply retries. Holds the lock through
         its own pull+swap so no batch can start mid-self-update.
+
+        `asked`: somebody pressed the Web UI button with Telegram off,
+        which runs this check too. That takes an image a rollback left
+        out (`selfupdate.refused_image`), as /selfupdate does.
         """
         if not self.engine.claim_update():
             if selfupdate.stopping.is_set():
@@ -3351,6 +3355,9 @@ class TelegramBot:
                       "running.")
             return False
         try:
+            if asked:
+                return self._check_selfupdate_auto_locked(defer_check,
+                                                          asked=True)
             return self._check_selfupdate_auto_locked(defer_check)
         finally:
             # Kept held once the helper is swapping the container, and
@@ -3361,7 +3368,7 @@ class TelegramBot:
             # when it is given none (F4, A02).
             self.engine.release_update()
 
-    def _check_selfupdate_auto_locked(self, defer_check=False):
+    def _check_selfupdate_auto_locked(self, defer_check=False, asked=False):
         """Body of check_selfupdate_auto; only ever called with the
         update lock held (see wrapper above).
 
@@ -3402,7 +3409,7 @@ class TelegramBot:
         # A helper still watches the version the last self-update brought
         # (F8): this swap would remove it — no verdict, no rollback (F8
         # review). The next tick looks again. Asked through the local
-        # backend where there is one, as /restart asks.
+        # backend, as /restart and /selfupdate ask.
         if selfupdate.helper_watching(
                 self.config, config["Name"].lstrip("/"),
                 getattr(getattr(self, "backend", None), "run", None)):
@@ -3446,11 +3453,17 @@ class TelegramBot:
         # The image a self-update just rolled back from (F8): the tag
         # still points at it, and taking it again on every tick is
         # minutes on a failing version and a rollback message each time.
+        # The Web UI button (`asked`) is somebody asking: on an install
+        # without Telegram or Discord it is the only way to try it again.
         if new_id == selfupdate.refused_image(self.config):
-            print(f"Selfupdate check: skipped — {new_id[:19]} was rolled "
-                  f"back, it did not stay up. Waiting for a newer image; "
-                  f"/selfupdate still takes this one.")
-            return False
+            if not asked:
+                print(f"Selfupdate check: skipped — {new_id[:19]} was "
+                      f"rolled back, it did not stay up. Waiting for a "
+                      f"newer image; /selfupdate or the Web UI button "
+                      f"still takes this one.")
+                return False
+            print(f"Selfupdate check: {new_id[:19]} was rolled back "
+                  f"before — taking it again, asked for from the Web UI.")
         # Never backwards on its own: a 2.19.x hotfix tagged after 3.0.0
         # would otherwise have taken this install back to 2.19 overnight.
         # Going back stays possible, on purpose, with a version named.

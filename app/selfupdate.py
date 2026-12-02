@@ -400,7 +400,8 @@ def run(ctx, target=None, reply_to=None):
     # A helper still watches the version the last self-update brought
     # (F8): a second one would remove it in `_prepare_helper` — no
     # verdict, no rollback, and its own swap then clears the `_old` the
-    # first one kept (F8 review). Not until that watch is over.
+    # first one kept (F8 review). Not until that watch is over. Asked
+    # through the local backend, as /restart asks (`helper_running`).
     if helper_watching(ctx.config, own_name):
         print("Selfupdate: not started — a self-update helper still "
               "watches the new version")
@@ -1173,8 +1174,10 @@ def refused_image(config):
     rollback the tag still points at it, and every scheduled tick
     swapped again — minutes on the failing version and another rollback
     message each time (F8 review). A new image under the tag has
-    another id and is taken; /selfupdate is somebody asking and is not
-    held back. A file that cannot be read holds nothing back."""
+    another id and is taken; /selfupdate and the Web UI button
+    (`check_selfupdate_auto(asked=True)` with Telegram off) are somebody
+    asking and are not held back. A file that cannot be read holds
+    nothing back."""
     path = getattr(config, "selfupdate_refused_file", None)
     if not path:
         return ""
@@ -1221,9 +1224,10 @@ def rollback_message(t, note, running, log_text="", skipped=False):
     helper's log when there is one (the reason and the new container's
     last lines). `skipped`: the image id was kept (`remember_refused`),
     so the automatic self-update leaves this image out — said, with
-    /selfupdate as the way to try it again (F8 review: a rollback after
-    a passing outage kept AUTO_SELFUPDATE off that release, and only a
-    log line said so)."""
+    /selfupdate and the Web UI button as the ways to try it again (F8
+    review: a rollback after a passing outage kept AUTO_SELFUPDATE off
+    that release, and only a log line said so. The button is named
+    since headless installs have nothing else)."""
     text = t("selfupdate_not_alive", new=_not_alive_name(note),
              old=f"v{running}")
     if skipped:
@@ -1374,13 +1378,21 @@ def helper_running(own_name, run=None):
     """Whether the daemon says the helper `<own_name>_updater` runs:
     True, False (stopped, or no such container) or None (no name, no
     answer, or some other refusal). `run(args, timeout=…)` is the
-    backend's runner without the CLI name; plain `docker` without one."""
+    backend's runner without the CLI name.
+
+    Without one it is the local backend (`container_backend.
+    default_backend`): the one `inspect_self` found our own name
+    through, and the one /restart and the automatic check pass in. So
+    every gate asks the same CLI. Until the should-fix batch to 3610468
+    /selfupdate and `_prepare_helper` asked a plain `docker` of their
+    own, and with CONTAINER_CLI=podman two gates asked two CLIs. The
+    helper itself is still started and removed with plain `docker`
+    (PodmanBackend's known limitation)."""
     if not own_name:
         return None
     if run is None:
-        def run(args, timeout=None):
-            return subprocess.run(["docker", *args], capture_output=True,
-                                  text=True, timeout=timeout)
+        import container_backend
+        run = container_backend.default_backend().run
     try:
         r = run(["inspect", "--format", "{{.State.Running}}",
                  f"{own_name}_updater"], timeout=10)

@@ -163,7 +163,7 @@
   "selfupdate_recreate_hint": "💡 これはコンテナが新しいイメージにないエントリポイントを要求したときに起きます。一度作り直してください — `docker compose up -d --force-recreate` — その後は自己更新が通常どおり動きます。データは名前付きボリュームにあり、そのまま残ります。",
   "selfupdate_not_alive": "⚠️ 自己更新をロールバックしました: 新しいバージョン（{new}）は起動後に動き続けなかったため、Docksentry は {old} に戻り、再びそのバージョンで動作しています。",
   "selfupdate_not_alive_log": "新しいコンテナを削除する前にヘルパーが見た内容:\n```\n{detail}\n```",
-  "selfupdate_not_alive_skip": "自動の自己更新は、より新しいイメージが出るまでこのイメージだけを見送ります。必要なら /selfupdate でもう一度試せます。",
+  "selfupdate_not_alive_skip": "自動の自己更新は、より新しいイメージが出るまでこのイメージだけを見送ります。必要なら /selfupdate か Web UI のメンテナンスのボタンでもう一度試せます。",
   "selfupdate_helper_watching": "⏳ 今はできません: 自己更新がまだこのバージョンが動き続けるかを確認中で、別の自己更新を始めるとその確認が途切れます。数分後にもう一度試してください。",
   "startup_message": "🚀 *Docksentry が起動しました* (v{version})",
   "check_scoped_uptodate": "✅ `{pattern}` に一致する {count} 個のコンテナは最新です。",

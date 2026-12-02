@@ -260,7 +260,7 @@
   "selfupdate_recreate_hint": "💡 Das passiert, wenn der Container einen Entrypoint verlangt, den das neue Image nicht mehr hat. Einmal neu erstellen — `docker compose up -d --force-recreate` — danach läuft das Self-Update wieder normal. Deine Daten liegen im benannten Volume und bleiben unberührt.",
   "selfupdate_not_alive": "⚠️ Self-Update zurückgerollt: die neue Version ({new}) ist nach dem Start nicht oben geblieben, deshalb ist Docksentry zurück auf {old} und läuft wieder darauf.",
   "selfupdate_not_alive_log": "Was der Helper gesehen hat, bevor er den neuen Container entfernt hat:\n```\n{detail}\n```",
-  "selfupdate_not_alive_skip": "Das automatische Self-Update lässt genau dieses Image aus, bis ein neueres kommt; /selfupdate versucht es bei Bedarf noch einmal.",
+  "selfupdate_not_alive_skip": "Das automatische Self-Update lässt genau dieses Image aus, bis ein neueres kommt; /selfupdate oder der Maintenance-Button im Web-UI versucht es bei Bedarf noch einmal.",
   "selfupdate_helper_watching": "⏳ Gerade nicht: ein Self-Update prüft noch, ob diese Version oben bleibt, und ein weiteres würde diese Prüfung abbrechen. Versuch es in ein paar Minuten noch einmal.",
   "startup_message": "🚀 *Docksentry gestartet* (v{version})",
   "check_scoped_uptodate": "✅ {count} Container passend zu `{pattern}` sind aktuell.",

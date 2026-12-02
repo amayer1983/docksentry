@@ -163,7 +163,7 @@
   "selfupdate_recreate_hint": "💡 Dit gebeurt als de container om een entrypoint vraagt dat de nieuwe image niet meer heeft. Maak hem één keer opnieuw aan — `docker compose up -d --force-recreate` — daarna werkt de zelfupdate weer gewoon. Je data staat in het benoemde volume en blijft ongemoeid.",
   "selfupdate_not_alive": "⚠️ Zelfupdate teruggedraaid: de nieuwe versie ({new}) bleef na het starten niet draaien, dus Docksentry is terug naar {old} en draait daar weer op.",
   "selfupdate_not_alive_log": "Wat de helper zag voordat hij de nieuwe container verwijderde:\n```\n{detail}\n```",
-  "selfupdate_not_alive_skip": "De automatische zelfupdate slaat precies deze image over tot er een nieuwere komt; /selfupdate probeert hem opnieuw als je dat wilt.",
+  "selfupdate_not_alive_skip": "De automatische zelfupdate slaat precies deze image over tot er een nieuwere komt; /selfupdate of de onderhoudsknop in de webinterface probeert hem opnieuw als je dat wilt.",
   "selfupdate_helper_watching": "⏳ Nu niet: een zelfupdate controleert nog of deze versie blijft draaien, en een tweede starten zou die controle afbreken. Probeer het over een paar minuten opnieuw.",
   "startup_message": "🚀 *Docksentry gestart* (v{version})",
   "check_scoped_uptodate": "✅ {count} container(s) die overeenkomen met `{pattern}` zijn up-to-date.",

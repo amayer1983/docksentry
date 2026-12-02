@@ -163,7 +163,7 @@
   "selfupdate_recreate_hint": "💡 Acontece quando o contentor pede um entrypoint que a nova imagem já não tem. Recrie-o uma vez — `docker compose up -d --force-recreate` — e a auto-atualização volta a funcionar. Os teus dados ficam no volume com nome.",
   "selfupdate_not_alive": "⚠️ Autoatualização revertida: a nova versão ({new}) não se manteve a correr depois de arrancar, por isso o Docksentry voltou a {old} e está novamente a correr nela.",
   "selfupdate_not_alive_log": "O que o auxiliar viu antes de remover o novo contentor:\n```\n{detail}\n```",
-  "selfupdate_not_alive_skip": "A autoatualização automática deixa de fora exatamente esta imagem até chegar uma mais recente; /selfupdate tenta-a de novo se quiser.",
+  "selfupdate_not_alive_skip": "A autoatualização automática deixa de fora exatamente esta imagem até chegar uma mais recente; /selfupdate ou o botão de manutenção na interface web tentam-na de novo se quiser.",
   "selfupdate_helper_watching": "⏳ Agora não: uma autoatualização ainda está a verificar se esta versão se mantém a correr, e iniciar outra interromperia essa verificação. Tente novamente dentro de alguns minutos.",
   "startup_message": "🚀 *Docksentry iniciado* (v{version})",
   "check_scoped_uptodate": "✅ {count} contentor(es) que correspondem a `{pattern}` estão atualizados.",
