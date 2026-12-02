@@ -168,6 +168,8 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
       and found `<n>_old` running (or its note); `stopped` False means it
       still runs. `exit_unknown`: there was no exit marker, and with
       `<n>_old` up on the same data that is no proof of a hard kill.
+      `old_ran`: `<n>_old` was up (not just its note), so its start may
+      have rewritten the version file with its own version.
     - `{}`: nothing to do or nothing known.
 
     Never raises."""
@@ -288,6 +290,7 @@ def _stop_old(config, run, mine, old):
     if stopped:
         put_back()
     return {"stopped": stopped, "restart_off": off, "name": mine, "old": old,
+            "old_ran": True,
             "exit_unknown": not had_marker}
 
 

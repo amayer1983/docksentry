@@ -1022,7 +1022,16 @@ def main():
         if _vpath and os.path.exists(_vpath):
             with open(_vpath, encoding="utf-8") as f:
                 _prev = str((_json.load(f) or {}).get("version") or "")
-        if _prev and _prev != VERSION and not rolled_back:
+        # `<own>_old` was up beside us (F11): its start rewrote this file
+        # with its own version (2.19.x does that at every start, and so
+        # does this code). My first start, before the reboot, announced
+        # the update; said again, it sits next to the pair sentence as a
+        # second "updated". Unless the reboot came in the seconds before
+        # that first start got here: then it goes unsaid, and only the
+        # start line names the new version. I can't tell those apart from
+        # the file 2.x rewrote.
+        _old_ran = pair.get("old_ran")
+        if _prev and _prev != VERSION and not rolled_back and not _old_ran:
             from whatsnew import summary as _whatsnew
             whatsnew_msg = _whatsnew(_prev, VERSION, t)
         if _vpath and _prev != VERSION:

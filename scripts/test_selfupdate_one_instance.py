@@ -521,6 +521,54 @@ checks["…a marker ds found is put back over the one ds_old's stop wrote"] = (
     and not any(EN("startup_hard_kill") in m for m in r["told"])
     and not any("SIGTERM" in m for m in r["told"]))
 
+# counter-direction: without a ds_old running beside ds on the same data,
+# a missing marker is still the hard kill it always was (#62, #2)
+r = start("ds", sibling=False, full=True, prep=no_marker)
+checks["…without a ds_old, a missing marker is still told as a hard kill"] = (
+    r["error"] is None and said_none(r)
+    and any(EN("startup_hard_kill") in m for m in r["told"]))
+r = start("ds", sibling=True, sibling_source="/srv/other", full=True,
+          prep=no_marker)
+checks["…and beside a ds_old on other data, too"] = (
+    r["error"] is None and not acted(r, "ds_old")
+    and any(EN("startup_hard_kill") in m for m in r["told"]))
+
+# The update was announced at ds's first start, before the reboot. A
+# ds_old that came up first has rewritten the version file with its own
+# version since (2.19.x does that at every start), so the file says
+# "older" once more: no second "Docksentry updated" next to the pair
+# sentence.
+from version import VERSION as NEW_VERSION  # noqa: E402
+
+
+def updated(r):
+    head = EN("whatsnew_title", old="0.0.1", new=NEW_VERSION)
+    return any(head in m for m in r["told"])
+
+
+r = start("ds", sibling=True, full=True, prep=no_marker)
+checks["ds that stopped a running ds_old does not announce the update "
+       "again from the version file ds_old rewrote"] = (
+    r["error"] is None and said(r, "pair_old_stopped") and not updated(r))
+r = start("ds", sibling=True, full=True, prep=no_marker, refuse={"stop"})
+checks["…nor where the daemon would not stop it"] = (
+    r["error"] is None and said(r, "pair_old_running") and not updated(r))
+r = start("ds", sibling=False, full=True, prep=no_marker)
+checks["…counter-direction: without a ds_old, an older version file is "
+       "announced"] = r["error"] is None and updated(r)
+
+
+def note_and_older(data):
+    stepped_down(30)(data)
+    no_marker(data)
+
+
+r = start("ds", sibling=True, sibling_running=False, full=True,
+          prep=note_and_older)
+checks["…and after a ds_old that stepped down itself (it exits before it "
+       "writes anything else), too"] = (
+    r["error"] is None and said(r, "pair_old_stopped") and updated(r))
+
 # 16 languages, through the start
 for lang in LANGS:
     r = start("ds", sibling=True, full=True, lang=lang)
