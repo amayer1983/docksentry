@@ -3790,6 +3790,12 @@ class UpdateChecker:
         it still references the dead old ID (#8). This rebuilds from inspect
         with the SAME image (no pull, no version change), backing up the old
         container first and rolling back on failure. Returns (ok, detail)."""
+        # Not while a self-update helper still watches, like
+        # `update_container`: the restart-dependents button (/groups)
+        # comes here without it, and a rollback kills this between the
+        # rename and the run all the same (review of F9).
+        import selfupdate as _selfupdate
+        _selfupdate.wait_while_watching(self.config)
         # Capture config up front so even an AutoRemove (--rm) container —
         # which vanishes on stop — can still be rebuilt.
         insp = self.backend.run(["inspect", name])

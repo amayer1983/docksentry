@@ -764,6 +764,44 @@ for _how, _log in (("no helper log", None), ("a log with the verdict", KEPT)):
         _r == (True, "OK") and "ask" not in _ev and not _sleeps(_ev)
         and ("update", "web") in _ev)
 
+
+
+# The restart-dependents button (/groups) recreates a netns sidecar
+# through `recreate_dependent` without `update_container`: a rename and a
+# run all the same, so it waits too (review of F9).
+def _recreate_through_gate(log):
+    """The real `recreate_dependent` of `vpnapp`: every call on its own
+    backend in `log` (inspect fails, so it ends there)."""
+    c = _UC.__new__(_UC)
+    c.config = _cfg()
+    c._debug = lambda *a, **k: None
+    c._backend = types.SimpleNamespace(run=lambda args, **kw: (
+        log.append(("dependent", list(args))) or types.SimpleNamespace(
+            returncode=1, stdout="", stderr="No such object: vpnapp")))
+    with contextlib.redirect_stdout(io.StringIO()):
+        return c.recreate_dependent("vpnapp", "gluetun")
+
+
+set_log(WATCH)
+_ev = []
+with _flip_world(3, _ev):
+    _r = _recreate_through_gate(_ev)
+_dep = [i for i, e in enumerate(_ev)
+        if isinstance(e, tuple) and e[0] == "dependent"]
+checks["review of F9: the restart-dependents recreate waits while the "
+       "helper watches, then runs"] = (
+    _r == (False, "inspect failed") and _dep and _ev.count("ask") == 4
+    and _dep[0] > max(i for i, e in enumerate(_ev) if e == "ask")
+    and _sleeps(_ev) == [selfupdate.__dict__.get("WATCH_POLL", 5)] * 3)
+set_log(KEPT)
+_ev = []
+with _flip_world(3, _ev):
+    _r = _recreate_through_gate(_ev)
+checks["review of F9, other way: a log with the verdict — the recreate "
+       "runs at once, the daemon not asked"] = (
+    _r == (False, "inspect failed") and "ask" not in _ev
+    and not _sleeps(_ev) and _ev and _ev[0][0] == "dependent")
+
 import scheduler as _scheduler  # noqa: E402
 
 

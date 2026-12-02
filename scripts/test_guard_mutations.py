@@ -16380,8 +16380,20 @@ GUARDED = [
      'test_rollback_flap.py'),
     ('F9 P02: no update while a self-update helper still watches',
      'app/update_checker.py',
-     '        _selfupdate.wait_while_watching(self.config)\n',
-     '        pass\n',
+     '        _selfupdate.wait_while_watching(self.config)\n'
+     '\n'
+     '        # Netns owner resolved',
+     '        pass\n'
+     '\n'
+     '        # Netns owner resolved',
+     'test_selfupdate_window.py'),
+    ('…nor a dependent\'s recreate from the restart-dependents button '
+     '(review of F9)',
+     'app/update_checker.py',
+     '        _selfupdate.wait_while_watching(self.config)\n'
+     '        # Capture config up front',
+     '        pass\n'
+     '        # Capture config up front',
      'test_selfupdate_window.py'),
     ('…nor the deferred pass after the self-update',
      'app/scheduler.py',

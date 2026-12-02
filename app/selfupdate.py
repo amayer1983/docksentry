@@ -1477,7 +1477,9 @@ def wait_while_watching(config, own_name=None, run=None, sleep=None,
     it rolled back to read that recreate's journal as a finished swap
     (pre-tag audit of 3.0, P02). Every update goes through
     `UpdateChecker.update_container`, which asks here first, and the
-    deferred pass asks before it starts.
+    deferred pass asks before it starts. So does
+    `UpdateChecker.recreate_dependent`, which the restart-dependents
+    button reaches without an update.
 
     The helper log is read first, and the daemon only asked where the log
     has the watch line and no verdict (`helper_still_watching`): an
