@@ -36,6 +36,12 @@ What holds:
     restart;
   * a pre-3.0 settings.json with a password counts as set up, so losing
     the file later still locks;
+  * a pre-3.0 settings.json that 2.x moved aside as damaged, followed by
+    a 2.x save that wrote a new one without a password (the 2.x lock
+    let chat saves through), stays locked: the moved-aside copy says a
+    file was lost. Measured open on 1faf555 (/api/status 200 instead of
+    401). The same with the file deleted instead leaves nothing to tell
+    it from a 2.19.x tick and starts open with the setup code, pinned;
   * the advice the lock gives, "set WEB_PASSWORD, restart, sign in with
     it", is measured in every lock state above: it signs in;
   * the advice for a forgotten password, measured: a password saved in
@@ -44,7 +50,11 @@ What holds:
     and a restart, does. docs/web-ui.md says exactly that;
   * a settings.json with `"web_password": ""` (older versions wrote
     every key) beats WEB_PASSWORD as well. Pinned here as measured,
-    not changed in this beta.
+    not changed in this beta. Such a file reads as never set up, so the
+    instance starts without a password, open with the setup code
+    (before 3.0 it locked). The start says WEB_PASSWORD is overruled by
+    that empty value and to take it out; taken out, WEB_PASSWORD and a
+    restart sign in.
 
 Restarts are a fresh `Config.from_env()` on the same data directory.
 The telegram and Discord commands run their real methods with a
@@ -347,10 +357,14 @@ def legacy(files):
 
 SEEN = {".settings_seen": "settings.json has existed here\n"}
 
-# What 2.19.x's wizard tick wrote, and what a /debug left behind.
+# What 2.19.x's wizard tick wrote, and what a /debug left behind. The
+# second is also what a settings.json deleted on 2.x and saved again
+# by a chat command leaves: nothing tells it apart, so it starts open
+# with the setup code too.
 for label, saved in (("the 2.19.x wizard tick",
                       {"web_setup_done": True, "ui_mode": "simple"}),
-                     ("a /debug save", {"debug": True})):
+                     ("a /debug save, or a file deleted on 2.x and "
+                      "saved again", {"debug": True})):
     work = legacy(dict(SEEN, **{"settings.json": saved}))
     log = []
     cfg = boot(work, log=log)
@@ -390,6 +404,39 @@ checks["pre-3.0 damaged settings.json: locked, and after the next start "
        "too"] = is_locked(c1) and is_locked(boot(work))
 checks["…WEB_PASSWORD and a restart signs in (pre-3.0, damaged)"] = (
     signs_in(boot(work, password="envpw"), "envpw"))
+
+# Damaged on 2.x: moved aside, and the 2.x lock still let chat saves
+# through, so a /debug there wrote a new settings.json with neither a
+# password nor the choice. The new file alone reads like a 2.19.x tick;
+# the moved-aside copy beside it says a file was lost. Measured on
+# 1faf555: open with the setup code, /api/status 200 instead of 401
+# (probe: scratchpad/probe/lost_then_saved.py).
+QUARANTINED = {"settings.json.corrupt-20261101-120000":
+               '{"web_password": "scrypt$...", "web_setup_d'}
+work = legacy({**SEEN, **QUARANTINED, "settings.json": {"debug": True}})
+checks["pre-3.0 settings.json damaged and moved aside, then a 2.x save "
+       "wrote a new one without a password: locked, and after the next "
+       "start too"] = is_locked(boot(work)) and is_locked(boot(work))
+checks["…/api/status answers 401 there, as on 2.x"] = (
+    w.Instance(boot(work)).request("GET", "/api/status").status == 401)
+checks["…WEB_PASSWORD and a restart signs in (pre-3.0, moved aside, "
+       "saved again)"] = signs_in(boot(work, password="envpw"), "envpw")
+
+# A directory that can't be listed can't show there is no such copy:
+# it counts as set up.
+c1 = boot(work)
+c1.settings_file = os.path.join(work, "gone", "settings.json")
+checks["…a data directory that can't be listed counts as one with a copy "
+       "moved aside"] = quiet(c1._settings_moved_aside) is True
+
+# A copy moved aside on 3.0 claims nothing: the state on record rules.
+work, cfg = fresh()
+via_tg_debug(cfg)
+with open(os.path.join(work, "settings.json"), "w", encoding="utf-8") as f:
+    f.write("{not json")
+boot(work)                      # moves it aside
+checks["3.0, never claimed, settings.json damaged and moved aside: not "
+       "locked, the setup code asks"] = is_open(boot(work))
 
 work = legacy(dict(SEEN, **{"settings.json": {
     "web_password": webauth.hash_password("oldpw"),
@@ -471,5 +518,55 @@ checks["pinned: a saved empty web_password beats WEB_PASSWORD (older "
        "versions wrote every key)"] = (
     not (getattr(c1, "web_password", "") or "")
     and not signs_in(c1, "envpw"))
+# Such a file reads as never set up: before 3.0 it locked, now it starts
+# without a password, open with the setup code (probe:
+# scratchpad/probe/empty_pw.py). Pinned, and the start has to say why
+# the WEB_PASSWORD in the compose file isn't in force.
+checks["…so that instance starts without a password, open with the "
+       "setup code"] = is_open(c1)
+
+
+def said_at_start(cfg):
+    lines = getattr(web_ui, "access_lines", None)
+    return "\n".join(lines(cfg, 8080)) if callable(lines) else ""
+
+
+def names_empty_password(text, cfg):
+    """The start names WEB_PASSWORD, the empty saved value and the file."""
+    return all(s in text for s in ("WEB_PASSWORD", '"web_password"',
+                                   cfg.settings_file, "restart"))
+
+
+checks["…and the start says WEB_PASSWORD is overruled by the empty "
+       "web_password in settings.json, and to take it out"] = (
+    names_empty_password(said_at_start(c1), c1))
+data = settings_of(work)
+data.pop("web_password", None)
+with open(os.path.join(work, "settings.json"), "w", encoding="utf-8") as f:
+    json.dump(data, f)
+checks["…taken out, WEB_PASSWORD and a restart sign in"] = (
+    signs_in(boot(work, password="envpw"), "envpw"))
+_, c1 = fresh()
+checks["…a fresh start without WEB_PASSWORD says nothing about it"] = (
+    "WEB_PASSWORD" not in said_at_start(c1) and said_at_start(c1) != "")
+c1 = boot(fresh()[0], password="envpw")
+checks["…nor one whose WEB_PASSWORD is in force"] = (
+    signs_in(c1, "envpw") and said_at_start(c1) == "")
+
+# The same empty value where the instance locks (a copy moved aside on
+# 2.x): the lock line says "set WEB_PASSWORD", which is set already and
+# doesn't help, so the start names the empty value there too.
+work = legacy({**SEEN, **QUARANTINED,
+               "settings.json": {"web_password": "", "debug": True}})
+c1 = boot(work, password="envpw")
+checks["a saved empty web_password on a locked instance: the start "
+       "names it next to the lock"] = (
+    is_locked(c1) and names_empty_password(said_at_start(c1), c1))
+data = settings_of(work)
+data.pop("web_password", None)
+with open(os.path.join(work, "settings.json"), "w", encoding="utf-8") as f:
+    json.dump(data, f)
+checks["…taken out, WEB_PASSWORD and a restart sign in (locked)"] = (
+    signs_in(boot(work, password="envpw"), "envpw"))
 
 sys.exit(w.report(checks))

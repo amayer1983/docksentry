@@ -570,6 +570,29 @@ def setup_code_matches(config, given):
     return hmac.compare_digest(got.encode("utf-8").upper(), want)
 
 
+def _empty_saved_password(config):
+    """The start's line for WEB_PASSWORD overruled by an empty saved one.
+
+    Versions before #53 wrote every key, `"web_password": ""` included,
+    and a saved value wins over the environment. Measured: with such a
+    settings.json WEB_PASSWORD is not in force, and the instance starts
+    without a password (open with the setup code, or locked). Neither
+    the lock's "set WEB_PASSWORD" nor "set one in the wizard" said why
+    the one in the compose file did nothing.
+
+    Only asked where no password is in force, so an override of
+    WEB_PASSWORD there is always an empty saved value.
+    """
+    if not getattr(config, "env_override", lambda _key: None)(
+            "web_password"):
+        return []
+    where = getattr(config, "settings_file", "settings.json")
+    return [f"WEB_PASSWORD is set, but {where} holds an empty "
+            f"\"web_password\", and a saved value wins, so no password "
+            f"is in force. Take \"web_password\" out of {where} and "
+            f"restart the container."]
+
+
 def access_lines(config, port):
     """What the start says about who gets in: the lock, the open choice,
     or no password at all with the setup code. `WebUI.start` prints them
@@ -578,7 +601,8 @@ def access_lines(config, port):
         return ["Web UI is locked: no Web UI password is set, and this "
                 "instance was configured before, so it does not open to "
                 "whoever comes first. To get in, set WEB_PASSWORD in the "
-                "container's environment and restart the container."]
+                "container's environment and restart the container."
+                ] + _empty_saved_password(config)
     if open_by_choice(config):
         return ["Web UI is open without a password, as chosen in the "
                 "setup wizard. Anyone who can reach it (container port "
@@ -593,6 +617,7 @@ def access_lines(config, port):
              f"(container port {port}) can use it, and through it "
              f"Docker on this host. Set one in the setup wizard "
              f"(once it is done, under Settings › General)."]
+    lines += _empty_saved_password(config)
     if needs_setup_code(config):
         # The one place the code is shown; the wizard asks for it
         # before the first password is set.

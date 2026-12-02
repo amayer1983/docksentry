@@ -1519,11 +1519,29 @@ class Config:
         what 2.19.x's wizard tick and any other save left behind on an
         instance nobody had set up, so such an instance starts open with
         the setup code instead of locked.
+
+        Except next to a copy moved aside as damaged: the 2.x lock let
+        chat saves through, so a /debug after the quarantine wrote a new
+        settings.json without the password the old one had. Measured on
+        1faf555: that instance started open with the setup code where
+        2.x answered 401. The moved-aside copy is the one trace of the
+        lost file, so it counts as set up. A file deleted on 2.x and
+        saved again leaves no trace and still starts open.
         """
         if os.path.exists(self.setup_state_file):
             return
         self._note_setup_state(bool(saved.get("web_password"))
-                               or saved.get("web_auth_disabled") is True)
+                               or saved.get("web_auth_disabled") is True
+                               or self._settings_moved_aside())
+
+    def _settings_moved_aside(self):
+        """True when a `settings.json.corrupt-*` copy sits beside it."""
+        where = os.path.dirname(self.settings_file)
+        prefix = os.path.basename(self.settings_file) + ".corrupt-"
+        try:
+            return any(n.startswith(prefix) for n in os.listdir(where))
+        except OSError:
+            return True
 
     def setup_claimed(self):
         """True once a password or the "no password" choice was saved here.
