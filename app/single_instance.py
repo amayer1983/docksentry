@@ -127,10 +127,16 @@ def take_note(config, name, clock=time.time):
 
 
 def _keep_exit_marker(config):
-    """The previous run's exit marker as it is now, and a function that
-    puts it back. Stopping `<n>_old` runs its shutdown, which writes the
-    same file in the same data directory; without this the start read
-    that stop as its own restart cause."""
+    """Whether the previous run's exit marker is there now, and a
+    function that puts it back as it was. Stopping `<n>_old` runs its
+    shutdown, which writes the same file in the same data directory;
+    without this the start read that stop as its own restart cause.
+
+    A marker that isn't there proves nothing here: `<n>_old` ran on the
+    same data, and its own start reads and removes the marker. After a
+    clean reboot that brought it up first, that was the marker my
+    shutdown wrote, and the start would report a hard kill that never
+    happened. The caller says so instead of claiming one."""
     path = getattr(config, "last_exit_file", "") or ""
     try:
         with open(path, "rb") as f:
@@ -150,7 +156,7 @@ def _keep_exit_marker(config):
                     f.write(before)
         except OSError as e:
             print(f"Could not put the exit marker back (non-fatal): {e}")
-    return put_back
+    return before is not None, put_back
 
 
 def check(config, backend=None, inspect_self=None, clock=time.time):
@@ -160,7 +166,8 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
       exits.
     - `{"stopped": bool, "restart_off": bool, "name", "old"}`: I am `<n>`
       and found `<n>_old` running (or its note); `stopped` False means it
-      still runs.
+      still runs. `exit_unknown`: there was no exit marker, and with
+      `<n>_old` up on the same data that is no proof of a hard kill.
     - `{}`: nothing to do or nothing known.
 
     Never raises."""
@@ -268,7 +275,7 @@ def _stop_old(config, run, mine, old):
           f"keeping it.")
     off = _restart_off(run, old)
     wait = int(getattr(config, "docker_stop_timeout", 60) or 60)
-    put_back = _keep_exit_marker(config)
+    had_marker, put_back = _keep_exit_marker(config)
     stopped = False
     try:
         r = run(["stop", "--time", str(wait), old], timeout=wait + 30)
@@ -280,7 +287,8 @@ def _stop_old(config, run, mine, old):
         print(f"Single-instance check: no answer to the stop of {old} ({e})")
     if stopped:
         put_back()
-    return {"stopped": stopped, "restart_off": off, "name": mine, "old": old}
+    return {"stopped": stopped, "restart_off": off, "name": mine, "old": old,
+            "exit_unknown": not had_marker}
 
 
 def message(t, result):

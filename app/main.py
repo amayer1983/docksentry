@@ -434,6 +434,11 @@ def main():
     from recovery import (consume_marker, previous_run_died,
                           recover_interrupted_updates)
     hard_kill = previous_run_died(config)
+    # `<own>_old` ran beside us on the same data (F11): its start may
+    # have read and removed the marker our shutdown wrote. A missing
+    # marker is no proof of a kill then, so none is claimed.
+    if pair.get("exit_unknown"):
+        hard_kill = False
 
     # A self-update whose new version did not stay up: the helper rolled
     # back to this version and left a note (F8). The last run was that

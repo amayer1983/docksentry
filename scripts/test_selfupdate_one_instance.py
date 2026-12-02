@@ -488,18 +488,37 @@ def old_stops_like_docksentry(data, name):
                        "ts": time.time(), "done": True}, f)
 
 
-def died_hard(data):
-    # The last run of ds was killed outright: a version file, no marker.
+def no_marker(data):
+    # A version file and no exit marker. With ds_old running beside ds on
+    # the same data that is no proof of a kill: after a clean reboot that
+    # brought ds_old up first, ds_old's own start has read and removed
+    # the marker ds's shutdown wrote. After a power cut it looks the same.
     with open(os.path.join(data, "version_state.json"), "w") as f:
         json.dump({"version": "0.0.1"}, f)
 
 
-r = start("ds", sibling=True, full=True, prep=died_hard,
+def marker_before(data):
+    # ds's own marker is still there when ds looks: a stop that was cut
+    # short (done false), on a signal ds_old's stop doesn't send.
+    no_marker(data)
+    with open(os.path.join(data, "last_exit.json"), "w") as f:
+        json.dump({"reason": "signal", "signal": "SIGINT",
+                   "ts": time.time(), "done": False}, f)
+
+
+r = start("ds", sibling=True, full=True, prep=no_marker,
           on_stop=old_stops_like_docksentry)
-checks["the stop of ds_old does not stand in for ds's own exit: a hard "
-       "kill is still reported"] = (
-    said(r, "pair_old_stopped")
-    and any(EN("startup_hard_kill") in m for m in r["told"])
+checks["no marker while ds_old ran on the same data: neither a hard kill "
+       "nor ds_old's stop is told as ds's own exit"] = (
+    r["error"] is None and said(r, "pair_old_stopped")
+    and not any(EN("startup_hard_kill") in m for m in r["told"])
+    and not any("SIGTERM" in m for m in r["told"]))
+r = start("ds", sibling=True, full=True, prep=marker_before,
+          on_stop=old_stops_like_docksentry)
+checks["…a marker ds found is put back over the one ds_old's stop wrote"] = (
+    r["error"] is None and said(r, "pair_old_stopped")
+    and any(EN("startup_killed_stopping") in m for m in r["told"])
+    and not any(EN("startup_hard_kill") in m for m in r["told"])
     and not any("SIGTERM" in m for m in r["told"]))
 
 # 16 languages, through the start
