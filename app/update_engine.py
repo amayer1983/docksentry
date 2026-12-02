@@ -2511,7 +2511,12 @@ class UpdateEngine:
                         for ok, m in outcome}
                     for line in lines:
                         # A host that did not answer: the tap's own result
-                        # line says it (F1), not a second line beside it.
+                        # line carries the failure — the CLI's own words,
+                        # such as its timeout, not the host sentence — and
+                        # the batch's line naming the dead host is not
+                        # sent beside it as a second note (pre-tag audit
+                        # of 3.0, P20, measured with test_single_update_
+                        # report's stand-in).
                         if line not in said and getattr(getattr(
                                 line, "result", None), "why",
                                 "") != "host_dead":
@@ -3295,11 +3300,16 @@ class UpdateEngine:
                 #    every image, and a batch that prunes after every
                 #    container spends longer pruning than updating.
                 #
-                # What keeps a just-pulled image for the NEXT entry safe
-                # is not the grace-hours filter: `until=` goes by the
-                # image's build date, so an old image pulled a minute
-                # ago is eligible (Docker's documented `until`; not
-                # measured here). `_may_prune_local` is the guard.
+                # The grace-hours filter keeps no just-pulled image safe:
+                # `until=` goes by the image's build date, so an old image
+                # pulled a minute ago is eligible (Docker's documented
+                # `until`; not measured here). Within this batch nothing
+                # needs guarding: the next entry pulls inside its own
+                # `update_container`, after this prune. `_may_prune_local`
+                # guards another update on this machine that is between
+                # its pull and its run while this batch prunes — another
+                # host's batch beside a local one (read from the code;
+                # pre-tag audit of 3.0, P22).
                 try:
                     if not success and "no space left" in str(msg).lower():
                         _ok, _cmsg = u_checker.cleanup_images()

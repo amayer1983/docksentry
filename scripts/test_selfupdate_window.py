@@ -681,6 +681,205 @@ for _backend_says, _docker_says, _watching in (("runs", "gone", True),
     checks[f"…and the swap {'leaves' if _watching else 'replaces'} the "
            f"helper the same"] = _swap_refused is _watching
 
+# ── no update of another container while the helper watches (P02) ────
+# With AUTO_SELFUPDATE the new version ran its deferred pass 3 s after it
+# booted, inside the watch; rolled back for `unhealthy` minutes later, it
+# was killed mid-recreate (pre-tag audit of 3.0). Every update waits now,
+# and so does the deferred pass.
+class Flip:
+    """The local backend: the helper runs for the first `n` asks, then is
+    gone; our own name by HOSTNAME. Every ask is recorded in `log`."""
+
+    def __init__(self, n, log):
+        self.n, self.log = n, log
+
+    def run(self, args, timeout=None, **kw):
+        if _asks_helper(args):
+            self.log.append("ask")
+            self.n -= 1
+            return _answer("runs" if self.n >= 0 else "gone", args)
+        if args[:3] == ["inspect", "--format", "{{.Name}}"]:
+            return types.SimpleNamespace(returncode=0, stdout=f"/{OWN}\n",
+                                         stderr="")
+        self.log.append(("other", list(args)))
+        return types.SimpleNamespace(returncode=1, stdout="", stderr="")
+
+
+@contextlib.contextmanager
+def _flip_world(n, log):
+    """`Flip` as the local backend, HOSTNAME set, `time.sleep` recorded
+    into `log` instead of waited."""
+    saved = (_cb._default_backend, time.sleep, os.environ.get("HOSTNAME"))
+    _cb._default_backend = Flip(n, log)
+    time.sleep = lambda s: log.append(("sleep", s))
+    os.environ["HOSTNAME"] = "abc123"
+    try:
+        yield
+    finally:
+        _cb._default_backend, time.sleep = saved[0], saved[1]
+        if saved[2] is None:
+            os.environ.pop("HOSTNAME", None)
+        else:
+            os.environ["HOSTNAME"] = saved[2]
+
+
+def _update_through_gate(log):
+    """The real `update_container` of `web`, everything after the gate
+    stood in: what happened, in order, in `log`."""
+    c = _UC.__new__(_UC)
+    c.config = _cfg()
+    c._would_kill_self = lambda n: False
+    c.is_monitor_only = lambda *a, **k: False
+    c.get_container_labels = lambda n: {}
+    c._debug = c._save_history = lambda *a, **k: None
+    c._update_standalone = lambda name, image, netns_name=None: (
+        log.append(("update", name)) or (True, "OK"))
+    c._fallback_loss_note = lambda: ""
+    with contextlib.redirect_stdout(io.StringIO()):
+        return c.update_container("web", "nginx:1.26")
+
+
+def _sleeps(log):
+    return [e[1] for e in log if isinstance(e, tuple) and e[0] == "sleep"]
+
+
+set_log(WATCH)
+_ev = []
+with _flip_world(3, _ev):
+    _r = _update_through_gate(_ev)
+_up = [i for i, e in enumerate(_ev) if e == ("update", "web")]
+checks["F9 P02: an update while the helper watches waits for it, then "
+       "runs"] = (
+    _r == (True, "OK") and len(_up) == 1
+    and _ev.count("ask") == 4 and _up[0] > max(
+        i for i, e in enumerate(_ev) if e == "ask")
+    and _sleeps(_ev) == [selfupdate.__dict__.get("WATCH_POLL", 5)] * 3)
+for _how, _log in (("no helper log", None), ("a log with the verdict", KEPT)):
+    set_log(_log)
+    _ev = []
+    with _flip_world(3, _ev):
+        _r = _update_through_gate(_ev)
+    checks[f"F9 P02, other way: {_how} — the update runs at once, the "
+           f"daemon not asked"] = (
+        _r == (True, "OK") and "ask" not in _ev and not _sleeps(_ev)
+        and ("update", "web") in _ev)
+
+import scheduler as _scheduler  # noqa: E402
+
+
+def _deferred(log):
+    """The real deferred pass after a self-update, on this thread: what
+    it did, in order, in `log`."""
+    marker = os.path.join(WDIR, "deferred.json")
+    with open(marker, "w", encoding="utf-8") as f:
+        json.dump({"trigger_time": __import__("datetime").datetime.now()
+                   .isoformat()}, f)
+    fake = types.SimpleNamespace(
+        config=_cfg(deferred_check_file=marker),
+        bot=types.SimpleNamespace(
+            t=lambda k, **kw: k,
+            broadcast=types.SimpleNamespace(
+                announce=lambda text: log.append(("said", text)))),
+        engine=None,
+        _auto_pass_begin=lambda: None,
+        _auto_pass_end=lambda p: None,
+        _walk_hosts=lambda fn, **kw: log.append(("pass", kw.get("what"))))
+    real = _scheduler.threading.Thread
+    _scheduler.threading.Thread = lambda target, daemon=None: (
+        types.SimpleNamespace(start=target))
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            _scheduler.Scheduler._resume_deferred_check(fake)
+    finally:
+        _scheduler.threading.Thread = real
+
+
+set_log(WATCH)
+_ev = []
+with _flip_world(2, _ev):
+    _deferred(_ev)
+_pass = [i for i, e in enumerate(_ev) if e == ("pass", "Deferred check")]
+checks["F9 P02: the deferred pass after a self-update waits while the "
+       "helper watches, then runs"] = (
+    len(_pass) == 1 and _ev.count("ask") == 3
+    and _pass[0] > max(i for i, e in enumerate(_ev) if e == "ask")
+    and _sleeps(_ev) == [3] + [selfupdate.__dict__.get("WATCH_POLL", 5)] * 2)
+set_log(None)
+_ev = []
+with _flip_world(2, _ev):
+    _deferred(_ev)
+checks["F9 P02, other way: no helper watching — the deferred pass runs "
+       "after its 3 s, as before"] = (
+    _sleeps(_ev) == [3] and "ask" not in _ev
+    and ("pass", "Deferred check") in _ev)
+
+# ── the Web UI button inside the watch says so (P17) ─────────────────
+# Without Telegram the press was a log line and `?saved=1`; Discord's
+# /selfupdate in the same state answered `selfupdate_helper_watching`.
+import srcslice  # noqa: E402
+import textwrap  # noqa: E402
+import web_ui  # noqa: E402
+
+_post = srcslice.section(
+    open(os.path.join(APP, "web_ui.py"), encoding="utf-8").read(),
+    '            elif path == "/api/selfupdate":\n',
+    '            elif path == "/api/note":\n',
+    label="web_ui.py: the self-update button")
+
+
+def _press(helper):
+    """The real POST branch for the button. (where it sent the page,
+    whether the self-update was started)."""
+    if _post is None:
+        return None, None
+    went, started = [], []
+    ns = {"self": types.SimpleNamespace(
+              _send_redirect=went.append,
+              _api_selfupdate=lambda: None),
+          "config": _cfg(),
+          "bot": types.SimpleNamespace(enabled=False, backend=Daemon(helper)),
+          "checker": Checker(),
+          "threading": types.SimpleNamespace(
+              Thread=lambda target: types.SimpleNamespace(
+                  start=lambda: started.append(target)))}
+    code = textwrap.dedent(_post).replace("elif path", "if True or path", 1)
+    with contextlib.redirect_stdout(io.StringIO()):
+        exec(compile(code, "<web_ui.py>", "exec"), ns)
+    return (went[0] if went else None), bool(started)
+
+
+set_log(WATCH)
+checks["F9 P17: the Web UI button while the helper watches starts "
+       "nothing and sends the page to the hint"] = (
+    _press("runs") == ("/settings?selfupdate=watching", False))
+checks["F9 P17, other way: no helper watching — started, 'saved'"] = (
+    _press("gone") == ("/settings?saved=1", True))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_settings_fields_render as _sfr  # noqa: E402
+
+
+def _settings_page(query):
+    cls = web_ui.create_handler(_sfr._config(), checker=None, bot=None,
+                                store=None)
+    h = cls.__new__(cls)
+    h.path = "/settings" + query
+    out = {}
+    h._send_html = lambda html, status=200: out.update(html=html)
+    h._render_page = lambda content, active=None: content
+    h._windows_html = lambda t: ""
+    h._maint_mode_html = lambda t: ""
+    h._page_settings()
+    return out.get("html", "")
+
+
+import html as _html  # noqa: E402
+_hint = _html.escape(EN("selfupdate_helper_watching"))
+checks["F9 P17: Settings shows the sentence after such a press"] = (
+    _hint in _settings_page("?selfupdate=watching"))
+checks["…and not otherwise"] = (
+    _hint not in _settings_page("?saved=1")
+    and _hint not in _settings_page("?selfupdate=other"))
+
 shutil.rmtree(WDIR, ignore_errors=True)
 
 bad = [k for k, v in checks.items() if not v]

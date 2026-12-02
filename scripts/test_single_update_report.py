@@ -698,6 +698,33 @@ res, done = _rk(["db"], ck, report=lambda *a: _rep.append(a))
 checks["run_keys: a key that is not pending is 'not_pending', nothing ran"] = (
     res == [("db", None, None, "not_pending", None)] and ck.seen == []
     and _rep == [] and done is False)
+
+# A tap on a container whose host does not answer (pre-tag audit of 3.0,
+# P20): the tap's own result line carries the failure, and the batch's
+# line naming the dead host is not sent beside it as a second note.
+# Nothing guarded that filter.
+import subprocess as _sp  # noqa: E402
+
+
+class _CkDead(_Ck):
+    def netns_target_name(self, name):
+        raise _sp.TimeoutExpired(["docker", "-H", "ssh://nas", "inspect",
+                                  name], 30)
+
+
+_pending_mod.write(pf, [{"name": "web", "image": "nginx:1.25",
+                         "host": "nas"}])
+_notes = []
+try:
+    res, done = _rk(["nas/web"], _CkDead((True, "ok")),
+                    note=lambda k, line: _notes.append(str(line)))
+except Exception as e:                                      # noqa: BLE001
+    # The snapshot's timeout out of the batch is a red check here, not
+    # the end of the procedure.
+    res, done = [("raised " + type(e).__name__,) * 5], None
+checks["F9 P20 run_keys: a tap whose host does not answer fails, and no "
+       "second line about the dead host is noted beside it"] = (
+    [r[2] for r in res] == [False] and _notes == [])
 os.unlink(pf)
 res, done = _rk(["db"], ck)
 checks["run_keys: no file is 'no_pending_updates', nothing ran"] = (

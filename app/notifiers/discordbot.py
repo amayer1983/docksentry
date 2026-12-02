@@ -79,10 +79,14 @@ class DiscordBotNotifier(DiscordNotifier):
         """
         from discord_rest import DiscordREST, DiscordRESTError
         try:
+            # Text comes in pieces of 1900 (`_post_text`); anything
+            # longer is cut with a mark, not in silence (pre-tag audit
+            # of 3.0, P18).
+            content = payload.get("content") or ""
+            if len(content) > 1900:
+                content = content[:1899] + "…"
             DiscordREST(self._token()).create_message(
-                self._channel(),
-                (payload.get("content") or "")[:1900],
-                embeds=payload.get("embeds"))
+                self._channel(), content, embeds=payload.get("embeds"))
         except DiscordRESTError as e:
             print(f"Discord bot channel error: {e}")
             # `DiscordREST` uses status 0 for "the request never got an

@@ -468,6 +468,13 @@ class Scheduler:
             # we send the "now checking your containers" message.
             time.sleep(3)
             try:
+                # Then not while the helper still watches this version:
+                # with AUTO_SELFUPDATE this pass started inside its watch,
+                # and a rollback killed it mid-recreate (pre-tag audit of
+                # 3.0, P02). Each update waits again on its own
+                # (`update_container`).
+                import selfupdate
+                selfupdate.wait_while_watching(self.config)
                 from version import VERSION
                 resumed_msg = self.bot.t("selfupdate_resumed_check", version=VERSION)
                 # Routine, so the seam's `announce`: quiet hours apply,

@@ -234,7 +234,94 @@ def a35():
               for k in ("telegram_allowed_users", "discord_allowed_users",
                         "discord_guild_id"))
           and config_mod.page_of("web_password") == "Settings"
-          and config_mod.page_of("api_tokens") == "Settings")
+          and config_mod.page_of("api_tokens") != "Settings")
+
+
+# ── F9: the pre-tag audit of 3.0.0-beta.1 ────────────────────────────
+def f9_api_tokens():
+    import config as config_mod
+    # P11: the documented form, "name:token", was left out at the start:
+    # only dicts were kept, and every scraper got 401.
+    check("F9 P11 a saved api_tokens list in the documented form "
+          "name:token is kept as it is",
+          config_mod.check_setting("api_tokens", ["prom:abc", "graf:x"])
+          == (["prom:abc", "graf:x"], None),
+          repr(config_mod.check_setting("api_tokens", ["prom:abc"])))
+    got, note = config_mod.check_setting(
+        "api_tokens", ["prom:abc", {"name": "x"}, "no-token", "empty:"])
+    check("F9 P11 …a dict stays as before, an entry without a token is "
+          "left out and said",
+          got == ["prom:abc", {"name": "x"}] and note == "2 entries left out",
+          f"{got!r} {note!r}")
+    # P15/P27: a damaged value sent people to Settings, which has no
+    # field for the tokens; only API_TOKENS sets them.
+    c = config_mod.Config.__new__(config_mod.Config)
+    c.settings_file = "/data/settings.json"
+    c.api_tokens = []
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        c._apply_saved("api_tokens", 5)
+    said = out.getvalue()
+    check("F9 P15 a damaged api_tokens: the start log names API_TOKENS, "
+          "not a page that cannot set it",
+          "API_TOKENS environment variable" in said
+          and "under Settings" not in said
+          and c.api_tokens == 5, repr(said))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        c._apply_saved("web_password", {"not": "text"})
+    check("F9 P15 …the password still under Settings",
+          "set it again under Settings" in out.getvalue(),
+          repr(out.getvalue()))
+
+
+def f9_docs():
+    # P30: the "use the environment value" button switches the username
+    # to WEB_USERNAME without the current password as well; the sentence
+    # named the password alone.
+    doc = open(os.path.join(HERE, "..", "docs", "web-ui.md"),
+               encoding="utf-8").read()
+    line = next((ln for ln in doc.splitlines()
+                 if '"use the environment value" button' in ln), "")
+    check("F9 P30 docs/web-ui.md: the environment button changes the "
+          "username without the current password too, and says so",
+          "WEB_USERNAME" in line and "username" in line.split("button")[1],
+          repr(line))
+
+
+def f9_restore_cancel():
+    # P28: Telegram's restore Cancel had no owner check, so somebody
+    # else's press removed the offer and the owner had to upload the
+    # file again. Discord's Cancel and Telegram's own Restore check.
+    import confirm
+    b, sent = tg_bot()
+    answered, removed = [], []
+    b.answer_callback = lambda cid, text="": answered.append(text)
+    b.remove_buttons = lambda chat, msg: removed.append(msg)
+    b._pending_restores = {}
+    tok = confirm.offer(b._pending_restores, {"bundle": {}}, 111,
+                        time.monotonic(), single=True)
+    quiet(b._cb_restore_cancel, {"id": "c"}, f"restore_cancel:{tok}", 222,
+          9, -1, None, None)
+    check("F9 P28 Telegram: somebody else's Cancel on a restore is refused "
+          "as not theirs",
+          answered == [en("restore_not_yours")], repr(answered))
+    check("F9 P28 …the offer and its buttons stay for the owner",
+          tok in b._pending_restores and removed == [],
+          f"{b._pending_restores!r} {removed!r}")
+    answered.clear()
+    quiet(b._cb_restore_cancel, {"id": "c"}, f"restore_cancel:{tok}", 111,
+          9, -1, None, None)
+    check("F9 P28 …while the owner's Cancel cancels it",
+          answered == [en("restore_cancelled")]
+          and tok not in b._pending_restores and removed == [9],
+          f"{answered!r} {b._pending_restores!r} {removed!r}")
+    answered.clear()
+    quiet(b._cb_restore_cancel, {"id": "c"}, "restore_cancel", 222, 9, -1,
+          None, None)
+    check("F9 P28 …and a Cancel from a message before tokens says "
+          "cancelled, as before", answered == [en("restore_cancelled")],
+          repr(answered))
 
 
 # ── A38 ──────────────────────────────────────────────────────────────
@@ -807,7 +894,10 @@ def main():
                      ("A41", a41), ("A42", a42), ("A43", a43),
                      ("A46", a46), ("A50", a50), ("A51", a51),
                      ("A52", a52), ("A53", a53), ("A54", a54),
-                     ("A55", a55), ("A71", a71), ("A84", a84)):
+                     ("A55", a55), ("A71", a71), ("A84", a84),
+                     ("F9 api_tokens", f9_api_tokens),
+                     ("F9 restore cancel", f9_restore_cancel),
+                     ("F9 docs", f9_docs)):
         section(name, fn)
     import shutil
     shutil.rmtree(m_tmp, ignore_errors=True)

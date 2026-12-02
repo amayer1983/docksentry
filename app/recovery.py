@@ -349,12 +349,32 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             # three of them and reasonably concluded his containers were
             # not updating (#56).
             #
-            # Only when `name` is live: that is the proof the swap
-            # finished and the backup is not the copy someone still
-            # needs. And only the name from our own in-flight note — this
-            # never goes looking for `*_old` containers in general,
+            # Only when `name` runs, and is not in a restart loop: that is
+            # the proof the swap finished and the backup is not the copy
+            # someone still needs. "`name` is there" was taken for it, and
+            # the journal is cleared only after the health wait, which runs
+            # for minutes: Docksentry killed inside it (a reboot, a stop
+            # timeout, a self-update rolled back) left a new `name` that
+            # exited, crash-loops or was only created, and this removed the
+            # original in silence (pre-tag audit of 3.0, P09, measured with
+            # the stand-in daemon of test_rollback_flap.py). Otherwise both
+            # stay, said as for a kept note; no answer keeps the note for
+            # the next start. And only the name from our own in-flight note
+            # — this never goes looking for `*_old` containers in general,
             # because a container someone else named that way is theirs.
             if backup:
+                up = _up(backend, name)
+                if up is None:
+                    print(f"Recovery of {label}: the host did not say "
+                          f"whether {name} runs, the note stays for the "
+                          f"next start")
+                    _keep_for_next_start(config, host, path, name)
+                    return _t("recovery_host_unreachable", name=label,
+                              old=old_name)
+                if not up:
+                    clear_inflight(config, host, path)
+                    return _t("recovery_new_not_running", name=label,
+                              old=old_name)
                 backend.rm(old_name, force=True, timeout=30)
             clear_inflight(config, host, path)
             return ""
@@ -530,6 +550,26 @@ def _running(backend, name):
     said = (f"{getattr(r, 'stderr', '') or ''}\n"
             f"{getattr(r, 'stdout', '') or ''}")
     return False if _gone(said) else None
+
+
+def _up(backend, name):
+    """Does `name` run, and not in a restart loop? True; False for any
+    other state the daemon names, or where it says there is no such
+    container; None where the host does not say. Docker reads a
+    container in its restart loop as running (`State.Running` true), so
+    it asks for the status."""
+    try:
+        r = backend.run(["inspect", "--format", "{{.State.Status}}", name],
+                        timeout=30)
+    except subprocess.SubprocessError as e:
+        print(f"Recovery: no answer what state {name} is in "
+              f"({str(e)[:200]})")
+        return None
+    said = (getattr(r, "stdout", "") or "").strip().lower()
+    if getattr(r, "returncode", 1) == 0:
+        return (said == "running") if said else None
+    from hostcheck import _gone
+    return False if _gone(f"{getattr(r, 'stderr', '') or ''}\n{said}") else None
 
 
 def _is(backend, name, cid):

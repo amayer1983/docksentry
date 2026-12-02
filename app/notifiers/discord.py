@@ -9,6 +9,39 @@ import notify_retry
 
 from .base import BaseNotifier, post_json_with_retry
 
+#: How much of a message goes into one post. Discord refuses `content`
+#: over 2000 characters; 1900 as for the slash replies and the bot
+#: channel, with room for the label in front.
+CONTENT_MAX = 1900
+
+
+def split_content(text, limit=CONTENT_MAX):
+    """`text` in pieces of at most `limit` characters, cut where a line
+    ends, and inside a line only where one line alone is longer.
+
+    The startup notice joins one line per kept note: two hosts down
+    with five notes each come to 2413 characters in German. The webhook
+    posted that whole and Discord refused it, and the bot channel cut it
+    at 1900 without a word, while Telegram split it (pre-tag audit of
+    3.0, P18)."""
+    pieces, lines, size = [], [], 0
+    for line in text.split("\n"):
+        while len(line) > limit:
+            if lines:
+                pieces.append("\n".join(lines))
+                lines, size = [], 0
+            pieces.append(line[:limit])
+            line = line[limit:]
+        add = len(line) + (1 if lines else 0)
+        if lines and size + add > limit:
+            pieces.append("\n".join(lines))
+            lines, size, add = [], 0, len(line)
+        lines.append(line)
+        size += add
+    if lines or not pieces:
+        pieces.append("\n".join(lines))
+    return pieces
+
 
 class DiscordNotifier(BaseNotifier):
     name = "discord"
@@ -42,9 +75,17 @@ class DiscordNotifier(BaseNotifier):
         label = self._bot_label()
         if label:
             clean = f"**{label}** · {clean}"
+        # In pieces Discord takes (`split_content`). A piece that does not
+        # arrive stops the rest; the retry queue then sends the whole
+        # text again, so a reader may see the first pieces twice rather
+        # than not see the last ones.
         reached = [True]
-        self.post({"content": clean},
-                  on_network_failure=lambda: reached.__setitem__(0, False))
+        for piece in split_content(clean):
+            self.post({"content": piece},
+                      on_network_failure=lambda: reached.__setitem__(0,
+                                                                     False))
+            if not reached[0]:
+                break
         return reached[0]
 
     def _footer_text(self):

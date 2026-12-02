@@ -186,7 +186,25 @@ elif cmd == "inspect":
     n = argv[-1]
     if n in cs and cs[n]["gen"] == "new":
         boot("inspect")
-    if n not in cs or (cs[n]["gen"] == "new" and st["profile"] == "deaf"):
+    new = n in cs and cs[n]["gen"] == "new"
+    p = st["profile"]
+    if new and p == "vanish" and now >= cs[n]["t0"] + 5:
+        # Answered its first looks, then removed (by a person, another
+        # tool): from here on the daemon says it is not there.
+        del cs[n]
+        new = False
+    # The daemon that does not answer about the new one: always (deaf),
+    # after its first looks (mute), or once in the middle (blip).
+    silent = new and (p == "deaf"
+                      or (p == "mute" and now >= cs[n]["t0"] + 5)
+                      or (p == "blip" and cs[n]["t0"] + 10 <= now
+                          < cs[n]["t0"] + 12))
+    if silent:
+        print("Cannot connect to the Docker daemon at "
+              "unix:///var/run/docker.sock. Is the docker daemon running?",
+              file=sys.stderr)
+        rc = 1
+    elif n not in cs:
         print("Error: No such object: " + n, file=sys.stderr)
         rc = 1
     else:
@@ -201,7 +219,7 @@ sys.exit(rc)
 FAKE_SLEEP = '#!/bin/sh\necho "$1" >> "$FAKE_CLOCK"\n'
 
 
-def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None):
+def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None):
     """The helper script as `swap` builds it, taken from the helper's
     `docker run` (the daemon stood in for; that run is refused, so
     `swap` stops there), wrapped by `logged_script` as `swap` wraps it
@@ -211,7 +229,8 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None):
                  "Healthcheck": hc}
     inspect = {"Name": "/ds", "Image": "sha256:old",
                "Config": {"Image": "repo/ds:latest", "Env": [],
-                          "Labels": {}, "Healthcheck": hc,
+                          "Labels": {},
+                          "Healthcheck": hc if own_hc is None else own_hc,
                           "Entrypoint": ["python3", "/app/main.py"],
                           "Cmd": None},
                "HostConfig": {}, "Mounts": []}
@@ -350,6 +369,27 @@ checks["a restart loop (unless-stopped) counts as not up and is rolled back"] = 
 deaf = drive("deaf")
 checks["no answer from the daemon about the new one is not up either"] = (
     back(deaf) and (deaf.note or {}).get("reason") == "noanswer")
+
+# ── a look that fails after one that answered (pre-tag audit P14/P33) ──
+# A failed inspect kept the look before it. A new container that
+# answered its first looks and was then removed, or a daemon that then
+# stopped answering, ran out the wait as up: "stayed up", `rm ds_old`,
+# and no Docksentry container left (measured on b7cee1c).
+gone = drive("vanish")
+checks["F9 P14: a new container that answers, then is gone ('No such "
+       "object'), is rolled back as gone"] = (
+    back(gone) and (gone.note or {}).get("reason") == "gone"
+    and "stayed up" not in gone.log)
+mute = drive("mute")
+checks["F9 P33: a daemon that answers, then stops answering for the rest "
+       "of the wait — not up, rolled back as noanswer"] = (
+    back(mute) and (mute.note or {}).get("reason") == "noanswer"
+    and "stayed up" not in mute.log)
+blip = drive("blip")
+checks["F9 P14, other way: one look without an answer in the middle, the "
+       "next ones up — kept after the alive rule"] = (
+    kept(blip) and blip.note is None and blip.rm_old_after is not None
+    and blip.rm_old_after >= selfupdate.__dict__.get("ALIVE_SECONDS", 30))
 
 # ── a healthcheck that says no ───────────────────────────────────────
 sick = drive("hc_unhealthy", old="old_healthy")
@@ -558,6 +598,94 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
+# ── `noanswer` is no verdict (pre-tag audit P25) ─────────────────────
+# The daemon never answered a single look: the message said the new
+# version "did not stay up after it started", which is not known, and
+# the image was left out of AUTO_SELFUPDATE until a newer one came.
+_t_en2 = get_translator("en")
+_na = {"version": "3.0.1", "image": "repo/ds:latest", "image_id": NEW_ID,
+       "reason": "noanswer"}
+_na_text = selfupdate.rollback_message(_t_en2, _na, "2.21.0")
+checks["F9 P25: a rollback for noanswer says the connection did not "
+       "answer, not that the new version did not stay up"] = (
+    _na_text.startswith(_t_en2("selfupdate_not_alive_noanswer",
+                               new="v3.0.1", old="v2.21.0"))
+    and "did not stay up after it started" not in _na_text)
+checks["…a verdict still says it did not stay up"] = (
+    selfupdate.rollback_message(_t_en2, dict(_na, reason="exited"),
+                                "2.21.0").startswith(
+        _t_en2("selfupdate_not_alive", new="v3.0.1", old="v2.21.0")))
+tmp = tempfile.mkdtemp(prefix="f9refused-")
+try:
+    _rcfg = types.SimpleNamespace(
+        selfupdate_refused_file=os.path.join(tmp, "refused.json"))
+    checks["F9 P25: noanswer does not put the image on the skip list"] = (
+        selfupdate.remember_refused(_rcfg, _na) is False
+        and not os.path.exists(_rcfg.selfupdate_refused_file))
+    _each = {why: selfupdate.remember_refused(_rcfg, dict(_na, reason=why))
+             for why in ("exited", "restarted", "unhealthy", "gone")}
+    checks["…every verdict does (exited, restarted, unhealthy, gone)"] = (
+        all(_each.values())
+        and selfupdate.refused_image(_rcfg) == NEW_ID)
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+checks["F9 P25: noanswer in all 16 languages, with both versions"] = all(
+    "{new}" in d.get("selfupdate_not_alive_noanswer", "")
+    and "{old}" in d.get("selfupdate_not_alive_noanswer", "")
+    for d in (json.load(open(f, encoding="utf-8")) for f in sorted(
+        __import__("glob").glob(os.path.join(os.path.dirname(__file__),
+                                             "..", "app", "lang",
+                                             "*.json"))))) and len(
+    __import__("glob").glob(os.path.join(os.path.dirname(__file__), "..",
+                                         "app", "lang", "*.json"))) == 16
+
+# ── which history row a rollback marks (pre-tag audit P10, P23) ──────
+tmp = tempfile.mkdtemp(prefix="f9hist-")
+try:
+    hp = os.path.join(tmp, "history.json")
+
+    def _rows(*details):
+        json.dump([{"timestamp": "2026-12-0%d 03:00:00" % (i + 1),
+                    "container": "ds", "image": "repo/ds:latest",
+                    "success": True, "detail": d}
+                   for i, d in enumerate(details)], open(hp, "w"))
+
+    # The new version reached its own start and filled in its version
+    # before the helper rolled it back (unhealthy, F8).
+    _rows("OK (selfupdate v2.21.0 → v3.0.1)")
+    selfupdate.mark_rolled_back(hp, {"version": "3.0.1"})
+    _r = json.load(open(hp))[-1]
+    checks["F9 P10: a row the new version filled in (→ v3.0.1) is marked "
+           "rolled back"] = (
+        _r["success"] is False and _r["detail"].endswith("— rolled back"))
+    # Only the last such row: three earlier good self-updates stay good.
+    _rows("OK (selfupdate v2.18.0 → v2.19.0)",
+          "OK (selfupdate v2.19.0 → v2.20.0)",
+          "OK (selfupdate v2.20.0 → v2.21.0)",
+          "OK (selfupdate v2.21.0 → ?)")
+    selfupdate.mark_rolled_back(hp, {"version": "3.0.1"})
+    _h = json.load(open(hp))
+    checks["F9 P23: only the last self-update row is marked, the earlier "
+           "good ones stay good"] = (
+        [r["success"] for r in _h] == [True, True, True, False]
+        and _h[-1]["detail"].endswith("— rolled back"))
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+# ── the wait follows the container's own healthcheck (P24) ───────────
+# A compose override of the image's check (here: 120 s, 3 retries) is in
+# the container's Config.Healthcheck; the wait is sized from it too.
+_OVERRIDE = dict(OUR_HC, Interval=120 * 10**9)
+_tmp24 = tempfile.mkdtemp(prefix="f9hc-")
+try:
+    _s24 = _script(_tmp24, hc=OUR_HC, own_hc=_OVERRIDE)
+finally:
+    shutil.rmtree(_tmp24, ignore_errors=True)
+_want24 = selfupdate.health_wait(OUR_HC, _OVERRIDE)
+checks["F9 P24: the helper waits as long as the container's own "
+       "healthcheck needs (520 s), not the image's (280 s)"] = (
+    _want24 == 520 and f"while [ $w -lt {_want24} ]" in _s24)
+
 # ── main.py's start, read as a tree ──────────────────────────────────
 _main = open(os.path.join(os.path.dirname(__file__), "..", "app", "main.py"),
              encoding="utf-8").read()
@@ -618,6 +746,35 @@ checks["…the rolled-back start takes the helper log without waiting"] = bool(
 checks["…every other start leaves it while the helper still watches"] = (
     len(_takes) > len(_rb_takes)
     and all(_waits(c) for c in _takes if c not in _rb_takes))
+# P32: main.py's own call, run: it marks the row in the history file it
+# was handed. Only an AST check stood here, which a call handed the
+# wrong file passed.
+import srcslice  # noqa: E402
+_hblock = srcslice.section(
+    _main, "    try:\n        from version import VERSION as _NEW_VERSION\n",
+    "    # One-shot migration",
+    label="main.py: the history fixup at the start")
+tmp = tempfile.mkdtemp(prefix="f9main-")
+try:
+    _hp = os.path.join(tmp, "history.json")
+    json.dump([{"timestamp": "2026-12-02 03:00:00", "container": "ds",
+                "image": "repo/ds:latest", "success": True,
+                "detail": "OK (selfupdate v2.21.0 → ?)"}], open(_hp, "w"))
+    if _hblock is not None:
+        import textwrap as _tw  # noqa: E402
+        exec(compile(_tw.dedent(_hblock), "<main.py>", "exec"), {
+            "selfupdate": selfupdate, "rolled_back": {"version": "3.0.1"},
+            "config": types.SimpleNamespace(
+                history_file=_hp,
+                selfupdate_helper_log=os.path.join(tmp, "helper.log"),
+                selfupdate_rollback_file=os.path.join(tmp, "rb.json"))})
+    _row = json.load(open(_hp))[-1]
+    checks["F9 P32: main.py's rolled-back start marks the history row "
+           "itself (run, not read)"] = (
+        _hblock is not None and _row["success"] is False
+        and _row["detail"].endswith("— rolled back"))
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
 checks["…and nothing in main removes the helper log by hand any more"] = not [
     c for c in _calls(tree, "unlink")
     if any(("helper_log" in ast.unparse(a) or "_hlog" in ast.unparse(a))

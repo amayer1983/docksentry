@@ -1147,13 +1147,25 @@ def note_reply_to(note):
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{12,64}")
 
 
+#: The helper's reasons that are a verdict on the new version
+#: (`_alive_check`). `noanswer` is none: the daemon did not say.
+VERDICTS = ("exited", "restarted", "unhealthy", "gone")
+
+
 def remember_refused(config, note):
     """Keep the id of the image the note says did not stay up, for
-    `refused_image`. True when it wrote. Never raises."""
+    `refused_image`. True when it wrote. Never raises.
+
+    Only for a verdict (`VERDICTS`). After `noanswer` the automatic
+    self-update left out an image that may be fine, and the message
+    said so, until a newer one was pushed (pre-tag audit of 3.0,
+    P25)."""
     path = getattr(config, "selfupdate_refused_file", None)
     image_id = str((note or {}).get("image_id") or "") if isinstance(
         note, dict) else ""
     if not path or not _IMAGE_ID.fullmatch(image_id):
+        return False
+    if note.get("reason") not in VERDICTS:
         return False
     try:
         import time as _time
@@ -1228,8 +1240,12 @@ def rollback_message(t, note, running, log_text="", skipped=False):
     review: a rollback after a passing outage kept AUTO_SELFUPDATE off
     that release, and only a log line said so. The button is named
     since headless installs have nothing else)."""
-    text = t("selfupdate_not_alive", new=_not_alive_name(note),
-             old=f"v{running}")
+    # `noanswer`: the daemon never said how the new version did, so not
+    # "did not stay up after it started" (pre-tag audit of 3.0, P25).
+    key = ("selfupdate_not_alive_noanswer"
+           if isinstance(note, dict) and note.get("reason") == "noanswer"
+           else "selfupdate_not_alive")
+    text = t(key, new=_not_alive_name(note), old=f"v{running}")
     if skipped:
         text += " " + t("selfupdate_not_alive_skip")
     tail = (log_text or "").strip()[-900:]
@@ -1428,6 +1444,86 @@ def helper_watching(config, own_name, run=None):
     return helper_still_watching(text, mtime, running=running)
 
 
+#: How often an update held by `wait_while_watching` asks again.
+WATCH_POLL = 5
+
+
+def _own_name_local(run=None):
+    """Our own container's name, asked of the local backend by HOSTNAME;
+    None where that does not answer."""
+    host = os.environ.get("HOSTNAME", "").strip()
+    if not host:
+        return None
+    if run is None:
+        import container_backend
+        local = container_backend.default_backend()
+        run = local.run
+    try:
+        r = run(["inspect", "--format", "{{.Name}}", host], timeout=10)
+    except Exception:                                       # noqa: BLE001
+        return None
+    name = (getattr(r, "stdout", "") or "").strip().lstrip("/")
+    return name if getattr(r, "returncode", 1) == 0 and name else None
+
+
+def wait_while_watching(config, own_name=None, run=None, sleep=None,
+                        clock=None):
+    """Hold an update of any other container while a self-update helper
+    still watches the version that runs here; the seconds it waited.
+
+    With AUTO_SELFUPDATE the new version started its deferred pass 3 s
+    after it booted, inside the helper's watch. Rolled back for
+    `unhealthy` minutes later, it was killed mid-recreate, and the start
+    it rolled back to read that recreate's journal as a finished swap
+    (pre-tag audit of 3.0, P02). Every update goes through
+    `UpdateChecker.update_container`, which asks here first, and the
+    deferred pass asks before it starts.
+
+    The helper log is read first, and the daemon only asked where the log
+    has the watch line and no verdict (`helper_still_watching`): an
+    install that never self-updated pays no call for it. A helper that
+    has no data directory to write its log to is not waited for. Never
+    longer than HEALTH_WAIT_MAX + 120 s; never raises."""
+    import time as _time
+    path = getattr(config, "selfupdate_helper_log", None)
+    if not path:
+        return 0
+    sleep = sleep or _time.sleep
+    clock = clock or _time.time
+    waited = 0
+    try:
+        while True:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+                mtime = os.path.getmtime(path)
+            except OSError:
+                text, mtime = "", 0.0
+            if not helper_still_watching(text, mtime, now=clock()):
+                break
+            own = own_name() if callable(own_name) else own_name
+            if own is None:
+                own = _own_name_local(run)
+            if not helper_still_watching(text, mtime, now=clock(),
+                                         running=helper_running(own, run)):
+                break
+            if waited >= HEALTH_WAIT_MAX + 120:
+                print(f"Update held for {waited} s while a self-update "
+                      f"still checks the new version — going ahead")
+                break
+            if not waited:
+                print("Update held: a self-update is still checking that "
+                      "the new version stays up; waiting for it")
+            sleep(WATCH_POLL)
+            waited += WATCH_POLL
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not tell whether a self-update still watches "
+              f"(non-fatal, going ahead): {e}")
+    if waited:
+        print(f"Update held {waited} s for the self-update check")
+    return waited
+
+
 class HelperStillWatching(RuntimeError):
     """`_prepare_helper` found `<own>_updater` running: a helper still
     watches the version a self-update brought, and removing it would
@@ -1530,7 +1626,16 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
     either: running without a restart is up. I have not seen such a
     check; a runtime that runs no healthchecks would leave every one at
     `starting`, and a rollback on every update would be worse than the
-    alive rule. No answer from the daemon at all is not up.
+    alive rule.
+
+    An inspect that fails is asked once more for the daemon's words.
+    "No such container/object" is a verdict, `gone`. Anything else is no
+    answer: the finding is "not known" (`noanswer`) until the next look
+    answers, and a wait that ends there is not up. A failed inspect used
+    to keep the look before it, so a new container that answered once
+    and was then removed — or a daemon that stopped answering — ran out
+    the wait as up, and the helper removed `<name>_old`, the only copy
+    left (pre-tag audit of 3.0, P14/P33).
 
     Not up: the reason and the new container's last log lines go to
     the helper log, the note for the next start goes to `note_path`
@@ -1542,6 +1647,7 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
     otherwise announce the rollback in the Discord channels (F8
     review)."""
     life = shlex.quote(LIFE_FORMAT)
+    ident = shlex.quote("{{.Id}}")
     note = ""
     # The note is JSON written by printf: only what cannot break out of
     # its quotes goes in.
@@ -1568,7 +1674,11 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
         "w=0; why=noanswer; s0=; "
         f"while [ $w -lt {int(wait)} ]; do "
         "sleep 2; w=$((w+2)); "
-        f"s=$(docker inspect -f {life} {qname} 2>/dev/null) || continue; "
+        f"if ! s=$(docker inspect -f {life} {qname} 2>/dev/null); then "
+        f"e=$(docker inspect -f {ident} {qname} 2>&1 >/dev/null); "
+        'case "$e" in *"o such container"*|*"o such object"*) '
+        "why=gone; break;; esac; "
+        "why=noanswer; continue; fi; "
         "set -- $s; "
         '[ -n "$s0" ] || s0=$3; '
         'if [ "$1" != true ]; then why=exited; break; fi; '

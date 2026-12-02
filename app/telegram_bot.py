@@ -49,10 +49,13 @@ CALLBACK_DATA_MAX = 64
 
 def _fit_keyboard(markup):
     """`markup` without the buttons whose `callback_data` is longer than
-    Telegram takes. One such button made Telegram refuse the message,
-    and a refused send is tried again without Markdown only, with the
-    same buttons: the whole message was lost over one long container
-    name. The container stays in the text; `/update <name>` reaches it.
+    Telegram takes. Telegram's Bot API documents 64 bytes for it, and by
+    that documentation one such button gets the message refused; a
+    refused send is tried again without Markdown only, with the same
+    buttons, so the whole message would be lost over one long container
+    name. Read from the documentation and our retry, not seen against
+    Telegram itself (pre-tag audit of 3.0, P29). The container stays in
+    the text; `/update <name>` reaches it.
     Rows left empty go too. Anything that is not an inline keyboard is
     handed back as it is."""
     try:
@@ -4066,6 +4069,17 @@ class TelegramBot:
             hint=self._host_hint(rec["raw"]))
 
     def _cb_restore_cancel(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        # Only its owner cancels an offer, as Discord's Cancel since A38
+        # and this channel's own Restore: someone else's press removed
+        # the offer, and the owner's Restore then found it gone, with
+        # the file to upload again (pre-tag audit of 3.0, P28). Refused
+        # before the buttons come off, so the owner keeps them.
+        _ctok = data.partition(":")[2]
+        _pend = getattr(self, "_pending_restores", None) or {}
+        if _ctok and confirm.gate(_pend, _ctok, user_id)[0] == \
+                confirm.NOT_YOURS:
+            self.answer_callback(callback["id"], self.t("restore_not_yours"))
+            return
         self.answer_callback(callback["id"], self.t("restore_cancelled"))
         if msg_id and chat_id:
             self.remove_buttons(chat_id, msg_id)
@@ -4078,8 +4092,6 @@ class TelegramBot:
         # Measured on 17.10.2026. A token-less `restore_cancel` is
         # an old message from before this change; clearing nothing
         # is the safe reading of it.
-        _ctok = data.partition(":")[2]
-        _pend = getattr(self, "_pending_restores", None) or {}
         if _ctok:
             _pend.pop(_ctok, None)
 

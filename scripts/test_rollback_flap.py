@@ -180,7 +180,12 @@ class Flaky:
                     return R(1, "", f"Error: No such object: {target}")
                 s, cid = self.state[target]
                 if fmt == "{{.State.Running}}":
-                    return R(0, "true\n" if s == "running" else "false\n")
+                    # Docker says true for a container in its restart
+                    # loop as well.
+                    return R(0, "true\n" if s in ("running", "restarting")
+                             else "false\n")
+                if fmt == "{{.State.Status}}":
+                    return R(0, s + "\n")
                 if fmt == "{{.State.ExitCode}}":
                     return R(0, "0\n")
                 if fmt == "{{.Id}}":
@@ -189,9 +194,11 @@ class Flaky:
             return self._do("inspect", target, act)
         if verb == "inspect":
             def act():
-                s, cid = self.state["web"]
+                if target not in self.state:
+                    return R(1, "", f"Error: No such object: {target}")
+                s, cid = self.state[target]
                 return R(0, json.dumps([{
-                    "Id": cid, "Name": "/web",
+                    "Id": cid, "Name": f"/{target}",
                     "State": {"Running": s == "running"},
                     "Config": {"Image": "nginx:1.25", "Env": [],
                                "Labels": {}},
@@ -215,9 +222,11 @@ def notes(data):
         "update_inflight"))
 
 
-def update_on(d, data, health="healthy"):
+def update_on(d, data, health="healthy", history=None, patch=None):
     """The real `_update_standalone` of `web` on `d`, notes under
-    `data`; `health` is what the new container's health check says."""
+    `data`; `health` is what the new container's health check says.
+    `history` collects what `_save_history` was handed; `patch(c)`
+    changes the checker before it runs."""
     c = UpdateChecker.__new__(UpdateChecker)
     c.config = types.SimpleNamespace(
         docker_stop_timeout=10, container_cli="docker", debug=False,
@@ -226,6 +235,8 @@ def update_on(d, data, health="healthy"):
     for n in ("_debug", "_trace", "_save_history",
               "_attach_extra_networks"):
         setattr(c, n, lambda *a, **k: None)
+    if history is not None:
+        c._save_history = lambda *a, **k: history.append(a)
     c._lifecycle_timeout = lambda: 30
     c._get_image_defaults = lambda img: {}
     c._image_config = lambda img: {}
@@ -240,6 +251,8 @@ def update_on(d, data, health="healthy"):
     c._wait_healthy = lambda name, **kw: (health, "running", health)
     c._format_version_arrow = lambda a, b: ""
     c._audit_inspect_coverage = lambda config: None
+    if patch is not None:
+        patch(c)
     sleep = update_checker.time.sleep
     update_checker.time.sleep = lambda s: None
     try:
@@ -818,14 +831,16 @@ check("a dependent recreate that renamed nothing does not put an earlier "
       f"{d.where(STALE)}")
 
 
-def dependent_on(d):
-    """The real `recreate_dependent` of `web` (in gluetun's network) on
-    `d`; notes under `d.data` when it has one."""
+def dependent_on(d, name="web", patch=None):
+    """The real `recreate_dependent` of `name` (in gluetun's network) on
+    `d`; notes under `d.data` when it has one, and none at all without
+    (F9: a note that cannot be written stops the recreate, so a folder
+    that is not there no longer stands for "no notes")."""
     c = UpdateChecker.__new__(UpdateChecker)
     c.config = types.SimpleNamespace(
-        docker_stop_timeout=10, debug=False, container_cli="docker",
-        inflight_file=os.path.join(getattr(d, "data", "") or "/nonexistent",
-                                   "update_inflight.json"))
+        docker_stop_timeout=10, debug=False, container_cli="docker")
+    if getattr(d, "data", ""):
+        c.config.inflight_file = os.path.join(d.data, "update_inflight.json")
     c._backend = d
     for n in ("_debug", "_trace"):
         setattr(c, n, lambda *a, **k: None)
@@ -833,12 +848,14 @@ def dependent_on(d):
     c._get_image_defaults = lambda img: {}
     c._image_config = lambda img: {}
     c._cgroup_version = lambda backend: 2
-    c._build_run_args = lambda *a, **k: ["docker", "run", "-d", "web"]
+    c._build_run_args = lambda *a, **k: ["docker", "run", "-d", name]
+    if patch is not None:
+        patch(c)
     sleep = update_checker.time.sleep
     update_checker.time.sleep = lambda s: None
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            return c.recreate_dependent("web", "gluetun")
+            return c.recreate_dependent(name, "gluetun")
     except Exception as e:                          # noqa: BLE001
         return None, f"raised {type(e).__name__}: {e}"
     finally:
@@ -1544,6 +1561,460 @@ for old_id, key in ((ORIG, "recovery_rollback_unfinished"),
     finally:
         shutil.rmtree(data, ignore_errors=True)
 
+# ── 4. The pre-tag audit of 3.0.0-beta.1 (F9) ───────────────────────────
+DROP = "Connection to nas closed by remote host."
+
+
+class Down(Flaky):
+    """The stop reaches the daemon, then the link fails fast (ssh exit
+    255) on every call, the stop's own answer included — the auditor's
+    probe p1b_link255.py. `down = False` brings the link back."""
+    down = False
+
+    def _do(self, verb, target, act):
+        if self.down:
+            self.calls.append((verb + "-255", target))
+            return R(255, "", DROP)
+        if verb == "stop":
+            self.calls.append((verb, target))
+            act()
+            self.down = True
+            return R(255, "", DROP)
+        return super()._do(verb, target, act)
+
+
+class OneLook255(Flaky):
+    """The one look after the stop (`inspect --format {{.Id}} web`) is
+    refused by the link (ssh 255); everything else answers, and a
+    `docker run` onto a name in use is refused as the daemon refuses it
+    — the auditor's probe p1_vanish255.py."""
+    stopped = False
+    looked = 0
+
+    def stop(self, n, **k):
+        r = super().stop(n, **k)
+        self.stopped = True
+        return r
+
+    def run(self, args, timeout=None):
+        if (self.stopped and args[:3] == ["inspect", "--format", "{{.Id}}"]
+                and args[-1] in ("web", "dep")):
+            self.looked += 1
+            if self.looked == 1:
+                self.calls.append(("inspect-255", args[-1]))
+                return R(255, "", DROP)
+        if args and args[0] == "run" and args[-1] in self.state:
+            self.calls.append(("run", args[-1]))
+            return R(125, "", 'docker: Error response from daemon: Conflict. '
+                     f'The container name "/{args[-1]}" is already in use')
+        return super().run(args, timeout)
+
+
+def _touched(d):
+    return [c for c in d.calls if c[0] in TOUCH]
+
+
+# P01: the stop goes through, then the link fails fast on every call. It
+# said "auto-removed when stopped and the recreate failed", `web` stayed
+# stopped, no note, and the next start said nothing (measured on b7cee1c
+# with the auditor's probe).
+data = tempfile.mkdtemp(prefix="f9-p1b-")
+try:
+    d = Down()
+    _ok, _msg = update_on(d, data)
+    _kept = bool(notes(data))
+    d.down = False
+    _said = start_on(d, data)
+    check("F9 P01: stop through, then every call refused by the link (ssh "
+          "255) — not 'auto-removed', a note kept, the message says the "
+          "host stopped answering and a restart looks again",
+          _ok is False and "auto-removed" not in str(_msg)
+          and "stopped answering" in str(_msg) and PROMISE in str(_msg)
+          and _kept,
+          f"msg {_msg!r}, kept {_kept}, names {d.state}")
+    check("…and the next start, the link back, starts `web` again",
+          _said == en("recovery_kept_started", name="web @nas")
+          and d.runs(ORIG) == ["web"],
+          f"said {_said!r}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# P06: only the look after the stop is refused by the link, everything
+# else answers. It took `web` for auto-removed, ran onto its name and
+# said "auto-removed … Conflict"; `web` stayed stopped, no note.
+data = tempfile.mkdtemp(prefix="f9-p1-")
+try:
+    d = OneLook255()
+    _ok, _msg = update_on(d, data)
+    check("F9 P06: the look after the stop refused by the link (ssh 255) is "
+          "no 'gone' — the update takes its normal way and goes through",
+          _ok is True and "auto-removed" not in str(_msg)
+          and d.runs(NEW) == ["web"] and not notes(data),
+          f"ok {_ok}, msg {_msg!r}, names {d.state}, notes {notes(data)}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# The other way: the daemon's own "no such container" after the stop is
+# gone, and a `--rm` container is rebuilt from the captured config.
+data = tempfile.mkdtemp(prefix="f9-rm-")
+try:
+    d = Vanishing()
+    _ok, _msg = update_on(d, data)
+    check("F9 P06, other way: 'No such container' after the stop is gone — "
+          "rebuilt as a `--rm` container, as before",
+          _ok is True and "recreated after auto-remove" in str(_msg)
+          and d.runs(NEW) == ["web"],
+          f"ok {_ok}, msg {_msg!r}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# The same look in the dependent recreate: refused by the link, it was
+# read as "vanished", nothing was renamed, and the run hit the name.
+d = OneLook255()
+d.state = {"dep": ["running", ORIG]}
+_ok, _msg = dependent_on(d, name="dep")
+check("F9 P06: a dependent whose look after the stop is refused by the link "
+      "is renamed and recreated, not run onto its own name",
+      _ok is True and ("rename", "dep") in d.calls
+      and d.runs(NEW) == ["dep"],
+      f"returned {(_ok, _msg)!r}, calls {d.calls}, names {d.state}")
+
+# P05: the stop and the kill both reach the daemon and ssh exits 255 on
+# each. It said "Couldn't stop container: stop+kill both failed", which
+# reads as still running; `web` was stopped, no note, the next start said
+# nothing.
+data = tempfile.mkdtemp(prefix="f9-p5-")
+try:
+    d = Flaky({("stop", "web"): "reply255", ("kill", "web"): "reply255"})
+    _ok, _msg = update_on(d, data)
+    _kept = bool(notes(data))
+    _said = start_on(d, data)
+    check("F9 P05: a kill that comes back with ssh 255 is no answer — the "
+          "message says `web` may be stopped, a note is kept",
+          _ok is False and "may be stopped or still running" in str(_msg)
+          and PROMISE in str(_msg) and _kept,
+          f"msg {_msg!r}, kept {_kept}, names {d.state}")
+    check("…and the next start starts `web` again",
+          _said == en("recovery_kept_started", name="web @nas")
+          and d.runs(ORIG) == ["web"],
+          f"said {_said!r}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+# The other way: a kill the daemon refuses (rc 1, its own words) is an
+# answer — "couldn't stop", no note, as before.
+data = tempfile.mkdtemp(prefix="f9-p5b-")
+try:
+    d = Flaky(refuse={("stop", "web"), ("kill", "web")})
+    _ok, _msg = update_on(d, data)
+    check("F9 P05, other way: a stop and kill the daemon refuses say "
+          "\"Couldn't stop container\", nothing more, no note",
+          _ok is False and str(_msg).startswith("Couldn't stop container")
+          and "may be stopped" not in str(_msg) and not notes(data)
+          and d.runs(ORIG) == ["web"],
+          f"msg {_msg!r}, notes {notes(data)}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# P03: the note cannot be written (here: the folder is a file, which no
+# user can write into, root included). The rule "never remove the only
+# copy" stands on that note; without it the update went ahead, and a
+# later update removed the original `web_old` it should have held.
+data = tempfile.mkdtemp(prefix="f9-p3-")
+try:
+    blocker = os.path.join(data, "notadir")
+    open(blocker, "w").close()
+    d = Flaky()
+    _hist = []
+    _ok, _msg = update_on(d, blocker, history=_hist)
+    _want = en("update_note_unwritable", name="web", path=blocker)
+    check("F9 P03: a note that cannot be written — the update is not "
+          "begun: no stop, no rename, `web` runs as before, said in one "
+          "sentence",
+          _ok is False and str(_msg) == _want and not _touched(d)
+          and d.runs(ORIG) == ["web"],
+          f"msg {_msg!r}, touched {_touched(d)}, names {d.state}")
+    check("…and its history row says the same",
+          [h[2:] for h in _hist] == [(False, _want)],
+          f"history {_hist}")
+    d = Flaky()
+    d.data = blocker
+    _ok, _msg = dependent_on(d)
+    check("F9 P03: the same for a dependent recreate — nothing touched",
+          _ok is False and str(_msg) == _want and not _touched(d)
+          and d.runs(ORIG) == ["web"],
+          f"msg {_msg!r}, touched {_touched(d)}, names {d.state}")
+    # The note written in the moment between the look and the rename
+    # fails after all: no rename on an unwritten note, and `web` is
+    # started again.
+    d = Flaky()
+    _ok, _msg = update_on(d, blocker,
+                          patch=lambda c: setattr(c, "_note_unwritable",
+                                                  lambda: ""))
+    check("F9 P03: a note that fails right before the rename — no rename, "
+          "`web` started again, said",
+          _ok is False and ("rename", "web") not in d.calls
+          and d.runs(ORIG) == ["web"] and "not renamed" in str(_msg)
+          and "runs again" in str(_msg),
+          f"msg {_msg!r}, calls {d.calls}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+# The other way: a folder that takes the note — the update goes through.
+data = tempfile.mkdtemp(prefix="f9-p3b-")
+try:
+    d = Flaky()
+    _ok, _msg = update_on(d, data)
+    check("F9 P03, other way: a folder that takes the note — updated",
+          _ok is True and d.runs(NEW) == ["web"],
+          f"ok {_ok}, msg {_msg!r}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# P08: an update held by an earlier kept note ("Not updated: …") wrote no
+# history row, so a Web-only install saw nothing.
+data = tempfile.mkdtemp(prefix="f9-p8-")
+try:
+    d = Flaky()
+    d.state = {"web": ["running", NEW], "web_old": ["exited", ORIG]}
+    kept_note(data, id=ORIG, ran=True, failed=True)
+    _hist = []
+    _ok, _msg = update_on(d, data, history=_hist)
+    check("F9 P08: a held update writes its history row with the sentence",
+          _ok is False and str(_msg).startswith("Not updated:")
+          and [h[2:] for h in _hist] == [(False, str(_msg))],
+          f"msg {_msg!r}, history {_hist}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# P04: a later dependent recreate that went through left the note an
+# earlier, failed one kept; `web`, stopped by hand afterwards, was started
+# again at the next start ("cut off when its host stopped answering").
+data = tempfile.mkdtemp(prefix="f9-p4-")
+try:
+    d = Flaky()
+    d.data = data
+    kept_note(data, id=STALE, ran=True)
+    _ok, _msg = dependent_on(d)
+    _left = read_kept(data)
+    d.state["web"][0] = "exited"            # stopped by hand afterwards
+    _said = start_on(d, data)
+    check("F9 P04: a dependent recreate that went through drops the note an "
+          "earlier one kept; the next start leaves a `web` stopped by hand",
+          _ok is True and _left is None and _said == ""
+          and not d.runs(NEW),
+          f"returned {(_ok, _msg)!r}, note {_left}, said {_said!r}, names "
+          f"{d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# P13: the restart-dependents button runs `recreate_dependent` without the
+# update lock. Its failure path wrote the host's one journal and deleted
+# it — the note of `web`'s update between its rename and its run on the
+# same host (the auditor's probe p2_dep_journal.py).
+for _how, _refuse, _cuts in (
+        ("its rollback's start refused",
+         {("run", "dep"), ("start", "dep")}, {}),
+        ("its rollback's rename back refused",
+         {("run", "dep"), ("rename", "dep_old")}, {}),
+        ("its rollback got no answer about `dep_old`",
+         {("run", "dep")}, {("inspect", "dep_old"): "lost"})):
+    data = tempfile.mkdtemp(prefix="f9-p13-")
+    try:
+        d = Flaky(_cuts, refuse=_refuse)
+        d.data = data
+        d.state = {"web_old": ["exited", ORIG], "dep": ["running", STALE]}
+        _cfg = types.SimpleNamespace(
+            inflight_file=os.path.join(data, "update_inflight.json"))
+        _journal = recovery.inflight_path(_cfg, "nas")
+        _rec = {"name": "web", "old_name": "web_old", "image": "nginx:1.26",
+                "host": "nas", "ts": __import__("time").time(), "ran": True,
+                "id": ORIG}
+        with open(_journal, "w", encoding="utf-8") as f:
+            json.dump(_rec, f)
+        _ok, _msg = dependent_on(d, name="dep")
+        try:
+            with open(_journal, encoding="utf-8") as f:
+                _after = json.load(f)
+        except OSError:
+            _after = None
+        _dep = recovery.read_inflight(
+            _cfg, path=recovery.kept_path(_cfg, "nas", "dep"))
+        _want_note = "start refused" not in _how
+        check(f"F9 P13: a dependent recreate that fails, {_how}, leaves "
+              f"another update's journal on its host as it was"
+              + (", and keeps its own case as a note of its own"
+                 if _want_note else ""),
+              _ok is False and _after == _rec
+              and (_dep is not None) == _want_note
+              and (not _want_note or _dep.get("name") == "dep"),
+              f"msg {_msg!r}, journal after {_after}, dep note {_dep}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# P07: the guard `or not renamed` in the dependent's failure path. A
+# `--rm` sidecar vanishes at its stop, an older `web_old` whose clear was
+# refused, the run refused: nothing renamed, so nothing to keep. A kept
+# note there made the next start put the older `web_old` in `web`'s place
+# and say "restored and started". The check in 2b had no notes and no
+# start, so it could not see that.
+data = tempfile.mkdtemp(prefix="f9-p7-")
+try:
+    d = Vanishing(stale=True, refuse={("rm", "web_old"), ("run", "web")})
+    d.data = data
+    _r = dependent_on(d)
+    _kept = read_kept(data)
+    d.refuse.clear()
+    _said = start_on(d, data)
+    check("F9 P07: a dependent recreate that renamed nothing keeps no note, "
+          "and the next start does not put an earlier `web_old` in `web`'s "
+          "place",
+          _kept is None and d.where(STALE) == ["web_old"]
+          and "web" not in d.state and _said == "",
+          f"returned {_r!r}, note {_kept}, said {_said!r}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# P12: the hold on a `web_old` a kept note points to lasts the whole day,
+# not only at age 0. Every check held at 0 or released past a day; a hold
+# that ended after an hour stayed green.
+for _age in (60, 3600, 12 * 3600, recovery.INFLIGHT_TRUST_SECONDS - 120):
+    data = tempfile.mkdtemp(prefix="f9-p12-")
+    try:
+        d = Flaky()
+        d.state = {"web": ["running", NEW], "web_old": ["exited", ORIG]}
+        kept_note(data, id=ORIG, ran=True, failed=True)
+        age_kept(data, _age)
+        _ok, _msg = update_on(d, data)
+        check(f"F9 P12: a kept note {_age // 60} minutes old still holds "
+              f"`web_old` — not updated, the original there",
+              _ok is False and str(_msg).startswith("Not updated:")
+              and d.where(ORIG) == ["web_old"],
+              f"msg {_msg!r}, names {d.state}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# P19: the rollback's start went through, ssh exited 255, and the one look
+# after it was refused by the link as well: "not known", a note, and not
+# "did not start again; it needs a hand" while it runs.
+class LookRefused(Flaky):
+    def run(self, args, timeout=None):
+        if (("start", "web") in self.calls and args[:2] == ["inspect",
+                                                             "--format"]
+                and args[2] == "{{.State.Running}}" and args[-1] == "web"):
+            self.calls.append(("inspect-255", "web"))
+            return R(255, "", DROP)
+        return super().run(args, timeout)
+
+
+data = tempfile.mkdtemp(prefix="f9-p19-")
+try:
+    d = LookRefused({("start", "web"): "reply255"})
+    _ok, _msg = update_on(d, data, health="unhealthy")
+    _kept = bool(notes(data))
+    check("F9 P19: a rollback start answered with ssh 255 and a look the "
+          "link refused — 'not known', a note kept, nothing about 'did not "
+          "start again'",
+          _ok is False and "did not answer its start" in str(_msg)
+          and "did not start again" not in str(_msg) and _kept
+          and d.runs(ORIG) == ["web"],
+          f"msg {_msg!r}, kept {_kept}, names {d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+
+# P26: a kept note whose rename back gets no answer stays where it is.
+# `_keep_for_next_start` moves a host journal to a kept note; for a note
+# that already is one it returns at once. Without that, the host's
+# journal — left in place, for another container — was moved over web's
+# kept note, and that note was lost. Nothing guarded the return.
+data = tempfile.mkdtemp(prefix="f9-p26-")
+try:
+    _cfg = types.SimpleNamespace(
+        inflight_file=os.path.join(data, "update_inflight.json"))
+    kept_note(data, id=ORIG, ran=True)
+    _kp = recovery.kept_path(_cfg, "nas", "web")
+    _before = read_kept(data)
+    _jp = recovery.inflight_path(_cfg, "nas")
+    _jrec = {"name": "db", "old_name": "db_old", "host": "nas",
+             "ts": __import__("time").time()}
+    with open(_jp, "w", encoding="utf-8") as f:
+        json.dump(_jrec, f)
+    d = Flaky({("rename", "web_old"): "lost"},
+              after={("rename", "web_old"): {("ps", ""): "lost"}})
+    d.state = {"web_old": ["exited", ORIG]}
+    with contextlib.redirect_stdout(io.StringIO()):
+        _said = recovery.recover_interrupted_update(_cfg, d, en, host="nas",
+                                                    path=_kp)
+    _j_after = json.load(open(_jp, encoding="utf-8")) if os.path.exists(
+        _jp) else None
+    check("F9 P26: a kept note whose rename back got no answer stays as it "
+          "was, and the host's journal beside it is not moved over it",
+          _said == en("recovery_restore_unanswered", name="web @nas",
+                      old="web_old")
+          and read_kept(data) == _before and _j_after == _jrec,
+          f"said {_said!r}, note {read_kept(data)}, journal {_j_after}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+
+# P09: the host's journal, both names, and `web` not running. The start
+# took "`web` exists" for a finished swap and removed `web_old`, the
+# original — also where `web` was a new container that exited, crash-
+# loops or was only created, because Docksentry died while it waited for
+# its health (the auditor's scenario, measured).
+def journal_start(web_state, web_id=NEW):
+    data = tempfile.mkdtemp(prefix="f9-p9-")
+    try:
+        _cfg = types.SimpleNamespace(
+            inflight_file=os.path.join(data, "update_inflight.json"))
+        with open(recovery.inflight_path(_cfg, "nas"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+                       "ran": True, "id": ORIG,
+                       "ts": __import__("time").time()}, f)
+        d = Flaky()
+        d.state = {"web": [web_state, web_id], "web_old": ["exited", ORIG]}
+        said = start_on(d, data)
+        return said, d, notes(data)
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+
+for _st in ("exited", "restarting", "created"):
+    _said, d, _left = journal_start(_st)
+    check(f"F9 P09: the journal, both names, `web` {_st} — `web_old` (the "
+          f"original) stays, and the start says so",
+          d.where(ORIG) == ["web_old"]
+          and _said == en("recovery_new_not_running", name="web @nas",
+                          old="web_old"),
+          f"said {_said!r}, names {d.state}, notes {_left}")
+# The host does not say how `web` is: nothing removed, the note kept for
+# the next start.
+data = tempfile.mkdtemp(prefix="f9-p9n-")
+try:
+    _cfg = types.SimpleNamespace(
+        inflight_file=os.path.join(data, "update_inflight.json"))
+    with open(recovery.inflight_path(_cfg, "nas"), "w",
+              encoding="utf-8") as f:
+        json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+                   "ran": True, "id": ORIG,
+                   "ts": __import__("time").time()}, f)
+    d = Flaky({("inspect", "web"): "lost"})
+    d.state = {"web": ["exited", NEW], "web_old": ["exited", ORIG]}
+    _said = start_on(d, data)
+    _left = notes(data)
+    check("F9 P09: the journal, both names, the host silent about `web` — "
+          "nothing removed, the note kept for the next start",
+          d.where(ORIG) == ["web_old"] and _left
+          and _said == en("recovery_host_unreachable", name="web @nas"),
+          f"said {_said!r}, names {d.state}, notes {_left}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+_said, d, _left = journal_start("running")
+check("F9 P09, other way: the journal, both names, `web` running — the swap "
+      "finished: `web_old` removed in silence, as before",
+      "web_old" not in d.state and _said == "" and not _left,
+      f"said {_said!r}, names {d.state}, notes {_left}")
+
 # Every language says it, with the same placeholders as English.
 import re                                                   # noqa: E402
 _langs = sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
@@ -1553,7 +2024,9 @@ for key in ("recovery_restored_not_started",
             "recovery_rollback_unfinished",
             "recovery_restore_unanswered",
             "recovery_old_beside",
-            "recovery_kept_running_beside"):
+            "recovery_kept_running_beside",
+            "recovery_new_not_running",
+            "update_note_unwritable"):
     _en = json.load(open(os.path.join(APP, "lang", "en.json"),
                          encoding="utf-8")).get(key, "")
     _want = sorted(re.findall(r"\{\w+\}", _en))
@@ -1565,6 +2038,28 @@ for key in ("recovery_restored_not_started",
             _bad.append(lang)
     check(f"{key} in all {len(_langs)} languages, placeholders as in "
           f"English", _en and not _bad, f"missing or off: {_bad}")
+
+# The container's name in backticks, `{old}` too, in every recovery text
+# (pre-tag audit of 3.0, P16): bare, a name with one underscore gave an
+# even count of underscores in the texts that name it twice, and
+# Telegram's Markdown read the stretch between them as italics — the
+# name the user is told to rename came out changed.
+_bare = []
+for lang in _langs:
+    _d = json.load(open(os.path.join(APP, "lang", f"{lang}.json"),
+                        encoding="utf-8"))
+    for key, s in _d.items():
+        if key.startswith("recovery_") and re.search(
+                r"(?<!`)\{(name|old)\}(?!`)", s):
+            _bare.append(f"{lang}:{key}")
+check(f"F9 P16: every recovery text in all {len(_langs)} languages puts "
+      f"{{name}} and {{old}} in backticks", not _bare,
+      f"bare in {_bare[:8]}{' …' if len(_bare) > 8 else ''}")
+_said = en("recovery_kept_both", name="paperless_ngx", old="paperless_ngx_old")
+_outside = re.sub(r"`[^`]*`", "", _said)
+check("F9 P16: …so a name with underscores is never outside a code span "
+      "(recovery_kept_both for paperless_ngx)", "_" not in _outside,
+      repr(_said))
 
 print()
 failed = [k for k, v in checks.items() if not v]

@@ -3479,8 +3479,19 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                                      args=(targets, run)).start()
                     self._send_redirect("/settings?cleanup=started")
             elif path == "/api/selfupdate":
-                threading.Thread(target=self._api_selfupdate).start()
-                self._send_redirect("/settings?saved=1")
+                # Not while a self-update helper still watches this
+                # version: the page says so. Without Telegram the press
+                # was a log line and "saved" (pre-tag audit of 3.0, P17);
+                # Discord's /selfupdate answered with the same sentence.
+                import selfrestart
+                if selfrestart.selfupdate_watching(
+                        config, getattr(bot, "backend", None), checker):
+                    print("Web UI selfupdate: not started — a self-update "
+                          "helper still watches the new version")
+                    self._send_redirect("/settings?selfupdate=watching")
+                else:
+                    threading.Thread(target=self._api_selfupdate).start()
+                    self._send_redirect("/settings?saved=1")
             elif path == "/api/note":
                 length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(length).decode()
@@ -7088,6 +7099,16 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'<h2>{_e(t("web_save_failed_title"))}</h2>'
                     f'<p>{_e(text)}</p></div>\n')
 
+        def _selfupdate_banner(self, t):
+            """The box on Settings after a self-update press that found a
+            helper still watching (`?selfupdate=watching`); "" otherwise.
+            Only the fixed sentence, as for `_save_failed_html`."""
+            query = urlparse(getattr(self, "path", "") or "").query
+            if parse_qs(query).get("selfupdate", [""])[0] != "watching":
+                return ""
+            return (f'<div class="card card-warn" role="status">'
+                    f'<p>{_e(t("selfupdate_helper_watching"))}</p></div>\n')
+
         def _page_settings(self):
             from i18n import available_languages
             from version import VERSION
@@ -7175,7 +7196,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             _cl_confirm = _asked[0] if _asked else t("web_confirm_cleanup")
             _cl_field = _asked[1] if _asked else ""
 
-            content = self._save_failed_html(t) + f"""{self._cleanup_banner(t)}
+            content = (self._save_failed_html(t) + self._selfupdate_banner(t)
+                       + f"""{self._cleanup_banner(t)}
 <div class="card">
 <h2>{t("web_settings")}</h2>
 <p class="card-intro">{t("web_settings_intro")}</p>
@@ -7419,7 +7441,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 
 </div>
 
-"""
+""")
 
             content = self._settings_notices(t, content) + content
             self._send_html(self._render_page(content, "settings"))

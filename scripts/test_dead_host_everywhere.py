@@ -490,6 +490,8 @@ class Link:
         self.refuse_back = refuse_back
         self.down = False
         self.names = {"web"}
+        # `{{.State.Status}}` by name; running where not said (F9).
+        self.status = {}
 
     def _gone(self, what):
         if self.down:
@@ -519,6 +521,8 @@ class Link:
             # no answer since F7 (`_probe_id`).
             if args[-1] not in self.names:
                 return R(1, "", f"Error: No such object: {args[-1]}")
+            if "{{.State.Status}}" in args:
+                return R(0, self.status.get(args[-1], "running") + "\n")
             return R(0, "id")
         if args[:1] == ["inspect"]:
             return R(0, json.dumps([{
@@ -671,15 +675,30 @@ try:
     check("…once: the note is gone after saying it", notes(_data5) == {},
           f"notes {notes(_data5)}")
     # The host's own journal (a kill, not a broken link) keeps the old
-    # way: `web` holds the name, so the swap finished, the backup goes.
-    with open(recovery.inflight_path(cfg5, "nas"), "w",
-              encoding="utf-8") as f:
-        json.dump({"name": "web", "old_name": "web_old", "host": "nas",
-                   "ts": __import__("time").time()}, f)
+    # way where `web` holds the name and runs: the swap finished, the
+    # backup goes. Where `web` was only created — as here, by the run the
+    # link cut — it is no proof, and the backup stays (pre-tag audit of
+    # 3.0, P09: this check held the removal for any `web`).
+    def _journal():
+        with open(recovery.inflight_path(cfg5, "nas"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+                       "ts": __import__("time").time()}, f)
+    _journal()
+    link.status = {"web": "created"}
+    said = recovery.recover_interrupted_updates(
+        cfg5, [types.SimpleNamespace(name="nas", backend=link)], en)
+    check("…the host's own journal with a `web` that was only created "
+          "keeps the backup and says both are there",
+          removed == [] and said == en("recovery_new_not_running",
+                                       name="web @nas", old="web_old"),
+          f"said {said!r}, removed {removed}")
+    _journal()
+    link.status = {}
     said = recovery.recover_interrupted_updates(
         cfg5, [types.SimpleNamespace(name="nas", backend=link)], en)
     check("…while the host's own journal still removes the backup when "
-          "web holds the name", said == "" and removed == ["web_old"],
+          "web holds the name and runs", said == "" and removed == ["web_old"],
           f"said {said!r}, removed {removed}")
 
     # The note has to live until that start. The next update of another

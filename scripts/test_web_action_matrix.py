@@ -1548,6 +1548,8 @@ def main():
 # ── after F2: charset="UTF-8" on the 24 Basic Auth 401 rows ─────────
 # ── after F6: the 18 /api/test_webhook rows audit the address as ────
 # ── `webhook_url`, redacted (A28) ──────────────────────────────────
+# ── after F9: the 10 self-update button rows ask first whether a ────
+# ── helper still watches (`hosts` only, P17) ────────────────────────
 EXPECTED = {
     # ── gate ────────────────────────────────────────────────────────
     # do_POST :2257 — /login first, then `_check_auth` (:938, Basic or
@@ -3119,7 +3121,8 @@ EXPECTED = {
                {'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
                 'out': ['<telegram> ⏳ Container updates in progress — self-update queued, '
-                        'it will start automatically once they finish.']},
+                        'it will start automatically once they finish.'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
                {'do': 'unlock'},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=started',
@@ -3147,7 +3150,8 @@ EXPECTED = {
                {'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
                 'out': ['<telegram> ⏳ Container updates in progress — self-update queued, '
-                        'it will start automatically once they finish.']},
+                        'it will start automatically once they finish.'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
                {'do': 'unlock'},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=started',
@@ -3176,7 +3180,8 @@ EXPECTED = {
                 'http': '303 | Location: /settings?saved=1',
                 'out': ['<log> Selfupdate check: skipped — another update flow is running.',
                         '<log> Web UI selfupdate (headless): no update applied — see lines '
-                        'above for the reason']},
+                        'above for the reason'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
                {'do': 'unlock'},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=started',
@@ -6280,6 +6285,7 @@ EXPECTED = {
     # `check_selfupdate_auto` without.
     ('multi', 'selfupdate'): {'steps': [{'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'},
                 'events': ['selfupdate.run target=None']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": '
@@ -6287,6 +6293,7 @@ EXPECTED = {
                'backups': 1}},
     ('one', 'selfupdate'): {'steps': [{'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'},
                 'events': ['selfupdate.run target=None']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": '
@@ -6299,7 +6306,8 @@ EXPECTED = {
                         '<log> Selfupdate check: already up to date (sha256:df7fd47fc51e).',
                         '<log> Web UI selfupdate (headless): no update applied — see lines '
                         'above for the reason'],
-                'hosts': {'local': 'inspect --format t=5, inspect t=10, inspect --format '
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=5, inspect t=10, inspect --format '
                                    't=10'},
                 'events': ['docker pull ghcr.io/example/docksentry:latest',
                            'docker inspect ghcr.io/example/docksentry:latest']}],
@@ -6311,7 +6319,8 @@ EXPECTED = {
                {'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
                 'out': ['<telegram> ⏳ Container updates in progress — self-update queued, '
-                        'it will start automatically once they finish.']},
+                        'it will start automatically once they finish.'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'queued_selfupdate': (None,),
@@ -6322,7 +6331,8 @@ EXPECTED = {
                {'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
                 'out': ['<telegram> ⏳ Container updates in progress — self-update queued, '
-                        'it will start automatically once they finish.']},
+                        'it will start automatically once they finish.'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'queued_selfupdate': (None,),
@@ -6334,7 +6344,8 @@ EXPECTED = {
                 'http': '303 | Location: /settings?saved=1',
                 'out': ['<log> Selfupdate check: skipped — another update flow is running.',
                         '<log> Web UI selfupdate (headless): no update applied — see lines '
-                        'above for the reason']},
+                        'above for the reason'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": '

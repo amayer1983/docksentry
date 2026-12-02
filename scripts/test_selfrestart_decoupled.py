@@ -134,7 +134,14 @@ checks["an unwritable marker does not stop the restart"] = (
 # back an update that was fine, saying "did not stay up (restarted)".
 # /restart works by exiting and letting the restart policy bring the
 # same container back — that is exactly such a restart. So while the
-# helper's log says it is still watching, /restart says so and stays.
+# helper still watches, /restart says so and stays.
+#
+# Since 3610468 the daemon is asked first and the log decides only
+# where it gives no answer. The Daemon stand-in below answers the
+# helper's `State.Running` with "unless-stopped" (rc 0), which
+# `helper_running` reads as no answer — so every check in this block
+# covers the log's branch alone. A helper that runs, or is gone, is
+# driven in test_selfupdate_window.py (pre-tag audit of 3.0, P31).
 import shutil  # noqa: E402
 import selfupdate  # noqa: E402
 import telegram_bot  # noqa: E402

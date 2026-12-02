@@ -62,6 +62,11 @@ class FakeBackend:
     def run(self, args, **kw):
         if args and args[0] == "start":
             self.started.append(args[1])
+        if args[:3] == ["inspect", "--format", "{{.State.Status}}"]:
+            # Every container here runs (F9: the journal's "swap
+            # finished" asks).
+            return types.SimpleNamespace(returncode=0, stdout="running\n",
+                                         stderr="")
         return types.SimpleNamespace(returncode=0, stdout="", stderr="")
 
 

@@ -519,6 +519,58 @@ if not all(_borrowed.values()):
     print(f"      → own literal in: "
           f"{[f for f, ok in _borrowed.items() if not ok]}")
 
+# ── a long startup notice reaches Discord whole (pre-tag audit P18) ──
+# One line per kept note: two hosts down with five notes each come to
+# about 2400 characters. The webhook posted it whole and Discord refused
+# it (over 2000), the bot channel cut it at 1900 without a word, while
+# Telegram split it.
+import notifiers.discord as _nd  # noqa: E402
+import discord_rest as _dr  # noqa: E402
+
+_LONG = "\n".join(f"⚠️ An update to `web{i}` @nas{i % 2} was cut off when "
+                  f"its host stopped answering, and the container is "
+                  f"stopped. It was not started again — it needs a hand. "
+                  f"(note {i})" for i in range(14))
+_hook_posts, _bot_posts = [], []
+_real_pj, _real_rest = _nd.post_json_with_retry, _dr.DiscordREST
+
+
+class _Rest:
+    def __init__(self, token):
+        pass
+
+    def create_message(self, channel, content, embeds=None):
+        _bot_posts.append(content)
+
+
+_nd.post_json_with_retry = lambda url, payload, *a, **k: _hook_posts.append(
+    payload.get("content"))
+_dr.DiscordREST = _Rest
+try:
+    _discord().send_message(_LONG)
+    _discordbot().send_message(_LONG)
+    _n_hook, _n_bot = len(_hook_posts), len(_bot_posts)
+    _discord().send_message("short")
+    _discordbot().send_message("short")
+    _discordbot().post({"content": "z" * 2500})
+finally:
+    _nd.post_json_with_retry, _dr.DiscordREST = _real_pj, _real_rest
+checks["F9 P18: a startup notice over 2000 characters reaches the Discord "
+       "webhook in pieces Discord takes, nothing lost"] = (
+    len(_LONG) > 2000 and _n_hook >= 2
+    and all(len(p) <= 1900 for p in _hook_posts[:_n_hook])
+    and "\n".join(_hook_posts[:_n_hook]) == _LONG)
+checks["…and the bot channel the same, not cut at 1900"] = (
+    _n_bot >= 2 and all(len(p) <= 1900 for p in _bot_posts[:_n_bot])
+    and "\n".join(_bot_posts[:_n_bot]) == _LONG)
+checks["F9 P18, other way: a short one is one post, as it was"] = (
+    _hook_posts[_n_hook:] == ["short"] and _bot_posts[_n_bot:_n_bot + 1]
+    == ["short"])
+checks["…and a single payload over the limit is cut with a mark in the "
+       "bot channel, not in silence"] = (
+    len(_bot_posts) == _n_bot + 2 and len(_bot_posts[-1]) <= 1900
+    and _bot_posts[-1].endswith("…"))
+
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'✅' if v else '❌'} {k}")

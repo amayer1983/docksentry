@@ -495,15 +495,33 @@ ACCESS_KEYS = frozenset({"web_password", "web_username",
                          "discord_guild_id", "api_tokens"})
 
 #: The settings of ACCESS_KEYS that are edited on the Connections page;
-#: the others are under Settings.
+#: the others are under Settings, except those of ENV_ONLY_KEYS.
 CONNECTIONS_ACCESS_KEYS = frozenset({"telegram_allowed_users",
                                      "discord_allowed_users",
                                      "discord_guild_id"})
 
+#: Settings of ACCESS_KEYS that no Web page has a field for: only their
+#: environment variable sets them. The API tokens' one card on
+#: Connections says so and shows names, never a form (pre-tag audit of
+#: 3.0, P15/P27: the start log sent people to Settings for them).
+ENV_ONLY_KEYS = {"api_tokens": "API_TOKENS"}
+
 
 def page_of(key):
-    """The Web UI page a start-log line sends someone to for `key`."""
+    """The Web UI page a start-log line sends someone to for `key`, or
+    the environment variable for a key no page sets (ENV_ONLY_KEYS)."""
+    if key in ENV_ONLY_KEYS:
+        return ENV_ONLY_KEYS[key]
     return "Connections" if key in CONNECTIONS_ACCESS_KEYS else "Settings"
+
+
+def set_again(key):
+    """The end of a start-log line about a saved `key` that cannot be
+    used: where to set it again (`page_of`)."""
+    if key in ENV_ONLY_KEYS:
+        return (f"it is set through the {page_of(key)} environment "
+                f"variable only, no page has a field for it")
+    return f"set it again under {page_of(key)}"
 
 
 #: The allow lists: empty means everyone. A saved one whose entries are
@@ -627,7 +645,14 @@ def check_setting(key, value):
         if not isinstance(value, list):
             return UNUSABLE, f"is a {type(value).__name__}, not a list"
         if key == "api_tokens":
-            kept = [v for v in value if isinstance(v, dict)]
+            # The documented form, and the one every reader takes:
+            # "name:token", as in API_TOKENS. Only dicts were kept, so a
+            # saved list in that form was emptied at the start and every
+            # scraper got 401 (pre-tag audit of 3.0, P11). A dict stays
+            # as it did.
+            kept = [v for v in value if isinstance(v, dict)
+                    or (isinstance(v, str)
+                        and v.partition(":")[2].strip())]
         else:
             kept = [str(v) if isinstance(v, int) and not isinstance(v, bool)
                     else v for v in value]
@@ -1484,8 +1509,7 @@ class Config:
         where = os.path.basename(self.settings_file)
         if got is UNUSABLE and key in ACCESS_KEYS:
             print(f"WARNING: {where}: {key} {note} — left as it is, because "
-                  f"it decides who gets in; set it again under "
-                  f"{page_of(key)}.", flush=True)
+                  f"it decides who gets in; {set_again(key)}.", flush=True)
             got = value
         elif got is UNUSABLE:
             print(f"WARNING: {where}: {_named(key, value)} {note} — "
@@ -1766,7 +1790,7 @@ class Config:
             if as_is:
                 print(f"WARNING: backup: {key} {_note} — restored as it "
                       f"is, because an empty list would let everyone in; "
-                      f"set it again under {page_of(key)}.", flush=True)
+                      f"{set_again(key)}.", flush=True)
             elif got is UNUSABLE:
                 print(f"WARNING: backup: {_named(key, value)} "
                       f"{_note} — not restored.", flush=True)

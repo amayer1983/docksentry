@@ -205,6 +205,12 @@ class ContainerListUnavailable(Exception):
     """
 
 
+class LinkDropped(Exception):
+    """A call that came back with ssh's exit 255: the link dropped, and
+    the call may have reached the daemon before it did. No answer, like
+    a timeout (`_stop_container`)."""
+
+
 def parse_mirrors(entries):
     """`["docker.io=mirror.internal", ...]` -> `{"docker.io": "mirror.internal"}`.
 
@@ -2445,7 +2451,7 @@ class UpdateChecker:
         return out
 
     def _mark_inflight(self, name, old_name, image, ran=None,
-                       rename_sent=None, cid=""):
+                       rename_sent=None, cid="", path=None):
         """Record that this container is between its two names.
 
         Best-effort: a failed write must never stop the update it was
@@ -2465,10 +2471,16 @@ class UpdateChecker:
         `cid`: the Id `name` had before the update. A start that finds
         both names tells by it whether `name` is still the container the
         update started from (F7).
+
+        `path`: where to write instead of the host's journal
+        (`recreate_dependent`, which must never write over another
+        update's journal). False when the write failed, True otherwise;
+        the one written right before the rename is not left unread (pre-
+        tag audit of 3.0, P03).
         """
         try:
             from container_store import atomic_write_json
-            path = self._inflight_path()
+            path = path or self._inflight_path()
             if path:
                 rec = {
                     "name": name, "old_name": old_name, "image": image,
@@ -2484,6 +2496,40 @@ class UpdateChecker:
                 atomic_write_json(path, rec)
         except Exception as e:
             self._debug(f"  Could not journal the in-flight update: {e}")
+            return False
+        return True
+
+    def _note_unwritable(self):
+        """The folder the note of this update would go to, when nothing
+        can be written there; "" when it can, or there is no note to write.
+
+        The rule that an update never removes the only copy of a container
+        stands on that note (`_mark_inflight`, `_keep_inflight`,
+        `_kept_backup`). On a read-only or full data directory both failed
+        without a word: the failed update still promised that a restart
+        looks again, and the next one found no note and removed the
+        original `<name>_old` (pre-tag audit of 3.0, P03). So an update
+        asks first, before it stops anything, with a file of its own that
+        no reader takes for a note."""
+        path = self._inflight_path()
+        if not path:
+            return ""
+        import tempfile
+        folder = os.path.dirname(path) or "."
+        try:
+            fd, probe = tempfile.mkstemp(prefix=".update_inflight.",
+                                         suffix=".writable", dir=folder)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write("{}")
+                    f.flush()
+                    os.fsync(f.fileno())
+            finally:
+                os.unlink(probe)
+        except OSError as e:
+            self._debug(f"  Cannot write the note to {folder}: {e}")
+            return folder
+        return ""
 
     def _inflight_path(self):
         """This host's journal file (`recovery.inflight_path`): one per
@@ -2493,7 +2539,7 @@ class UpdateChecker:
         return inflight_path(self.config, getattr(
             getattr(self, "backend", None), "name", None))
 
-    def _keep_inflight(self, name, failed=False):
+    def _keep_inflight(self, name, failed=False, src=None):
         """Move this update's journal to a file of its own
         (`recovery.kept_path`), so the next start still finds it.
 
@@ -2524,10 +2570,13 @@ class UpdateChecker:
 
         `failed`: the update failed on the new container and its rollback
         did not finish (`_rollback_words`); written into the note as
-        `failed`."""
+        `failed`.
+
+        `src`: the note to move instead of the host's journal
+        (`recreate_dependent`)."""
         try:
             from recovery import kept_path
-            src = self._inflight_path()
+            src = src or self._inflight_path()
             dst = kept_path(self.config, getattr(
                 getattr(self, "backend", None), "name", None), name)
             if src and dst and os.path.exists(src):
@@ -2568,11 +2617,13 @@ class UpdateChecker:
             # `ran` only from a note the start would still act on.
             # `rename_sent` at any age: whether `<name>_old` is the
             # earlier update's backup does not change with time, and the
-            # start only names it then — "both are there", touching
-            # neither (review of 1b2bd87). Behind the age gate, a later
-            # cut at the stop made it read as an old leftover, and the
-            # start said `<name>` needs a hand without naming the
-            # original beside it.
+            # start never touches it then: it names it beside `<name>`,
+            # and starts `<name>` again where the note says it ran or
+            # finds it running (`recovery_old_beside`, since ad61870),
+            # or says both are there (review of 1b2bd87). Behind the age
+            # gate, a later cut at the stop made it read as an old
+            # leftover, and the start said `<name>` needs a hand without
+            # naming the original beside it.
             if (note_age(earlier) <= INFLIGHT_TRUST_SECONDS
                     and earlier.get("ran") is True):
                 rec["ran"] = True
@@ -2679,10 +2730,11 @@ class UpdateChecker:
         except OSError as e:
             self._debug(f"  Could not drop the kept note: {e}")
 
-    def _clear_inflight(self):
-        """The swap landed, one way or the other."""
+    def _clear_inflight(self, path=None):
+        """The swap landed, one way or the other. `path`: that note
+        instead of the host's journal (`recreate_dependent`)."""
         try:
-            path = self._inflight_path()
+            path = path or self._inflight_path()
             if path and os.path.exists(path):
                 os.unlink(path)
         except OSError as e:
@@ -2900,15 +2952,30 @@ class UpdateChecker:
         flow. Reported by @famewolf in #2 — homarr had `--rm`, was wedged,
         our stop finally reaped it, Docker auto-removed it, and we walked
         away leaving him with nothing. This check lets us recover.
+
+        False only where the daemon says so in its own words, "no such
+        container" or "no such object" (`hostcheck._gone`), as
+        `_probe_id` has read it since F7. Any non-zero exit counted, and a
+        link that fails fast — ssh exits 255 — is non-zero too: the
+        update took `web` for auto-removed, ran onto its name and said
+        "auto-removed … Conflict", with `web` left stopped and no note
+        (pre-tag audit of 3.0, P01/P06, measured with the stand-in daemon
+        of test_rollback_flap.py). In doubt it exists, and the normal way
+        asks again at every step.
         """
+        from hostcheck import _gone
         try:
             r = self.backend.run(
                 ["inspect", "--format", "{{.Id}}", name], timeout=10)
-            return r.returncode == 0
         except subprocess.SubprocessError:
             # On inspect error we can't be sure — assume it exists so we
             # don't trigger a spurious recreate of a container that's fine.
             return True
+        if getattr(r, "returncode", 1) == 0:
+            return True
+        said = (f"{getattr(r, 'stderr', '') or ''}\n"
+                f"{getattr(r, 'stdout', '') or ''}")
+        return not _gone(said)
 
     def _rollback_to_old(self, name, old_name, expect_id="",
                          confirmed=True):
@@ -3126,7 +3193,7 @@ class UpdateChecker:
         self._drop_kept(name)
         return f" — `{name}` was not renamed and runs again"
 
-    def _rollback_words(self, name, old_name, back, failed=False):
+    def _rollback_words(self, name, old_name, back, failed=False, src=None):
         """How the rollback just run ended — `back`, what it returned, and
         `self._rollback_end` — as the end of the update message, from
         " — ". Keeps the note for the next start where that start has
@@ -3145,7 +3212,9 @@ class UpdateChecker:
         image — not because the host stopped answering. The kept note
         says so, and a start that finds both names says that instead of
         "cut off … the new one may never have started" (review of
-        616c382)."""
+        616c382).
+
+        `src`: where the note to keep is (`_keep_inflight`)."""
         end = getattr(self, "_rollback_end", None)
         later = ("a restart of Docksentry within a day looks again, "
                  "after that it needs a look by hand")
@@ -3156,7 +3225,7 @@ class UpdateChecker:
                     f"it needs a hand")
         if end == "none":
             return f" — not rolled back: there is no `{old_name}` to go back to"
-        self._keep_inflight(name, failed=failed)
+        self._keep_inflight(name, failed=failed, src=src)
         if end == "start_unanswered":
             return (f" — rolled back, but the host did not answer its "
                     f"start, so whether `{name}` runs is not known; {later}")
@@ -3344,7 +3413,12 @@ class UpdateChecker:
         Returns (ok: bool, detail: str). `self._stop_lost` is the
         exception when the kill got no answer at all, None otherwise: the
         stop may then have reached the daemon or not, and `_update_standalone`
-        says so instead of "couldn't stop" (F1 Nachtrag).
+        says so instead of "couldn't stop" (F1 Nachtrag). A kill that comes
+        back with exit 255 is no answer either: ssh exits so when the link
+        drops after the call went through, and "stop+kill both failed"
+        read as still running while `web` was stopped, with no note (pre-
+        tag audit of 3.0, P05, measured with the stand-in daemon of
+        test_rollback_flap.py). It is `LinkDropped` then.
         """
         self._stop_lost = None
         # Per-container stop timeout in seconds. Default to Docker's own
@@ -3403,7 +3477,11 @@ class UpdateChecker:
             kill = self.backend.kill(name, timeout=self._lifecycle_timeout())
             if kill.returncode == 0:
                 return True, "killed after stop timeout"
-            return False, f"stop+kill both failed: {(kill.stderr or '').strip()[:120]}"
+            said = (kill.stderr or '').strip()[:120]
+            if kill.returncode == 255:
+                self._stop_lost = LinkDropped(said)
+                return False, f"the kill got no answer: {said}"
+            return False, f"stop+kill both failed: {said}"
         except subprocess.SubprocessError as e:
             self._stop_lost = e
             return False, f"kill failed: {e}"
@@ -3731,6 +3809,12 @@ class UpdateChecker:
         held = self._kept_backup(name, old_name)
         if held:
             return False, f"Not recreated: {held}"
+        # Nor where its note could not be written (pre-tag audit of 3.0,
+        # P03): its failure path keeps one for the next start.
+        folder = self._note_unwritable()
+        if folder:
+            return False, self._t("update_note_unwritable", name=name,
+                                  path=folder)
         # Clear any stale backup from a previous interrupted run.
         self.backend.rm(old_name, force=True, timeout=self._lifecycle_timeout())
         self._stop_container(name)
@@ -3774,11 +3858,21 @@ class UpdateChecker:
             # `name` before its start failed, the next recreate removed
             # the original (review of 303e4ee, measured with the
             # stand-in daemon of test_rollback_flap.py).
+            #
+            # Never through the host's journal: the restart-dependents
+            # button runs this without the update lock, and an update of
+            # another container on the same host may be between its rename
+            # and its run. Its journal was written over and then deleted
+            # (pre-tag audit of 3.0, P13, measured with the auditor's
+            # probe). A file of its own, moved to this container's kept
+            # note or removed.
+            note = self._dependent_note(name)
             self._mark_inflight(
                 name, old_name, image, cid=orig_id,
-                ran=bool((config.get("State") or {}).get("Running")))
+                ran=bool((config.get("State") or {}).get("Running")),
+                path=note)
             if getattr(self, "_rollback_end", None) == "unknown":
-                self._keep_inflight(name, failed=True)
+                self._keep_inflight(name, failed=True, src=note)
                 return False, (
                     f"{err} — not rolled back: the host did not say "
                     f"whether `{old_name}` is there, so nothing was removed "
@@ -3786,11 +3880,26 @@ class UpdateChecker:
                     f"stopped, and `{name}` the new one if the run created "
                     f"it, not started; it needs a hand, and a restart of "
                     f"Docksentry within a day looks again")
-            words = self._rollback_words(name, old_name, back, failed=True)
-            self._clear_inflight()
+            words = self._rollback_words(name, old_name, back, failed=True,
+                                         src=note)
+            self._clear_inflight(note)
             return False, f"{err}{words}"
         self.backend.rm(old_name, force=True, timeout=self._lifecycle_timeout())
+        # Gone through: a note an earlier, failed recreate kept for it has
+        # nothing left to promise, as at the end of `_update_standalone`.
+        # Left, a `web` stopped by hand afterwards was started again at
+        # the next start (pre-tag audit of 3.0, P04).
+        self._drop_kept(name)
         return True, "recreated"
+
+    def _dependent_note(self, name):
+        """Where `recreate_dependent` writes its note before it is kept
+        (`_keep_inflight`): beside `name`'s kept note, under a name no
+        reader takes for a note."""
+        from recovery import kept_path
+        path = kept_path(self.config, getattr(
+            getattr(self, "backend", None), "name", None), name)
+        return f"{path}.new" if path else ""
 
     def _wait_healthy(self, name, max_starting=None, interval=10):
         """Wait for container to become healthy.
@@ -4376,6 +4485,13 @@ class UpdateChecker:
                 msg = "Refused: this container is monitor-only"
                 self._save_history(name, image, False, msg)
                 return False, msg
+
+        # Not while a self-update helper still watches the version that
+        # runs here: rolled back, it is killed mid-recreate (pre-tag audit
+        # of 3.0, P02). Every update comes through here — a tap, Update
+        # all, the scheduled and the deferred pass, the Web UI and API.
+        import selfupdate as _selfupdate
+        _selfupdate.wait_while_watching(self.config)
 
         # Netns owner resolved to a stable NAME by the batch orchestrator
         # (before the owner was recreated) — threaded into the standalone
@@ -5929,7 +6045,19 @@ class UpdateChecker:
             # leaves everything as it found it.
             held = self._kept_backup(name, f"{name}_old")
             if held:
-                return False, f"Not updated: {held}"
+                # Written like every other end: a Web-only install has
+                # nothing else to show it with (pre-tag audit of 3.0, P08).
+                msg = f"Not updated: {held}"
+                self._save_history(name, image, False, msg)
+                return False, msg
+            # Nor without the note the rename is journaled in, which every
+            # promise above about the next start stands on (P03).
+            folder = self._note_unwritable()
+            if folder:
+                msg = self._t("update_note_unwritable", name=name,
+                              path=folder)
+                self._save_history(name, image, False, msg)
+                return False, msg
 
             # Stop container, respecting its own Config.StopTimeout —
             # see _stop_container() and #11 for the slow-shutdown rationale.
@@ -5998,7 +6126,8 @@ class UpdateChecker:
             if not stop_ok:
                 from container_flags import host_lost
                 lost = getattr(self, "_stop_lost", None)
-                if lost is not None and host_lost(lost):
+                if lost is not None and (host_lost(lost)
+                                         or isinstance(lost, LinkDropped)):
                     # Neither the stop nor the kill got an answer: the
                     # host is gone, and the stop may have reached it
                     # before it went. "Couldn't stop" read as "still
@@ -6044,7 +6173,27 @@ class UpdateChecker:
             # suffix, because a user may legitimately have a container
             # named that way and renaming theirs would be worse than the
             # bug.
-            self._mark_inflight(name, old_name, image, ran=ran, cid=orig_id)
+            if self._mark_inflight(name, old_name, image, ran=ran,
+                                   cid=orig_id) is False:
+                # Writable a moment ago, not now (a disk that just filled
+                # up): no rename on a note nobody wrote. `name` is stopped
+                # under its own name and started again where it ran.
+                msg = (f"Not updated: the note in "
+                       f"{os.path.dirname(self._inflight_path()) or '.'} "
+                       f"could not be written right before the rename, so "
+                       f"`{name}` was not renamed")
+                if ran:
+                    runs = self._start_and_look(name)
+                    msg += {True: " and runs again",
+                            False: ", is stopped and did not start again; "
+                                   "it needs a hand",
+                            None: ", and the host did not answer its "
+                                  "start, so whether it runs is not "
+                                  "known"}[runs]
+                else:
+                    msg += " and is stopped, as it was before the update"
+                self._save_history(name, image, False, msg)
+                return False, msg
             journaled = True
             rename = self.backend.rename(name, old_name, timeout=self._lifecycle_timeout())
             if getattr(rename, "returncode", 0) != 0:
