@@ -952,6 +952,7 @@
   "restart_going_down": "🔄 A reiniciar — volto já. (política de reinício: `{policy}`)",
   "startup_reason_requested": "\n↻ _Reiniciado a pedido — pelo botão de reinício ou por /restart._",
   "restart_no_policy": "⚠️ Não voltaria, por isso fico de pé.\n\n{detail}\n\nUm botão de reinício que não reinicia é um botão de paragem. Acrescente `restart: unless-stopped` a este contentor e o botão passa a funcionar — até lá, `docker compose up -d` depois de me parar à mão.",
+  "restart_selfupdate_watching": "⏳ Agora não: uma autoatualização ainda está a verificar se esta versão se mantém a correr, e um reinício pareceria uma falha e reverteria a atualização. Tente /restart novamente dentro de alguns minutos.",
   "help_restart": "/restart — Reiniciar o próprio Docksentry",
   "help_detail_restart": "*/restart*\n\nPara o Docksentry para que a política de reinício do seu contentor o traga de volta — é assim que as definições que só se aplicam no arranque passam a valer.\n\nPrimeiro verifica essa política. Sem ela, parar deixaria o contentor em baixo e ninguém com o bot que serviria para o levantar, por isso recusa e diz porquê.\n\nO arranque seguinte sabe que foi pedido, em vez de reportar um sinal de paragem externo.",
   "host_check_recovered": "✅ O host `{host}` voltou a estar acessível — está de novo na verificação agendada.",

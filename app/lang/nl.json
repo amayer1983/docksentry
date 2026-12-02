@@ -952,6 +952,7 @@
   "restart_going_down": "🔄 Herstarten — zo weer terug. (herstartbeleid: `{policy}`)",
   "startup_reason_requested": "\n↻ _Herstart op verzoek — via de herstartknop of /restart._",
   "restart_no_policy": "⚠️ Ik zou niet terugkomen, dus ik blijf staan.\n\n{detail}\n\nEen herstartknop die niet herstart is een stopknop. Zet `restart: unless-stopped` op deze container en de knop werkt — tot die tijd `docker compose up -d` nadat je me met de hand gestopt hebt.",
+  "restart_selfupdate_watching": "⏳ Nu niet: een zelfupdate controleert nog of deze versie blijft draaien, en een herstart zou daarvoor op een crash lijken en de update terugdraaien. Probeer /restart over een paar minuten opnieuw.",
   "help_restart": "/restart — Docksentry zelf herstarten",
   "help_detail_restart": "*/restart*\n\nStopt Docksentry, zodat het herstartbeleid van zijn container hem weer omhoog haalt — zo worden instellingen actief die alleen bij het starten gelden.\n\nDat beleid wordt eerst gecontroleerd. Zonder beleid zou stoppen de container platleggen en jou zonder de bot laten waarmee je hem weer zou starten; dan weigert hij en zegt dat erbij.\n\nDe volgende start weet dat erom gevraagd is, in plaats van een stopsignaal van buiten te melden.",
   "host_check_recovered": "✅ Host `{host}` is weer bereikbaar — hij doet weer mee aan de geplande controle.",

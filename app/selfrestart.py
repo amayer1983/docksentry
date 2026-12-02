@@ -64,6 +64,30 @@ def policy(backend, checker, lang="en"):
     return name, ""
 
 
+def selfupdate_watching(config):
+    """True while a self-update helper still watches this very start.
+
+    The helper reads a restart of the new container as a restart loop
+    (F8): RestartCount goes up, and it rolls back an update that was
+    fine and says it "did not stay up (restarted)". Going down here is
+    exactly such a restart — the restart policy brings the same
+    container back. So the caller says so and stays up instead; the
+    watch ends within minutes (`selfupdate.HEALTH_WAIT_MAX` at most).
+    A log that cannot be read is no watch.
+    """
+    path = getattr(config, "selfupdate_helper_log", None)
+    if not path:
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return False
+    import selfupdate
+    return selfupdate.helper_still_watching(text, mtime)
+
+
 def record_request(config, by=""):
     """Leave a marker so the next boot knows this stop was asked for.
 

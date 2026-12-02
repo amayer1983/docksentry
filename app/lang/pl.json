@@ -952,6 +952,7 @@
   "restart_going_down": "🔄 Restartuję — zaraz wracam. (polityka restartu: `{policy}`)",
   "startup_reason_requested": "\n↻ _Restart na żądanie — przycisk restartu albo /restart._",
   "restart_no_policy": "⚠️ Nie wróciłbym, więc zostaję na nogach.\n\n{detail}\n\nPrzycisk restartu, który nie restartuje, jest przyciskiem zatrzymania. Dodaj `restart: unless-stopped` do tego kontenera, a przycisk zadziała — do tego czasu zostaje `docker compose up -d` po ręcznym zatrzymaniu mnie.",
+  "restart_selfupdate_watching": "⏳ Nie teraz: samoaktualizacja wciąż sprawdza, czy ta wersja się utrzymuje, a restart wyglądałby dla niej jak awaria i wycofałby aktualizację. Spróbuj /restart ponownie za kilka minut.",
   "help_restart": "/restart — Zrestartuj samego Docksentry",
   "help_detail_restart": "*/restart*\n\nZatrzymuje Docksentry, żeby polityka restartu jego kontenera postawiła go z powrotem — tak zaczynają obowiązywać ustawienia stosowane dopiero przy starcie.\n\nNajpierw sprawdza tę politykę. Bez niej zatrzymanie zostawiłoby kontener wyłączony, a Ciebie bez bota, którym byś go podniósł, więc zamiast tego odmawia i mówi dlaczego.\n\nKolejny start wie, że był zamówiony, i nie zgłasza zewnętrznego sygnału zatrzymania.",
   "host_check_recovered": "✅ Host `{host}` jest znowu osiągalny — wrócił do zaplanowanego sprawdzania.",

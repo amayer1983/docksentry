@@ -952,6 +952,7 @@
   "restart_going_down": "🔄 正在重启 — 稍后回来。（重启策略：`{policy}`）",
   "startup_reason_requested": "\n↻ _应请求重启 — 通过重启按钮或 /restart。_",
   "restart_no_policy": "⚠️ 我起不来了，所以我保持运行。\n\n{detail}\n\n一个不会重启的重启按钮就是停止按钮。给这个容器加上 `restart: unless-stopped`，按钮就能用了 — 在此之前，请手动停止我之后运行 `docker compose up -d`。",
+  "restart_selfupdate_watching": "⏳ 现在不行：自我更新仍在检查此版本能否保持运行，此时重启会被视为崩溃并回滚更新。请几分钟后再试 /restart。",
   "help_restart": "/restart — 重启 Docksentry 自身",
   "help_detail_restart": "*/restart*\n\n停止 Docksentry，让其容器的重启策略把它重新拉起来 — 只在启动时生效的设置就是这样生效的。\n\n它会先检查该策略。如果没有重启策略，停止会让容器一直停着，而你又失去了用来把它拉起来的机器人，所以它会拒绝并说明原因。\n\n下一次启动时它知道这是被要求的，而不会报告为外部停止信号。",
   "host_check_recovered": "✅ 主机 `{host}` 已可再次连接 — 已重新纳入定时检查。",

@@ -1082,6 +1082,10 @@ class Config:
         # its start and says so.
         self.selfupdate_rollback_file = os.path.join(data_dir,
                                                      "selfupdate_rolled_back.json")
+        # The id of the image that last did not stay up; the automatic
+        # self-update leaves it alone until the tag moves on.
+        self.selfupdate_refused_file = os.path.join(data_dir,
+                                                    "selfupdate_refused.json")
         self.language = language
         self.web_ui = web_ui
         self.web_port = web_port

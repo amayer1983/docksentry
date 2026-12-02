@@ -1878,6 +1878,9 @@ class TelegramBot:
         `self.checker` when omitted — an attribute this class does not
         have, which is precisely how the Discord bug stayed invisible.
         """
+        if selfrestart.selfupdate_watching(self.config):
+            self.send_message(self.t("restart_selfupdate_watching"))
+            return False
         name, why = selfrestart.policy(
             self.backend, checker,
             lang=getattr(self.config, "language", "en"))
@@ -3425,6 +3428,14 @@ class TelegramBot:
 
         if new_id == old_id:
             print(f"Selfupdate check: already up to date ({new_id[:19]}).")
+            return False
+        # The image a self-update just rolled back from (F8): the tag
+        # still points at it, and taking it again on every tick is
+        # minutes on a failing version and a rollback message each time.
+        if new_id == selfupdate.refused_image(self.config):
+            print(f"Selfupdate check: skipped — {new_id[:19]} was rolled "
+                  f"back, it did not stay up. Waiting for a newer image; "
+                  f"/selfupdate still takes this one.")
             return False
         # Never backwards on its own: a 2.19.x hotfix tagged after 3.0.0
         # would otherwise have taken this install back to 2.19 overnight.

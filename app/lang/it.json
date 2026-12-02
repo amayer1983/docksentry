@@ -952,6 +952,7 @@
   "restart_going_down": "🔄 Riavvio — torno tra poco. (restart policy: `{policy}`)",
   "startup_reason_requested": "\n↻ _Riavviato su richiesta — il pulsante di riavvio o /restart._",
   "restart_no_policy": "⚠️ Non tornerei su, quindi resto acceso.\n\n{detail}\n\nUn pulsante di riavvio che non riavvia è un pulsante di arresto. Aggiungi `restart: unless-stopped` a questo container e il pulsante funzionerà — fino ad allora, `docker compose up -d` dopo avermi fermato a mano.",
+  "restart_selfupdate_watching": "⏳ Non ora: un auto-aggiornamento sta ancora verificando che questa versione resti attiva, e un riavvio gli sembrerebbe un crash e annullerebbe l'aggiornamento. Riprova /restart tra qualche minuto.",
   "help_restart": "/restart — Riavvia Docksentry stesso",
   "help_detail_restart": "*/restart*\n\nFerma Docksentry perché sia la restart policy del suo container a riportarlo su — è così che hanno effetto le impostazioni che si applicano solo all'avvio.\n\nPrima controlla quella policy. Senza policy, fermarlo lascerebbe il container giù e te senza il bot con cui lo rimetteresti in piedi: quindi rifiuta e te lo dice.\n\nL'avvio successivo sa che gliel'hai chiesto tu, invece di riferire un segnale di arresto esterno.",
   "host_check_recovered": "✅ L'host `{host}` è di nuovo raggiungibile — è tornato nel controllo pianificato.",

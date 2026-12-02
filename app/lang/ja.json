@@ -952,6 +952,7 @@
   "restart_going_down": "🔄 再起動します — すぐ戻ります。（再起動ポリシー: `{policy}`）",
   "startup_reason_requested": "\n↻ _要求による再起動 — 再起動ボタンまたは /restart です。_",
   "restart_no_policy": "⚠️ 戻って来られないため、このまま起動を続けます。\n\n{detail}\n\n再起動しない再起動ボタンは、ただの停止ボタンです。このコンテナに `restart: unless-stopped` を追加すればボタンは機能します。それまでは、手動で停止した後に `docker compose up -d` を実行してください。",
+  "restart_selfupdate_watching": "⏳ 今はできません: 自己更新がまだこのバージョンが動き続けるかを確認中で、再起動するとクラッシュと見なされて更新がロールバックされます。数分後にもう一度 /restart を試してください。",
   "help_restart": "/restart — Docksentry 自身を再起動",
   "help_detail_restart": "*/restart*\n\nDocksentry を停止し、コンテナの再起動ポリシーによって戻ってくるようにします — 起動時にしか反映されない設定は、これで有効になります。\n\n先にそのポリシーを確認します。ポリシーが無ければ、停止したままになり、戻すためのボットも手元から消えるため、拒否してその旨を伝えます。\n\n次の起動は、外部からの停止シグナルではなく、こちらから依頼された停止だったことを認識します。",
   "host_check_recovered": "✅ ホスト `{host}` に再び到達できます — 定期確認の対象に戻りました。",

@@ -436,6 +436,9 @@ def main():
         print(f"Could not read the self-update rollback note (non-fatal): {e}")
     if rolled_back:
         hard_kill = False
+        # The tag still points at the image that did not stay up; the
+        # automatic self-update would take it again on its next tick.
+        selfupdate.remember_refused(config, rolled_back)
 
     restart_signal = None
     killed_stopping = False
@@ -477,6 +480,13 @@ def main():
                 selfupdate_reply_to = _reply
     except (TypeError, ValueError) as e:
         print(f"Could not read selfupdate marker (non-fatal): {e}")
+    # A rollback the new version's start came before (F8): that start
+    # consumed the marker, so who asked in private comes from the
+    # helper's note. Without it the rollback words — both versions and
+    # the new container's last lines — went to the Discord channels.
+    if rolled_back:
+        selfupdate_reply_to = (selfupdate.note_reply_to(rolled_back)
+                               or selfupdate_reply_to)
     # A self-update is not an external signal, regardless of how we got here.
     if selfupdate_restart:
         restart_signal = None

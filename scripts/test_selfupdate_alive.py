@@ -39,6 +39,10 @@ from update_checker import UpdateChecker as _UC  # noqa: E402
 
 checks = {}
 
+#: The id of the image the helper starts, and of a later one.
+NEW_ID = "sha256:" + "ab" * 32
+NEWER_ID = "sha256:" + "cd" * 32
+
 #: The shipped image's healthcheck (Dockerfile: 60 s, 10 s, 3 retries).
 OUR_HC = {"Test": ["CMD-SHELL", "python3 /app/healthcheck.py || exit 1"],
           "Interval": 60 * 10**9, "Timeout": 10 * 10**9, "Retries": 3}
@@ -197,9 +201,11 @@ sys.exit(rc)
 FAKE_SLEEP = '#!/bin/sh\necho "$1" >> "$FAKE_CLOCK"\n'
 
 
-def _script(data_dir, hc=OUR_HC, label="3.0.1"):
-    """The helper script as `swap` builds it: `_prepare_helper` with the
-    daemon stood in for, wrapped by `logged_script`."""
+def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None):
+    """The helper script as `swap` builds it, taken from the helper's
+    `docker run` (the daemon stood in for; that run is refused, so
+    `swap` stops there), wrapped by `logged_script` as `swap` wraps it
+    when the data directory is mounted."""
     image_cfg = {"Entrypoint": ["python3", "/app/main.py"], "Cmd": None,
                  "Labels": {"org.opencontainers.image.version": label},
                  "Healthcheck": hc}
@@ -209,17 +215,27 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1"):
                           "Entrypoint": ["python3", "/app/main.py"],
                           "Cmd": None},
                "HostConfig": {}, "Mounts": []}
-    ctx = types.SimpleNamespace(config=types.SimpleNamespace(
-        docker_stop_timeout=60, data_dir=data_dir,
-        selfupdate_rollback_file=os.path.join(
-            data_dir, "selfupdate_rolled_back.json")))
+    ctx = types.SimpleNamespace(
+        config=types.SimpleNamespace(
+            docker_stop_timeout=60, data_dir=data_dir,
+            selfupdate_marker_file=os.path.join(data_dir, "marker.json"),
+            selfupdate_rollback_file=os.path.join(
+                data_dir, "selfupdate_rolled_back.json")),
+        t=lambda k, **kw: k, tell=lambda *a, **k: None,
+        send_message=lambda *a, **k: None)
+    helper = []
 
     def _run(args, **kw):
         a = list(args)
         if a[:3] == ["docker", "image", "inspect"]:
             return types.SimpleNamespace(
-                returncode=0, stdout=json.dumps([{"Config": image_cfg}]),
+                returncode=0, stdout=json.dumps([{"Id": NEW_ID,
+                                                  "Config": image_cfg}]),
                 stderr="")
+        if a[:3] == ["docker", "run", "-d"] and "docker:cli" in a:
+            helper.append(a)
+            return types.SimpleNamespace(returncode=1, stdout="",
+                                         stderr="refused here")
         return types.SimpleNamespace(returncode=0, stdout="", stderr="")
 
     real_run = selfupdate.subprocess.run
@@ -229,16 +245,18 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1"):
     _UC._image_config = staticmethod(lambda ref: dict(image_cfg))
     _UC._cgroup_version = classmethod(lambda cls, backend=None: "2")
     try:
-        _cfg, _helper, script = selfupdate._prepare_helper(
-            ctx, inspect, "ds", "repo/ds:latest")
+        selfupdate.swap(ctx, inspect, "ds", "repo/ds:latest",
+                        reply_to=reply_to)
     finally:
         selfupdate.subprocess.run = real_run
         _UC._image_config = real_img
         _UC._cgroup_version = real_cg
+    script = helper[0][-1] if helper else "exit 99"
     return selfupdate.logged_script(script, data_dir)
 
 
-def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None):
+def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
+          reply_to=None):
     """Run the helper script once. What is left afterwards. `boot`:
     when the new version reaches its start's helper-log block — at the
     helper's first look at it (`inspect`), or between the verdict and
@@ -265,7 +283,7 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None):
                    "note_path": note, "note_at_start": [],
                    "boot": boot},
                   open(state, "w"))
-        script = _script(data, hc=hc)
+        script = _script(data, hc=hc, reply_to=reply_to)
         env = dict(os.environ, FAKE_STATE=state, FAKE_CLOCK=clock,
                    FAKE_APP=os.path.dirname(selfupdate.__file__),
                    PATH=fbin + os.pathsep + os.environ.get("PATH", ""))
@@ -310,8 +328,13 @@ checks["an image that exits after 3 s is rolled back to the old container"] = (
     back(crash))
 checks["…and the helper says it failed (exit 1)"] = crash.rc == 1
 checks["…the note names the version that did not come up, and why"] = (
-    crash.note == {"version": "3.0.1", "image": "repo/ds:latest",
-                   "reason": "exited"})
+    crash.note is not None
+    and {k: crash.note.get(k) for k in ("version", "image", "reason")}
+    == {"version": "3.0.1", "image": "repo/ds:latest", "reason": "exited"})
+checks["…and the image id, so the automatic self-update can leave it be"] = (
+    (crash.note or {}).get("image_id") == NEW_ID)
+checks["…a self-update asked for in public carries nobody to answer"] = (
+    crash.note is not None and "reply_to" not in crash.note)
 checks["…and is there before the old one is started again"] = (
     crash.note_at_start == [True])
 checks["…and the helper log has the reason and the new one's last lines"] = (
@@ -599,6 +622,184 @@ checks["…and nothing in main removes the helper log by hand any more"] = not [
     c for c in _calls(tree, "unlink")
     if any(("helper_log" in ast.unparse(a) or "_hlog" in ast.unparse(a))
            for a in c.args)]
+
+# ── a self-update asked for in private stays private when rolled back ──
+# #63: a Discord /selfupdate asked for privately is answered by direct
+# message, and the channel hears nothing — the marker carries who asked.
+# For `unhealthy`, and for anything that goes wrong after the new
+# version's start, that start consumes the marker, and the start rolled
+# back to found none: the rollback words — both versions and the new
+# container's last lines — went to the channel (F8 review, probe on
+# fa8b4da). So the helper's note carries who asked, and what runs here
+# is main.py's own marker block, cut out of the source.
+import srcslice  # noqa: E402
+import textwrap  # noqa: E402
+from recovery import consume_marker  # noqa: E402
+
+ASKER = {"discord_user": "123"}
+priv = drive("hc_unhealthy", old="old_healthy", boot="inspect",
+             reply_to=ASKER)
+checks["a private self-update that is rolled back: the note says who "
+       "asked"] = back(priv) and (priv.note or {}).get("reply_to") == ASKER
+
+_mblock = srcslice.section(
+    _main, "    selfupdate_restart = False\n",
+    "    # A self-update is not an external signal",
+    label="main.py: the self-update marker at the start")
+
+
+def _start(marker_path, note):
+    """main.py's marker block, run as one start runs it: the reply-to
+    it leaves, or "no block" when it could not be cut out."""
+    if _mblock is None:
+        return "no block"
+    ns = {"consume_marker": consume_marker, "selfupdate": selfupdate,
+          "rolled_back": note,
+          "config": types.SimpleNamespace(selfupdate_marker_file=marker_path)}
+    exec(compile(textwrap.dedent(_mblock), "<main.py>", "exec"), ns)
+    return ns.get("selfupdate_reply_to")
+
+
+tmp = tempfile.mkdtemp(prefix="f8priv-")
+try:
+    mpath = os.path.join(tmp, "selfupdate_restart.json")
+    mctx = types.SimpleNamespace(
+        config=types.SimpleNamespace(selfupdate_marker_file=mpath))
+    selfupdate.write_marker(mctx, "repo/ds:latest", reply_to=ASKER)
+    _new_start = _start(mpath, None)
+    _back_start = _start(mpath, priv.note)
+    checks["…the new version's start, which comes first, answers the "
+           "asker (and consumes the marker)"] = (
+        _new_start == ASKER and not os.path.exists(mpath))
+    checks["…and the start rolled back to answers the asker too"] = (
+        _back_start == ASKER)
+    selfupdate.write_marker(mctx, "repo/ds:latest")
+    _start(mpath, None)
+    checks["…a public one rolled back answers nobody in private"] = (
+        _start(mpath, sick.note) is None)
+    checks["…nor does a note whose reply_to is no mapping"] = (
+        _start(mpath, dict(priv.note or {}, reply_to="123")) is None)
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+# Then the words themselves, through main.py's own boot_announce.
+import discord_bot  # noqa: E402
+from notifier import DISCORD_CHANNELS  # noqa: E402
+
+_fns = {n.name: textwrap.dedent(ast.get_source_segment(_main, n))
+        for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+        and n.name in ("boot_announce", "deliver_private")}
+_said, _dms = [], []
+if len(_fns) == 2 and _t_en:
+    _bns = {"t": _t_en, "config": types.SimpleNamespace(),
+            "notifier": types.SimpleNamespace(has_channels=lambda: False),
+            "bot": types.SimpleNamespace(
+                announce_urgent=lambda text, skip=(): _said.append(
+                    (text, tuple(skip)))),
+            "selfupdate_reply_to": (_back_start if isinstance(_back_start, dict)
+                                    else None)}
+    for _n in ("deliver_private", "boot_announce"):
+        exec(compile(_fns[_n], "<main.py>", "exec"), _bns)
+    _real_dm = discord_bot.send_private
+    discord_bot.send_private = (
+        lambda config, user, text, log=print: _dms.append((user, text)) or True)
+    try:
+        _bns["boot_announce"](selfupdate.rollback_message(
+            _t_en, priv.note, "2.21.0", priv.log), reply=True)
+    finally:
+        discord_bot.send_private = _real_dm
+checks["…so its words stay out of the Discord channels"] = bool(
+    _said and all(set(DISCORD_CHANNELS) <= set(sk) for _, sk in _said))
+checks["…and reach the asker as a direct message, reason included"] = (
+    len(_dms) == 1 and _dms[0][0] == "123"
+    and "did not stay up (unhealthy)" in _dms[0][1])
+
+# ── AUTO_SELFUPDATE does not take the same image again ───────────────
+# After a rollback the tag still points at the image that did not stay
+# up, and `check_selfupdate_auto` compared only the running id with the
+# pulled one: every scheduled tick swapped again, up to 280 s on the
+# failing version and another rollback message each time. The start
+# rolled back to remembers the image id from the note; the automatic
+# check leaves that image alone until the tag moves on. /selfupdate
+# still takes it — that is somebody asking.
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import telegram_bot  # noqa: E402
+import version as _version  # noqa: E402
+
+
+def _auto(cfg, new_id):
+    """The real `_check_selfupdate_auto_locked` after a pull that found
+    `new_id`. (swapped, printed)."""
+    swapped = []
+    fake = types.SimpleNamespace(
+        t=lambda k, **kw: f"<{k}>", config=cfg,
+        announce_urgent=lambda *a, **k: None,
+        _selfupdate_ctx=lambda: fake)
+
+    def run(args, **kw):
+        if args[:2] == ["docker", "pull"]:
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        if args[:2] == ["docker", "inspect"]:
+            return types.SimpleNamespace(
+                returncode=0, stdout=f"{new_id}||2026-12-02T00:00:00Z",
+                stderr="")
+        return types.SimpleNamespace(returncode=1, stdout="", stderr="")
+
+    def _swap(*a, **k):
+        swapped.append(a)
+        a[0]._swap_in_flight = True
+
+    saved = (telegram_bot.subprocess, _UC.__dict__["inspect_self"],
+             _UC.__dict__["image_version_label"], selfupdate.swap,
+             selfupdate.save_history, _version.VERSION)
+    telegram_bot.subprocess = types.SimpleNamespace(run=run)
+    _UC.inspect_self = staticmethod(lambda *a, **k: {
+        "Config": {"Image": "repo/ds:latest"}, "Image": "sha256:old",
+        "Created": "2026-11-29T00:00:00Z", "Name": "/ds"})
+    _UC.image_version_label = staticmethod(lambda *a, **k: "3.0.1")
+    selfupdate.swap = _swap
+    selfupdate.save_history = lambda *a, **k: None
+    _version.VERSION = "3.0.0"
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            telegram_bot.TelegramBot._check_selfupdate_auto_locked(fake)
+    finally:
+        (telegram_bot.subprocess, _UC.inspect_self, _UC.image_version_label,
+         selfupdate.swap, selfupdate.save_history, _version.VERSION) = saved
+    return bool(swapped), out.getvalue()
+
+
+_remember = getattr(selfupdate, "remember_refused", None)
+tmp = tempfile.mkdtemp(prefix="f8auto-")
+try:
+    acfg = types.SimpleNamespace(
+        deferred_check_file=os.devnull,
+        selfupdate_refused_file=os.path.join(tmp, "refused.json"))
+    _sw0, _ = _auto(acfg, NEW_ID)
+    checks["AUTO_SELFUPDATE takes a new image when nothing was rolled "
+           "back"] = _sw0
+    if _remember:
+        _remember(acfg, crash.note)
+    _sw1, _log1 = _auto(acfg, NEW_ID)
+    checks["…after a rollback it leaves that image alone on the next tick"] = (
+        _remember is not None and not _sw1)
+    checks["…and the log says why"] = "rolled back" in _log1
+    _sw2, _ = _auto(acfg, NEWER_ID)
+    checks["…the next image the tag points to is taken again"] = _sw2
+    _sw3, _ = _auto(types.SimpleNamespace(deferred_check_file=os.devnull),
+                    NEW_ID)
+    checks["…a config without the file is no reason to stop"] = _sw3
+    with open(acfg.selfupdate_refused_file, "w") as f:
+        f.write("{")
+    _sw4, _ = _auto(acfg, NEW_ID)
+    checks["…nor is a file that cannot be read"] = _sw4
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+checks["…and main.py's rolled-back start remembers the image"] = any(
+    _calls(ast.Module(body=i.body, type_ignores=[]), "remember_refused")
+    for i in _rb)
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

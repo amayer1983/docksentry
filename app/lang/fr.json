@@ -952,6 +952,7 @@
   "restart_going_down": "🔄 Redémarrage — de retour dans un instant. (politique de redémarrage : `{policy}`)",
   "startup_reason_requested": "\n↻ _Redémarré à la demande — le bouton de redémarrage ou /restart._",
   "restart_no_policy": "⚠️ Je ne reviendrais pas, alors je reste en marche.\n\n{detail}\n\nUn bouton de redémarrage qui ne redémarre pas est un bouton d'arrêt. Ajoutez `restart: unless-stopped` à ce conteneur et le bouton fonctionnera — d'ici là, `docker compose up -d` après m'avoir arrêté à la main.",
+  "restart_selfupdate_watching": "⏳ Pas maintenant : une auto-mise à jour vérifie encore que cette version reste en marche, et un redémarrage ressemblerait pour elle à un plantage et annulerait la mise à jour. Réessayez /restart dans quelques minutes.",
   "help_restart": "/restart — Redémarrer Docksentry lui-même",
   "help_detail_restart": "*/restart*\n\nArrête Docksentry pour que la politique de redémarrage de son conteneur le relance — c'est ainsi que les réglages qui ne s'appliquent qu'au démarrage prennent effet.\n\nCette politique est vérifiée d'abord. Sans elle, l'arrêt laisserait le conteneur à terre et vous sans le bot dont vous vous serviriez pour le relancer : la commande refuse donc, et vous le dit.\n\nLe démarrage suivant sait qu'il a été demandé, au lieu de signaler un signal d'arrêt externe.",
   "host_check_recovered": "✅ L'hôte `{host}` est de nouveau joignable — il réintègre la vérification planifiée.",

@@ -952,6 +952,7 @@
   "restart_going_down": "🔄 다시 시작합니다 — 곧 돌아옵니다. (재시작 정책: `{policy}`)",
   "startup_reason_requested": "\n↻ _요청에 따라 다시 시작했습니다 — 재시작 버튼 또는 /restart._",
   "restart_no_policy": "⚠️ 다시 올라오지 못하기 때문에 그대로 켜 둡니다.\n\n{detail}\n\n다시 시작하지 않는 재시작 버튼은 중지 버튼일 뿐입니다. 이 컨테이너에 `restart: unless-stopped`를 추가하면 버튼이 동작합니다 — 그전에는 직접 중지한 뒤 `docker compose up -d`를 쓰세요.",
+  "restart_selfupdate_watching": "⏳ 지금은 안 됩니다: 자체 업데이트가 아직 이 버전이 계속 실행되는지 확인 중이며, 재시작하면 충돌로 보여 업데이트가 롤백됩니다. 몇 분 후에 /restart 를 다시 시도하세요.",
   "help_restart": "/restart — Docksentry 자체 재시작",
   "help_detail_restart": "*/restart*\n\nDocksentry를 중지해서 컨테이너의 재시작 정책이 다시 띄우게 합니다 — 부팅할 때만 적용되는 설정을 반영하는 방법입니다.\n\n먼저 그 정책을 확인합니다. 정책이 없으면 중지한 컨테이너가 내려간 채로 남고 다시 올릴 때 쓸 봇도 없어지므로, 거부하고 그 사실을 알립니다.\n\n다음 시작은 이것이 요청된 것임을 알고 있어서 외부 중지 신호로 보고하지 않습니다.",
   "host_check_recovered": "✅ 호스트 `{host}`에 다시 연결할 수 있습니다 — 예약 확인 대상으로 돌아왔습니다.",

@@ -709,12 +709,13 @@ def _forget_legacy_entrypoint(config, image_defaults):
     return out
 
 
-def _prepare_helper(ctx, config, own_name, own_image):
+def _prepare_helper(ctx, config, own_name, own_image, reply_to=None):
     """What `swap` builds before the helper's pull: our own inspect
     `config` (a pinned legacy entrypoint dropped), the helper's name
     and the script it runs; a leftover helper of that name is
     removed. Raises whatever those steps raise — `swap` takes its
-    records back then."""
+    records back then. `reply_to` is who asked in private (#63); a
+    rollback note carries it to the start rolled back to."""
     # Rebuild run command from inspect. Single source of truth via
     # UpdateChecker._build_run_args so the self-update path stays
     # in sync with the regular container-update path (#27): same
@@ -732,8 +733,9 @@ def _prepare_helper(ctx, config, own_name, own_image):
     # on failure we pass None which preserves pre-v1.19.0 behaviour.
     image_defaults = None
     # The same inspect says which version the new image is and how its
-    # healthcheck is timed, for the helper's wait after the run (F8).
-    new_version, new_health = "", None
+    # healthcheck is timed, for the helper's wait after the run (F8),
+    # and its id, which a rollback note hands to the automatic check.
+    new_version, new_health, new_id = "", None, ""
     try:
         ii = subprocess.run(
             ["docker", "image", "inspect", own_image],
@@ -748,6 +750,7 @@ def _prepare_helper(ctx, config, own_name, own_image):
                     "Cmd": icfg.get("Cmd"),
                 }
                 new_health = icfg.get("Healthcheck")
+                new_id = str(data[0].get("Id") or "")
                 new_version = str((icfg.get("Labels") or {}).get(
                     "org.opencontainers.image.version") or "")
     except (subprocess.SubprocessError, json.JSONDecodeError,
@@ -804,6 +807,8 @@ def _prepare_helper(ctx, config, own_name, own_image):
                                          "docker_stop_timeout", 60) or 60)),
         note_path=getattr(ctx.config, "selfupdate_rollback_file", None),
         version=new_version,
+        image_id=new_id,
+        reply_to=reply_to,
         wait=health_wait(new_health,
                          (config.get("Config") or {}).get("Healthcheck")))
 
@@ -839,7 +844,7 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     # as a successful "vX → vX").
     try:
         config, helper_name, update_script = _prepare_helper(
-            ctx, config, own_name, own_image)
+            ctx, config, own_name, own_image, reply_to=reply_to)
     except Exception as e:                                  # noqa: BLE001
         _not_happened(ctx, ctx.t("selfupdate_not_happened",
                                  error=str(e)[:200]), reply_to,
@@ -1109,6 +1114,59 @@ def read_rollback_note(config):
                           "self-update rollback note")
 
 
+def note_reply_to(note):
+    """Who asked in private for the self-update the note `note` rolled
+    back (#63), or None. The marker that says so is usually gone by
+    the time the start rolled back to reads it: the new version got as
+    far as its own start and consumed it (F8 review)."""
+    reply = note.get("reply_to") if isinstance(note, dict) else None
+    return reply if isinstance(reply, dict) and reply else None
+
+
+#: What an image id in the note looks like.
+_IMAGE_ID = re.compile(r"sha256:[0-9a-f]{12,64}")
+
+
+def remember_refused(config, note):
+    """Keep the id of the image the note says did not stay up, for
+    `refused_image`. True when it wrote. Never raises."""
+    path = getattr(config, "selfupdate_refused_file", None)
+    image_id = str((note or {}).get("image_id") or "") if isinstance(
+        note, dict) else ""
+    if not path or not _IMAGE_ID.fullmatch(image_id):
+        return False
+    try:
+        import time as _time
+        from container_store import atomic_write_json
+        atomic_write_json(path, {"image_id": image_id,
+                                 "version": str(note.get("version") or ""),
+                                 "ts": _time.time()})
+        return True
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not remember the rolled-back image (non-fatal): {e}")
+        return False
+
+
+def refused_image(config):
+    """The id of the last image a self-update rolled back from, or "".
+
+    The automatic self-update leaves that image alone: after the
+    rollback the tag still points at it, and every scheduled tick
+    swapped again — minutes on the failing version and another rollback
+    message each time (F8 review). A new image under the tag has
+    another id and is taken; /selfupdate is somebody asking and is not
+    held back. A file that cannot be read holds nothing back."""
+    path = getattr(config, "selfupdate_refused_file", None)
+    if not path:
+        return ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            image_id = str((json.load(f) or {}).get("image_id") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return image_id if _IMAGE_ID.fullmatch(image_id) else ""
+
+
 def _not_alive_name(note):
     """What did not come up, for the words and the history: `v<label>`,
     else the image reference, else "?"."""
@@ -1326,7 +1384,8 @@ def health_wait(*healthchecks):
     return int(min(wait, HEALTH_WAIT_MAX))
 
 
-def _alive_check(qname, note_path, version, image, wait, alive, rollback):
+def _alive_check(qname, note_path, version, image, wait, alive, rollback,
+                 image_id="", reply_to=None):
     """The part of the helper script between `docker run -d` and
     `docker rm <name>_old` (F8): it watches the new container and rolls
     back when it does not stay up.
@@ -1354,17 +1413,34 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback):
     Not up: the reason and the new container's last log lines go to
     the helper log, the note for the next start goes to `note_path`
     (before the old one is started again, so its start finds it), then
-    the rollback."""
+    the rollback. The note names `image_id` (the automatic self-update
+    leaves that image alone afterwards) and `reply_to`, who asked in
+    private: when the new version got as far as its start, that start
+    consumed the self-update marker, and the start rolled back to would
+    otherwise announce the rollback in the Discord channels (F8
+    review)."""
     life = shlex.quote(LIFE_FORMAT)
     note = ""
     # The note is JSON written by printf: only what cannot break out of
     # its quotes goes in.
     safe = lambda s: s if re.fullmatch(r"[\w.:/@+-]*", s or "") else ""  # noqa: E731
-    version, image = safe(version), safe(image)
+    version, image, image_id = safe(version), safe(image), safe(image_id)
     if note_path:
-        fmt = shlex.quote('{"version": "%s", "image": "%s", "reason": "%s"}\\n')
-        note = (f"{{ printf {fmt} {shlex.quote(version)} "
-                f"{shlex.quote(image)} \"$why\" > "
+        keys = ['"version": "%s"', '"image": "%s"']
+        args = [shlex.quote(version), shlex.quote(image)]
+        if image_id:
+            keys.append('"image_id": "%s"')
+            args.append(shlex.quote(image_id))
+        keys.append('"reason": "%s"')
+        args.append('"$why"')
+        # Who asked goes in as JSON made here, as an argument: printf
+        # takes `%s` arguments as they are, and json.dumps escapes
+        # whatever the mapping holds.
+        if isinstance(reply_to, dict) and reply_to:
+            keys.append('"reply_to": %s')
+            args.append(shlex.quote(json.dumps(reply_to, ensure_ascii=True)))
+        fmt = shlex.quote("{" + ", ".join(keys) + "}\\n")
+        note = (f"{{ printf {fmt} {' '.join(args)} > "
                 f"{shlex.quote(note_path)}; }} 2>/dev/null; ")
     return (
         "w=0; why=noanswer; s0=; "
@@ -1393,7 +1469,7 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback):
 
 def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
                  note_path=None, version="", wait=HEALTH_WAIT_MIN,
-                 alive=ALIVE_SECONDS):
+                 alive=ALIVE_SECONDS, image_id="", reply_to=None):
     """Shell run by the helper container to swap Docksentry's image.
 
     `stop_timeout` is `DOCKER_STOP_TIMEOUT`, and it is here because
@@ -1422,7 +1498,8 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     `_alive_check`): up to `wait` seconds for a healthcheck verdict,
     `alive` seconds without one. A new version that does not stay up is
     rolled back the same way, and `note_path` gets the note the next
-    start reads (`version` and `image` name what did not come up).
+    start reads (`version`, `image` and `image_id` name what did not
+    come up, `reply_to` who asked in private).
     """
     # Quote the container name and image before they land in the `sh -c`
     # script (run_parts is already shlex-quoted by the caller). Docker
@@ -1460,7 +1537,8 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     # read before it is stopped, so a check that was failing already
     # does not decide.
     alive_check = _alive_check(qname, note_path, version, image, wait,
-                               alive, rollback)
+                               alive, rollback, image_id=image_id,
+                               reply_to=reply_to)
     return (
         f"sleep 3; "
         f"docker rm -f {qname}_old >/dev/null 2>&1; "

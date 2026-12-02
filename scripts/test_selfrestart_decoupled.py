@@ -128,6 +128,73 @@ checks["an unwritable marker does not stop the restart"] = (
     selfrestart.record_request(
         types.SimpleNamespace(restart_request_file="/nope/nope.json")) is False)
 
+# ── not while a self-update still watches this start (F8 review) ─────
+# The self-update helper watches the new container for up to 280 s and
+# reads a restart as a restart loop: RestartCount goes up, and it rolls
+# back an update that was fine, saying "did not stay up (restarted)".
+# /restart works by exiting and letting the restart policy bring the
+# same container back — that is exactly such a restart. So while the
+# helper's log says it is still watching, /restart says so and stays.
+import shutil  # noqa: E402
+import selfupdate  # noqa: E402
+import telegram_bot  # noqa: E402
+import discord_bot  # noqa: E402
+
+_wdir = tempfile.mkdtemp(prefix="ds-selfrestart-watch-")
+
+
+def _restart_both(log_text):
+    """Telegram's restart_self and Discord's _cmd_restart_self, the real
+    methods, with the helper log holding `log_text` (None: no log).
+    [(went down, what was said)] for both."""
+    hlog = os.path.join(_wdir, "selfupdate_helper.log")
+    if os.path.exists(hlog):
+        os.unlink(hlog)
+    if log_text is not None:
+        with open(hlog, "w", encoding="utf-8") as f:
+            f.write(log_text)
+    from i18n import get_translator
+    t = get_translator("en")
+    cfg = types.SimpleNamespace(
+        language="en", selfupdate_helper_log=hlog,
+        restart_request_file=os.path.join(_wdir, "restart_request.json"))
+    downs, said = [], []
+    real_down = selfrestart.go_down
+    selfrestart.go_down = lambda *a, **k: downs.append(1)
+    try:
+        tg_self = types.SimpleNamespace(
+            backend=Daemon(), config=cfg, t=t, send_message=said.append)
+        telegram_bot.TelegramBot.restart_self(tg_self, Checker())
+        tg = (bool(downs), " ".join(said))
+        dc_self = types.SimpleNamespace(
+            config=cfg, t=t, checker=Checker(),
+            _backend_for=lambda host: Daemon())
+        answer = discord_bot.DiscordBot._cmd_restart_self(dc_self)
+        dc = (bool(getattr(dc_self, "_shutdown_after_answer", False)),
+              answer or "")
+    finally:
+        selfrestart.go_down = real_down
+    return tg, dc
+
+
+try:
+    for _front, (_down, _said) in zip(("Telegram", "Discord"), _restart_both(
+            selfupdate.HELPER_WATCH_LINE + "\n")):
+        checks[f"{_front}: /restart while the self-update helper watches "
+               f"stays up"] = not _down
+        checks[f"…{_front} says why, and to try again"] = (
+            "self-update" in _said and "again" in _said)
+    for _front, (_down, _said) in zip(("Telegram", "Discord"), _restart_both(
+            selfupdate.HELPER_WATCH_LINE + "\n"
+            + selfupdate.HELPER_KEPT_LINE + "\n")):
+        checks[f"{_front}: once the helper kept the new version, /restart "
+               f"goes down"] = _down
+    for _front, (_down, _said) in zip(("Telegram", "Discord"),
+                                      _restart_both(None)):
+        checks[f"{_front}: without a helper log, /restart goes down"] = _down
+finally:
+    shutil.rmtree(_wdir, ignore_errors=True)
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}")
