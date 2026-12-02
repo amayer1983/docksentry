@@ -430,6 +430,7 @@ def main():
     # new version, and the helper removed it — no kill to report, no
     # update to announce, and the history row it left is no success.
     rolled_back = None
+    refused_kept = False
     try:
         rolled_back = selfupdate.read_rollback_note(config)
     except Exception as e:                                  # noqa: BLE001
@@ -438,7 +439,7 @@ def main():
         hard_kill = False
         # The tag still points at the image that did not stay up; the
         # automatic self-update would take it again on its next tick.
-        selfupdate.remember_refused(config, rolled_back)
+        refused_kept = selfupdate.remember_refused(config, rolled_back)
 
     restart_signal = None
     killed_stopping = False
@@ -951,7 +952,8 @@ def main():
             _htext = selfupdate.take_helper_log(
                 config.selfupdate_helper_log, wait_for_helper=False)
             boot_announce(selfupdate.rollback_message(
-                t, rolled_back, VERSION, _htext), reply=True)
+                t, rolled_back, VERSION, _htext, skipped=refused_kept),
+                reply=True)
             print("Self-update rolled back, the new version did not stay "
                   "up — helper output:\n" + _htext)
         except Exception as e:                              # noqa: BLE001

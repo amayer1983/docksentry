@@ -1,0 +1,571 @@
+#!/usr/bin/env python3
+"""The helper that watches a new version is not to be touched (F8, 02.12.).
+
+Since F8 the self-update helper `<own>_updater` stays up to 280 s after
+`docker run -d` (our image's healthcheck) and watches the new version
+before it removes `<own>_old`. Four things the last F8 review found,
+each driven here through the real code with the daemon stood in:
+
+- A second self-update inside that window — /selfupdate, the Web UI
+  button, AUTO_SELFUPDATE — went through `_prepare_helper`, whose
+  `docker rm -f <own>_updater` kills the helper that is still watching:
+  no verdict, no rollback, and a later swap's `rm -f <own>_old` takes
+  the original backup with it. Now no second self-update starts while
+  the helper watches, and `_prepare_helper` leaves a helper that runs
+  alone.
+- Whether the helper still watches was read from its log alone. A
+  helper that went away mid-watch (daemon restart, reboot, removed by
+  hand) left a log with the watch line and no verdict, and /restart was
+  refused for up to HEALTH_WAIT_MAX + 120 s with nothing watching
+  (review probe: True at 60, 600 and 1000 s). The daemon is asked first
+  now; only where it does not answer does the log decide.
+- AUTO_SELFUPDATE skips an image that was rolled back, and nobody was
+  told. The rollback message says so now, where the id was kept; once
+  that image runs outside a watch, the id is forgotten.
+- The Telegram restart button answered "Restarting…" and removed its
+  buttons before /restart said "not now".
+
+And the recovery texts that said `<name>_old` "stays as it is", while
+the next update of `<name>` removes it.
+"""
+import ast
+import contextlib
+import glob
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+
+APP = os.path.join(os.path.dirname(__file__), "..", "app")
+sys.path.insert(0, APP)
+
+import selfupdate  # noqa: E402
+import selfrestart  # noqa: E402
+import telegram_bot  # noqa: E402
+import discord_bot  # noqa: E402
+import version as _version  # noqa: E402
+from i18n import get_translator  # noqa: E402
+from update_checker import UpdateChecker as _UC  # noqa: E402
+
+checks = {}
+EN = get_translator("en")
+
+OWN = "ds"
+HELPER = f"{OWN}_updater"
+OLD_ID = "sha256:" + "01" * 32
+NEW_ID = "sha256:" + "ab" * 32
+
+#: What the daemon says when asked whether the helper runs.
+HELPER_SAYS = {
+    "runs": (0, "true\n", ""),
+    "stopped": (0, "false\n", ""),
+    "gone": (1, "", "Error: No such object: ds_updater\n"),
+    "gone_podman": (125, "", "Error: no such container ds_updater\n"),
+    "silent": (1, "", "Cannot connect to the Docker daemon at "
+                      "unix:///var/run/docker.sock. Is the docker daemon "
+                      "running?\n"),
+    "timeout": None,
+}
+
+
+def _answer(state, args):
+    said = HELPER_SAYS[state]
+    if said is None:
+        raise subprocess.TimeoutExpired(args, 10)
+    return types.SimpleNamespace(returncode=said[0], stdout=said[1],
+                                 stderr=said[2])
+
+
+def _asks_helper(args):
+    """Is `args` (with or without the leading `docker`) an inspect of
+    the helper container?"""
+    a = list(args)
+    if a[:1] == ["docker"]:
+        a = a[1:]
+    return a[:1] == ["inspect"] and a[-1:] == [HELPER]
+
+
+WDIR = tempfile.mkdtemp(prefix="ds-f8window-")
+HLOG = os.path.join(WDIR, "selfupdate_helper.log")
+WATCH = selfupdate.HELPER_WATCH_LINE + "\n0123456789ab\n"
+KEPT = WATCH + selfupdate.HELPER_KEPT_LINE + "\n"
+
+
+def set_log(text, age=60):
+    """The helper log holds `text`, last written `age` s ago (None: no
+    log at all — a helper without the data directory mounted)."""
+    if os.path.exists(HLOG):
+        os.unlink(HLOG)
+    if text is None:
+        return
+    with open(HLOG, "w", encoding="utf-8") as f:
+        f.write(text)
+    when = time.time() - age
+    os.utime(HLOG, (when, when))
+
+
+class Checker:
+    def _own_container_name(self):
+        return OWN
+
+
+class Daemon:
+    """The local backend: the helper as `helper` says, and a restart
+    policy of unless-stopped for every other inspect."""
+
+    def __init__(self, helper):
+        self.helper = helper
+
+    def run(self, args, timeout=None, **kw):
+        if _asks_helper(args):
+            return _answer(self.helper, args)
+        return types.SimpleNamespace(returncode=0, stdout="unless-stopped\n",
+                                     stderr="")
+
+
+def _cfg(**kw):
+    return types.SimpleNamespace(
+        language="en", selfupdate_helper_log=HLOG,
+        restart_request_file=os.path.join(WDIR, "restart_request.json"),
+        **kw)
+
+
+#: `docker` calls that went around the bot's backend, which /restart
+#: is to ask. Answered as a daemon that is not there.
+ESCAPED = []
+
+
+@contextlib.contextmanager
+def _no_docker_of_its_own():
+    def trap(args, **kw):
+        ESCAPED.append(list(args))
+        return types.SimpleNamespace(returncode=1, stdout="",
+                                     stderr=HELPER_SAYS["silent"][2])
+    real = subprocess.run
+    subprocess.run = trap
+    try:
+        yield
+    finally:
+        subprocess.run = real
+
+
+# ── /restart asks the daemon whether the helper is still there ───────
+def restart_both(helper, log, age=60):
+    """The real Telegram `restart_self` and Discord `_cmd_restart_self`.
+    {front: (went down, what was said)}."""
+    set_log(log, age)
+    cfg = _cfg()
+    downs, said = [], []
+    real_down = selfrestart.go_down
+    selfrestart.go_down = lambda *a, **k: downs.append(1)
+    try:
+        tg_self = types.SimpleNamespace(backend=Daemon(helper), config=cfg,
+                                        t=EN, send_message=said.append)
+        with _no_docker_of_its_own():
+            telegram_bot.TelegramBot.restart_self(tg_self, Checker())
+        tg = (bool(downs), " ".join(said))
+        dc_self = types.SimpleNamespace(
+            config=cfg, t=EN, checker=Checker(),
+            _backend_for=lambda host: Daemon(helper))
+        with _no_docker_of_its_own():
+            answer = discord_bot.DiscordBot._cmd_restart_self(dc_self)
+        dc = (bool(getattr(dc_self, "_shutdown_after_answer", False)),
+              answer or "")
+    finally:
+        selfrestart.go_down = real_down
+    return {"Telegram": tg, "Discord": dc}
+
+
+def _each(result, name, want_down):
+    for front, (down, _said) in result.items():
+        checks[f"{front}: {name}"] = down is want_down
+
+
+# The review's probe: a log with the watch line and no verdict, and no
+# helper left. Until now /restart was refused until 1030 s had passed.
+for _age in (60, 600, 1000):
+    _each(restart_both("gone", WATCH, _age),
+          f"a watch log {_age} s old with no helper left: /restart goes "
+          f"down", True)
+_each(restart_both("gone_podman", WATCH),
+      "…Podman's 'no such container' is the same answer", True)
+_each(restart_both("stopped", WATCH),
+      "a helper that has stopped no longer watches: /restart goes down",
+      True)
+# The other direction: a helper that runs still watches.
+_r = restart_both("runs", WATCH)
+_each(_r, "a helper that runs, its log watching: /restart stays up", False)
+for _front, (_down, _said) in _r.items():
+    checks[f"…{_front} says why, and to try again"] = (
+        "self-update" in _said and "again" in _said)
+_each(restart_both("runs", None),
+      "a helper that runs without a log (no data mount): /restart stays up",
+      False)
+_each(restart_both("runs", KEPT),
+      "a helper that runs but has kept the new version: /restart goes down",
+      True)
+# No answer from the daemon: the log decides, as before.
+_each(restart_both("silent", WATCH),
+      "no answer from the daemon, a fresh watch log: /restart stays up",
+      False)
+_each(restart_both("timeout", WATCH),
+      "…an inspect that times out is no answer either", False)
+_each(restart_both("silent", WATCH, 1030),
+      "…and a watch log nobody wrote to for 1030 s: /restart goes down",
+      True)
+_each(restart_both("silent", None),
+      "…and no log at all: /restart goes down", True)
+checks["/restart asks its own backend, never a docker of its own"] = (
+    not ESCAPED)
+
+
+# ── the Telegram restart button asks before it answers ───────────────
+def press(helper, log):
+    """The real `_cb_restart_self` on the restart button. What happened,
+    in order."""
+    set_log(log)
+    events = []
+    fake = types.SimpleNamespace(
+        config=_cfg(), backend=Daemon(helper), t=EN,
+        remove_buttons=lambda chat, msg: events.append(("buttons gone",)),
+        answer_callback=lambda cid, text: events.append(("toast", text)),
+        send_message=lambda text, **kw: events.append(("said", text)))
+    fake.restart_self = (
+        lambda checker=None: telegram_bot.TelegramBot.restart_self(
+            fake, checker))
+    real_down = selfrestart.go_down
+    selfrestart.go_down = lambda *a, **k: events.append(("down",))
+    try:
+        with _no_docker_of_its_own():
+            telegram_bot.TelegramBot._cb_restart_self(
+                fake, {"id": "cb1"}, "restart_self", 1, 42, 7, Checker(),
+                None)
+    finally:
+        selfrestart.go_down = real_down
+    return events
+
+
+_ev = press("runs", WATCH)
+checks["restart button while the helper watches: the buttons stay"] = (
+    ("buttons gone",) not in _ev)
+checks["…no 'Restarting…'"] = ("toast", EN("restart_running")) not in _ev
+checks["…the tap is answered, so the button stops spinning"] = any(
+    e[0] == "toast" for e in _ev)
+checks["…and the chat hears at once that a self-update is checking"] = (
+    ("said", EN("restart_selfupdate_watching")) in _ev
+    and ("down",) not in _ev)
+checks["…the button asks the bot's backend too"] = not ESCAPED
+_ev = press("gone", None)
+checks["restart button with no helper watching: buttons go, "
+       "'Restarting…', down"] = (
+    ("buttons gone",) in _ev and ("toast", EN("restart_running")) in _ev
+    and ("down",) in _ev)
+
+
+# ── no second self-update while the helper watches ───────────────────
+IMAGE_CFG = {"Entrypoint": ["python3", "/app/main.py"], "Cmd": None,
+             "Labels": {"org.opencontainers.image.version": "3.0.1"},
+             "Healthcheck": None}
+
+
+def _inspect_self():
+    return {"Name": f"/{OWN}", "Image": OLD_ID,
+            "Created": "2026-11-29T00:00:00Z",
+            "Config": {"Image": "repo/ds:latest", "Env": [], "Labels": {},
+                       "Healthcheck": None,
+                       "Entrypoint": ["python3", "/app/main.py"],
+                       "Cmd": None},
+            "HostConfig": {}, "Mounts": []}
+
+
+class Engine:
+    def __init__(self):
+        self.selfupdate_ctx = None
+
+    def kick_drain(self):
+        pass
+
+    def kick_cleanup(self):
+        pass
+
+    def drop_queue_for_swap(self, key=None):
+        pass
+
+
+def _ctx(said):
+    cfg = _cfg(
+        data_dir=WDIR, docker_stop_timeout=60,
+        selfupdate_marker_file=os.path.join(WDIR, "selfupdate_marker.json"),
+        selfupdate_rollback_file=os.path.join(WDIR, "rolled_back.json"),
+        history_file=os.path.join(WDIR, "history.json"))
+    return types.SimpleNamespace(
+        engine=Engine(), config=cfg, t=lambda k, **kw: f"<{k}>",
+        send_message=lambda text, **kw: said.append(text),
+        tell=lambda text, skip=(): said.append(text),
+        _update_lock=threading.Lock(), _queued_selfupdate=None,
+        _swap_in_flight=False)
+
+
+@contextlib.contextmanager
+def _daemon(helper, calls):
+    """`docker` for the self-update code: the helper as `helper` says,
+    pulls work, the pulled image is NEW_ID, and the helper's own
+    `docker run` is refused (so a swap stops right there)."""
+    def run(args, **kw):
+        a = list(args)
+        calls.append(a)
+        if _asks_helper(a):
+            return _answer(helper, a)
+        if a[:2] == ["docker", "pull"]:
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        if a[:3] == ["docker", "inspect", "--format"] and "{{.Id}}" in a[3]:
+            return types.SimpleNamespace(
+                returncode=0, stdout=f"{NEW_ID}||2026-12-02T00:00:00Z",
+                stderr="")
+        if a[:3] == ["docker", "image", "inspect"]:
+            return types.SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps([{"Id": NEW_ID, "Config": IMAGE_CFG}]),
+                stderr="")
+        if a[:3] == ["docker", "run", "-d"]:
+            return types.SimpleNamespace(returncode=1, stdout="",
+                                         stderr="refused here")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    saved = (selfupdate.subprocess.run, telegram_bot.subprocess,
+             _UC.__dict__["inspect_self"], _UC.__dict__["image_version_label"],
+             _UC.__dict__["_image_config"], _UC.__dict__["_cgroup_version"],
+             _version.VERSION)
+    selfupdate.subprocess.run = run
+    telegram_bot.subprocess = types.SimpleNamespace(
+        run=run, TimeoutExpired=subprocess.TimeoutExpired,
+        SubprocessError=subprocess.SubprocessError)
+    _UC.inspect_self = staticmethod(lambda *a, **k: _inspect_self())
+    _UC.image_version_label = staticmethod(lambda *a, **k: "3.0.1")
+    _UC._image_config = staticmethod(lambda ref: dict(IMAGE_CFG))
+    _UC._cgroup_version = classmethod(lambda cls, backend=None: "2")
+    _version.VERSION = "3.0.0"
+    try:
+        yield
+    finally:
+        (selfupdate.subprocess.run, telegram_bot.subprocess,
+         _UC.inspect_self, _UC.image_version_label, _UC._image_config,
+         _UC._cgroup_version, _version.VERSION) = saved
+
+
+def _clean():
+    for f in ("selfupdate_marker.json", "history.json", "rolled_back.json"):
+        p = os.path.join(WDIR, f)
+        if os.path.exists(p):
+            os.unlink(p)
+
+
+def _pulled(calls):
+    return ["docker", "pull", "repo/ds:latest"] in calls
+
+
+def _removed_helper(calls):
+    return ["docker", "rm", "-f", HELPER] in calls
+
+
+def selfupdate_now(helper, log, age=60):
+    """A /selfupdate (or the Web UI button) through the real
+    `selfupdate.start`. (calls, said, ctx)."""
+    set_log(log, age)
+    _clean()
+    calls, said = [], []
+    ctx = _ctx(said)
+    out = io.StringIO()
+    with _daemon(helper, calls), contextlib.redirect_stdout(out):
+        selfupdate.start(ctx)
+    return calls, said, ctx
+
+
+_c, _s, _x = selfupdate_now("runs", WATCH)
+checks["a second /selfupdate while the helper watches pulls nothing"] = (
+    not _pulled(_c))
+checks["…and leaves the watching helper alone (no rm -f <own>_updater)"] = (
+    not _removed_helper(_c))
+checks["…and says a self-update is still checking the new version"] = (
+    "<selfupdate_helper_watching>" in _s)
+checks["…and writes neither a marker nor a history row"] = not (
+    os.path.exists(_x.config.selfupdate_marker_file)
+    or os.path.exists(_x.config.history_file))
+checks["…and gives the update lock back"] = not _x._update_lock.locked()
+_c, _s, _x = selfupdate_now("runs", None)
+checks["…also a helper that runs without a log (no data mount)"] = (
+    not _pulled(_c) and not _removed_helper(_c)
+    and "<selfupdate_helper_watching>" in _s)
+_c, _s, _x = selfupdate_now("silent", WATCH)
+checks["no answer from the daemon, a fresh watch log: no second "
+       "self-update either"] = (not _pulled(_c) and not _removed_helper(_c)
+                                and "<selfupdate_helper_watching>" in _s)
+# The other direction: with no helper watching, it goes on as before.
+for _state, _log, _why in (("gone", WATCH, "a watch log, no helper left"),
+                           ("stopped", WATCH, "a helper that has stopped"),
+                           ("silent", None, "no answer and no log")):
+    _c, _s, _x = selfupdate_now(_state, _log)
+    checks[f"/selfupdate with {_why}: pulls and goes on to the swap"] = (
+        _pulled(_c) and _removed_helper(_c)
+        and "<selfupdate_helper_watching>" not in _s)
+
+
+def auto_now(helper, log, refused=None, running=OLD_ID):
+    """The real `_check_selfupdate_auto_locked` (AUTO_SELFUPDATE, and the
+    Web UI button with Telegram off). (swapped, calls, printed, cfg)."""
+    set_log(log)
+    _clean()
+    calls, swapped = [], []
+    cfg = _cfg(deferred_check_file=os.devnull,
+               selfupdate_refused_file=os.path.join(WDIR, "refused.json"))
+    if os.path.exists(cfg.selfupdate_refused_file):
+        os.unlink(cfg.selfupdate_refused_file)
+    if refused:
+        with open(cfg.selfupdate_refused_file, "w") as f:
+            json.dump({"image_id": refused, "version": "3.0.1",
+                       "ts": time.time()}, f)
+    fake = types.SimpleNamespace(
+        t=lambda k, **kw: f"<{k}>", config=cfg,
+        announce_urgent=lambda *a, **k: None)
+    fake._selfupdate_ctx = lambda: fake
+
+    def _swap(*a, **k):
+        swapped.append(a)
+        a[0]._swap_in_flight = True
+
+    real_swap, real_hist = selfupdate.swap, selfupdate.save_history
+    selfupdate.swap = _swap
+    selfupdate.save_history = lambda *a, **k: None
+    out = io.StringIO()
+    try:
+        with _daemon(helper, calls), contextlib.redirect_stdout(out):
+            real_self = _UC.inspect_self
+            if running != OLD_ID:
+                base = _inspect_self()
+                base["Image"] = running
+                _UC.inspect_self = staticmethod(lambda *a, **k: base)
+            try:
+                telegram_bot.TelegramBot._check_selfupdate_auto_locked(fake)
+            finally:
+                _UC.inspect_self = real_self
+    finally:
+        selfupdate.swap, selfupdate.save_history = real_swap, real_hist
+    return bool(swapped), calls, out.getvalue(), cfg
+
+
+_sw, _c, _p, _ = auto_now("runs", WATCH)
+checks["AUTO_SELFUPDATE while the helper watches: no pull, no swap"] = (
+    not _sw and not _pulled(_c))
+checks["…and the log says why"] = "still" in _p and "self-update" in _p
+_sw, _c, _p, _ = auto_now("gone", WATCH)
+checks["AUTO_SELFUPDATE with no helper left: pulls and swaps as before"] = (
+    _sw and _pulled(_c))
+
+
+def swap_now(helper):
+    """The real `selfupdate.swap`, past the gates (the daemon answered
+    only by now). (calls, said, ctx)."""
+    set_log(None)
+    _clean()
+    calls, said = [], []
+    ctx = _ctx(said)
+    out = io.StringIO()
+    with _daemon(helper, calls), contextlib.redirect_stdout(out):
+        selfupdate.save_history(ctx, OWN, "repo/ds:latest", "2026-11-29",
+                                "2026-12-02")
+        selfupdate.swap(ctx, _inspect_self(), OWN, "repo/ds:latest")
+    return calls, said, ctx
+
+
+_c, _s, _x = swap_now("runs")
+checks["a swap that finds the helper running does not remove it"] = (
+    not _removed_helper(_c))
+checks["…launches no second helper"] = not any(
+    a[:3] == ["docker", "run", "-d"] for a in _c)
+checks["…says a self-update is still checking the new version"] = (
+    "<selfupdate_helper_watching>" in _s)
+checks["…takes its marker back and lowers the swap flag"] = (
+    not os.path.exists(_x.config.selfupdate_marker_file)
+    and _x._swap_in_flight is False)
+_c, _s, _x = swap_now("stopped")
+checks["a swap with the old helper stopped removes it, as before"] = (
+    _removed_helper(_c))
+
+
+# ── AUTO_SELFUPDATE and a rolled-back image ──────────────────────────
+_note = {"version": "3.0.1", "image": "repo/ds:latest", "reason": "exited",
+         "image_id": NEW_ID}
+try:
+    _with = selfupdate.rollback_message(EN, _note, "3.0.0", "", skipped=True)
+    _without = selfupdate.rollback_message(EN, _note, "3.0.0", "",
+                                           skipped=False)
+except TypeError:
+    _with = _without = ""
+checks["the rollback message says AUTO_SELFUPDATE leaves this version "
+       "out, and /selfupdate can try it again"] = (
+    "automatic" in _with and "/selfupdate" in _with)
+checks["…only where the image id was kept"] = bool(_without) and (
+    "/selfupdate" not in _without)
+
+_main = ast.parse(open(os.path.join(APP, "main.py"), encoding="utf-8").read())
+_kept_as = {t.id for n in ast.walk(_main) if isinstance(n, ast.Assign)
+            and isinstance(n.value, ast.Call)
+            and getattr(n.value.func, "attr", "") == "remember_refused"
+            for t in n.targets if isinstance(t, ast.Name)}
+checks["…and main.py says it from what remember_refused answered"] = any(
+    isinstance(n, ast.Call) and getattr(n.func, "attr", "") ==
+    "rollback_message" and any(
+        k.arg == "skipped" and isinstance(k.value, ast.Name)
+        and k.value.id in _kept_as for k in n.keywords)
+    for n in ast.walk(_main))
+
+_sw, _c, _p, _acfg = auto_now("gone", WATCH, refused=NEW_ID, running=NEW_ID)
+checks["once the refused image runs outside a watch, its id is "
+       "forgotten"] = not os.path.exists(_acfg.selfupdate_refused_file)
+_sw, _c, _p, _acfg = auto_now("gone", WATCH, refused=NEW_ID, running=OLD_ID)
+checks["…while the old version runs it stays, and the image is not "
+       "taken"] = os.path.exists(_acfg.selfupdate_refused_file) and not _sw
+
+# ── the recovery texts say what the next update does ─────────────────
+_files = sorted(glob.glob(os.path.join(APP, "lang", "*.json")))
+_langs = {os.path.basename(f)[:-5]: json.load(open(f, encoding="utf-8"))
+          for f in _files}
+checks["sixteen languages"] = len(_langs) == 16
+for _key in ("recovery_kept_running_beside", "recovery_kept_both",
+             "recovery_rollback_unfinished"):
+    checks[f"{_key}: names the container whose next update removes "
+           f"`{{old}}`, in every language"] = all(
+        d.get(_key, "").count("{name}") == 2 and "{old}" in d.get(_key, "")
+        for d in _langs.values())
+checks["recovery_old_beside: names the container whose next update "
+       "removes it, in every language"] = all(
+    "{name}" in d.get("recovery_old_beside", "") for d in _langs.values())
+for _key in ("recovery_old_beside", "recovery_kept_running_beside",
+             "recovery_kept_both", "recovery_rollback_unfinished"):
+    _txt = _langs["en"].get(_key, "")
+    checks[f"en {_key}: no 'stays as it is', says the next update removes "
+           f"it and to rename it"] = (
+        "as it is" not in _txt and "as they are" not in _txt
+        and "next update" in _txt and "rename" in _txt)
+_rec = ast.parse(open(os.path.join(APP, "recovery.py"),
+                      encoding="utf-8").read())
+_beside = [n for n in ast.walk(_rec) if isinstance(n, ast.Call)
+           and n.args and isinstance(n.args[0], ast.Constant)
+           and n.args[0].value == "recovery_old_beside"]
+checks["recovery.py hands recovery_old_beside the container's name"] = (
+    bool(_beside) and all(any(k.arg == "name" for k in n.keywords)
+                          for n in _beside))
+
+shutil.rmtree(WDIR, ignore_errors=True)
+
+bad = [k for k, v in checks.items() if not v]
+for k, v in checks.items():
+    print(f"  {'✅' if v else '❌'} {k}")
+print("FAIL" if bad else "PASS")
+sys.exit(1 if bad else 0)

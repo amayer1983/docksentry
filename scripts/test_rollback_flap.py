@@ -1121,7 +1121,7 @@ finally:
 # again but did not name `web_old` (review of 84e1219, scratchpad
 # rv2/p/ran.py and ran_rm.py). Now `web` as `_kept_alone` has it, and
 # `web_old` named beside it.
-BESIDE = en("recovery_old_beside", old="web_old")
+BESIDE = en("recovery_old_beside", name="web @nas", old="web_old")
 for how, cuts, refuse, said in (
         ("its stop went through, the answer lost",
          {("stop", "web"): "reply", ("kill", "web"): "reply"}, (),

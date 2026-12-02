@@ -1738,7 +1738,8 @@ EXPECTED = {
                         '<toast> Restarting…',
                         '🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10 ×2, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down'],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -1752,7 +1753,8 @@ EXPECTED = {
                         '<toast> Restarting…',
                         '🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10 ×2, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down'],
                 'raised': None}],
      'state': {'pending': ['web@local'],

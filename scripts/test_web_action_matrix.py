@@ -6299,7 +6299,8 @@ EXPECTED = {
                         '<log> Selfupdate check: already up to date (sha256:df7fd47fc51e).',
                         '<log> Web UI selfupdate (headless): no update applied — see lines '
                         'above for the reason'],
-                'hosts': {'local': 'inspect --format t=5, inspect t=10'},
+                'hosts': {'local': 'inspect --format t=5, inspect t=10, inspect --format '
+                                   't=10'},
                 'events': ['docker pull ghcr.io/example/docksentry:latest',
                            'docker inspect ghcr.io/example/docksentry:latest']}],
      'state': {'pending': ['web@local'],

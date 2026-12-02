@@ -44,11 +44,18 @@ def told_after_pull(stderr):
     """What `/selfupdate` says when the pull fails with `stderr`."""
     said = []
     ctx = types.SimpleNamespace(
-        t=i18n.get_translator("en"),
+        t=i18n.get_translator("en"), config=types.SimpleNamespace(),
         send_message=lambda text, **kw: said.append(text))
     pulls = []
 
     def fake_run(args, **kw):
+        # Asked before the pull since the F8 review: is a self-update
+        # helper still watching? None is there.
+        if args[:2] == ["docker", "inspect"] and args[-1].endswith(
+                "_updater"):
+            return types.SimpleNamespace(
+                returncode=1, stdout="",
+                stderr=f"Error: No such object: {args[-1]}")
         if args[:2] == ["docker", "pull"]:
             pulls.append(args)
             return types.SimpleNamespace(returncode=1, stdout="",

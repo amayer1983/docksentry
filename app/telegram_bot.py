@@ -1878,7 +1878,8 @@ class TelegramBot:
         `self.checker` when omitted — an attribute this class does not
         have, which is precisely how the Discord bug stayed invisible.
         """
-        if selfrestart.selfupdate_watching(self.config):
+        if selfrestart.selfupdate_watching(self.config, self.backend,
+                                           checker):
             self.send_message(self.t("restart_selfupdate_watching"))
             return False
         name, why = selfrestart.policy(
@@ -3398,6 +3399,19 @@ class TelegramBot:
         own_image = config["Config"]["Image"]
         old_id = config["Image"]
         old_created = config.get("Created", "")[:10]
+        # A helper still watches the version the last self-update brought
+        # (F8): this swap would remove it — no verdict, no rollback (F8
+        # review). The next tick looks again. Asked through the local
+        # backend where there is one, as /restart asks.
+        if selfupdate.helper_watching(
+                self.config, config["Name"].lstrip("/"),
+                getattr(getattr(self, "backend", None), "run", None)):
+            print("Selfupdate check: skipped — a self-update helper is "
+                  "still watching the new version.")
+            return False
+        # The image a rollback left out, running now with no watch on it:
+        # a /selfupdate took it again and it stayed (F8 review).
+        selfupdate.forget_refused(self.config, old_id)
         print(f"Selfupdate check: pulling {own_image} "
               f"(running {old_id[:19]}, created {old_created})...")
 
@@ -4110,6 +4124,17 @@ class TelegramBot:
             ]]} if ok else None))
 
     def _cb_restart_self(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        # Asked before anything is said or taken away: while a self-update
+        # helper still watches, "Restarting…" and the buttons gone came
+        # first and "not now" after (F8 review). The buttons stay for a
+        # second try. The toast stays empty: in five languages the
+        # sentence is longer than the 200 characters Telegram takes for
+        # one.
+        if selfrestart.selfupdate_watching(self.config, self.backend,
+                                           checker):
+            self.answer_callback(callback["id"], "")
+            self.send_message(self.t("restart_selfupdate_watching"))
+            return
         if msg_id and chat_id:
             self.remove_buttons(chat_id, msg_id)
         self.answer_callback(callback["id"], self.t("restart_running"))

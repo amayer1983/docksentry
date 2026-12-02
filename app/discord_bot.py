@@ -2268,7 +2268,8 @@ class DiscordBot:
         had. Both bots ask the neutral core now, each with its own
         checker (#63).
         """
-        if selfrestart.selfupdate_watching(self.config):
+        if selfrestart.selfupdate_watching(
+                self.config, self._backend_for(None), self.checker):
             return self.t("restart_selfupdate_watching")
         name, why = selfrestart.policy(
             self._backend_for(None), self.checker,

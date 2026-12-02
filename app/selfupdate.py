@@ -397,6 +397,15 @@ def run(ctx, target=None, reply_to=None):
         ctx.send_message(ctx.t("selfupdate_failed_container"))
         return
     own_name = config["Name"].lstrip("/")
+    # A helper still watches the version the last self-update brought
+    # (F8): a second one would remove it in `_prepare_helper` — no
+    # verdict, no rollback, and its own swap then clears the `_old` the
+    # first one kept (F8 review). Not until that watch is over.
+    if helper_watching(ctx.config, own_name):
+        print("Selfupdate: not started — a self-update helper still "
+              "watches the new version")
+        ctx.send_message(ctx.t("selfupdate_helper_watching"))
+        return
     current_image = config["Config"]["Image"]
     own_image, err = resolve_target(ctx, current_image, target)
     if err:
@@ -815,6 +824,12 @@ def _prepare_helper(ctx, config, own_name, own_image, reply_to=None):
     # Launch a temporary helper container on the host that performs the swap.
     # This container survives because it runs independently on the Docker host.
     helper_name = f"{own_name}_updater"
+    # One that runs is a helper still watching the version the last
+    # self-update brought (F8), past the gates in `run` and the automatic
+    # check — the daemon answered only by now. Removing it would leave
+    # that update without a verdict; so this one does not happen.
+    if helper_running(own_name) is True:
+        raise HelperStillWatching(f"{helper_name} is still running")
     # Clean up any leftover helper from a previous attempt
     subprocess.run(["docker", "rm", "-f", helper_name],
                    capture_output=True, timeout=10)
@@ -845,6 +860,10 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     try:
         config, helper_name, update_script = _prepare_helper(
             ctx, config, own_name, own_image, reply_to=reply_to)
+    except HelperStillWatching:
+        _not_happened(ctx, ctx.t("selfupdate_helper_watching"), reply_to,
+                      own=own_name)
+        return
     except Exception as e:                                  # noqa: BLE001
         _not_happened(ctx, ctx.t("selfupdate_not_happened",
                                  error=str(e)[:200]), reply_to,
@@ -1167,6 +1186,25 @@ def refused_image(config):
     return image_id if _IMAGE_ID.fullmatch(image_id) else ""
 
 
+def forget_refused(config, running_id):
+    """Forget the refused image once it is the one running: a later
+    /selfupdate took it and it stayed up. Asked by the automatic check
+    after its watch gate, so never during a watch; should that image be
+    rolled back again, the rolled-back start keeps its id again. True
+    when it removed the file. Never raises."""
+    path = getattr(config, "selfupdate_refused_file", None)
+    if not path or not running_id or refused_image(config) != running_id:
+        return False
+    try:
+        os.unlink(path)
+        print(f"Selfupdate check: {running_id[:19]} runs, no helper "
+              f"watching it — no longer left out")
+        return True
+    except OSError as e:
+        print(f"Could not forget the rolled-back image (non-fatal): {e}")
+        return False
+
+
 def _not_alive_name(note):
     """What did not come up, for the words and the history: `v<label>`,
     else the image reference, else "?"."""
@@ -1177,13 +1215,19 @@ def _not_alive_name(note):
     return str(note.get("image") or "") or "?"
 
 
-def rollback_message(t, note, running, log_text=""):
+def rollback_message(t, note, running, log_text="", skipped=False):
     """What the rolled-back start says on the channels (F8): which
     version did not stay up, that `running` is back, and the end of the
     helper's log when there is one (the reason and the new container's
-    last lines)."""
+    last lines). `skipped`: the image id was kept (`remember_refused`),
+    so the automatic self-update leaves this image out — said, with
+    /selfupdate as the way to try it again (F8 review: a rollback after
+    a passing outage kept AUTO_SELFUPDATE off that release, and only a
+    log line said so)."""
     text = t("selfupdate_not_alive", new=_not_alive_name(note),
              old=f"v{running}")
+    if skipped:
+        text += " " + t("selfupdate_not_alive_skip")
     tail = (log_text or "").strip()[-900:]
     # The reason is in the note too. Without a log, or with last lines
     # long enough to push the helper's reason line out of the 900
@@ -1296,20 +1340,86 @@ HELPER_KEPT_LINE = ("Selfupdate: the new container stayed up — removing "
 HELPER_NOT_UP_LINE = "Selfupdate: the new container did not stay up"
 
 
-def helper_still_watching(text, mtime, now=None):
-    """True while the helper log `text` (last written at `mtime`) says
-    the helper is still on the new container: it started it and has
-    neither kept it nor rolled back a failed run. A verdict of "did not
-    stay up" counts as still going — the rollback follows, and the
-    start it brings back reads the log. A log nobody wrote to for longer
-    than any watch lasts is from a helper that went away."""
+def helper_still_watching(text, mtime, now=None, running=None):
+    """True while the helper is still on the new container: it started
+    it and has neither kept it nor rolled back a failed run. A verdict
+    of "did not stay up" counts as still going — the rollback follows,
+    and the start it brings back reads the log.
+
+    `running` is what the daemon said about `<own>_updater`
+    (`helper_running`), and it comes first. False — stopped, or not
+    there — is no watch, whatever the log `text` says: a helper that
+    went away mid-watch (a daemon restart, a reboot, removed by hand)
+    leaves the watch line without a verdict, and the log alone held
+    /restart back for up to HEALTH_WAIT_MAX + 120 s with nothing
+    watching (F8 review, measured). True is a watch unless the log
+    already has the verdict; that holds without any log, for a helper
+    that has no data directory to write it to. Only None — no answer —
+    leaves it to the log: the watch line and no verdict, last written
+    (`mtime`) less than HEALTH_WAIT_MAX + 120 s ago."""
     import time as _time
-    if HELPER_WATCH_LINE not in text:
+    if running is False:
         return False
     if HELPER_KEPT_LINE in text or "rolling back" in text:
         return False
+    if running is True:
+        return True
+    if HELPER_WATCH_LINE not in text:
+        return False
     return (now if now is not None else _time.time()) - mtime < (
         HEALTH_WAIT_MAX + 120)
+
+
+def helper_running(own_name, run=None):
+    """Whether the daemon says the helper `<own_name>_updater` runs:
+    True, False (stopped, or no such container) or None (no name, no
+    answer, or some other refusal). `run(args, timeout=…)` is the
+    backend's runner without the CLI name; plain `docker` without one."""
+    if not own_name:
+        return None
+    if run is None:
+        def run(args, timeout=None):
+            return subprocess.run(["docker", *args], capture_output=True,
+                                  text=True, timeout=timeout)
+    try:
+        r = run(["inspect", "--format", "{{.State.Running}}",
+                 f"{own_name}_updater"], timeout=10)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Selfupdate: no answer whether the helper runs ({e})")
+        return None
+    said = (getattr(r, "stdout", "") or "").strip().lower()
+    if getattr(r, "returncode", 1) == 0:
+        if said == "true":
+            return True
+        if said == "false":
+            return False
+        return None
+    from hostcheck import _gone
+    return False if _gone(f"{getattr(r, 'stderr', '') or ''} {said}") else None
+
+
+def helper_watching(config, own_name, run=None):
+    """True while a self-update helper still watches the new version
+    (`helper_still_watching`): the daemon asked first, the helper log in
+    `config` read for the verdict, or for everything where the daemon
+    does not answer. A log that cannot be read is no log."""
+    running = helper_running(own_name, run)
+    text, mtime = "", 0.0
+    path = getattr(config, "selfupdate_helper_log", None)
+    if path:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            mtime = os.path.getmtime(path)
+        except OSError:
+            text, mtime = "", 0.0
+    return helper_still_watching(text, mtime, running=running)
+
+
+class HelperStillWatching(RuntimeError):
+    """`_prepare_helper` found `<own>_updater` running: a helper still
+    watches the version a self-update brought, and removing it would
+    leave that self-update without a verdict."""
 
 
 def take_helper_log(path, wait_for_helper=True):

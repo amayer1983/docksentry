@@ -5827,7 +5827,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "source": "discord"}'],
@@ -5836,7 +5837,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "source": "discord"}'],
@@ -5845,7 +5847,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "nas"}, '
@@ -5855,7 +5858,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "nas"}, '
@@ -5865,7 +5869,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "all"}, '
@@ -5875,7 +5880,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "all"}, '
@@ -5885,7 +5891,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "zzz"}, '
@@ -5895,7 +5902,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "zzz"}, '
@@ -9584,7 +9592,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "source": "discord"}'],
@@ -9593,7 +9602,8 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "source": "discord"}'],

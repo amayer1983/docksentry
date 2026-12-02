@@ -289,7 +289,8 @@ def recover_interrupted_update(config, backend, t=None, host=None,
                 if not said:
                     return _t("recovery_kept_running_beside", name=label,
                               old=old_name)
-                return f"{said} {_t('recovery_old_beside', old=old_name)}"
+                return (f"{said} "
+                        f"{_t('recovery_old_beside', name=label, old=old_name)}")
             clear_inflight(config, host, path)
             return _t("recovery_kept_both", name=label, old=old_name)
 

@@ -64,28 +64,32 @@ def policy(backend, checker, lang="en"):
     return name, ""
 
 
-def selfupdate_watching(config):
+def selfupdate_watching(config, backend=None, checker=None):
     """True while a self-update helper still watches this very start.
 
     The helper reads a restart of the new container as a restart loop
     (F8): RestartCount goes up, and it rolls back an update that was
     fine and says it "did not stay up (restarted)". Going down here is
     exactly such a restart — the restart policy brings the same
-    container back. So the caller says so and stays up instead; the
-    watch ends within minutes (`selfupdate.HEALTH_WAIT_MAX` at most).
-    A log that cannot be read is no watch.
+    container back. So the caller says so and stays up instead.
+
+    The daemon is asked first (`backend`, for `checker`'s container):
+    a helper that is stopped or gone watches nothing, whatever its log
+    says. How long the watch lasts is the helper's wait (`selfupdate.
+    health_wait`: 280 s for our image, never set above HEALTH_WAIT_MAX)
+    plus its own docker calls. Only where the daemon gives no answer, or
+    no name is to be had, does the log decide alone, and then for up to
+    HEALTH_WAIT_MAX + 120 s after its last line (`selfupdate.
+    helper_still_watching`). A log that cannot be read is no log.
     """
-    path = getattr(config, "selfupdate_helper_log", None)
-    if not path:
-        return False
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            text = f.read()
-        mtime = os.path.getmtime(path)
-    except OSError:
-        return False
     import selfupdate
-    return selfupdate.helper_still_watching(text, mtime)
+    own = None
+    try:
+        own = checker._own_container_name() if checker else None
+    except Exception:                                       # noqa: BLE001
+        own = None
+    return selfupdate.helper_watching(
+        config, own, getattr(backend, "run", None))
 
 
 def record_request(config, by=""):
