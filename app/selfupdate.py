@@ -1127,6 +1127,16 @@ def rollback_message(t, note, running, log_text=""):
     text = t("selfupdate_not_alive", new=_not_alive_name(note),
              old=f"v{running}")
     tail = (log_text or "").strip()[-900:]
+    # The reason is in the note too. Without a log, or with last lines
+    # long enough to push the helper's reason line out of the 900
+    # characters, it is put back in front — only a plain word, it goes
+    # into a code block on every channel.
+    reason = str(note.get("reason") or "") if isinstance(note, dict) else ""
+    if not re.fullmatch(r"[a-z]+", reason):
+        reason = ""
+    if reason and f"did not stay up ({reason})" not in tail:
+        tail = f"{HELPER_NOT_UP_LINE} ({reason})" + (
+            f"\n…\n{tail}" if tail else "")
     if tail:
         text += "\n" + t("selfupdate_not_alive_log", detail=tail)
     return text
@@ -1214,6 +1224,58 @@ def logged_script(update_script, data_dir):
     """
     logpath = f"{data_dir}/selfupdate_helper.log"
     return f"({update_script}) > {shlex.quote(logpath)} 2>&1"
+
+
+#: What the helper writes right before `docker run -d`, and once the
+#: new container stayed up. A start reads them to tell whether the
+#: helper is still watching it (`take_helper_log`).
+HELPER_WATCH_LINE = ("Selfupdate: starting the new container — the old "
+                     "one stays until the new one is up")
+HELPER_KEPT_LINE = ("Selfupdate: the new container stayed up — removing "
+                    "the old one")
+#: The start of the line the helper writes when it rolls back (F8),
+#: followed by ` (<reason>)`.
+HELPER_NOT_UP_LINE = "Selfupdate: the new container did not stay up"
+
+
+def helper_still_watching(text, mtime, now=None):
+    """True while the helper log `text` (last written at `mtime`) says
+    the helper is still on the new container: it started it and has
+    neither kept it nor rolled back a failed run. A verdict of "did not
+    stay up" counts as still going — the rollback follows, and the
+    start it brings back reads the log. A log nobody wrote to for longer
+    than any watch lasts is from a helper that went away."""
+    import time as _time
+    if HELPER_WATCH_LINE not in text:
+        return False
+    if HELPER_KEPT_LINE in text or "rolling back" in text:
+        return False
+    return (now if now is not None else _time.time()) - mtime < (
+        HEALTH_WAIT_MAX + 120)
+
+
+def take_helper_log(path, wait_for_helper=True):
+    """The helper's log, read and removed — "" when there is none.
+
+    Since F8 the new version runs while the helper still watches it,
+    and with our image's healthcheck an `unhealthy` verdict takes three
+    minutes or more: the new version reaches its start long before.
+    When that start took the log, the helper went on writing the reason
+    and the new container's last lines into the removed file, and the
+    rolled-back start found nothing (measured in the F8 review: an
+    empty log for `unhealthy`, `exited` and `restarted`). So with
+    `wait_for_helper` a log the helper is still writing stays where it
+    is, and "" comes back. The rolled-back start passes False: by then
+    the helper has written everything."""
+    if not path or not os.path.exists(path):
+        return ""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    if wait_for_helper and helper_still_watching(
+            text, os.path.getmtime(path)):
+        return ""
+    os.unlink(path)
+    return text
 
 
 #: How long a new container without a healthcheck verdict has to run,
@@ -1324,7 +1386,8 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback):
         'reverting to the previous one"; '
         f"docker logs --tail 30 {qname} 2>&1; "
         f"{note}"
-        f"{rollback}; exit 1; fi"
+        f"{rollback}; exit 1; fi; "
+        f"echo {shlex.quote(HELPER_KEPT_LINE)}"
     )
 
 
@@ -1407,7 +1470,8 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
         f"{{ docker rename {qname} {qname}_old || "
         f"{{ echo 'Selfupdate backup failed — restarting unchanged'; "
         f"docker start {qname}; exit 1; }}; }} && "
-        f"{{ docker run -d {run_parts} {qimage}{_tail} || "
+        f"{{ echo {shlex.quote(HELPER_WATCH_LINE)}; "
+        f"docker run -d {run_parts} {qimage}{_tail} || "
         f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}; }} && "
         f"{{ {alive_check}; }} && "
         f"docker rm {qname}_old"

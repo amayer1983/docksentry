@@ -123,6 +123,26 @@ def render(fmt, obj):
     return "".join(out)
 
 
+def boot(when):
+    """The new Docksentry gets as far as its start's helper-log block
+    while the helper still watches it — the usual case for an
+    `unhealthy` verdict, which takes minutes for our image."""
+    if st.get("boot") != when or st.get("booted"):
+        return
+    st["booted"] = True
+    lp = os.path.join(os.path.dirname(st["note_path"]),
+                      "selfupdate_helper.log")
+    sys.path.insert(0, os.environ["FAKE_APP"])
+    import selfupdate
+    take = getattr(selfupdate, "take_helper_log", None)
+    if take:
+        st["boot_took"] = take(lp)
+    elif os.path.exists(lp):
+        # What main.py did until the F8 review: read it and remove it.
+        st["boot_took"] = open(lp).read()
+        os.unlink(lp)
+
+
 cs = st["containers"]
 cmd = argv[0] if argv else ""
 rc = 0
@@ -160,12 +180,15 @@ elif cmd == "start":
         rc = 1
 elif cmd == "inspect":
     n = argv[-1]
+    if n in cs and cs[n]["gen"] == "new":
+        boot("inspect")
     if n not in cs or (cs[n]["gen"] == "new" and st["profile"] == "deaf"):
         print("Error: No such object: " + n, file=sys.stderr)
         rc = 1
     else:
         print(render(argv[argv.index("-f") + 1], view(cs[n])))
 elif cmd == "logs":
+    boot("logs")
     print("last words of " + argv[-1])
 save()
 sys.exit(rc)
@@ -215,8 +238,11 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1"):
     return selfupdate.logged_script(script, data_dir)
 
 
-def drive(profile, old="old_none", shape="docker", hc=OUR_HC):
-    """Run the helper script once. What is left afterwards."""
+def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None):
+    """Run the helper script once. What is left afterwards. `boot`:
+    when the new version reaches its start's helper-log block — at the
+    helper's first look at it (`inspect`), or between the verdict and
+    the rollback (`logs`)."""
     tmp = tempfile.mkdtemp(prefix="f8alive-")
     try:
         data = os.path.join(tmp, "data")
@@ -236,10 +262,12 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC):
         json.dump({"containers": {"ds": {"gen": "old", "t0": -100,
                                          "profile": old}},
                    "profile": profile, "shape": shape, "calls": [],
-                   "note_path": note, "note_at_start": []},
+                   "note_path": note, "note_at_start": [],
+                   "boot": boot},
                   open(state, "w"))
         script = _script(data, hc=hc)
         env = dict(os.environ, FAKE_STATE=state, FAKE_CLOCK=clock,
+                   FAKE_APP=os.path.dirname(selfupdate.__file__),
                    PATH=fbin + os.pathsep + os.environ.get("PATH", ""))
         r = subprocess.run(["sh", "-c", script], env=env, timeout=300,
                            capture_output=True, text=True)
@@ -256,6 +284,7 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC):
             else None,
             note=(json.load(open(note)) if os.path.exists(note) else None),
             note_at_start=st["note_at_start"],
+            boot_took=st.get("boot_took"),
             log=open(log, encoding="utf-8").read()
             if os.path.exists(log) else "",
             data=data)
@@ -304,6 +333,38 @@ sick = drive("hc_unhealthy", old="old_healthy")
 checks["a new container its healthcheck calls unhealthy is rolled back"] = (
     back(sick) and (sick.note or {}).get("reason") == "unhealthy")
 
+# ── the new version gets as far as its start before the verdict ──────
+# Our image's healthcheck needs three minutes or more to say unhealthy,
+# so the new version is up by then and reaches the start's helper-log
+# block while the helper still watches. Until the F8 review that block
+# read the log and removed it; the helper went on writing the reason
+# and the last lines into the removed file, and the rolled-back start
+# found nothing (review probe: '' for unhealthy, exited and restarted).
+_t_en = None
+try:
+    from i18n import get_translator as _gt  # noqa: E402
+    _t_en = _gt("en")
+except Exception:                                           # noqa: BLE001
+    pass
+for prof, old, why in (("hc_unhealthy", "old_healthy", "unhealthy"),
+                       ("crash", "old_none", "exited"),
+                       ("loop", "old_none", "restarted")):
+    o = drive(prof, old=old, boot="inspect")
+    checks[f"{why}: a new version that boots before the verdict leaves the "
+           f"helper log to the rolled-back start"] = (
+        back(o) and o.boot_took == ""
+        and f"did not stay up ({why})" in o.log
+        and "last words of ds" in o.log)
+    _m = (selfupdate.rollback_message(_t_en, o.note, "2.21.0", o.log)
+          if _t_en and o.note else "")
+    checks[f"…{why}: so the channels hear the reason and the last lines"] = (
+        f"did not stay up ({why})" in _m and "last words of ds" in _m)
+late = drive("hc_unhealthy", old="old_healthy", boot="logs")
+checks["…also when it boots between the verdict and the rollback"] = (
+    back(late) and late.boot_took == ""
+    and "did not stay up (unhealthy)" in late.log
+    and "last words of ds" in late.log)
+
 # ── the other direction: a good update stays, as before ──────────────
 up = drive("up")
 checks["a new version without a healthcheck that stays up is kept"] = (
@@ -317,6 +378,15 @@ checks["a healthcheck saying healthy is waited for, and the update kept"] = (
     kept(well) and well.note is None)
 checks["…`_old` removed once it said so, not before"] = (
     well.rm_old_after is not None and 4 <= well.rm_old_after < 30)
+
+# A kept update whose new version booted during the watch: the log
+# stays where it is, and the helper writes its word that the new one
+# stayed up into it. The next start takes it and says nothing.
+well_boot = drive("hc_healthy", old="old_healthy", boot="inspect")
+checks["a kept update that booted during the watch leaves the log, "
+       "with the helper's word that it stayed up"] = (
+    kept(well_boot) and well_boot.boot_took == ""
+    and "stayed up" in well_boot.log)
 
 # A check that was already failing on the old version says nothing
 # about the new one: then running without a restart decides.
@@ -342,6 +412,50 @@ for shape in ("docker", "podman"):
            f"{selfupdate.__dict__.get('ALIVE_SECONDS', 30)} s"] = (
         kept(o) and o.rm_old_after is not None
         and selfupdate.__dict__.get("ALIVE_SECONDS", 30) <= o.rm_old_after < 60)
+
+# ── taking the helper log at a start ─────────────────────────────────
+_take = getattr(selfupdate, "take_helper_log", None)
+_watch = getattr(selfupdate, "HELPER_WATCH_LINE", None)
+tmp = tempfile.mkdtemp(prefix="f8take-")
+try:
+    lp = os.path.join(tmp, "selfupdate_helper.log")
+
+    def _put(text, age=0):
+        with open(lp, "w", encoding="utf-8") as f:
+            f.write(text)
+        if age:
+            past = os.path.getmtime(lp) - age
+            os.utime(lp, (past, past))
+
+    def _took(text, age=0, **kw):
+        _put(text, age)
+        got = _take(lp, **kw) if _take else None
+        return got, os.path.exists(lp)
+
+    checks["the next start takes the log of a kept update, and it reports "
+           "nothing"] = (
+        _took(well_boot.log) == (well_boot.log, False)
+        and "rolling back" not in well_boot.log)
+    checks["a log from a helper without the watch line is taken as "
+           "before"] = bool(_take and _took("newid\n") == ("newid\n", False))
+    _watching = f"{_watch}\nnewid\n" if _watch else None
+    checks["a log of a helper still watching stays where it is"] = bool(
+        _watching and _took(_watching) == ("", True))
+    _stale = (selfupdate.__dict__.get("HEALTH_WAIT_MAX", 900) + 300)
+    checks["…unless nothing was written to it for longer than any watch "
+           "(the helper went away)"] = bool(
+        _watching and _took(_watching, age=_stale) == (_watching, False))
+    _failed = (f"{_watch}\nError: unknown flag --x\n"
+               "Selfupdate recreate failed — rolling back\nds\n")
+    checks["a run that failed (#43) is taken and reported, watch line "
+           "or not"] = bool(
+        _watch and _took(_failed) == (_failed, False))
+    checks["the rolled-back start takes the log whatever the helper "
+           "still does"] = bool(
+        _watching and _took(sick.log, wait_for_helper=False)
+        == (sick.log, False))
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
 
 # ── the wait, sized from the healthcheck ─────────────────────────────
 hw = getattr(selfupdate, "health_wait", None)
@@ -379,6 +493,19 @@ try:
         "v3.0.1" in text and "v2.21.0" in text and "rolled back" in text)
     checks["…with the helper's reason and the new one's last lines"] = (
         "did not stay up (exited)" in text and "last words of ds" in text)
+    _bare = _msg(t, note, "2.21.0") if _msg and note else ""
+    checks["…and the reason from the note even when there is no log"] = (
+        "did not stay up (exited)" in _bare)
+    _long = ("\n".join(crash.log.strip().splitlines()[:3]) + "\n"
+             + "\n".join(f"line {i} " + "x" * 60 for i in range(30)))
+    _cut = _msg(t, note, "2.21.0", _long) if _msg and note else ""
+    checks["…or when the last lines push the reason out of the 900 "
+           "characters"] = (
+        "did not stay up (exited)" in _cut and "line 29" in _cut)
+    _odd = (_msg(t, {"version": "3.0.1", "reason": "x```\n@all"},
+                 "2.21.0") if _msg else "@all")
+    checks["…a reason that is no plain word stays out"] = (
+        "@all" not in _odd and "```" not in _odd)
     checks["…a note without a version names the image instead"] = bool(
         _msg and "repo/ds:latest" in _msg(t, {"image": "repo/ds:latest"},
                                           "2.21.0"))
@@ -451,6 +578,27 @@ checks["…and does not call going back an update in the what's-new note"] = any
             and c.func.id == "_whatsnew"
             for b in n.body for c in ast.walk(b))
     for n in ast.walk(tree))
+
+_takes = _calls(tree, "take_helper_log")
+
+
+def _waits(c):
+    """False when the call says `wait_for_helper=False`."""
+    return not any(k.arg == "wait_for_helper"
+                   and isinstance(k.value, ast.Constant)
+                   and k.value.value is False for k in c.keywords)
+
+
+_rb_takes = [c for i in _rb for c in _calls(i, "take_helper_log")]
+checks["…the rolled-back start takes the helper log without waiting"] = bool(
+    _rb_takes and not any(_waits(c) for c in _rb_takes))
+checks["…every other start leaves it while the helper still watches"] = (
+    len(_takes) > len(_rb_takes)
+    and all(_waits(c) for c in _takes if c not in _rb_takes))
+checks["…and nothing in main removes the helper log by hand any more"] = not [
+    c for c in _calls(tree, "unlink")
+    if any(("helper_log" in ast.unparse(a) or "_hlog" in ast.unparse(a))
+           for a in c.args)]
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

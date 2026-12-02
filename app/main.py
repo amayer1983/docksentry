@@ -933,16 +933,13 @@ def main():
 
     # A new version that did not stay up (F8): said here, with the end
     # of the helper's log — the reason and the new container's last
-    # lines. The log is read and removed here, so the block below,
-    # which reports a recreate that failed outright, finds nothing.
+    # lines. The log is taken here, so the block below, which reports a
+    # recreate that failed outright, finds nothing. The new version's
+    # own start left it alone while the helper was still watching.
     if rolled_back:
         try:
-            _htext = ""
-            if os.path.exists(config.selfupdate_helper_log):
-                with open(config.selfupdate_helper_log, encoding="utf-8",
-                          errors="replace") as f:
-                    _htext = f.read()
-                os.unlink(config.selfupdate_helper_log)
+            _htext = selfupdate.take_helper_log(
+                config.selfupdate_helper_log, wait_for_helper=False)
             boot_announce(selfupdate.rollback_message(
                 t, rolled_back, VERSION, _htext), reply=True)
             print("Self-update rolled back, the new version did not stay "
@@ -956,12 +953,11 @@ def main():
     # back (podman rejected `docker run`, etc.) we finally have the reason
     # here instead of it vanishing with the --rm helper. On success the log
     # exists too but has no "rolling back" marker — consume it silently.
+    # While the helper still watches this very start (F8) the log stays:
+    # what it decides goes in there, for the start that comes after.
     try:
-        _hlog = config.selfupdate_helper_log
-        if os.path.exists(_hlog):
-            with open(_hlog, encoding="utf-8") as f:
-                _hcontent = f.read()
-            os.unlink(_hlog)
+        _hcontent = selfupdate.take_helper_log(config.selfupdate_helper_log)
+        if _hcontent:
             if "rolling back" in _hcontent:
                 _tail = _hcontent.strip()[-900:]
                 _fail = t("selfupdate_recreate_failed", detail=_tail)
