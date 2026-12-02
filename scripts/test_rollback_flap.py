@@ -1213,6 +1213,132 @@ try:
 finally:
     shutil.rmtree(data, ignore_errors=True)
 
+# A link that fails fast in `_kept_alone` (review of ad61870, scratchpad
+# rvfu3 probes P1, P2, P4; measured again on ad61870 and 927a388). ssh
+# exits 255 when the link drops: after a start that went through, the
+# start said "it was not started again — it needs a hand" while `web`
+# ran; at the inspect of `web` it read "not running", sent a start, and
+# said "was left stopped … started again" to a `web` that ran all along.
+# A non-zero exit there is looked at once, as in the update's rollback
+# (`_start_and_look`); an inspect the link refused is no answer.
+LINK_CLOSED = "Connection to nas closed by remote host."
+STARTED = en("recovery_kept_started", name="web @nas")
+for how, setup, said_want in (
+        ("both names there, the earlier note two days old, a later update "
+         "cut at the stop, the start's answer lost to a fast-failing link",
+         "beside", STARTED + " " + BESIDE),
+        ("a plain cut at the stop, the start's answer lost to a "
+         "fast-failing link", "plain", STARTED)):
+    data = tempfile.mkdtemp(prefix="sfb-start255-")
+    try:
+        d = Flaky()
+        if setup == "beside":
+            kept_note(data, ran=True, id=ORIG)
+            age_kept(data, 2 * recovery.INFLIGHT_TRUST_SECONDS)
+            d.state = {"web_old": ["exited", ORIG], "web": ["running", NEW]}
+        d.cuts = {("stop", "web"): "reply", ("kill", "web"): "reply"}
+        update_on(d, data)
+        d.cuts = {("start", "web"): "reply255"}
+        _said = start_on(d, data)
+        _runs_now = d.runs(NEW if setup == "beside" else ORIG)
+        check(f"{how}: the start looks once, says it runs, and drops the "
+              f"note",
+              _said == said_want and _runs_now == ["web"]
+              and not notes(data),
+              f"said {_said!r}, names {d.state}, notes {notes(data)}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# The start the link refused before it reached the daemon, and the look
+# after it answers "not running": said as not started, as before.
+data = tempfile.mkdtemp(prefix="sfb-start255-refused-")
+try:
+    kept_note(data, ran=True, id=ORIG, rename_sent=False)
+    d = Flaky()
+    d.state["web"][0] = "exited"
+    d.refuse = {("start", "web")}
+    d.refuse_err = {("start", "web"): (255, LINK_SSH)}
+    _said = start_on(d, data)
+    check("a kept note, `web` stopped, the start refused by the link and "
+          "the look after it says stopped: it needs a hand, the note goes",
+          _said == en("recovery_kept_stopped", name="web @nas")
+          and d.where(ORIG) == ["web"] and not d.runs(ORIG)
+          and not notes(data),
+          f"said {_said!r}, names {d.state}, notes {notes(data)}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# The start refused by the link, and the look after it gets no answer
+# either: not known, the note stays for the next start.
+data = tempfile.mkdtemp(prefix="sfb-start255-quiet-")
+try:
+    kept_note(data, ran=True, id=ORIG, rename_sent=False)
+    d = Flaky(after={("start", "web"): {("inspect", "web"): "lost"}})
+    d.state["web"][0] = "exited"
+    d.refuse = {("start", "web")}
+    d.refuse_err = {("start", "web"): (255, LINK_SSH)}
+    _said = start_on(d, data)
+    _kept = bool(notes(data))
+    _again = start_on(d, data)
+    check("a kept note, `web` stopped, the start refused by the link and "
+          "the look after it unanswered: said as not known, the note "
+          "stays, and the start after that starts it",
+          _said == en("recovery_kept_start_unanswered", name="web @nas")
+          and _kept and _again == STARTED and d.runs(ORIG) == ["web"]
+          and not notes(data),
+          f"said {_said!r}, kept {_kept}, again {_again!r}, names "
+          f"{d.state}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# The inspect of `web` refused by a fast-failing link: no answer, so no
+# start is sent and nothing is claimed; the note stays, and the start
+# after that finds `web` running and says nothing.
+for state, again_want in (("running", ""), ("exited", STARTED)):
+    data = tempfile.mkdtemp(prefix="sfb-inspect255-")
+    try:
+        kept_note(data, ran=True, id=ORIG, rename_sent=False)
+        d = Flaky()
+        d.state["web"][0] = state
+        d.refuse = {("inspect", "web")}
+        d.refuse_err = {("inspect", "web"): (255, LINK_CLOSED)}
+        _said = start_on(d, data)
+        _sent = ("start", "web") in d.calls
+        _kept = bool(notes(data))
+        _again = start_on(d, data)
+        check(f"a kept note, `web` {state}, the inspect of `web` refused "
+              f"by a fast-failing link: no start sent, said the host did "
+              f"not answer, the note stays; the start after that "
+              f"{'says nothing' if not again_want else 'starts it'}",
+              _said == en("recovery_host_unreachable", name="web @nas",
+                          old="web_old")
+              and not _sent and _kept and _again == again_want
+              and d.runs(ORIG) == ["web"] and not notes(data),
+              f"said {_said!r}, start sent {_sent}, kept {_kept}, again "
+              f"{_again!r}, names {d.state}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# The other way: `web` gone between the listing and the inspect, the
+# daemon says so in words. That is an answer — the start is tried, and
+# the note goes with "needs a hand", as before.
+data = tempfile.mkdtemp(prefix="sfb-inspect-gone-")
+try:
+    kept_note(data, ran=True, id=ORIG, rename_sent=False)
+    d = Flaky()
+    # Listed, then gone: every call after the listing finds no `web`.
+    d.state = {}
+    d.ps = lambda **k: d._do("ps", "", lambda: R(0, "web\n"))
+    _said = start_on(d, data)
+    check("a kept note, `web` gone between the listing and the inspect "
+          "(the daemon says no such object): the start is tried and the "
+          "note goes, said as needing a hand",
+          _said == en("recovery_kept_stopped", name="web @nas")
+          and ("start", "web") in d.calls and not notes(data),
+          f"said {_said!r}, calls {d.calls}, notes {notes(data)}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
 # The dependent recreate (review of 303e4ee, scratchpad
 # f7rev/probes/dep.py): `docker run` created the new `web` and its start
 # was refused (a port in use), and the inspect of `web_old` got no

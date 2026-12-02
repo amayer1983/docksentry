@@ -466,18 +466,25 @@ def _kept_alone(config, backend, rec, age, label, _t, host, path):
 
     A host that stops answering in here keeps the note: at the inspect
     that is said as at the listing, at the start that a start was sent
-    and got no answer."""
+    and got no answer.
+
+    A non-zero exit is not always the daemon's answer: ssh exits 255
+    when the link fails fast. Read as one, an inspect the link refused
+    made a running `<name>` "left stopped … started again", and a start
+    that went through before the link dropped made it "not started again
+    — it needs a hand" while it ran (review of ad61870, measured with
+    the stand-in daemon of test_rollback_flap.py). So the inspect counts
+    only as the daemon's answer (`_running`), and a start that did not
+    come back with exit 0 is looked at once, as in the update's rollback
+    (`_start_and_look`)."""
     name = rec.get("name") or ""
-    try:
-        r = backend.run(["inspect", "--format", "{{.State.Running}}", name],
-                        timeout=30)
-        if (getattr(r, "returncode", 1) == 0
-                and (getattr(r, "stdout", "") or "").strip() == "true"):
-            clear_inflight(config, host, path)
-            return ""
-    except subprocess.TimeoutExpired as e:
-        print(f"Recovery of {label}: the host stopped answering, the note "
-              f"stays for the next start ({str(e)[:200]})")
+    runs = _running(backend, name)
+    if runs is True:
+        clear_inflight(config, host, path)
+        return ""
+    if runs is None:
+        print(f"Recovery of {label}: the host did not say whether it runs, "
+              f"the note stays for the next start")
         return _t("recovery_host_unreachable", name=label)
     if rec.get("ran") is True and age <= INFLIGHT_TRUST_SECONDS:
         try:
@@ -492,8 +499,36 @@ def _kept_alone(config, backend, rec, age, label, _t, host, path):
         if getattr(r, "returncode", 1) == 0:
             clear_inflight(config, host, path)
             return _t("recovery_kept_started", name=label)
+        runs = _running(backend, name)
+        if runs is True:
+            clear_inflight(config, host, path)
+            return _t("recovery_kept_started", name=label)
+        if runs is None:
+            print(f"Recovery of {label}: the start came back with exit "
+                  f"{getattr(r, 'returncode', '?')} and the host did not "
+                  f"say whether it runs, the note stays for the next start")
+            return _t("recovery_kept_start_unanswered", name=label)
     clear_inflight(config, host, path)
     return _t("recovery_kept_stopped", name=label)
+
+
+def _running(backend, name):
+    """Does `name` run, by the daemon's own answer? True; False, also
+    where the daemon says there is no such container; None where the
+    host does not say — no answer in time, or any other refusal (ssh
+    exits 255 when the link fails fast)."""
+    try:
+        r = backend.run(["inspect", "--format", "{{.State.Running}}", name],
+                        timeout=30)
+    except subprocess.SubprocessError as e:
+        print(f"Recovery: no answer whether {name} runs ({str(e)[:200]})")
+        return None
+    if getattr(r, "returncode", 1) == 0:
+        return (getattr(r, "stdout", "") or "").strip() == "true"
+    from hostcheck import _gone
+    said = (f"{getattr(r, 'stderr', '') or ''}\n"
+            f"{getattr(r, 'stdout', '') or ''}")
+    return False if _gone(said) else None
 
 
 def _is(backend, name, cid):

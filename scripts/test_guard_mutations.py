@@ -14448,8 +14448,12 @@ GUARDED = [
      'test_dead_host_everywhere.py'),
     ('…and dropped in silence when it runs',
      'app/recovery.py',
-     '                and (getattr(r, "stdout", "") or "").strip() == "true"):\n',
-     '                and False):\n',
+     '    if runs is True:\n'
+     '        clear_inflight(config, host, path)\n'
+     '        return ""\n',
+     '    if False:\n'
+     '        clear_inflight(config, host, path)\n'
+     '        return ""\n',
      'test_dead_host_everywhere.py'),
     ('…started again only when it ran before the update',
      'app/recovery.py',
@@ -14537,12 +14541,16 @@ GUARDED = [
      'test_dead_host_everywhere.py'),
     ('a start sent at recovery without an answer is said as tried, not as nothing tried',
      'app/recovery.py',
+     '                  f"stays for the next start ({str(e)[:200]})")\n'
      '            return _t("recovery_kept_start_unanswered", name=label)\n',
+     '                  f"stays for the next start ({str(e)[:200]})")\n'
      '            return _t("recovery_host_unreachable", name=label)\n',
      'test_dead_host_everywhere.py'),
     ('…and keeps the note',
      'app/recovery.py',
+     '                  f"stays for the next start ({str(e)[:200]})")\n'
      '            return _t("recovery_kept_start_unanswered", name=label)\n',
+     '                  f"stays for the next start ({str(e)[:200]})")\n'
      '            clear_inflight(config, host, path)\n'
      '            return _t("recovery_kept_start_unanswered", name=label)\n',
      'test_dead_host_everywhere.py'),
@@ -15666,6 +15674,47 @@ GUARDED = [
      '                if False:\n'
      '                    # The note stays (no answer); the next start says it.\n',
      'test_rollback_flap.py'),
+    # Should-fix batch (review of ad61870): a fast-failing link in
+    # `_kept_alone` is no answer. A start that came back non-zero is
+    # looked at once; an inspect the link refused sends no start.
+    ("a kept-note start that came back non-zero is looked at once, and a <name> that runs is said as started",
+     'app/recovery.py',
+     '        runs = _running(backend, name)\n'
+     '        if runs is True:\n',
+     '        runs = _running(backend, name)\n'
+     '        if False:\n',
+     'test_rollback_flap.py'),
+    ("…a look after it without an answer keeps the note, said as not known",
+     'app/recovery.py',
+     '        if runs is None:\n'
+     '            print(f"Recovery of {label}: the start came back with exit "\n',
+     '        if False:\n'
+     '            print(f"Recovery of {label}: the start came back with exit "\n',
+     'test_rollback_flap.py'),
+    ("a kept note whose inspect of <name> the link refused: no start sent, the note stays",
+     'app/recovery.py',
+     '    if runs is None:\n'
+     '        print(f"Recovery of {label}: the host did not say whether it runs, "\n',
+     '    if False:\n'
+     '        print(f"Recovery of {label}: the host did not say whether it runs, "\n',
+     'test_rollback_flap.py'),
+    ("…a refusal that is not the daemon's no-such-container is no answer",
+     'app/recovery.py',
+     '    return False if _gone(said) else None\n',
+     '    return False\n',
+     'test_rollback_flap.py'),
+    ("…and the daemon's no-such-container is an answer",
+     'app/recovery.py',
+     '    return False if _gone(said) else None\n',
+     '    return None\n',
+     'test_rollback_flap.py'),
+    ("…and an inspect that times out is no answer either",
+     'app/recovery.py',
+     '        print(f"Recovery: no answer whether {name} runs ({str(e)[:200]})")\n'
+     '        return None\n',
+     '        print(f"Recovery: no answer whether {name} runs ({str(e)[:200]})")\n'
+     '        return False\n',
+     'test_dead_host_everywhere.py'),
     # F8: the self-update keeps `<name>_old` until the new container
     # shows it stays up, and rolls back when it does not; the start of
     # the version rolled back to says so.
