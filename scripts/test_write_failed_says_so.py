@@ -404,8 +404,10 @@ checks["the import page puts the notice and every error in the box "
 _imp_else = _imp_js.split("} else {", 1)[1] if "} else {" in _imp_js else ""
 checks["…and an import that restored nothing says why in the box that "
        "waits, not in a toast"] = bool(re.search(
-           r"^\s*alert\('Import failed: ' \+ \(data\.error \|\| 'unknown'\)\);",
-           _imp_else, re.M)) and "dsToast('Import failed" not in _imp_else
+           r"^\s*alert\(dsMsg\(input, 'msgFailed', 'Import failed: \{error\}',"
+           r"\s*\{error: data\.error \|\| 'unknown'\}\)\);",
+           _imp_else, re.M)) and "dsToast(" not in _imp_else.split(
+               ".catch(")[0]
 
 # ── the setup wizard ─────────────────────────────────────────────────
 for extra, what, label in (

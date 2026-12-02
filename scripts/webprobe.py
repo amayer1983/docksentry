@@ -95,12 +95,17 @@ class Resp:
 
 
 def real_config(password=None, username=None, saved_once=True,
-                setup_done=True, language="en"):
+                setup_done=True, language="en", claimed=True):
     """A real Config on a fresh data directory.
 
     `password`/`username` go into the environment, as WEB_PASSWORD and
     WEB_USERNAME. `saved_once` saves settings once before the start that
-    is handed back (with `web_setup_done` as `setup_done` says)."""
+    is handed back (with `web_setup_done` as `setup_done` says). With
+    `claimed` that save carries a password, which is then taken out of
+    settings.json again: an instance that was set up and lost its
+    password, which is what the lock is for. Since F10 a save without a
+    password or the "no password" choice no longer counts as set up
+    (test_firstrun_lock); `claimed=False` is such a save."""
     work = tempfile.mkdtemp(prefix="ds-signin-")
     names = ("DATA_DIR", "WEB_PASSWORD", "WEB_USERNAME", "LANGUAGE")
     keep = {k: os.environ.get(k) for k in names}
@@ -113,7 +118,15 @@ def real_config(password=None, username=None, saved_once=True,
                 c = _config_mod.Config.from_env()
                 c.language = language
                 c.web_setup_done = bool(setup_done)
+                if claimed:
+                    c.web_password = webauth.hash_password("set-up-once")
                 c.save_persistent()
+                if claimed:
+                    with open(c.settings_file, encoding="utf-8") as f:
+                        kept = json.load(f)
+                    kept.pop("web_password", None)
+                    with open(c.settings_file, "w", encoding="utf-8") as f:
+                        json.dump(kept, f)
             if password:
                 os.environ["WEB_PASSWORD"] = password
             if username:

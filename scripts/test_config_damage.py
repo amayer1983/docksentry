@@ -61,6 +61,7 @@ def _load(content):
 
     c = config_mod.Config.__new__(config_mod.Config)
     c.settings_file = path
+    c.setup_state_file = os.path.join(d, ".setup_state")
     c._loaded_keys = set()
     c.language = "en"
     # Environment, not decision: these two write to disk and to the
@@ -124,12 +125,20 @@ for label, content in DAMAGE.items():
         getattr(_c, "settings_quarantined", None) is True)
 
 # ── the counter-directions ───────────────────────────────────────────
+
+
+def _beside(d):
+    """What is in the data directory, the setup state aside."""
+    return sorted(n for n in os.listdir(d) if n != ".setup_state")
+
 # Without these, every check above is satisfied by a method that
 # quarantines unconditionally and ignores the file.
 
 raised, out, d, c = _load('{"language": "de"}')
+# `.setup_state` beside it is the load recording what the file says
+# about the setup (F10, test_firstrun_lock), not a quarantine.
 checks["a healthy file is read, not quarantined"] = (
-    raised is None and os.listdir(d) == ["settings.json"])
+    raised is None and _beside(d) == ["settings.json"])
 checks["…and its values are applied"] = c.language == "de"
 checks["…quietly"] = "ERROR" not in out
 # The counter-direction for the flag: a method that sets it
@@ -145,7 +154,7 @@ checks["a missing file is not damage"] = (
 # install writes one.
 raised, out, d, c = _load("{}")
 checks["an empty object is a legitimate file"] = (
-    raised is None and os.listdir(d) == ["settings.json"]
+    raised is None and _beside(d) == ["settings.json"]
     and "ERROR" not in out)
 
 # ── repeated failures must not overwrite each other ──────────────────

@@ -167,8 +167,10 @@ checks["…and no other file changed"] = _files(c, st) == before
 checks["…the settings in memory are back too"] = c.bot_label == "before"
 
 # On an instance that never saved settings, a failed restore must not
-# leave the marker that says it did: that marker is what locks a Web UI
-# without a password.
+# leave the marker that says it did: until F10 that marker locked a Web
+# UI without a password, and a pre-3.0 data directory still reads it
+# (`Config.setup_claimed`). The setup state goes back the same way
+# (test_firstrun_lock).
 c, st, work = _instance(saved_before=False)
 seen = getattr(c, "settings_seen_file", "")
 had_seen = bool(seen) and os.path.exists(seen)

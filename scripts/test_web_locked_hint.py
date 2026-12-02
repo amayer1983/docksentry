@@ -18,9 +18,11 @@ restart, is the way in. The start prints one line saying the same. A
 fresh install and one with a password say none of it.
 
 Driven against the real handler with a real `Config` on a temporary
-data directory, the way the live instance got there: settings saved
-once, no password anywhere. The responses are read off the bytes the
-handler writes.
+data directory. The live instance got there with settings saved once
+and no password anywhere; since F10 that no longer locks (nothing was
+set up, test_firstrun_lock), so the locked instance here is one that
+was set up with a password and lost it from settings.json. The
+responses are read off the bytes the handler writes.
 """
 import contextlib
 import io
@@ -56,8 +58,9 @@ checks = {}
 def _real_config(saved_once, password=None, language=None):
     """A real Config on a fresh data directory.
 
-    `saved_once`: settings were saved once, without a password — what
-    the live instance had. `password` goes into the environment."""
+    `saved_once`: set up once with a password, then the password is
+    gone from settings.json — locked. `password` goes into the
+    environment."""
     work = tempfile.mkdtemp(prefix="ds-locked-")
     keep = {k: os.environ.get(k) for k in ("DATA_DIR", "WEB_PASSWORD",
                                            "LANGUAGE")}
@@ -69,7 +72,13 @@ def _real_config(saved_once, password=None, language=None):
             if saved_once:
                 c = _config_mod.Config.from_env()
                 c.language = language or "en"
+                c.web_password = webauth.hash_password("set-up-once")
                 c.save_persistent()
+                with open(c.settings_file, encoding="utf-8") as f:
+                    kept = json.load(f)
+                kept.pop("web_password", None)
+                with open(c.settings_file, "w", encoding="utf-8") as f:
+                    json.dump(kept, f)
             if password:
                 os.environ["WEB_PASSWORD"] = password
             c = _config_mod.Config.from_env()

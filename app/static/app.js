@@ -104,7 +104,7 @@
     } catch(e) {}
     // URL-param-driven toast (from server-side redirects)
     var qs = new URLSearchParams(window.location.search);
-    if (qs.get('saved') === '1') window.dsToast('Settings saved.', 'success');
+    if (qs.get('saved') === '1') window.dsToast(dsMsg(document.body, 'msgSaved', 'Settings saved.'), 'success');
     if (qs.get('error'))         window.dsToast(qs.get('error'),    'danger');
 
     // ── Confirm dialog ────────────────────────────────────────
@@ -195,6 +195,17 @@
 // from the start log. The wizard, Settings and Connections have a field
 // for it (id `setup-code`); a request a page makes by itself carries
 // what is typed there as `X-Setup-Code`. Anywhere else this adds nothing.
+// A sentence the page handed over as `data-msg-*` on `el`, in the page's
+// language (this file has no translator), with `{name}`-style blanks
+// filled in from `vars`. `fallback` only for a page that doesn't carry it.
+function dsMsg(el, key, fallback, vars) {
+    var s = (el && el.dataset && el.dataset[key]) || fallback || '';
+    Object.keys(vars || {}).forEach(function(k) {
+        s = s.split('{' + k + '}').join(String(vars[k]));
+    });
+    return s;
+}
+
 function dsSetupCode(headers) {
     var code = document.getElementById('setup-code');
     if (code && code.value) headers['X-Setup-Code'] = code.value;
@@ -446,7 +457,7 @@ function dsPersistGroupOrder(list) {
 function dsBackupImport(input) {
     var file = input.files && input.files[0];
     if (!file) return;
-    if (!confirm('Restore from "' + file.name + '"? This will overwrite groups, notes, links, pins, autoupdate flags, update windows, and persisted settings.')) {
+    if (!confirm(dsMsg(input, 'msgConfirm', 'Restore from "{name}"? This will overwrite groups, notes, links, pins, autoupdate flags, update windows, and persisted settings.', {name: file.name}))) {
         input.value = '';
         return;
     }
@@ -459,7 +470,10 @@ function dsBackupImport(input) {
         .then(function(r) { return r.json(); })
         .then(function(data) {
             if (data.ok) {
-                var keys = (data.restored || []).join(', ') || 'nothing';
+                var keys = (data.restored || []).join(', ')
+                    || dsMsg(input, 'msgNothing', 'nothing');
+                var done = dsMsg(input, 'msgRestored', 'Restored: {keys}',
+                                 {keys: keys});
                 // Restored, but the instance is locked now (the backup
                 // carried no password and no "no password" choice), or
                 // something couldn't be written. Say so in a box that
@@ -468,11 +482,11 @@ function dsBackupImport(input) {
                 var said = [data.notice].concat(data.errors || [])
                     .filter(function(s) { return s; });
                 if (said.length) {
-                    alert(['Restored: ' + keys].concat(said).join('\n\n'));
+                    alert([done].concat(said).join('\n\n'));
                     location.reload();
                     return;
                 }
-                dsToast('Restored: ' + keys, 'success');
+                dsToast(done, 'success');
                 setTimeout(function() { location.reload(); }, 1200);
             } else {
                 // Nothing was restored: a write that failed and was put
@@ -480,7 +494,8 @@ function dsBackupImport(input) {
                 // password, a file that isn't a backup. The sentence says
                 // what to do, so it goes in the box that waits too, not
                 // in a toast that's gone before it's read.
-                alert('Import failed: ' + (data.error || 'unknown'));
+                alert(dsMsg(input, 'msgFailed', 'Import failed: {error}',
+                            {error: data.error || 'unknown'}));
                 input.value = '';
             }
         })

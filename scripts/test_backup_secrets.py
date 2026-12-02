@@ -589,10 +589,12 @@ _js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
                         "app", "static", "app.js"), encoding="utf-8").read()
 _fn = _js[_js.find("function dsBackupImport"):]
 _fn = _fn[:_fn.find("\nfunction ", 10)]
-# They go in the box that waits for the reader, with "Restored: …".
+# They go in the box that waits for the reader, with "Restored: …" in
+# the page's language (test_web_page_language).
 checks["the browser's import shows the restore's warnings"] = (
     ".concat(data.errors || [])" in _fn
-    and "alert(['Restored: ' + keys].concat(said)" in _fn)
+    and "dsMsg(input, 'msgRestored'" in _fn
+    and "alert([done].concat(said)" in _fn)
 
 # ── moving to a new machine ──────────────────────────────────────────
 # The normal export carries no password. Imported on a fresh instance it

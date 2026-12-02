@@ -466,10 +466,11 @@ def open_by_choice(config):
     instance that is open anyway (`open_right_now`); no other restore
     can carry it in (it is not on PERSISTENT_KEYS). Any password ends
     it — see `Config.save_persistent` and `Config._load_open_choice`.
-    An instance without it keeps the lock as it was: what the 2.19.x
-    wizard wrote after the tick is byte for byte what it writes when the
-    password comes from WEB_PASSWORD, so an old file proves no choice
-    and stays shut.
+    What the 2.19.x wizard wrote after the tick is byte for byte what it
+    writes when the password comes from WEB_PASSWORD, so an old file
+    proves no choice. Since 3.0 it doesn't lock either: it holds no
+    password and no choice, so the instance counts as not set up and
+    asks for the setup code (`Config.setup_claimed`).
     """
     return (not (getattr(config, "web_password", "") or "")
             and getattr(config, "web_auth_disabled", False) is True)
@@ -482,9 +483,12 @@ def locked_without_password(config):
     configured yet, and wrong for one that has been: a settings.json
     that was lost or quarantined took its password with it, and opening
     up would hand the setup wizard to the first visitor (see
-    `_check_auth`). `.settings_seen` on disk answers "configured
-    before?" across a restart; `settings_quarantined` covers the start
-    that moved the file aside.
+    `_check_auth`). `Config.setup_claimed` answers "set up before?"
+    across a restart: a password or the "no password" choice was saved
+    once. Any other save doesn't count; until 3.0 it did
+    (`.settings_seen`), and a Telegram /debug on a fresh instance locked
+    it for good. `settings_quarantined` covers the start that moved the
+    file aside.
 
     One function, because the gate and the sentences that explain it
     must not disagree. Before the sentences existed the lock answered a
@@ -495,8 +499,8 @@ def locked_without_password(config):
         return False
     if open_by_choice(config):
         return False
-    ever = getattr(config, "settings_ever_saved", None)
-    configured_before = bool(ever()) if callable(ever) else False
+    claimed = getattr(config, "setup_claimed", None)
+    configured_before = bool(claimed()) if callable(claimed) else False
     return bool(getattr(config, "settings_quarantined", False)
                 or configured_before)
 
@@ -564,6 +568,38 @@ def setup_code_matches(config, given):
     want = setup_code(config).replace("-", "").encode("ascii")
     got = "".join(ch for ch in str(given or "") if ch not in " -\t")
     return hmac.compare_digest(got.encode("utf-8").upper(), want)
+
+
+def access_lines(config, port):
+    """What the start says about who gets in: the lock, the open choice,
+    or no password at all with the setup code. `WebUI.start` prints them
+    once the server runs."""
+    if locked_without_password(config):
+        return ["Web UI is locked: no Web UI password is set, and this "
+                "instance was configured before, so it does not open to "
+                "whoever comes first. To get in, set WEB_PASSWORD in the "
+                "container's environment and restart the container."]
+    if open_by_choice(config):
+        return ["Web UI is open without a password, as chosen in the "
+                "setup wizard. Anyone who can reach it (container port "
+                f"{port}) can use it, and through it Docker on this "
+                "host; set a password under Settings to close it."]
+    if getattr(config, "web_password", "") or "":
+        return []
+    # The open case. It was the quiet one: "started on port N" and
+    # nothing about who may use it. One line, and not on top of the
+    # lock's own line above.
+    lines = [f"Web UI has no password: anyone who can reach it "
+             f"(container port {port}) can use it, and through it "
+             f"Docker on this host. Set one in the setup wizard "
+             f"(once it is done, under Settings › General)."]
+    if needs_setup_code(config):
+        # The one place the code is shown; the wizard asks for it
+        # before the first password is set.
+        lines.append(f"Setup code for this start: "
+                     f"{setup_code(config)} — the setup wizard asks "
+                     f"for it before the first password is set.")
+    return lines
 
 
 def create_handler(config, checker, bot, store, password=None, backend=None,
@@ -746,12 +782,14 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
         def _send_post_only(self):
             """405 for a GET to a path that changes something: that is
             a POST now, behind the CSRF check, and a GET changes nothing."""
+            t = _web_translator(config.language)
             self.send_response(405)
             self.send_header("Allow", "POST")
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
-            self.wfile.write(b"<h1>405 - Method Not Allowed</h1>"
-                             b'<p><a href="/">Docksentry</a></p>')
+            self.wfile.write(
+                (f"<h1>405 - {_e(t('web_post_only_title'))}</h1>"
+                 f'<p><a href="/">Docksentry</a></p>').encode())
 
         def _host_views(self, multi=None, store_for=None, own_name=""):
             """One view per managed host, local first.
@@ -1213,7 +1251,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             """429 for a request whose address has to wait. No
             `WWW-Authenticate`: a password box now would only invite the
             next try."""
-            body = (f"<h1>429 - Too many failed sign-ins</h1>"
+            t = _web_translator(config.language)
+            body = (f"<h1>429 - {_e(t('web_login_paused_title'))}</h1>"
                     f"<p>{_e(self._paused_text(wait))}</p>").encode()
             self.send_response(429)
             self.send_header("Retry-After", str(int(wait)))
@@ -1273,10 +1312,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 #     start 1  quarantined=True   -> gate closed
                 #     start 2  quarantined=unset  -> gate OPEN
                 #
-                # `.settings_seen` is on disk and survives a restart, and
-                # it answers the question this gate actually asks: has
-                # anybody ever configured this instance? A never-saved
-                # instance is a genuine first run and still opens.
+                # `.settings_seen` is on disk and survives a restart. It
+                # answered "saved anything ever?", which a Telegram /debug
+                # on a fresh instance made true as well, and that locked
+                # it for good. `Config.setup_claimed` asks what this
+                # gate means: was a password or the "no password" choice
+                # ever saved here? An instance where neither was is a
+                # first run and still opens, behind the setup code.
                 return not locked_without_password(config)
             if self._session_user() is not None:
                 return True
@@ -1931,7 +1973,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 </script>
 <link rel="stylesheet" href="/static/app.css?v={VERSION}">{v2_css}
 </head>
-<body class="{body_class}{v2_class}" data-ui="{ui_gen}">
+<body class="{body_class}{v2_class}" data-ui="{ui_gen}" data-msg-saved="{_e(t("web_saved"))}">
 <div class="header">
 <div class="header-row{" wide" if wide else ""}">
 <!-- Brand lockup: tile + wordmark. The wordmark is real text, not part
@@ -4421,8 +4463,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 lang_options += f'<option value="{_e(l)}" {sel}>{_e(name)}</option>\n'
 
             telegram_on = bool(config.bot_token and config.chat_id)
-            telegram_status = ('<span class="badge badge-green">enabled</span>' if telegram_on
-                               else '<span class="badge badge-yellow">env-only</span>')
+            telegram_status = (
+                f'<span class="badge badge-green">{_e(t("web_telegram_on"))}</span>'
+                if telegram_on else
+                f'<span class="badge badge-yellow">{_e(t("web_telegram_env_only"))}</span>')
             tele_help = (t("web_setup_telegram_on")
                          if telegram_on else t("web_setup_telegram_off"))
 
@@ -4516,7 +4560,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <label>Discord Webhook ({t("web_setup_optional")})</label>
 <input type="password" name="discord_webhook" value="" autocomplete="off" placeholder="{_e(t("web_secret_saved") if config.discord_webhook else "https://discord.com/api/webhooks/...")}">
 
-<label>Generic Webhook ({t("web_setup_optional")})</label>
+<label>{_e(t("web_setup_generic_webhook"))} ({t("web_setup_optional")})</label>
 <input type="password" name="webhook_url" value="" autocomplete="off" placeholder="{_e(t("web_secret_saved") if config.webhook_url else "https://your-service/webhook")}">
 </div>
 
@@ -7131,7 +7175,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             token_masked = f"{config.bot_token[:4]}...{config.bot_token[-4:]}" if len(config.bot_token) > 8 else "***"
             chat_masked = f"{config.chat_id[:3]}...{config.chat_id[-3:]}" if len(config.chat_id) > 6 else "***"
 
-            telegram_status = 'enabled' if (config.bot_token and config.chat_id) else 'disabled (headless)'
+            telegram_status = t("web_telegram_on" if (config.bot_token and config.chat_id)
+                                else "web_telegram_headless")
 
             help_ = self._help
             env_ = lambda key: self._env_mark(key, t)
@@ -7266,7 +7311,11 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
   <a href="/api/backup_export" class="btn">⬇ {t("web_backup_export")}</a>
   <button type="button" class="btn btn-outline" onclick="document.getElementById('backup-import-file').click()">⬆ {t("web_backup_import")}</button>
-  <input type="file" id="backup-import-file" accept=".json,application/json" style="display:none" onchange="dsBackupImport(this)">
+  <input type="file" id="backup-import-file" accept=".json,application/json" style="display:none" onchange="dsBackupImport(this)"
+    data-msg-confirm="{_e(t("web_backup_import_confirm", name="{name}"))}"
+    data-msg-failed="{_e(t("web_backup_import_failed", error="{error}"))}"
+    data-msg-restored="{_e(t("web_backup_import_restored", keys="{keys}"))}"
+    data-msg-nothing="{_e(t("web_backup_import_nothing"))}">
 </div>
 <p class="form-help" style="margin-top:12px">{t("web_backup_hint")}</p>
 {_export_form}
@@ -7276,7 +7325,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <h2>Info</h2>
 <div class="table-scroll"><table>
 <tr><td>Version</td><td><code>v{_e(VERSION)}</code></td></tr>
-<tr><td>Telegram</td><td><code>{telegram_status}</code></td></tr>
+<tr><td>Telegram</td><td><code>{_e(telegram_status)}</code></td></tr>
 <tr><td>Bot Token</td><td><code>{_e(token_masked)}</code></td></tr>
 <tr><td>Chat ID</td><td><code>{_e(chat_masked)}</code></td></tr>
 <tr><td>Data Dir</td><td><code>{_e(config.data_dir)}</code></td></tr>
@@ -8900,30 +8949,8 @@ class WebUI:
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         print(f"Web UI started on port {self.port}")
-        if locked_without_password(self.config):
-            print("Web UI is locked: no Web UI password is set, and this "
-                  "instance was configured before, so it does not open to "
-                  "whoever comes first. To get in, set WEB_PASSWORD in the "
-                  "container's environment and restart the container.")
-        elif open_by_choice(self.config):
-            print("Web UI is open without a password, as chosen in the "
-                  "setup wizard. Anyone who can reach it (container port "
-                  f"{self.port}) can use it, and through it Docker on this "
-                  "host; set a password under Settings to close it.")
-        elif not (getattr(self.config, "web_password", "") or ""):
-            # The open case. It was the quiet one: "started on port N"
-            # and nothing about who may use it. One line, and not on top
-            # of the lock's own line above.
-            print(f"Web UI has no password: anyone who can reach it "
-                  f"(container port {self.port}) can use it, and through it "
-                  f"Docker on this host. Set one in the setup wizard "
-                  f"(once it is done, under Settings › General).")
-            if needs_setup_code(self.config):
-                # The one place the code is shown; the wizard asks for it
-                # before the first password is set.
-                print(f"Setup code for this start: "
-                      f"{setup_code(self.config)} — the setup wizard asks "
-                      f"for it before the first password is set.")
+        for line in access_lines(self.config, self.port):
+            print(line)
 
     def stop(self):
         if self.server:

@@ -860,6 +860,13 @@ class Config:
         # its own file rather than a key in settings.json: nothing here
         # can ever end up outranking an environment variable (#53).
         self.settings_seen_file = os.path.join(data_dir, ".settings_seen")
+        # Whether this instance was set up: "claimed" once a password or
+        # the wizard's "no password" choice was saved here, "open" for a
+        # save that brought neither. The Web UI lock reads it
+        # (`setup_claimed`). `.settings_seen` alone could not tell: any
+        # save wrote it, a Telegram /debug on a fresh instance too, and
+        # that locked the Web UI for good (measured on 4eaee6d).
+        self.setup_state_file = os.path.join(data_dir, ".setup_state")
         # Written just before we ask ourselves to stop, so the next boot
         # can tell "somebody pressed restart" from "something stopped us".
         # Without it the banner claimed an external stop signal after our
@@ -1438,6 +1445,7 @@ class Config:
         # an earlier quarantine's answer.
         self.settings_quarantined = False
         saved = {}
+        parsed = False
         try:
             # Explicit encoding: without it the decoder follows the
             # process locale, so the same file loads on one host and
@@ -1453,6 +1461,7 @@ class Config:
             if not isinstance(saved, dict):
                 raise _DamagedSettings(
                     f"expected a JSON object, got {type(saved).__name__}")
+            parsed = True
             # Which keys the file actually carried, so `save_persistent`
             # can tell "somebody saved this on purpose" from "this was
             # swept in by an unrelated save".
@@ -1497,6 +1506,69 @@ class Config:
         self._restrict_settings_perms()
         self._load_open_choice(saved if isinstance(saved, dict) else {})
         self._migrate_web_password(saved if isinstance(saved, dict) else {})
+        if parsed:
+            self._stamp_setup_state(saved)
+
+    def _stamp_setup_state(self, saved):
+        """Record, once, what a settings.json from before 3.0 says about
+        the setup: a password or the "no password" choice in it is a
+        claim, anything else is not.
+
+        Only when no state is on record yet: from then on
+        `save_persistent` keeps it. A settings.json without either is
+        what 2.19.x's wizard tick and any other save left behind on an
+        instance nobody had set up, so such an instance starts open with
+        the setup code instead of locked.
+        """
+        if os.path.exists(self.setup_state_file):
+            return
+        self._note_setup_state(bool(saved.get("web_password"))
+                               or saved.get("web_auth_disabled") is True)
+
+    def setup_claimed(self):
+        """True once a password or the "no password" choice was saved here.
+
+        Read off `.setup_state`. Without a state on record (a data
+        directory from before 3.0 whose settings.json is gone, or a
+        state file that can't be read) it answers what the lock asked
+        before: has a settings.json ever been here?
+        """
+        try:
+            with open(self.setup_state_file, encoding="utf-8") as f:
+                said = f.read().strip()
+        except OSError:
+            said = ""
+        if said == "claimed":
+            return True
+        if said == "open":
+            return False
+        return self.settings_ever_saved()
+
+    def _note_setup_state(self, claimed):
+        """Write "claimed" or "open" into `.setup_state`, best-effort, and
+        only when it says something else.
+
+        The callers decide; `save_persistent` passes what was on record
+        along, so a save that brings no password leaves a set-up
+        instance set up. A directory we can't write to keeps whatever it
+        had, and `setup_claimed` falls back as described there."""
+        want = "claimed" if claimed else "open"
+        try:
+            with open(self.setup_state_file, encoding="utf-8") as f:
+                if f.read().strip() == want:
+                    return
+        except OSError:
+            pass
+        tmp = self.setup_state_file + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(want + "\n")
+            os.replace(tmp, self.setup_state_file)
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
     def _apply_saved(self, key, value):
         """Apply one value from settings.json, checked (`check_setting`).
@@ -1697,6 +1769,11 @@ class Config:
         #
         # Falls back to writing everything if the snapshot is missing,
         # which can only happen to a Config built by a test.
+        # The "no password" choice, as the wizard or an import made it,
+        # claims the instance even when a password in force drops it
+        # right below: the tick with WEB_PASSWORD set was a setup too,
+        # and removing the variable later locks (test_wizard_no_password).
+        chose_open = getattr(self, "web_auth_disabled", False) is True
         # A password, however it got here, ends the wizard's "no
         # password" choice: the two are never stored side by side.
         if getattr(self, "web_password", "") or "":
@@ -1716,10 +1793,18 @@ class Config:
                 data[key] = value
         if getattr(self, "web_auth_disabled", False) is True:
             data["web_auth_disabled"] = True
+        # Set up before this save? Asked before settings.json is written:
+        # for a directory without a state on record the answer falls back
+        # to "has a settings.json been here", which this write would make
+        # true. A password saved here or the choice claims the instance;
+        # any other save leaves the state as it was.
+        was_claimed = self.setup_claimed()
         try:
             atomic_write_json(self.settings_file, data, indent=2)
             self._restrict_settings_perms()
             self.mark_settings_seen()
+            self._note_setup_state(
+                was_claimed or chose_open or bool(data.get("web_password")))
         except OSError as e:
             print(f"Failed to save settings: {e}")
             try:

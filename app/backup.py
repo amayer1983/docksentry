@@ -663,9 +663,14 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
         # with nothing changed.
         settings_file = getattr(config, "settings_file", "") or ""
         seen_file = getattr(config, "settings_seen_file", "") or ""
+        # The setup state goes back with them: a restore that brought a
+        # password and then failed must not leave the instance "set up"
+        # without one, which is the lock.
+        state_file = getattr(config, "setup_state_file", "") or ""
         snapshot = {}       # path -> bytes before, None if missing
         attrs = {}          # config attribute -> value before
-        paths = ([settings_file, seen_file] if settings_plan is not None
+        paths = ([settings_file, seen_file, state_file]
+                 if settings_plan is not None
                  else []) + [path for _l, path, _s in writes]
         for path in paths:
             if path and path not in snapshot:

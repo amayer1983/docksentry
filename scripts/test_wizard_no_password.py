@@ -37,10 +37,14 @@ edges of that as well:
   WEB_PASSWORD in the environment, which also takes it off the disk, so
   removing the variable later locks rather than reopens. On a read-only
   data directory it can't, and the start says so in one line;
-* what the 2.19.x wizard left behind stays locked. The file it wrote
-  ({"web_setup_done": true, "ui_mode": "simple"}) is byte for byte what
-  the same tick writes on an instance whose password comes from
-  WEB_PASSWORD, so it proves nothing about a choice;
+* what the 2.19.x wizard left behind ({"web_setup_done": true,
+  "ui_mode": "simple"}) was kept locked in 2.19.3, because it is byte
+  for byte what the same tick writes on an instance whose password
+  comes from WEB_PASSWORD and so proves no choice. Since F10 it holds
+  no password and no choice, so it counts as not set up and asks for
+  the setup code instead (test_firstrun_lock). The tick with
+  WEB_PASSWORD set on 3.0 counts as a setup, so removing the variable
+  later locks;
 * the start says once that the Web UI is open without a password;
 * a Settings save that can't be written says so instead of "saved",
   in a box on the page, and the browser still gets to see it after the
@@ -275,6 +279,19 @@ def _open_lines(log):
             if "without a password" in ln.lower()]
 
 
+def _set_up_then_lost(work):
+    """Set up once with a password, then settings.json is gone: the
+    instance the lock is for. Until F10 any save stood in for "set up";
+    since then only a password or the "no password" choice does
+    (test_firstrun_lock)."""
+    c = _boot(work)
+    c.web_password = webauth.hash_password("gone")
+    with contextlib.redirect_stdout(io.StringIO()):
+        c.save_persistent()
+    os.remove(os.path.join(work, "settings.json"))
+    return _boot(work)
+
+
 def _wizard_ticked(work):
     """A fresh instance on `work`, set up with the box ticked."""
     c = _boot(work)
@@ -311,9 +328,7 @@ checks["…nor one with a password"] = (
 
 # ── the lock is unchanged for every other case ───────────────────────
 locked_dir = _data_dir()
-lc = _boot(locked_dir)
-lc.save_persistent()                    # configured once, no password
-lc = _boot(locked_dir)
+lc = _set_up_then_lost(locked_dir)
 checks["an instance configured once without a password is still locked"] = (
     _locked(lc))
 r = _post(lc, "/api/wizard", _ticked_form(lc))
@@ -331,8 +346,10 @@ with open(os.path.join(old_dir, "settings.json"), "w", encoding="utf-8") as f:
     json.dump({"web_setup_done": True, "ui_mode": "simple"}, f, indent=2)
 with open(os.path.join(old_dir, ".settings_seen"), "w", encoding="utf-8") as f:
     f.write("settings.json has existed here\n")
-checks["what the 2.19.x wizard left behind stays locked (proves no choice)"] = (
-    _locked(_boot(old_dir)))
+_oc = _boot(old_dir)
+checks["what the 2.19.x wizard left behind is not locked since F10: no "
+       "password and no choice, so it asks for the setup code"] = (
+    not _locked(_oc) and web_ui.needs_setup_code(_oc))
 # …because a tick on an instance whose password came from the environment
 # writes the very same file.
 env_dir = _data_dir()
@@ -351,9 +368,7 @@ bundle = {"schema_version": 1,
 # The call the Telegram and Discord restores make, on a locked instance:
 # the lock is the Web UI's, a chat user is not behind it.
 chat_dir = _data_dir()
-cc = _boot(chat_dir)
-cc.save_persistent()
-cc = _boot(chat_dir)
+cc = _set_up_then_lost(chat_dir)
 # A restore that stops (`RestoreFailed`) is a red check, not a crash.
 try:
     backup.restore(bundle, cc, None, _config_mod.PERSISTENT_KEYS)
@@ -470,15 +485,18 @@ checks["…and its answer says what works instead, from the language "
 # one above is turned away, one open by choice stays open below, one
 # with a password keeps it). The answer still says so if a restore ever
 # does: a stand-in for `backup.restore` that saves settings without a
-# password and the choice, in German, the way a pre-2.19.3 backup did.
+# password and drops the choice, in German, on an instance open by
+# choice (set up, so without both it is locked; since F10 a fresh
+# instance that saves neither stays open behind the setup code).
 lk_dir = _data_dir()
-lk = _boot(lk_dir)
+lk, _r = _wizard_ticked(lk_dir)
 _real_restore = backup.restore
 
 
 def _restore_that_locks(bundle, config, store, keys, open_choice=False,
                         t=None):
     config.language = "de"
+    config.web_auth_disabled = False
     config.save_persistent()
     return ["settings"], [], 0
 
@@ -530,7 +548,8 @@ ono = getattr(web_ui, "open_right_now", None)
 _fresh = types.SimpleNamespace(web_password="", settings_quarantined=False,
                                settings_ever_saved=lambda: False)
 _shut = types.SimpleNamespace(web_password="", settings_quarantined=False,
-                              settings_ever_saved=lambda: True)
+                              settings_ever_saved=lambda: True,
+                              setup_claimed=lambda: True)
 _pwd = types.SimpleNamespace(web_password="x", settings_quarantined=False,
                              settings_ever_saved=lambda: True, **{FLAG: True})
 _choice = types.SimpleNamespace(web_password="", settings_quarantined=False,
@@ -765,6 +784,7 @@ checks["…a start that could clear it, or had nothing to clear, doesn't"] = (
 obc = getattr(web_ui, "open_by_choice", None)
 ns = types.SimpleNamespace(web_password="", settings_quarantined=False,
                            settings_ever_saved=lambda: True,
+                           setup_claimed=lambda: True,
                            **{FLAG: True})
 checks["open_by_choice is True for the tick without a password"] = (
     callable(obc) and obc(ns) is True)
@@ -774,6 +794,7 @@ ns_pw = types.SimpleNamespace(web_password="x", **{FLAG: True})
 checks["…but a password beats it"] = callable(obc) and obc(ns_pw) is False
 ns_str = types.SimpleNamespace(web_password="", settings_quarantined=False,
                                settings_ever_saved=lambda: True,
+                               setup_claimed=lambda: True,
                                **{FLAG: "yes"})
 checks["…and only a real true counts, not any truthy value"] = (
     callable(obc) and obc(ns_str) is False

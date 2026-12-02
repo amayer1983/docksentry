@@ -214,14 +214,18 @@ checks["…while an untouched install stays open"] = (
 # closed stood open again. One restart was enough; a host reboot or an
 # overnight self-update is a restart (audit, 16.11.2026).
 #
-# The durable half is `.settings_seen` on disk, which answers the
-# question the gate actually asks: has anybody ever configured this?
+# The durable half is on disk and answers the question the gate
+# actually asks: has anybody ever set this up? Until F10 that was
+# `.settings_seen` (any save); since then `Config.setup_claimed` (a
+# password or the "no password" choice saved once, test_firstrun_lock).
 _restarted = _Cfg(password="")
 _restarted.settings_ever_saved = lambda: True   # flag UNSET, as after a restart
+_restarted.setup_claimed = lambda: True
 checks["an instance that was configured before is not an open door"] = (
     _handler(_restarted)._check_auth() is False)
 _never = _Cfg(password="")
 _never.settings_ever_saved = lambda: False
+_never.setup_claimed = lambda: False
 checks["…while one that never was stays open"] = (
     _handler(_never)._check_auth() is True)
 _restarted_pw = _Cfg(password="hunter2")
