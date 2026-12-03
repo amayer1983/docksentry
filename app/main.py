@@ -487,6 +487,13 @@ def main():
     # channel is left out of it.
     selfupdate_restart = False
     selfupdate_reply_to = None
+    # Who asked, from a marker that belongs to the cut-off watch, read
+    # before the marker goes: one older than an hour is no self-update
+    # restart, but it still names who asked for that watch. Taken away
+    # here unread, the next take-back went to every Discord channel — the
+    # new version's own start after a host that was down more than an
+    # hour, or `<n>_old`'s after a refused take-back (review of 0598f4f).
+    _tied_reply = selfupdate.marker_reply(config)
     _mark = consume_marker(config.selfupdate_marker_file,
                            "selfupdate marker") or {}
     try:
@@ -516,9 +523,13 @@ def main():
     # it runs in; a later one inside the same watch leaves that alone.
     if pair.get("rolled_back") or pair.get("take_back_refused"):
         selfupdate_reply_to = selfupdate_reply_to or pair.get("reply_to")
+    # A marker tied to the watch counts as read here, as a fresh one
+    # does. After a take-back the daemon would not finish that is who
+    # asked for the retry: `_take_back` read the same marker, or what an
+    # earlier start kept, which stays.
+    _keep = selfupdate_reply_to if selfupdate_restart else _tied_reply
     selfupdate.keep_watch_reply(
-        config, selfupdate_reply_to if selfupdate_restart else None,
-        fresh=selfupdate_restart)
+        config, _keep, fresh=selfupdate_restart or bool(_keep))
     # A self-update restart is the start that read a fresh self-update
     # marker, or the one a rollback brought back. The deferred-check
     # marker alone said it until F12 kept that marker through the

@@ -300,12 +300,12 @@ class Hosts(Fake):
 def containers(me, sibling=None, sibling_running=True, sibling_restarting=False,
                sibling_source=SOURCE, helper=False, data=None,
                my_source=SOURCE, sibling_looping=False, sibling_health=None,
-               sibling_up_after=0, my_looping=False):
+               sibling_up_after=0, my_looping=False, my_policy="always"):
     """`me` is "ds" or "ds_old"; the sibling is the other one. A source
     of None is a data directory that is no mount."""
     other = "ds_old" if me == "ds" else "ds"
     out = {me: {"Id": NEW_ID if me == "ds" else OLD_ID, "running": True,
-                "policy": "always", "data": data, "source": my_source,
+                "policy": my_policy, "data": data, "source": my_source,
                 "looping": my_looping}}
     if sibling:
         out[other] = {"Id": OLD_ID if me == "ds" else NEW_ID,
@@ -1605,6 +1605,90 @@ checks["F14, other way: a stop during the watch ends ds_old with nothing "
        "touched"] = (
     r["exit"] == 0 and not r["daemon"].verbs("rm")
     and r["daemon"].c["ds"]["Id"] == NEW_ID and LOG in r["data"])
+
+# Review of 0598f4f, A/#26 — who asked stays also once a start has
+# read a marker older than an hour, when that marker is the cut-off
+# watch's (`selfupdate.marker_reply`). main took the marker, only a fresh
+# one counted, and the next take-back went to every Discord channel: the
+# new version's own start after a host that was down more than an hour,
+# or ds_old's start after a refused take-back.
+r = start("ds", sibling=False, my_looping=True, full=True,
+          prep=(cut_log(age=7100), asked(_who, fresh=False)))
+checks["F14 review: ds's own start after a host was down more than an hour "
+       "keeps who asked, from the marker of the cut-off watch"] = (
+    r["error"] is None and (r["watch_reply"] or {}) == {
+        "id": NEW_ID, "reply_to": _who}
+    and "selfupdate_restart.json" not in r["data"])
+r = start("ds", sibling=False, my_looping=True, full=True,
+          prep=(cut_log(), asked(_who, fresh=False)))
+checks["F14 review, other way: a marker older than an hour from long before "
+       "the helper's log keeps nothing"] = (
+    r["error"] is None and r["watch_reply"] is None)
+r = start("ds_old", sibling=True, sibling_looping=True, refuse={"rm"},
+          full=True, prep=(cut_log(age=7100), asked(_who, fresh=False)))
+_kept = r["watch_reply"]
+checks["F14 review: a refused take-back with a marker older than an hour "
+       "goes to who asked and keeps them for the retry"] = (
+    _private_to(r, _REFD) and (_kept or {}) == {
+        "id": NEW_ID, "reply_to": _who})
+
+
+def _kept_as(kept):
+    def prep(data):
+        if kept:
+            with open(os.path.join(data, WATCH_REPLY), "w",
+                      encoding="utf-8") as f:
+                json.dump(kept, f)
+    return prep
+
+
+r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+          prep=(cut_log(age=7200), _kept_as(_kept)))
+checks["F14 review: …and the retry that takes the version back goes to who "
+       "asked alone"] = took_back(r) and _private_to(r, _ROLLED)
+
+# Review of 0598f4f, G — a stop that came during the take-back: ds_old
+# finishes it and exits before its start says it. The sentence went
+# nowhere (the proof and who asked were gone with the take-back), and
+# a stop from ds's next life had set ds_old's policy to `no` first: the
+# only Docksentry left was down, said nothing, and stayed down at every
+# boot. The take-back is left for the next start now, and ds_old gets
+# ds's restart policy back with its name.
+r = start("ds_old", sibling=True, sibling_looping=True, term_on="rm",
+          my_policy="no", prep=(cut_log(), asked(_who)))
+_note = r["note"]
+checks["F14 review: a stop during the take-back leaves it for the next "
+       "start, as ds"] = (
+    r["exit"] == 0 and (_note or {}).get("name") == "ds"
+    and safe(lambda: _note["rolled_back"]["rolled_back"] is True
+             and _note["rolled_back"]["reply_to"] == _who))
+checks["F14 review: …and ds_old, now ds, gets ds's restart policy back"] = (
+    safe(lambda: r["daemon"].c["ds"]["policy"] == "always"
+         and r["daemon"].c["ds"]["Id"] == OLD_ID))
+
+
+def _note_as(note):
+    def prep(data):
+        if note:
+            with open(os.path.join(data, NOTE), "w", encoding="utf-8") as f:
+                json.dump(note, f)
+    return prep
+
+
+# A version file and no exit marker: ds_old left with os._exit, its
+# exit marker unwritten, and that is no hard kill.
+r = start("ds", sibling=False, full=True, prep=(no_marker, _note_as(_note)))
+checks["F14 review: …the next start says the take-back, to who asked "
+       "alone, and no hard kill"] = (
+    r["error"] is None and r["reached"] and _private_to(r, _ROLLED)
+    and NOTE not in r["data"]
+    and not any(EN0("startup_hard_kill") in m for m in r["told"]))
+r = start("ds_old", sibling=True, sibling_looping=True, my_policy="no",
+          prep=(cut_log(), asked(_who)))
+checks["F14 review, other way: a take-back with no stop in it leaves no "
+       "note and no policy change"] = (
+    took_back(r) and r["note"] is None
+    and not r["daemon"].verbs("update"))
 
 # H — the start a rollback brought back is a self-update restart, both
 # kinds: the helper's rollback and the take-back. Each term of

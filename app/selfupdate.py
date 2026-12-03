@@ -1560,7 +1560,9 @@ def keep_watch_reply(config, reply_to, fresh=True):
     """Keep who asked for the self-update, for the start that may take
     the version back (`watch_reply`). Called by every start once it has
     read the self-update marker, which it removes; `fresh` says whether
-    this start read one (`reply_to` is who asked in it).
+    this start read one that counts (`reply_to` is who asked in it): less
+    than an hour old, or older and tied to the cut-off watch
+    (`marker_reply`, review of 0598f4f).
 
     A fresh marker inside a helper's watch (`cut_off_watch` names the
     container watched) with a private ask: who asked is written down

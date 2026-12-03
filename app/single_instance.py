@@ -201,6 +201,8 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
       "skipped", "why", "reply_to", ...}`: I was `<n>_old` and took the
       version back (`_take_back`). `renamed` False or None: I may still
       run as `<n>_old` (`running`). `reply_to`: who asked in private.
+      Also the start after a take-back a stop cut short of its sentence:
+      the note then holds the result (`_left_for_next_start`).
     - `{"take_back_refused": True, "name", "old", "new", ...}`: the same,
       but the daemon would not remove `<n>`; I start beside it as
       `<n>_old`.
@@ -326,7 +328,11 @@ def _check(config, backend, inspect_self, clock):
     # one older than the helper's longest watch, and the proof went with
     # it while `<n>` was still looping.
     result = {}
-    if note:
+    if note and isinstance(note.get("rolled_back"), dict):
+        # A take-back a stop cut short of its sentence
+        # (`_left_for_next_start`): said now, as it would have been.
+        result = dict(note["rolled_back"])
+    elif note:
         result = {"stopped": True,
                   "restart_off": bool(note.get("restart_off")),
                   "name": mine, "old": note.get("old") or old}
@@ -455,7 +461,8 @@ def _take_back(config, run, mine, base, other, why):
     the remove is sent I exit at once, nothing touched. From the remove
     on it waits for the end of the take-back — a stop in between left
     no container called `<n>` — and then I exit (delta audit over
-    F13)."""
+    F13), with `<n>`'s restart policy and the take-back left for my
+    next start to say (`_left_for_next_start`, review of 0598f4f)."""
     print(f"Single-instance check: I am {mine}, and {base} did not stay up "
           f"({why}) — a self-update whose watch a restart cut off. Going "
           f"back: removing {base}, taking its name.")
@@ -473,9 +480,11 @@ def _take_back(config, run, mine, base, other, why):
 
     def heard(result):
         if term["came"]:
+            now = result.get("running") or mine
+            if result.get("rolled_back"):
+                _left_for_next_start(config, run, now, other, result)
             print(f"Single-instance check: a stop came during the "
-                  f"take-back; it is over, so I exit now as "
-                  f"{result.get('running') or mine}.")
+                  f"take-back; it is over, so I exit now as {now}.")
             os._exit(0)
         return result
     reply_to = (selfupdate.watch_reply(config, (other or {}).get("Id"))
@@ -540,6 +549,46 @@ def _take_back(config, run, mine, base, other, why):
                   # version's, and so is the version file: no hard kill
                   # to claim, no update to announce.
                   "exit_unknown": True, "old_ran": True})
+
+
+def _left_for_next_start(config, run, now, other, result):
+    """A stop came during a take-back that went through, and I exit
+    before my start says it: the take-back goes into the note for my
+    next start (`take_note`), and I get the restart policy `<n>` had.
+    The stop that comes there is mostly `<n>`'s next life stopping me
+    (`_stop_old`), which set my policy to `no` first and is gone with
+    `<n>` now; Docker 29.5.3 carries a stop through to the kill after
+    its timeout when the client that asked is gone (measured
+    03.12.2026, `docker stop --time 15` with its CLI killed after 2 s:
+    exit 137 at 15 s). Without this the only Docksentry left was down,
+    had said nothing, and a reboot left it down (review of 0598f4f).
+    Never raises."""
+    try:
+        from container_store import atomic_write_json
+        atomic_write_json(note_path(config),
+                          {"name": now, "ts": time.time(),
+                           "rolled_back": result})
+        print(f"Single-instance check: the take-back is left for my next "
+              f"start to say; `docker start {now}` starts it.")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not leave the take-back for the next start "
+              f"(non-fatal): {e}")
+    pol = (((other or {}).get("HostConfig") or {}).get("RestartPolicy")
+           or {})
+    name = str(pol.get("Name") or "")
+    if not name or name == "no":
+        return
+    if name == "on-failure" and pol.get("MaximumRetryCount"):
+        name += f":{pol['MaximumRetryCount']}"
+    try:
+        r = run(["update", f"--restart={name}", now], timeout=20)
+        if getattr(r, "returncode", 1) != 0:
+            print(f"Single-instance check: the daemon would not give {now} "
+                  f"the restart policy {name}: "
+                  f"{(getattr(r, 'stderr', '') or '').strip()[:200]}")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: no answer to the restart policy of "
+              f"{now} ({e})")
 
 
 def _stop_old(config, run, mine, old):
