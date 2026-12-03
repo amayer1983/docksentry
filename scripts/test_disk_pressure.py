@@ -133,17 +133,25 @@ checks["…and the batch says so, naming the host"] = any(
 checks["…while the failed update still reports as ❌"] = any(
     r.startswith("❌") and "llama" in r for r in results)
 
-# ── a full data directory refused the update (F12) ──────────────────
-# The refusal is in the reader's language; the engine read "no space
-# left" off English words, so it never cleaned up for it. The refusal is
-# made by the real checker here (German), with the cause it saw.
+# ── a full data directory refused the update (F12, F13) ─────────────
+# The note lives in the LOCAL data directory whatever host the update is
+# for (`recovery.inflight_path`). F12 had the refusal start the engine's
+# cleanup — on the host of the update, a remote one here, which frees
+# nothing in the local /data, and with CLEANUP_BACKUP_LOCAL_ONLY its
+# backups went into the full /data (delta audit over F12). So a refusal
+# for the data directory starts no cleanup anywhere, in any language; the
+# refusal is made by the real checker, with the cause it saw.
 import errno  # noqa: E402
 from update_checker import UpdateChecker  # noqa: E402
+from i18n import get_translator  # noqa: E402
+
+_LANGS = sorted(f[:-5] for f in os.listdir(os.path.join(
+    os.path.dirname(__file__), "..", "app", "lang")) if f.endswith(".json"))
 
 
-def _refusal(code):
+def _refusal(code, lang="de"):
     uc = UpdateChecker.__new__(UpdateChecker)
-    uc.config = types.SimpleNamespace(language="de")
+    uc.config = types.SimpleNamespace(language=lang)
     uc._note_error = OSError(code, os.strerror(code))
     words = getattr(uc, "_unwritable_words", None)
     if words is None:
@@ -151,20 +159,38 @@ def _refusal(code):
     return words("llama", "/data")
 
 
-for _code, _want in ((errno.ENOSPC, 1), (errno.EROFS, 0)):
-    _msg = _refusal(_code)
-    _local = FakeChecker("local")
-    _remote = FakeChecker("dock8520", fail_with=_msg or "x")
-    _reg = Registry([Host("local", _local, local=True),
-                     Host("dock8520", _remote)])
-    make_engine(_reg)._process_update_batch(
-        [{"name": "llama", "image": "cuda:1", "host": "dock8520"}],
-        _local, auto=False)
-    checks[f"F12: a refusal for {errno.errorcode[_code]} in the data "
-           f"directory (German words) — "
-           f"{'cleanup on that host' if _want else 'no cleanup'}"] = (
-        _msg is not None and _remote.cleanups == _want
-        and "no space left" not in str(_msg).lower())
+for _code in (errno.ENOSPC, errno.EROFS):
+    for _lang in ("de", "en"):
+        _msg = _refusal(_code, _lang)
+        _local = FakeChecker("local")
+        _remote = FakeChecker("dock8520", fail_with=_msg or "x")
+        _reg = Registry([Host("local", _local, local=True),
+                         Host("dock8520", _remote)])
+        _res, _, _ = make_engine(_reg)._process_update_batch(
+            [{"name": "llama", "image": "cuda:1", "host": "dock8520"}],
+            _local, auto=False)
+        checks[f"F13: a refusal for {errno.errorcode[_code]} in the data "
+               f"directory ({_lang}) — no cleanup, neither on the update's "
+               f"host nor locally"] = (
+            _msg is not None and _remote.cleanups == 0
+            and _local.cleanups == 0
+            and not any("cleanup" in r for r in _res))
+# The words of both refusals for a full data directory never carry the
+# CLI's "no space left", in any language: the engine still reacts to
+# those words (a full Docker disk on the host), and our own sentence must
+# not set that off.
+_bad = []
+for _lang in _LANGS:
+    _t = get_translator(_lang)
+    for _key, _kw in (("update_note_nospace", {}),
+                      ("update_note_late_nospace", {"after": ""})):
+        _w = _t(_key, path="/data", name="llama", **_kw)
+        if _w == _key or "no space left" in _w.lower():
+            _bad.append(f"{_lang}:{_key}")
+checks["F13: the full-data-directory sentences exist in 16 languages and "
+       "none says \"no space left\""] = not _bad and len(_LANGS) == 16
+if _bad:
+    print(f"      → {_bad}")
 
 # ── an ordinary failure does NOT prune anything ──────────────────────
 local2 = FakeChecker("local", fail_with="Health check failed — rolled back")

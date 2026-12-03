@@ -221,6 +221,70 @@ def main():
     checks["hint: not when the host did not answer (same daemon)"] = (
         dead is not None and hint_text not in dead)
 
+    # ── Discord's /checkimages with many hosts it cannot read (F13) ──
+    # A host's error keeps both ends since the review of 1391caf (160
+    # characters), and Discord says every host in one reply clipped at
+    # 1900: with ten refused SSH hosts the later hosts and the closing
+    # cleanup hint were cut off (delta audit over F12, 2017 characters).
+    import discord_bot as _db
+
+    class _Host:
+        def __init__(self, name, local=False):
+            self.name, self.is_local = name, local
+
+    _ssh = ('error during connect: Get "http://docker.example.com/v1.47/'
+            'system/df": command [ssh -o ConnectTimeout=30 -T -- {h} docker '
+            'system dial-stdio] has exited with exit status 255, make sure '
+            'the URL is valid, and Docker 18.09 or later is installed on '
+            'the remote host: stderr=ssh: connect to host {h} port 22: '
+            'Connection refused')
+
+    class _Dead:
+        def __init__(self, h):
+            self.h = h
+
+        def reclaimable_breakdown(self):
+            raise RuntimeError(_ssh.format(h=self.h))
+
+    class _Full:
+        def reclaimable_breakdown(self):
+            return {"images": 2 * 10**9}
+
+    _hosts = [_Host("local", True)] + [_Host(f"srv{i:02d}")
+                                       for i in range(10)]
+    _bot = _db.DiscordBot.__new__(_db.DiscordBot)
+    _bot.config = types.SimpleNamespace(disk_warn_auto_cleanup=False,
+                                        language="en")
+    _bot.hosts = types.SimpleNamespace(is_multi=True,
+                                       names=[h.name for h in _hosts])
+    _bot._checker_for = lambda h: _Full() if h.is_local else _Dead(h.name)
+    try:
+        _out = _bot._cmd_checkimages({}, aim=types.SimpleNamespace(
+            error=None, targets=_hosts))
+    except Exception as e:                                  # noqa: BLE001
+        _out = f"raised {type(e).__name__}: {e}"
+    _hint = _bot.t("chan_run_cleanup_hint")
+    checks["F13 Discord /checkimages, ten hosts it cannot read: within "
+           "Discord's limit"] = len(_out) <= 1900
+    checks["F13 …every host is named"] = all(
+        f"`{h.name}`" in _out for h in _hosts[1:])
+    checks["F13 …and the closing cleanup hint is still there"] = (
+        _out.rstrip().endswith(_hint))
+    # …and with so many that even short errors do not fit, the clip takes
+    # host lines, never the hint.
+    _many = [_Host("local", True)] + [_Host(f"srv{i:02d}")
+                                      for i in range(60)]
+    try:
+        _out2 = _bot._cmd_checkimages({}, aim=types.SimpleNamespace(
+            error=None, targets=_many))
+    except Exception as e:                                  # noqa: BLE001
+        _out2 = f"raised {type(e).__name__}: {e}"
+    checks["F13 …sixty hosts: within the limit, and the hint is still the "
+           "last line"] = (len(_out2) <= 1900
+                           and _out2.rstrip().endswith(_hint))
+    if not all(checks[k] for k in checks if k.startswith("F13")):
+        print(f"      → {len(_out)} characters:\n{_out[-400:]}")
+
     for k, v in checks.items():
         print(("  ✅" if v else "  ❌"), k)
     if not all(checks.values()):

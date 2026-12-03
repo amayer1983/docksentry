@@ -7077,8 +7077,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             silently fails to save is worse than no field.
             """
             configured = getattr(config, "api_tokens", []) or []
+            # What the token reader for /metrics and /api/status can use,
+            # and the rest as one row that can never match: it refuses every
+            # request on a value that is no list, and skips an entry that
+            # is no string. Shown as `str(…)`, a saved mapping read as a
+            # valid token nobody had used (delta audit over F12).
             if not isinstance(configured, (list, tuple)):
-                configured = [str(configured)]
+                configured = [None]
             seen = getattr(getattr(self, "server", None), "token_seen", {}) or {}
             # `api_tokens` is a persistent key, so a saved empty list beats
             # a set `API_TOKENS` — and then the variable is in the compose
@@ -7104,7 +7109,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 """
             rows = ""
             for entry in configured:
-                name, _, token = str(entry).partition(":")
+                if not isinstance(entry, str):
+                    rows += (f"<tr><td><code>api_tokens</code></td>"
+                             f'<td><span class="badge badge-yellow">'
+                             f'{_e(t("web_api_tokens_unusable"))}'
+                             f"</span></td></tr>")
+                    continue
+                name, _, token = entry.partition(":")
                 label = name.strip() or "token"
                 if not token.strip():
                     # `API_TOKENS=prom` — no secret at all. It can never

@@ -230,8 +230,14 @@ checks["app.js: the ?saved=1 toast takes its words from <body>"] = bool(
               r"'msgSaved'", app))
 
 engine = shutil.which("gjs") or shutil.which("node")
+# F13: without one this said SKIP and left the regexes above, which a
+# trailing comment satisfies — the very hole F12's run was to close
+# (delta audit over F12). Red instead: the runners this suite goes on
+# (this machine has gjs, GitHub's ubuntu-latest has node) run it.
+checks["F13: a JavaScript engine (gjs or node) is here to run app.js"] = (
+    engine is not None)
 if engine is None:
-    print("SKIP  no gjs or node here: app.js is only read, not run")
+    print("      → no gjs or node here: app.js could only be read")
 else:
     de_attrs = {
         "msgConfirm": DE.get("web_backup_import_confirm", ""),

@@ -187,6 +187,29 @@ empty = render_card()
 checks["render: says so when nothing is configured"] = (
     "token" in empty.lower())
 
+# F13: a saved `api_tokens` the start leaves as it is, no list of
+# `name:token` strings. The token reader refuses every request on it, and
+# the card showed `str(dict)` as a valid, never-used token (delta audit
+# over F12) — or raised on a number, which the guard against it kept from
+# happening, with no check behind it.
+_unusable = i18n.get_translator("en")("web_api_tokens_unusable")
+for _how, _val in (("a number", 5), ("a mapping", {"grafana": "tok-abc"}),
+                   ("a list holding a mapping", [{"grafana": "tok-abc"}])):
+    try:
+        _html = render_card(api_tokens=_val)
+    except Exception as e:                                  # noqa: BLE001
+        _html = f"raised {type(e).__name__}: {e}"
+    checks[f"F13 render: a saved api_tokens that is {_how} is flagged as "
+           f"one that can never match, and no token is shown as valid"] = (
+        _unusable != "web_api_tokens_unusable" and _unusable in _html
+        and "tok-abc" not in _html and "{'grafana'" not in _html
+        # The "not since the last restart" cell is how a valid token
+        # that nobody used yet looks.
+        and "color:var(--text-muted)" not in _html)
+_de = i18n.get_translator("de")
+checks["F13: …in the reader's language (German)"] = (
+    _de("web_api_tokens_unusable") != _unusable)
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}")

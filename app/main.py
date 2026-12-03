@@ -419,7 +419,9 @@ def main():
     # "Docksentry started" notification to avoid two near-identical
     # restart messages back-to-back. Reported by the user from a
     # real-world v1.17.0 deployment.
-    post_selfupdate_restart = os.path.exists(config.deferred_check_file)
+    # Whether it is one is settled below, once the self-update marker and
+    # the rollback note are read.
+    _deferred_here = os.path.exists(config.deferred_check_file)
 
     # Why did we (re)start? The SIGTERM/SIGINT handler leaves a marker when
     # an external signal stopped the previous process; consume it here so the
@@ -506,6 +508,22 @@ def main():
     # A self-update is not an external signal, regardless of how we got here.
     if selfupdate_restart:
         restart_signal = None
+    # The same for a take-back after a reboot cut the watch off (F11,
+    # F12): the marker if the new version never read it, else what its
+    # start kept (`selfupdate.keep_watch_reply`). And this start keeps
+    # who asked, should a reboot cut off the watch it runs in.
+    if pair.get("rolled_back"):
+        selfupdate_reply_to = selfupdate_reply_to or pair.get("reply_to")
+    selfupdate.keep_watch_reply(
+        config, selfupdate_reply_to if selfupdate_restart else None)
+    # A self-update restart is the start that read a fresh self-update
+    # marker, or the one a rollback brought back. The deferred-check
+    # marker alone said it until F12 kept that marker through the
+    # helper's watch: a reboot inside that wait made the next start a
+    # "self-update restart", without its startup line or its storage
+    # and data-loss alerts (delta audit over F12).
+    post_selfupdate_restart = _deferred_here and bool(
+        selfupdate_restart or rolled_back or pair.get("rolled_back"))
 
     # Neither is a restart somebody asked for. The stop still arrives as
     # SIGTERM — it is our own SIGTERM — so without this marker the banner
@@ -1106,18 +1124,25 @@ def main():
             print(f"Single instance: {pair_msg}")
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not word the single-instance notice (non-fatal): {e}")
-    if hard_kill or recovery_msg or killed_stopping or pair_msg:
+    # The take-back answers a self-update somebody asked for, like the
+    # helper's rollback: to them alone when they asked in private (delta
+    # audit over F12). The rest are notices for everybody.
+    _taken_back = bool(pair_msg and pair.get("rolled_back"))
+    if hard_kill or recovery_msg or killed_stopping or (
+            pair_msg and not _taken_back):
         parts = []
         if hard_kill:
             parts.append(t("startup_hard_kill"))
         elif killed_stopping:
             parts.append(t("startup_killed_stopping"))
-        if pair_msg:
+        if pair_msg and not _taken_back:
             parts.append(pair_msg)
         if recovery_msg:
             parts.append(recovery_msg)
         killed_msg = "\n".join(parts)
         boot_announce(killed_msg)
+    if _taken_back:
+        boot_announce(pair_msg, reply=True)
 
     if whatsnew_msg:
         boot_announce(whatsnew_msg, reply=True)

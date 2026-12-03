@@ -2879,28 +2879,48 @@ class DiscordBot:
             targets, checker_for=self._checker_for, t=self.t)
         if not replies:
             return self.t("chan_no_backend")
-        lines = []
-        for r in replies:
-            # A whole line about one host: the heading form, which
-            # names the local one too. With the row form this printed
-            # " (local)" on single-host installs, where Telegram prints
-            # nothing at all.
-            tag = self._section_label(r.host) if r.ok else ""
-            if r.key == "chan_reclaim_some":
-                lines.append(self.t(r.key, tag=tag,
-                                    size=self._human_size(
-                                        r.values["bytes"])))
-            elif r.key == "chan_reclaim_none":
-                lines.append(self.t(r.key, tag=tag))
-            else:
-                lines.append(self.t(r.key, **r.params))
+        import errfmt
+
+        def lines_for(short):
+            lines = []
+            for r in replies:
+                # A whole line about one host: the heading form, which
+                # names the local one too. With the row form this printed
+                # " (local)" on single-host installs, where Telegram
+                # prints nothing at all.
+                tag = self._section_label(r.host) if r.ok else ""
+                if r.key == "chan_reclaim_some":
+                    lines.append(self.t(r.key, tag=tag,
+                                        size=self._human_size(
+                                            r.values["bytes"])))
+                elif r.key == "chan_reclaim_none":
+                    lines.append(self.t(r.key, tag=tag))
+                else:
+                    params = dict(r.params)
+                    if short and "error" in params:
+                        params["error"] = errfmt.clip(
+                            params["error"], limit=short,
+                            head=min(30, short // 3))
+                    lines.append(self.t(r.key, **params))
+            return lines
         hint = readouts.cleanup_hint(
             total, readouts.auto_cleanup_on(self.config))
+        tail = ""
         if hint is not None:
-            lines.append(self.t("chan_autocleanup_on") if hint == "auto"
-                         else self.t("chan_run_cleanup_hint"))
-        return self._clip(self.t("chan_reclaimable_header") + "\n"
-                          + "\n".join(lines))
+            tail = "\n" + (self.t("chan_autocleanup_on") if hint == "auto"
+                           else self.t("chan_run_cleanup_hint"))
+        # One reply for every host, and Discord takes 1900 characters of
+        # it here. With a host error of 160 characters ten hosts it could
+        # not read went past that, and the clip took the later hosts and
+        # the hint at the end (delta audit over F12). Shorter errors
+        # first, then the clip — the hint stays outside it.
+        head = self.t("chan_reclaimable_header") + "\n"
+        body = ""
+        for short in (None, 80, 40):
+            body = "\n".join(lines_for(short))
+            if len(head) + len(body) + len(tail) <= 1900:
+                break
+        return self._clip(head + body, limit=1900 - len(tail)) + tail
 
     def _unknown_host(self, name):
         known = ", ".join(f"`{n}`" for n in self.hosts.names) if self.hosts else ""

@@ -356,8 +356,9 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             # three of them and reasonably concluded his containers were
             # not updating (#56).
             #
-            # Only when `name` stays up (`selfupdate.stays_up`, the
-            # self-update helper's rule): that is the best sign the swap
+            # Only when `name` stays up (`selfupdate.stays_up`: half a
+            # minute running, no restart, not unhealthy — shorter than the
+            # self-update helper's own watch): that is the best sign the swap
             # finished and the backup is not the copy someone still
             # needs — not a proof; a new container can still die later.
             # "`name` is there" was taken for it, and
@@ -371,7 +372,7 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             # for most of its life (delta audit of 3.0; measured on Docker
             # 29.5.3 and Podman 4.9.3, `stays_up`), as does a running new
             # container whose healthcheck says `unhealthy`. So this
-            # watches for up to ALIVE_SECONDS. Otherwise both stay, said
+            # watches for ALIVE_SECONDS. Otherwise both stay, said
             # as for a kept note; no answer keeps the note for the next
             # start. And only the name from our own in-flight note
             # — this never goes looking for `*_old` containers in general,
@@ -410,9 +411,9 @@ def recover_interrupted_update(config, backend, t=None, host=None,
         # A rename that did not come back with exit 0 is looked at once
         # (F7 Nachtrag). Any non-zero exit read as "could not be
         # restored" and the note went — also where the link dropped after
-        # the rename went through (ssh's 255, which the CLI reports as
-        # its own exit 1 or 125, `hostcheck.link_lost`) or the answer timed
-        # out: `name` was back, stopped, and nothing looked again
+        # the rename went through (Docker's exit 1 with ssh's 255 in its
+        # words, Podman's 125 with its own, `hostcheck.link_lost`) or the
+        # answer timed out: `name` was back, stopped, and nothing looked again
         # (measured with the stand-in daemon of test_rollback_flap.py).
         try:
             r = backend.rename(old_name, name, timeout=15)
@@ -507,8 +508,8 @@ def _kept_alone(config, backend, rec, age, label, _t, host, path):
     and got no answer.
 
     A non-zero exit is not always the daemon's answer: the link can fail
-    fast (ssh's 255, which the CLI reports as its own exit 1 or 125,
-    `hostcheck.link_lost`). Read as one, an inspect the link refused
+    fast (Docker's exit 1 with ssh's 255 in its words, Podman's 125 with
+    its own, `hostcheck.link_lost`). Read as one, an inspect the link refused
     made a running `<name>` "left stopped … started again", and a start
     that went through before the link dropped made it "not started again
     — it needs a hand" while it ran (review of ad61870, measured with
@@ -555,8 +556,8 @@ def _running(backend, name):
     """Does `name` run, by the daemon's own answer? True; False, also
     where the daemon says there is no such container; None where the
     host does not say — no answer in time, or any other refusal (a link
-    that fails fast: the CLI exits 1 or 125 with ssh's 255 in its
-    words)."""
+    that fails fast: Docker exits 1 with ssh's 255 in its words, Podman
+    125 with its own)."""
     try:
         r = backend.run(["inspect", "--format", "{{.State.Running}}", name],
                         timeout=30)

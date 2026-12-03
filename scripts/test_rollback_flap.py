@@ -1747,10 +1747,12 @@ check("F9 P06: a dependent whose look after the stop is refused by the link "
 # P05: the stop and the kill both reach the daemon and ssh exits 255 on
 # each. It said "Couldn't stop container: stop+kill both failed", which
 # reads as still running; `web` was stopped, no note, the next start said
-# nothing.
+# nothing. (Since F13 a stop that comes back in the link's words is
+# looked at before any kill — below; the kill here follows a stop whose
+# answer timed out.)
 data = tempfile.mkdtemp(prefix="f9-p5-")
 try:
-    d = Flaky({("stop", "web"): "reply255", ("kill", "web"): "reply255"})
+    d = Flaky({("stop", "web"): "reply", ("kill", "web"): "reply255"})
     _ok, _msg = update_on(d, data)
     _kept = bool(notes(data))
     _said = start_on(d, data)
@@ -1790,7 +1792,7 @@ finally:
 # runs — the stop went through.
 data = tempfile.mkdtemp(prefix="f12-s2-podman-")
 try:
-    d = Flaky({("stop", "web"): "reply255"}, refuse={("kill", "web")},
+    d = Flaky({("stop", "web"): "reply"}, refuse={("kill", "web")},
               refuse_err={("kill", "web"): PODMAN_DROPPED})
     _ok, _msg = update_on(d, data)
     _kept = bool(notes(data))
@@ -1807,7 +1809,7 @@ for _how, _words in (
                    "is in state exited: container state improper")):
     data = tempfile.mkdtemp(prefix="f12-s2-notrunning-")
     try:
-        d = Flaky({("stop", "web"): "reply255"},
+        d = Flaky({("stop", "web"): "reply"},
                   refuse={("kill", "web")} if _words else (),
                   refuse_err={("kill", "web"): (125, _words)} if _words
                   else None)
@@ -1818,6 +1820,115 @@ for _how, _words in (
               _ok is True and d.runs(NEW) == ["web"] and not notes(data),
               f"returned {(_ok, _msg)!r}, notes {notes(data)}, "
               f"names {d.state}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# F13: every word `hostcheck.link_lost` reads, driven through a kill
+# after a stop whose answer timed out. Each stand-in for a lost link so
+# far carried "error during connect" with ssh's "Connection … closed", or
+# Podman's words, and the Docker words, the TCP and socket words and the
+# "closed" pattern could each go with the suite green (delta audit over
+# F12). The shapes as measured on 03.12.2026 (Docker CLI 29.5.3, Podman
+# 4.9.3: `-H tcp://127.0.0.1:1`, `-H unix:///…` with no socket there,
+# `-H ssh://127.0.0.1:1`); ssh's own line alone for the pattern.
+for _how, _rc, _words in (
+        ("Docker over ssh, the port refused", 1, dropped(LINK_SSH)[1]),
+        ("Docker over TCP, nothing listening", 1,
+         "Cannot connect to the Docker daemon at tcp://nas:2375. Is the "
+         "docker daemon running?"),
+        ("Docker on a socket that is not there", 1,
+         "failed to connect to the docker API at unix:///run/nas.sock; "
+         "check if the path is correct and if the daemon is running: dial "
+         "unix /run/nas.sock: connect: no such file or directory"),
+        ("ssh's own line for a dropped connection", 255, DROP)):
+    data = tempfile.mkdtemp(prefix="f13-words-")
+    try:
+        d = Flaky({("stop", "web"): "reply"}, refuse={("kill", "web")},
+                  refuse_err={("kill", "web"): (_rc, _words)})
+        _ok, _msg = update_on(d, data)
+        check(f"F13: a kill that comes back in the link's words ({_how}) is "
+              f"no answer — `web` may be stopped, a note is kept",
+              _ok is False and "may be stopped or still running" in str(_msg)
+              and bool(notes(data)),
+              f"msg {_msg!r}, notes {notes(data)}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# F13: a stop that comes back in the link's words went straight into a
+# kill: a stop the link refused never reached the daemon, and once the
+# link was back `web` got SIGKILL without a SIGTERM, "killed after stop
+# timeout" (delta audit over F12). It looks first now.
+for _how, _cuts, _refuse, _after, _want in (
+        ("refused by the link, `web` still runs: the stop once more, no kill",
+         {}, {("stop", "web")}, None, "updated"),
+        ("gone through, its answer lost: `web` is stopped, no kill",
+         {("stop", "web"): "reply255"}, set(), None, "updated"),
+        ("refused, and the look gets no answer either: no kill, a note",
+         {}, {("stop", "web")}, {("stop", "web"): {("inspect", "web"):
+                                                    "reply255"}}, "kept")):
+    data = tempfile.mkdtemp(prefix="f13-stop-")
+    try:
+        d = Flaky(_cuts, refuse=_refuse, after=_after,
+                  refuse_err={("stop", "web"): dropped(LINK_SSH, "stop")})
+        _ok, _msg = update_on(d, data)
+        _kills = [c for c in d.calls if c[0] == "kill"]
+        if _want == "updated":
+            _good = _ok is True and d.runs(NEW) == ["web"] and not _kills
+        else:
+            _good = (_ok is False and not _kills and bool(notes(data))
+                     and "may be stopped or still running" in str(_msg))
+        check(f"F13: a stop {_how}", _good,
+              f"returned {(_ok, _msg)!r}, calls {d.calls}, names {d.state}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+# The stop that went again after the link came back is a real stop.
+data = tempfile.mkdtemp(prefix="f13-stop2-")
+try:
+    d = Flaky(refuse={("stop", "web")},
+              refuse_err={("stop", "web"): dropped(LINK_SSH, "stop")})
+    _ok, _msg = update_on(d, data)
+    check("F13: …and that `web` got its stop twice, the second one answered",
+          [c for c in d.calls if c[0] == "stop"] == [("stop", "web")] * 2,
+          f"calls {d.calls}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# F13: a dependent whose stop the link refused, its rename's answer lost
+# and the look after it too. The message said "`web` is stopped" for a
+# container the stop never reached (delta audit over F12); and it was
+# English only, beside refusals in the reader's language.
+for _lang, _stop_ok in (("en", False), ("de", False), ("en", True)):
+    data = tempfile.mkdtemp(prefix="f13-dep-")
+    try:
+        _after = {("rename", "web"): {("inspect", "web_old"): "lost"}}
+        if not _stop_ok:
+            _after[("stop", "web")] = {("inspect", "web"): "lost"}
+        d = Flaky({("rename", "web"): "reply255"},
+                  refuse=set() if _stop_ok else {("stop", "web")},
+                  refuse_err={("stop", "web"): dropped(LINK_SSH, "stop")},
+                  after=_after)
+        d.data = data
+        _tt = get_translator(_lang)
+        _ok, _msg = dependent_on(d, patch=lambda c, _l=_lang: setattr(
+            c.config, "language", _l))
+        _state = _tt("dependent_rename_noanswer_stopped" if _stop_ok
+                     else "dependent_rename_noanswer_unstopped",
+                     name="web", old="web_old")
+        _want = _tt("dependent_rename_noanswer", old="web_old", state=_state,
+                    after=_tt("dependent_rename_noanswer_kept"))
+        check(f"F13 ({_lang}): a dependent's rename with no answer, its stop "
+              f"{'answered' if _stop_ok else 'refused by the link'} — the "
+              f"sentence says {'it is stopped' if _stop_ok else 'whether the stop got through is not known'}, in "
+              f"the reader's words",
+              _ok is False and str(_msg) == _want
+              and _want != "dependent_rename_noanswer"
+              and (_lang == "en" or all(
+                  _tt(_k, name="web", old="web_old", state="", after="")
+                  != en(_k, name="web", old="web_old", state="", after="")
+                  for _k in ("dependent_rename_noanswer",
+                             "dependent_rename_noanswer_unstopped",
+                             "dependent_rename_noanswer_kept"))),
+              f"returned {(_ok, _msg)!r}, want {_want!r}, calls {d.calls}")
     finally:
         shutil.rmtree(data, ignore_errors=True)
 
@@ -1979,6 +2090,25 @@ try:
           and ("rename", "web") not in d.calls
           and "as it was before the update" in str(_msg),
           f"msg {_msg!r}, calls {d.calls}")
+    # F13: the start after it, refused or not answered: the sentence
+    # must not say it runs again (delta audit over F12 — the mapping had
+    # no check).
+    for _how, _kw, _after in (
+            ("refused", {"refuse": {("start", "web")}},
+             "update_note_late_not_started"),
+            ("not answered", {"cuts": {("start", "web"): "lost"}},
+             "update_note_late_unknown")):
+        d = Flaky(**_kw)
+        _ok, _msg = update_on(d, blocker,
+                              patch=lambda c: setattr(c, "_note_unwritable",
+                                                      lambda: ""))
+        _want = en("update_note_late", path=blocker, name="web",
+                   after=en(_after))
+        check(f"F13: …a `web` whose start after it is {_how} — the sentence "
+              f"says so, not that it runs again",
+              _ok is False and str(_msg) == _want
+              and en("update_note_late_runs") not in str(_msg),
+              f"msg {_msg!r}, want {_want!r}")
 finally:
     shutil.rmtree(data, ignore_errors=True)
 # The other way: a folder that takes the note — the update goes through.
@@ -2039,12 +2169,11 @@ finally:
     shutil.rmtree(data, ignore_errors=True)
 
 # F12: a full data directory. The refusal said "can't write my note"
-# without the cause, and the engine's cleanup — which looks for "no space
-# left" in English words — never ran for it. The cause is said now, and
-# the refusal carries `no_space` for the engine (test_disk_pressure).
+# without the cause. The cause is said now — in the reader's words, with
+# what to do — and since F13 it starts no cleanup (test_disk_pressure).
 import errno                                                # noqa: E402
-for _code, _key, _space in ((errno.ENOSPC, "update_note_nospace", True),
-                            (errno.EROFS, "update_note_unwritable", False)):
+for _code, _key in ((errno.ENOSPC, "update_note_nospace"),
+                    (errno.EROFS, "update_note_unwritable")):
     data = tempfile.mkdtemp(prefix="f12-m2-")
     _real_fsync = os.fsync
 
@@ -2058,17 +2187,97 @@ for _code, _key, _space in ((errno.ENOSPC, "update_note_nospace", True),
         finally:
             os.fsync = _real_fsync
         check(f"F12: a note that cannot be written for {errno.errorcode[_code]}"
-              f" — {_key}, {'with' if _space else 'without'} the no-space "
-              f"mark, nothing touched",
+              f" — {_key}, nothing touched",
               _ok is False and str(_msg) == en(_key, name="web", path=data)
               and en(_key, name="web", path=data) != _key
-              and bool(getattr(_msg, "no_space", False)) is _space
               and not _touched(d) and d.runs(ORIG) == ["web"],
-              f"msg {_msg!r}, no_space "
-              f"{getattr(_msg, 'no_space', None)}, touched {_touched(d)}")
+              f"msg {_msg!r}, touched {_touched(d)}")
     finally:
         os.fsync = _real_fsync
         shutil.rmtree(data, ignore_errors=True)
+
+# F13: the note right before the rename, on a disk that filled up after
+# the probe: the late refusal said "couldn't be written" without the
+# cause the early one names (delta audit over F12). It names it now, and
+# says what to do; `web` is started again as before.
+import update_checker as _uc_mod                            # noqa: E402
+for _code, _key in ((errno.ENOSPC, "update_note_late_nospace"),
+                    (errno.EROFS, "update_note_late")):
+    data = tempfile.mkdtemp(prefix="f13-late-")
+    _real_aw = None
+
+    def _late_full(c, _c=_code):
+        c._note_unwritable = lambda: ""
+        import container_store as _cs
+
+        def _boom(*a, **k):
+            raise OSError(_c, os.strerror(_c))
+        c._restore_aw = (_cs, _cs.atomic_write_json)
+        _cs.atomic_write_json = _boom
+    _cap = []
+    try:
+        d = Flaky()
+        _ok, _msg = update_on(d, data,
+                              patch=lambda c: (_late_full(c), _cap.append(c)))
+    finally:
+        for _c in _cap:
+            _cs, _f = _c._restore_aw
+            _cs.atomic_write_json = _f
+        shutil.rmtree(data, ignore_errors=True)
+    _want = en(_key, path=data, name="web", after=en("update_note_late_runs"))
+    check(f"F13: a note that fails right before the rename for "
+          f"{errno.errorcode[_code]} — {_key}, `web` not renamed and "
+          f"started again",
+          _ok is False and str(_msg) == _want and _want != _key
+          and ("rename", "web") not in d.calls and d.runs(ORIG) == ["web"],
+          f"msg {_msg!r}, want {_want!r}, calls {d.calls}")
+
+# F13: a refusal before anything was touched carries no "rebuilt from its
+# inspect data … missing on the new container" note: there is no new
+# container (delta audit over F12, #39 — the compose fallback appended
+# it to the refusal, because the losses were worked out before it).
+_real_losses = _uc_mod.compose_fallback_losses
+_uc_mod.compose_fallback_losses = lambda *a, **k: ["cap_add"]
+try:
+    for _how in ("held by a kept note", "note unwritable",
+                 "note fails right before the rename"):
+        data = tempfile.mkdtemp(prefix="f13-loss-")
+        blocker = os.path.join(data, "notadir")
+        open(blocker, "w").close()
+        _cap = []
+
+        def _grab(c, _h=_how):
+            _cap.append(c)
+            if _h == "note fails right before the rename":
+                c._note_unwritable = lambda: ""
+        try:
+            d = Flaky()
+            if _how == "held by a kept note":
+                d.state = {"web": ["running", NEW], "web_old": ["exited", ORIG]}
+                kept_note(data, id=ORIG, ran=True, failed=True)
+                blocker = data
+            _ok, _msg = update_on(d, blocker, patch=_grab)
+            _note = _cap[0]._fallback_loss_note() if _cap else "?"
+        finally:
+            shutil.rmtree(data, ignore_errors=True)
+        check(f"F13: a refusal ({_how}) leaves no rebuild-losses note for "
+              f"the compose fallback to append",
+              _ok is False and _note == "",
+              f"msg {_msg!r}, losses note {_note!r}")
+    # The other way: an update that did rebuild still names what it lost.
+    data = tempfile.mkdtemp(prefix="f13-loss-ok-")
+    _cap = []
+    try:
+        d = Flaky()
+        _ok, _msg = update_on(d, data, patch=_cap.append)
+        _note = _cap[0]._fallback_loss_note() if _cap else ""
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+    check("F13, other way: an update that rebuilt still names what the "
+          "rebuild dropped",
+          _ok is True and "cap_add" in _note, f"ok {_ok}, note {_note!r}")
+finally:
+    _uc_mod.compose_fallback_losses = _real_losses
 
 # P04: a later dependent recreate that went through left the note an
 # earlier, failed one kept; `web`, stopped by hand afterwards, was started

@@ -137,7 +137,9 @@ def _checker(host):
     c._container_exists = lambda n: n in host.exists
     c._rename_container = lambda src, dst, unknown=False: (
         host.rename(src, dst).returncode == 0)
-    c._stop_container = lambda n: host.stop(n)
+    # `(ok, detail)`, as the real one answers; the recreate reads `ok`
+    # since F13.
+    c._stop_container = lambda n: (host.stop(n).returncode == 0, "stopped")
     c._get_image_defaults = lambda img: {}
     c._image_config = lambda img: {}
     c._cgroup_version = lambda backend: 2

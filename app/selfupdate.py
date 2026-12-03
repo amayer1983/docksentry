@@ -1282,23 +1282,44 @@ def rollback_message(t, note, running, log_text="", skipped=False):
     return text
 
 
-def mark_rolled_back(path, note):
+def mark_rolled_back(path, note, container=None, old=None):
     """The history row of a self-update that was rolled back (F8): the
     last self-update row still claiming success — `→ ?`, or `→ v…` if
     the new version got as far as filling it in — is marked failed and
     ends in " — rolled back", which the weekly report counts. Until F8
     the next start filled in its own version, and the history showed a
-    successful `vX → vX`. True when it wrote. Never raises."""
+    successful `vX → vX`. True when it wrote. Never raises.
+
+    With `container` and `old` (the take-back of `<n>_old`), only the
+    row of that very self-update: the newest self-update row of
+    `container`, from v`old` to `?` or to the version the note names.
+    Anything else is left alone — the take-back marked a weeks-old
+    success as rolled back (delta audit over F12)."""
     from container_store import (read_history, path_lock,
                                  atomic_write_json, HISTORY_KEEP)
     if not path or not os.path.exists(path):
         return False
     pat = re.compile(r"\(selfupdate (v\S+) → (?:\?|v\S+)\)$")
+    strict = container is not None
+    to = re.compile(r"→ (\?|v\S+)\)$")
     try:
         with path_lock(path):
             history = read_history(path)
             for entry in reversed(history):
                 detail = entry.get("detail") or ""
+                if strict:
+                    # The newest self-update row of `container` is the
+                    # only one this can be.
+                    if (entry.get("container") != container
+                            or not isinstance(detail, str)
+                            or "(selfupdate v" not in detail):
+                        continue
+                    m = pat.search(detail)
+                    if (not m or entry.get("success") is not True
+                            or m.group(1) != f"v{old}"
+                            or to.search(detail).group(1) not in (
+                                "?", _not_alive_name(note))):
+                        return False
                 if (entry.get("success") is True and isinstance(detail, str)
                         and pat.search(detail)):
                     entry.update(success=False, detail=pat.sub(
@@ -1465,6 +1486,122 @@ def helper_watching(config, own_name, run=None):
         except OSError:
             text, mtime = "", 0.0
     return helper_still_watching(text, mtime, running=running)
+
+
+#: Where a start inside the watch keeps who asked for the self-update
+#: (`keep_watch_reply`), in the data directory.
+WATCH_REPLY_NAME = "selfupdate_watch_reply.json"
+
+#: Words after the watch line that are the watch's end: kept, rolled
+#: back, or a recreate that failed outright.
+_WATCH_ENDS = (HELPER_KEPT_LINE, HELPER_NOT_UP_LINE, HELPER_NOANSWER_LINE,
+               "rolling back")
+
+
+def cut_off_watch(config):
+    """The id of the new container a self-update helper was watching when
+    it went away without a verdict, from its log; "" for anything else.
+
+    The helper writes its watch line, then `docker run -d` writes the
+    new container's id under it (the full 64 hex on a line of its own,
+    measured with Docker 29.5.3 and Podman 4.9.3), and nothing else
+    comes until the verdict (`build_script`). A log that ends there is a
+    watch a reboot or a Docker restart cut off. Only that, with the id
+    of the very container that is `<n>` now, lets `<n>_old` take the
+    version back (delta audit over F12): a `<n>_old` Podman keeps at
+    its restart policy came up at later boots and took back a good `<n>`
+    that restarted once inside its half minute."""
+    path = getattr(config, "selfupdate_helper_log", None)
+    if not path:
+        return ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    at = text.rfind(HELPER_WATCH_LINE)
+    if at < 0:
+        return ""
+    rest = text[at + len(HELPER_WATCH_LINE):]
+    if any(word in rest for word in _WATCH_ENDS):
+        return ""
+    for line in rest.splitlines():
+        line = line.strip()
+        if line:
+            return line if re.fullmatch(r"[0-9a-f]{64}", line) else ""
+    return ""
+
+
+def same_container(a, b):
+    """Whether two container ids name the same container: equal, or one
+    the other's start (12 hex at least)."""
+    a, b = str(a or "").strip(), str(b or "").strip()
+    if len(a) < 12 or len(b) < 12:
+        return False
+    return a.startswith(b) or b.startswith(a)
+
+
+def _watch_reply_path(config):
+    return os.path.join(getattr(config, "data_dir", "") or ".",
+                        WATCH_REPLY_NAME)
+
+
+def keep_watch_reply(config, reply_to):
+    """Keep who asked for the self-update, for the start that may take
+    the version back (`watch_reply`). Called by every start once it has
+    read the self-update marker, which it removes: inside a helper's
+    watch (`cut_off_watch` names the container watched) and with a
+    private ask, who asked is written down under that id; anything else
+    drops what an earlier start kept. Without it the take-back after a
+    reboot told the Discord channels what a private /selfupdate kept
+    from them (delta audit over F12). Never raises."""
+    path = _watch_reply_path(config)
+    try:
+        cid = cut_off_watch(config)
+        if cid and isinstance(reply_to, dict) and reply_to:
+            from container_store import atomic_write_json
+            atomic_write_json(path, {"id": cid, "reply_to": reply_to})
+        elif os.path.exists(path):
+            os.unlink(path)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not keep who asked for the self-update "
+              f"(non-fatal): {e}")
+
+
+def watch_reply(config, cid):
+    """Who asked for the self-update whose watch of `cid` was cut off,
+    as a start inside it kept it (`keep_watch_reply`); None when nobody
+    asked in private, or what was kept is about another container."""
+    try:
+        with open(_watch_reply_path(config), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not same_container(data.get("id"), cid):
+        return None
+    reply = data.get("reply_to")
+    if isinstance(reply, dict) and reply:
+        return reply
+    return None
+
+
+def close_cut_off_watch(config):
+    """The pair a cut-off watch left is settled: its log goes, printed
+    once, and so does who asked. A later `<n>_old` finds no proof then
+    (`cut_off_watch`). Never raises."""
+    path = getattr(config, "selfupdate_helper_log", None)
+    for p in (path, _watch_reply_path(config)):
+        if not p or not os.path.exists(p):
+            continue
+        try:
+            if p == path:
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    print("Self-update helper log, its watch cut off:\n"
+                          + f.read().strip()[-900:])
+            os.unlink(p)
+        except OSError as e:
+            print(f"Could not clear the cut-off self-update watch "
+                  f"(non-fatal): {e}")
 
 
 #: How often an update held by `wait_while_watching` asks again.
@@ -1641,13 +1778,19 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
     """Does `name` stay up? `(True, "")`, `(False, why)` or `(None,
     "noanswer")`, with `why` one of the helper's words (`VERDICTS`).
 
-    The helper's rule (`_alive_check`), asked by the start instead of
-    the helper: up when it runs for `seconds` with its RestartCount and
-    StartedAt as at the first look, and its healthcheck never
-    `unhealthy` — `healthy` is up at once, a check that has not decided
-    by the end is no verdict. Any look that is not `running`
-    (`restarting` included) is not up, and so is "no such container".
-    A look the daemon does not answer is not known.
+    Asked by the start, where the helper was cut off. Not the helper's
+    rule (`_alive_check`), which waits up to `health_wait()` for a
+    healthcheck's verdict and wants a RestartCount of 0: this one
+    watches for `seconds` and no longer. Up when, over the whole of that
+    window, every look reads `running` with RestartCount and StartedAt
+    as at the first look and a healthcheck that is not `unhealthy`.
+    `healthy` ends nothing early: a loop whose check passes inside each
+    short life read as up at its first look (delta audit over F12). A
+    check still `starting` at the end is no verdict, so such a container
+    counts as up here where the helper would have waited longer. Any
+    look that is not `running` (`restarting` included) is not up, and
+    so is "no such container". A look the daemon does not answer is not
+    known.
 
     One look was not enough. A container in a restart loop reads as
     `running`, Restarting false, for most of its life: measured on
@@ -1698,8 +1841,6 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
             return False, "restarted"
         if health == "unhealthy":
             return False, "unhealthy"
-        if health == "healthy":
-            return True, ""
         if clock() - start >= seconds or looks >= most:
             return True, ""
         sleep(interval)

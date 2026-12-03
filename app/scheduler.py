@@ -420,10 +420,16 @@ class Scheduler:
 
     def _resume_deferred_check(self):
         """If a deferred-check marker exists and is fresh, run check_all
-        immediately on a background thread. The marker is removed once a
-        self-update helper no longer watches this version, before the
-        pass runs, so a failed run doesn't loop forever; a stale or
-        unreadable one at once.
+        immediately on a background thread. The marker is removed once
+        `selfupdate.wait_while_watching` returns, before the pass runs,
+        so a failed run doesn't loop forever; a stale or unreadable one
+        at once. That wait ends when no helper watches this version any
+        more, but also at its cap (HEALTH_WAIT_MAX + 120 s) or when the
+        question fails — a helper still watching then may roll back
+        later, and the version it goes back to finds no marker. A
+        process that ends inside the wait leaves the marker; the next
+        start does not take it for a self-update restart by that alone
+        (`main`, delta audit over F12).
 
         ALSO claims the current minute via `self._resumed_minute` so the
         main scheduler loop in _run() skips its cron-tick for the same
@@ -480,7 +486,8 @@ class Scheduler:
                 # The marker goes only now. Removed before the wait, a
                 # helper that rolled this version back during it left the
                 # version it went back to without the pass (delta audit
-                # of 3.0): that start finds the marker and runs it.
+                # of 3.0): that start finds the marker and runs it — as
+                # long as the rollback came within the wait.
                 try:
                     os.remove(path)
                 except OSError:
