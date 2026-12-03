@@ -1747,6 +1747,15 @@ checks["Should-fix: a remove with no answer and no answer whether ds is "
     and safe(lambda: _lost["rolled_back"]["take_back_refused"] is True
              and _lost["rolled_back"]["noanswer"] is True
              and r["daemon"].c["ds_old"]["policy"] == "always"))
+# docs/updates.md tells a reader to start the one the log names; here no
+# rename was tried and ds (the looping new one) is still there, so the
+# hint must name ds_old alone (should-fix over 0b449ea).
+_hint = [ln for ln in r["out"].splitlines() if "starts it." in ln]
+checks["Should-fix: …and its log names `docker start ds_old` alone, not "
+       "ds, which is still there"] = (
+    len(_hint) == 1 and "`docker start ds_old`" in _hint[0]
+    and "`docker start ds`" not in _hint[0]
+    and safe(lambda: r["daemon"].c["ds"]["Id"] == NEW_ID))
 r = start("ds_old", sibling=False, full=True,
           prep=(no_marker, cut_log(), _note_as(_lost)))
 checks["Should-fix: …ds_old's next start says it, to who asked alone"] = (

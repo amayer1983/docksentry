@@ -17860,6 +17860,13 @@ GUARDED = [
      '        start_it = (f"`docker start {result.get(\'name\')}` (or "\n',
      '        start_it = (f"`docker start {now}` (or "\n',
      'test_selfupdate_one_instance.py'),
+    # Should-fix over 0b449ea: after a remove with no answer no rename
+    # was tried, and the hint docs/updates.md points to names <n>_old.
+    ('Should-fix: after a remove with no answer the hint names <n>_old alone, not the <n> still there',
+     'app/single_instance.py',
+     '    start_it = f"`docker start {now}`"\n',
+     '    start_it = f"`docker start {result.get(\'name\') or now}`"\n',
+     'test_selfupdate_one_instance.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
