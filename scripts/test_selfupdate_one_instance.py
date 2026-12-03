@@ -119,6 +119,12 @@ class Daemon(container_backend.ContainerBackend):
         if self.silent:
             raise subprocess.TimeoutExpired(args, timeout or 10)
         verb = args[0]
+        # `dark:<verb>`: once <verb> was asked, no inspect gets an answer
+        # (should-fix batch).
+        if verb == "inspect" and any(
+                f"dark:{v}" in self.refuse and self.verbs(v)
+                for v in ("rm", "rename")):
+            raise subprocess.TimeoutExpired(args, timeout or 10)
         if verb == "inspect":
             rest, fmt = args[1:], None
             if rest[:1] in (["--format"], ["-f"]):
@@ -193,6 +199,10 @@ class Daemon(container_backend.ContainerBackend):
                           f"stop the container before removing or force "
                           f"remove\n")
             del self.c[name]
+            # `lost:<verb>`: done, but the answer never comes (should-fix
+            # batch).
+            if "lost:rm" in self.refuse:
+                raise subprocess.TimeoutExpired(args, timeout or 10)
             return CP(0, args[-1] + "\n")
         if f"silent:{verb}" in self.refuse:
             raise subprocess.TimeoutExpired(args, timeout or 10)
@@ -201,6 +211,8 @@ class Daemon(container_backend.ContainerBackend):
             if c is None or args[2] in self.c:
                 return CP(1, "", "Error response from daemon: rename\n")
             self.c[args[2]] = self.c.pop(name)
+            if "lost:rename" in self.refuse:
+                raise subprocess.TimeoutExpired(args, timeout or 10)
             return CP(0, "")
         if verb in ("rm", "rename", "kill", "start", "run", "restart"):
             return CP(1, "", f"the stand-in refuses {verb}\n")
@@ -1689,6 +1701,99 @@ checks["F14 review, other way: a take-back with no stop in it leaves no "
        "note and no policy change"] = (
     took_back(r) and r["note"] is None
     and not r["daemon"].verbs("update"))
+
+# Should-fix batch over aef95b2 — a remove or a rename with no answer
+# may still have gone through. The take-back took the silence as "not
+# done": after a remove that went through it said "no answer" and ran on
+# as ds_old beside nothing, and after a rename that went through it said
+# the rename was not confirmed. With a stop in the take-back it was
+# worse: a remove with no answer left no note and no policy, and a lost
+# rename left the note under ds_old, which ds's start threw away. Now
+# the daemon is asked once more whether the container is there.
+r = start("ds_old", sibling=True, sibling_looping=True, refuse={"lost:rm"},
+          full=True, prep=cut_log())
+checks["Should-fix: a remove with no answer that went through: the "
+       "take-back goes on, ds_old takes the name and says it went back"] = (
+    r["error"] is None and took_back(r) and any(_ROLLED in m
+                                                for m in r["told"])
+    and not any(_NOANS in m for m in r["told"]))
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"lost:rm"}, term_on="rm", my_policy="no",
+          prep=(cut_log(), asked(_who)))
+checks["Should-fix: …with a stop in it, the take-back is left for the "
+       "next start as ds, with ds's restart policy"] = (
+    r["exit"] == 0 and safe(lambda: r["daemon"].c["ds"]["Id"] == OLD_ID
+                            and r["daemon"].c["ds"]["policy"] == "always")
+    and (r["note"] or {}).get("name") == "ds"
+    and safe(lambda: r["note"]["rolled_back"]["rolled_back"] is True
+             and r["note"]["rolled_back"]["reply_to"] == _who))
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"silent:rm"}, term_on="rm", my_policy="no",
+          prep=(cut_log(), asked(_who)))
+checks["Should-fix, other way: a remove with no answer, ds still there, a "
+       "stop in it: ds_old exits, no note, its policy as ds's start left "
+       "it"] = (
+    r["exit"] == 0 and r["note"] is None and not r["daemon"].verbs("update")
+    and safe(lambda: r["daemon"].c["ds"]["Id"] == NEW_ID
+             and r["daemon"].c["ds_old"]["policy"] == "no"))
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"silent:rm", "dark:rm"}, term_on="rm", my_policy="no",
+          prep=(cut_log(), asked(_who)))
+_lost = r["note"]
+checks["Should-fix: a remove with no answer and no answer whether ds is "
+       "still there, a stop in it: the no-answer sentence is left for the "
+       "next start, and ds_old gets ds's restart policy"] = (
+    r["exit"] == 0 and (_lost or {}).get("name") == "ds_old"
+    and safe(lambda: _lost["rolled_back"]["take_back_refused"] is True
+             and _lost["rolled_back"]["noanswer"] is True
+             and r["daemon"].c["ds_old"]["policy"] == "always"))
+r = start("ds_old", sibling=False, full=True,
+          prep=(no_marker, cut_log(), _note_as(_lost)))
+checks["Should-fix: …ds_old's next start says it, to who asked alone"] = (
+    r["error"] is None and r["reached"] and _private_to(r, _NOANS)
+    and not any(EN0("startup_hard_kill") in m for m in r["told"]))
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"lost:rename"}, full=True, prep=cut_log())
+checks["Should-fix: a rename with no answer that went through: the start "
+       "says it runs as ds again, not that the rename was not "
+       "confirmed"] = (
+    r["error"] is None and took_back(r)
+    and any(_ROLLED in m for m in r["told"])
+    and not any(_unren in m for m in r["told"]))
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"lost:rename"}, term_on="rm", my_policy="no",
+          prep=(cut_log(), asked(_who)))
+_ren = r["note"]
+checks["Should-fix: …with a stop in it, the note is under ds, and ds gets "
+       "ds's restart policy"] = (
+    r["exit"] == 0 and (_ren or {}).get("name") == "ds"
+    and safe(lambda: r["daemon"].c["ds"]["Id"] == OLD_ID
+             and r["daemon"].c["ds"]["policy"] == "always"))
+r = start("ds", sibling=False, full=True, prep=(no_marker, _note_as(_ren)))
+checks["Should-fix: …and ds's next start says it went back"] = (
+    r["error"] is None and r["reached"] and _private_to(r, _ROLLED))
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"silent:rename", "dark:rename"}, term_on="rm",
+          my_policy="no", prep=(cut_log(), asked(_who)))
+_unk = r["note"]
+checks["Should-fix: a rename with no answer either way, a stop in it: the "
+       "note is under ds_old and ds both"] = (
+    r["exit"] == 0 and (_unk or {}).get("name") == "ds_old"
+    and (_unk or {}).get("or_name") == "ds")
+r = start("ds", sibling=False, full=True, prep=(no_marker, _note_as(_unk)))
+checks["Should-fix: …the next start as ds says it runs as ds again"] = (
+    r["error"] is None and r["reached"] and _private_to(r, _ROLLED))
+r = start("ds_old", sibling=False, full=True,
+          prep=(no_marker, cut_log(), _note_as(_unk)))
+checks["Should-fix: …the next start as ds_old says the rename was not "
+       "confirmed"] = (
+    r["error"] is None and r["reached"] and _private_to(r, _unren))
+r = start("ds", sibling=True, sibling_running=False, full=True,
+          prep=(no_marker, _note_as(_unk)))
+checks["Should-fix, other way: …a ds beside a ds_old that is still there "
+       "is another container: nothing said about a take-back"] = (
+    r["error"] is None and r["reached"] and _unk is not None
+    and not any(_ROLLED in m or _unren in m for m in r["told"]))
 
 # H — the start a rollback brought back is a self-update restart, both
 # kinds: the helper's rollback and the take-back. Each term of

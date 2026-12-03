@@ -102,6 +102,15 @@ def _inspect(run, name):
     raise _NoAnswer(f"inspect {name}: {said.strip()[:200]}")
 
 
+def _there(run, name):
+    """Whether the daemon has a container called `name`; None when it
+    does not answer."""
+    try:
+        return _inspect(run, name) is not None
+    except _NoAnswer:
+        return None
+
+
 def _state(ins):
     st = (ins or {}).get("State") or {}
     return bool(st.get("Running")), bool(st.get("Restarting"))
@@ -136,7 +145,8 @@ def _write_note(config, name, old, restart_off, clock):
 def take_note(config, name, clock=time.time):
     """The note a stepped-down `<name>_old` left, read and removed; None
     when there is none, it is about another pair, or older than
-    NOTE_TRUST_SECONDS."""
+    NOTE_TRUST_SECONDS. A take-back whose rename got no answer either
+    way names both names (`or_name`, `_left_for_next_start`)."""
     path = note_path(config)
     if not os.path.exists(path):
         return None
@@ -149,7 +159,8 @@ def take_note(config, name, clock=time.time):
         os.unlink(path)
     except OSError:
         pass
-    if not isinstance(data, dict) or data.get("name") != name:
+    if not isinstance(data, dict) or name not in (
+            data.get("name"), data.get("or_name")):
         return None
     try:
         if clock() - float(data.get("ts")) > NOTE_TRUST_SECONDS:
@@ -202,7 +213,9 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
       version back (`_take_back`). `renamed` False or None: I may still
       run as `<n>_old` (`running`). `reply_to`: who asked in private.
       Also the start after a take-back a stop cut short of its sentence:
-      the note then holds the result (`_left_for_next_start`).
+      the note then holds the result (`_left_for_next_start`), and a
+      rename nobody could confirm then is decided by the name I start
+      under.
     - `{"take_back_refused": True, "name", "old", "new", ...}`: the same,
       but the daemon would not remove `<n>`; I start beside it as
       `<n>_old`.
@@ -328,10 +341,22 @@ def _check(config, backend, inspect_self, clock):
     # one older than the helper's longest watch, and the proof went with
     # it while `<n>` was still looping.
     result = {}
+    if note and note.get("name") != mine and other and (
+            note.get("or_name") == mine):
+        # Read under the other name of a rename nobody could confirm,
+        # and the container under the first name is still there: the
+        # rename did not happen, I am another `<n>`, it is not mine.
+        note = None
     if note and isinstance(note.get("rolled_back"), dict):
         # A take-back a stop cut short of its sentence
         # (`_left_for_next_start`): said now, as it would have been.
+        # It holds a remove with no answer too (`take_back_refused`).
         result = dict(note["rolled_back"])
+        if result.get("rolled_back") and result.get("renamed") is None:
+            # Nobody could tell then whether the rename went through;
+            # the name I start under tells now (`running` is `<n>_old`
+            # already).
+            result["renamed"] = mine == result.get("name")
     elif note:
         result = {"stopped": True,
                   "restart_off": bool(note.get("restart_off")),
@@ -454,20 +479,24 @@ def _take_back(config, run, mine, base, other, why):
     Who asked in private comes with both ends (`reply_to`), read before
     anything is touched: what the new version's start kept
     (`selfupdate.watch_reply`), or the marker it never read
-    (`selfupdate.marker_reply`). A remove with no answer is
-    `take_back_refused` with `noanswer`.
+    (`selfupdate.marker_reply`). A remove or rename with no answer is
+    asked about once more (`_there`): a remove that went through goes on
+    as one that answered; one not known is `take_back_refused` with
+    `noanswer`. A rename still not known is `renamed` None.
 
     A stop (SIGTERM) is heard here as in the watch before it: until
     the remove is sent I exit at once, nothing touched. From the remove
     on it waits for the end of the take-back — a stop in between left
     no container called `<n>` — and then I exit (delta audit over
     F13), with `<n>`'s restart policy and the take-back left for my
-    next start to say (`_left_for_next_start`, review of 0598f4f)."""
+    next start to say (`_left_for_next_start`, review of 0598f4f). So
+    is a remove with no answer where nobody could say whether `<n>` is
+    still there; one known to be there runs and says the rest."""
     print(f"Single-instance check: I am {mine}, and {base} did not stay up "
           f"({why}) — a self-update whose watch a restart cut off. Going "
           f"back: removing {base}, taking its name.")
     import selfupdate
-    term = {"late": False, "came": False}
+    term = {"late": False, "came": False, "base": None}
 
     def on_term(*_):
         if not term["late"]:
@@ -481,7 +510,12 @@ def _take_back(config, run, mine, base, other, why):
     def heard(result):
         if term["came"]:
             now = result.get("running") or mine
-            if result.get("rolled_back"):
+            # A remove with no answer where nobody could say whether
+            # `<n>` is still there: it may be gone, and I would be the
+            # only Docksentry, down and silent (should-fix batch over
+            # aef95b2). One known to be there runs; it says the rest.
+            if result.get("rolled_back") or (
+                    result.get("noanswer") and term["base"] is None):
                 _left_for_next_start(config, run, now, other, result)
             print(f"Single-instance check: a stop came during the "
                   f"take-back; it is over, so I exit now as {now}.")
@@ -507,9 +541,18 @@ def _take_back(config, run, mine, base, other, why):
                   f"{base}: {(getattr(r, 'stderr', '') or '').strip()[:200]}"
                   f" — starting normally beside it, nothing else touched.")
     except Exception as e:                                  # noqa: BLE001
-        print(f"Single-instance check: no answer to the remove of {base} "
-              f"({e}) — starting normally beside it.")
-        removed, noanswer = False, True
+        # No answer is not "not done": I ask once more. A remove that
+        # went through and was taken for one that did not left me as
+        # `<n>_old` beside nothing, and with a stop in it, down without
+        # a word (should-fix batch over aef95b2).
+        term["base"] = _there(run, base)
+        removed, noanswer = term["base"] is False, term["base"] is not False
+        if removed:
+            print(f"Single-instance check: no answer to the remove of "
+                  f"{base} ({e}), but it is gone — going on.")
+        else:
+            print(f"Single-instance check: no answer to the remove of "
+                  f"{base} ({e}) — starting normally beside it.")
     if not removed:
         # Two Docksentry on one data directory, and only stdout said so
         # (delta audit over F12). The proof stays: the next start tries
@@ -530,9 +573,20 @@ def _take_back(config, run, mine, base, other, why):
                   f"{(getattr(r, 'stderr', '') or '').strip()[:200]} — "
                   f"running on as {mine}.")
     except Exception as e:                                  # noqa: BLE001
-        print(f"Single-instance check: no answer to the rename of {mine} "
-              f"({e}) — running on as {mine} if it did not happen.")
-        renamed = None
+        # Asked once more, as for the remove: no container under my old
+        # name means the rename went through. Taken for "not known", the
+        # start said the rename was not confirmed, and with a stop in it
+        # the note went under a name no next start reads (should-fix
+        # batch over aef95b2).
+        left = _there(run, mine)
+        renamed = None if left is None else not left
+        if renamed:
+            print(f"Single-instance check: no answer to the rename of "
+                  f"{mine} ({e}), but it is {base} now.")
+        else:
+            print(f"Single-instance check: no answer to the rename of "
+                  f"{mine} ({e}) — running on as {mine} if it did not "
+                  f"happen.")
     skipped = selfupdate.remember_refused(config, note)
     try:
         from version import VERSION
@@ -552,9 +606,11 @@ def _take_back(config, run, mine, base, other, why):
 
 
 def _left_for_next_start(config, run, now, other, result):
-    """A stop came during a take-back that went through, and I exit
-    before my start says it: the take-back goes into the note for my
-    next start (`take_note`), and I get the restart policy `<n>` had.
+    """A stop came during a take-back that went through, or whose
+    remove got no answer either way, and I exit before my start says
+    it: the result goes into the note for my next start (`take_note`),
+    under both names when the rename is not known, and I get the
+    restart policy `<n>` had.
     The stop that comes there is mostly `<n>`'s next life stopping me
     (`_stop_old`), which set my policy to `no` first and is gone with
     `<n>` now; Docker 29.5.3 carries a stop through to the kill after
@@ -563,11 +619,14 @@ def _left_for_next_start(config, run, now, other, result):
     exit 137 at 15 s). Without this the only Docksentry left was down,
     had said nothing, and a reboot left it down (review of 0598f4f).
     Never raises."""
+    note = {"name": now, "ts": time.time(), "rolled_back": result}
+    if result.get("rolled_back") and result.get("renamed") is None:
+        # Nobody knows whether I am `<n>` or `<n>_old` now: the next
+        # start reads it under either (`take_note`).
+        note["or_name"] = result.get("name")
     try:
         from container_store import atomic_write_json
-        atomic_write_json(note_path(config),
-                          {"name": now, "ts": time.time(),
-                           "rolled_back": result})
+        atomic_write_json(note_path(config), note)
         print(f"Single-instance check: the take-back is left for my next "
               f"start to say; `docker start {now}` starts it.")
     except Exception as e:                                  # noqa: BLE001
