@@ -300,7 +300,8 @@ def _check(config, backend, inspect_self, clock):
                     # watch, and a stop from `<n>`'s next life that came
                     # in the take-back was ignored (delta audit over
                     # F13). `_take_back` says how it is heard there.
-                    return _take_back(config, run, mine, base, other, why)
+                    return _take_back(config, run, mine, base, other, why,
+                                      me.get("Id"))
             finally:
                 _restore_term(before)
             if up is None:
@@ -463,7 +464,7 @@ def _step_down(config, run, mine, base, clock):
     return {"step_down": True, "restart_off": off, "name": base, "old": mine}
 
 
-def _take_back(config, run, mine, base, other, why):
+def _take_back(config, run, mine, base, other, why, my_id=None):
     """`<n>` did not stay up beside me, `<n>_old`, and the helper log
     proves its watch of this `<n>` was cut off: the helper's rollback,
     done by the start. `<n>` goes (its image stays), I take its name,
@@ -516,7 +517,8 @@ def _take_back(config, run, mine, base, other, why):
             # aef95b2). One known to be there runs; it says the rest.
             if result.get("rolled_back") or (
                     result.get("noanswer") and term["base"] is None):
-                _left_for_next_start(config, run, now, other, result)
+                _left_for_next_start(config, run, now, other, result,
+                                     my_id)
             print(f"Single-instance check: a stop came during the "
                   f"take-back; it is over, so I exit now as {now}.")
             os._exit(0)
@@ -605,7 +607,7 @@ def _take_back(config, run, mine, base, other, why):
                   "exit_unknown": True, "old_ran": True})
 
 
-def _left_for_next_start(config, run, now, other, result):
+def _left_for_next_start(config, run, now, other, result, my_id=None):
     """A stop came during a take-back that went through, or whose
     remove got no answer either way, and I exit before my start says
     it: the result goes into the note for my next start (`take_note`),
@@ -618,17 +620,25 @@ def _left_for_next_start(config, run, now, other, result):
     03.12.2026, `docker stop --time 15` with its CLI killed after 2 s:
     exit 137 at 15 s). Without this the only Docksentry left was down,
     had said nothing, and a reboot left it down (review of 0598f4f).
-    Never raises."""
+    The policy goes to my own id (`my_id`, from my inspect at the
+    start), not to a name: a rename that went through with no answer,
+    and no answer to the inspect after it either, left `now` at
+    `<n>_old`, a name that was gone, and I stayed down with `no`
+    (follow-up to fecf61d). Never raises."""
     note = {"name": now, "ts": time.time(), "rolled_back": result}
+    start_it = f"`docker start {now}`"
     if result.get("rolled_back") and result.get("renamed") is None:
         # Nobody knows whether I am `<n>` or `<n>_old` now: the next
-        # start reads it under either (`take_note`).
+        # start reads it under either (`take_note`), and the hint names
+        # both.
         note["or_name"] = result.get("name")
+        start_it = (f"`docker start {result.get('name')}` (or "
+                    f"`docker start {now}`, if the rename did not happen)")
     try:
         from container_store import atomic_write_json
         atomic_write_json(note_path(config), note)
         print(f"Single-instance check: the take-back is left for my next "
-              f"start to say; `docker start {now}` starts it.")
+              f"start to say; {start_it} starts it.")
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not leave the take-back for the next start "
               f"(non-fatal): {e}")
@@ -639,8 +649,9 @@ def _left_for_next_start(config, run, now, other, result):
         return
     if name == "on-failure" and pol.get("MaximumRetryCount"):
         name += f":{pol['MaximumRetryCount']}"
+    target = my_id or now
     try:
-        r = run(["update", f"--restart={name}", now], timeout=20)
+        r = run(["update", f"--restart={name}", target], timeout=20)
         if getattr(r, "returncode", 1) != 0:
             print(f"Single-instance check: the daemon would not give {now} "
                   f"the restart policy {name}: "

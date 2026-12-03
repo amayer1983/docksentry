@@ -1794,6 +1794,44 @@ checks["Should-fix, other way: …a ds beside a ds_old that is still there "
        "is another container: nothing said about a take-back"] = (
     r["error"] is None and r["reached"] and _unk is not None
     and not any(_ROLLED in m or _unren in m for m in r["told"]))
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"silent:rename", "dark:rename"}, term_on="rm",
+          my_policy="no", prep=(cut_log(), asked(_who)))
+checks["Follow-up, other way: a rename that did not happen, no answer "
+       "either way, a stop in it: ds_old, still ds_old, gets ds's restart "
+       "policy"] = (
+    r["exit"] == 0 and "ds" not in r["daemon"].c
+    and safe(lambda: r["daemon"].c["ds_old"]["Id"] == OLD_ID
+             and r["daemon"].c["ds_old"]["policy"] == "always"))
+
+# Follow-up to fecf61d — the rename went through, its answer got lost,
+# and the inspect after it got none either, with a stop in between: the
+# name I run under is not known, `now` stayed ds_old, and the restart
+# policy went to a name that was gone. The only Docksentry left, ds now,
+# stayed down with `no`, and the log said `docker start ds_old`. The
+# policy goes to my own id now, which a rename does not change.
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"lost:rename", "dark:rename"}, term_on="rm",
+          my_policy="no", prep=(cut_log(), asked(_who)))
+_lostren = r["note"]
+checks["Follow-up: a rename that went through with no answer either way, a "
+       "stop in it: ds (ds_old before) gets ds's restart policy, asked by "
+       "its id"] = (
+    r["exit"] == 0 and "ds_old" not in r["daemon"].c
+    and safe(lambda: r["daemon"].c["ds"]["Id"] == OLD_ID
+             and r["daemon"].c["ds"]["policy"] == "always")
+    and r["daemon"].verbs("update") == [["update", "--restart=always",
+                                         OLD_ID]])
+checks["Follow-up: …the log names both names to start it by hand"] = (
+    "`docker start ds`" in r["out"] and "`docker start ds_old`" in r["out"])
+checks["Follow-up: …the note is under ds_old and ds both"] = (
+    (_lostren or {}).get("name") == "ds_old"
+    and (_lostren or {}).get("or_name") == "ds")
+r = start("ds", sibling=False, full=True,
+          prep=(no_marker, _note_as(_lostren)))
+checks["Follow-up: …and ds's next start says it went back, to who asked "
+       "alone"] = (
+    r["error"] is None and r["reached"] and _private_to(r, _ROLLED))
 
 # H — the start a rollback brought back is a self-update restart, both
 # kinds: the helper's rollback and the take-back. Each term of
