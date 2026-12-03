@@ -23,7 +23,9 @@ So the start looks at its own pair first, before anything else runs:
   stays), I take the name `<n>`, the automatic self-update leaves that
   image out, and the start says so — to who asked, privately where
   they asked in private. With that proof a `<n>` not running at my
-  first look counts as not up, too. Without it nothing is touched and
+  first look is watched too: it gets `selfupdate.COME_UP_SECONDS` to
+  come up (at a boot the daemon may start it after me), and one that
+  does not is not up. Without it nothing is touched and
   I start beside it, one log line (delta audit over F12: a `<n>_old`
   Podman kept came up at a later boot and took back a good `<n>`).
 - I am `<n>` and `<n>_old` runs: its restart policy goes to `no` and it
@@ -255,8 +257,11 @@ def _check(config, backend, inspect_self, clock):
             # came after it had read the notes (delta audit over F12).
             before = _exit_on_term()
             try:
-                up, why = selfupdate.stays_up(run, base, clock=CLOCK,
-                                              sleep=SLEEP)
+                # With proof, a `<n>` the daemon has not started yet at
+                # a boot gets time to come up (review of e458cf2).
+                up, why = selfupdate.stays_up(
+                    run, base, clock=CLOCK, sleep=SLEEP,
+                    come_up=selfupdate.COME_UP_SECONDS if proof else 0)
             finally:
                 _restore_term(before)
             if up is None:

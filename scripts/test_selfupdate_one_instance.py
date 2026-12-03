@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 
 APP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app")
 sys.path.insert(0, APP)
@@ -197,6 +198,10 @@ class Daemon(container_backend.ContainerBackend):
         not restarting, with a new RestartCount and StartedAt after each
         crash — here after every look."""
         c["looks"] = c.get("looks", 0) + 1
+        # Not started yet at the first looks, as at a boot where the
+        # daemon starts `ds` after `ds_old` (should-fix batch).
+        if c.get("up_after") and c["looks"] > c["up_after"]:
+            c["running"] = True
         if c.get("restarting"):
             return "restarting 3 2026-12-03T00:00:00Z none"
         if not c["running"]:
@@ -277,7 +282,8 @@ class Hosts(Fake):
 
 def containers(me, sibling=None, sibling_running=True, sibling_restarting=False,
                sibling_source=SOURCE, helper=False, data=None,
-               my_source=SOURCE, sibling_looping=False, sibling_health=None):
+               my_source=SOURCE, sibling_looping=False, sibling_health=None,
+               sibling_up_after=0):
     """`me` is "ds" or "ds_old"; the sibling is the other one. A source
     of None is a data directory that is no mount."""
     other = "ds_old" if me == "ds" else "ds"
@@ -289,6 +295,7 @@ def containers(me, sibling=None, sibling_running=True, sibling_restarting=False,
                       "restarting": sibling_restarting,
                       "looping": sibling_looping,
                       "health": sibling_health or "none",
+                      "up_after": sibling_up_after,
                       "policy": "always", "data": data,
                       "source": sibling_source}
     if helper:
@@ -440,14 +447,16 @@ def safe(fn):
         return False
 
 
-def cut_log(cid=None, tail=""):
+def cut_log(cid=None, tail="", head=""):
     """The helper log a reboot cut off: `docker stop` said the name, the
     watch line, then `docker run -d` the new container's id (measured,
     Docker 29.5.3 and Podman 4.9.3: the full 64 hex on a line), then
-    nothing. `tail` is what came after, for a watch that ended."""
+    nothing. `tail` is what came after, for a watch that ended; `head`
+    what `docker run -d` wrote before the id (its stderr goes into the
+    same log)."""
     def prep(data):
         with open(os.path.join(data, LOG), "w", encoding="utf-8") as f:
-            f.write(f"ds\n{WATCH}\n{cid or NEW_ID}\n{tail}")
+            f.write(f"ds\n{WATCH}\n{head}{cid or NEW_ID}\n{tail}")
     return prep
 
 
@@ -712,10 +721,63 @@ for _how, _prep in (
 # With proof, a ds that is not running at the first look is part of the
 # watch, too (Podman: one look in 80 read `stopped` in a loop, measured).
 r = start("ds_old", sibling=True, sibling_running=False, prep=cut_log())
-checks["F13: with proof, a ds stopped at the first look does not stay up: "
+checks["F13: with proof, a ds that stays stopped does not stay up: "
        "ds goes, ds_old takes its name"] = took_back(r)
 checks["F13: …and the helper log that proved it is gone (one proof, one "
        "take-back)"] = LOG not in r["data"]
+# At a boot both come back at about the same time, and `ds_old` may look
+# before the daemon has started `ds`: `podman start --all` goes in the
+# order the containers were made (measured 03.12.2026, Podman 4.9.3, six
+# busybox, about 90 ms apart), and `ds` is the newest. A `ds` not started
+# yet was taken back at the first look, unjudged, its image refused
+# (review of e458cf2). It gets time to come up now.
+r = start("ds_old", sibling=True, sibling_running=False, sibling_up_after=3,
+          prep=cut_log())
+checks["should-fix: with proof, a ds that comes up a few looks late and "
+       "stays up is not taken back: ds_old steps down"] = (
+    r["exit"] == 0 and "ds" in r["daemon"].c
+    and r["daemon"].c["ds"]["Id"] == NEW_ID
+    and not r["daemon"].verbs("rm") and not r["daemon"].verbs("rename"))
+checks["should-fix: …and no image refused for it"] = (
+    "selfupdate_refused.json" not in r["data"])
+r = start("ds_old", sibling=True, sibling_running=False, sibling_up_after=3,
+          sibling_looping=True, prep=cut_log())
+checks["should-fix: …but one that comes up late and loops is taken back"] = (
+    took_back(r))
+# `docker run -d` writes its stderr into the helper log too (`2>&1`), and
+# a warning comes before the id: Docker 29.5.3 with `--network host -p
+# 18999:80` wrote "WARNING: Published ports are discarded when using host
+# network mode", Podman 4.9.3 "Port mappings have been discarded as one
+# of the Host, Container, Pod, and None network modes are in use", and a
+# pull on Podman its "Trying to pull …" lines (measured 03.12.2026). The
+# proof only took the first line and never found the id under a warning
+# (review of e458cf2).
+_DOCKER_WARN = ("WARNING: Published ports are discarded when using host "
+                "network mode\n")
+_PODMAN_WARN = ("Port mappings have been discarded as one of the Host, "
+                "Container, Pod, and None network modes are in use\n")
+_PODMAN_PULL = (
+    "Trying to pull ghcr.io/x/docksentry:latest...\n"
+    "Getting image source signatures\n"
+    "Copying blob sha256:" + "4f" * 32 + "\n"
+    "Copying config sha256:" + "e2" * 32 + "\n"
+    "Writing manifest to image destination\n")
+for _how, _head in (("Docker's warning", _DOCKER_WARN),
+                    ("Podman's warning", _PODMAN_WARN),
+                    ("Podman's pull lines", _PODMAN_PULL)):
+    r = start("ds_old", sibling=True, sibling_looping=True,
+              prep=cut_log(head=_head))
+    checks[f"should-fix: the proof is found under {_how} before the id: "
+           f"ds goes, ds_old takes its name"] = took_back(r)
+_d = tempfile.mkdtemp(prefix="f13w_")
+cut_log(head=_DOCKER_WARN + _PODMAN_PULL)(_d)
+checks["should-fix: cut_off_watch reads the id under warning lines"] = (
+    selfupdate.cut_off_watch(types.SimpleNamespace(
+        selfupdate_helper_log=os.path.join(_d, LOG))) == NEW_ID)
+cut_log(head=_DOCKER_WARN, cid="not-an-id")(_d)
+checks["should-fix: …and still nothing when no line is an id"] = (
+    selfupdate.cut_off_watch(types.SimpleNamespace(
+        selfupdate_helper_log=os.path.join(_d, LOG))) == "")
 # Without proof, a stopped ds stays as it is (above: "ds_old beside a
 # stopped ds"). The proof goes with whatever settles the pair:
 r = start("ds_old", sibling=True, prep=cut_log())
@@ -871,9 +933,12 @@ checks["F13, other way: the start a self-update brought (its marker fresh) "
 # daemons show a loop (measured 03.12.2026). `podman` gives StartedAt the
 # way the Podman CLI writes it, with spaces.
 class Life:
-    def __init__(self, life=None, health="none", podman=False):
+    def __init__(self, life=None, health="none", podman=False, down=0,
+                 down_as="exited"):
         self.t, self.life, self.health, self.podman = 0.0, life, health, podman
         self.looks = 0
+        # Not started for the first `down` seconds, read as `down_as`.
+        self.down, self.down_as = down, down_as
 
     def clock(self):
         return self.t
@@ -883,18 +948,21 @@ class Life:
 
     def run(self, args, timeout=None, **kw):
         self.looks += 1
-        n = int(self.t // self.life) if self.life else 0
-        at = n * (self.life or 0)
+        if self.t < self.down:
+            return CP(0, f"{self.down_as} 0 0001-01-01T00:00:00Z none\n")
+        n = int((self.t - self.down) // self.life) if self.life else 0
+        at = self.down + n * (self.life or 0)
         started = (f"2026-12-03 10:00:{at:06.3f} +0100 CET" if self.podman
                    else f"2026-12-03T09:00:{at:06.3f}Z")
         return CP(0, f"running {n} {started} {self.health}\n")
 
 
-def stays(**kw):
+def stays(come_up=None, **kw):
     life = Life(**kw)
+    more = {} if come_up is None else {"come_up": come_up}
     try:
         up, why = selfupdate.stays_up(life.run, "ds", clock=life.clock,
-                                      sleep=life.sleep)
+                                      sleep=life.sleep, **more)
     except Exception as e:                                  # noqa: BLE001
         return None, f"{type(e).__name__}: {e}", life
     return up, why, life
@@ -920,6 +988,33 @@ for _podman in (False, True):
     _up, _why, _l = stays(health="unhealthy", podman=_podman)
     checks[f"F13 ({_how}): an unhealthy ds is not up"] = (
         _up is False and _why == "unhealthy")
+    # Time to come up (should-fix batch): a ds the daemon starts late is
+    # watched for the whole window from its first `running` look.
+    _wait = getattr(selfupdate, "COME_UP_SECONDS", 0)
+    for _as in ("exited", "created"):
+        _up, _why, _l = stays(come_up=_wait, down=10, down_as=_as,
+                              podman=_podman)
+        checks[f"should-fix ({_how}): a ds still {_as} for 10 s that then "
+               f"runs on is up, after a whole window from its start"] = (
+            _up is True and _l.t >= 10 + _secs)
+    _up, _why, _l = stays(come_up=_wait, down=10, life=3, podman=_podman)
+    checks[f"should-fix ({_how}): …one that comes up late and restarts "
+           f"after 3 s is not up (restarted)"] = (
+        _up is False and _why == "restarted")
+    _up, _why, _l = stays(come_up=_wait, down=10 ** 6, podman=_podman)
+    checks[f"should-fix ({_how}): …one that never comes up is not up "
+           f"(exited), once the time to come up is over"] = (
+        _up is False and _why == "exited" and _wait > 0 and _l.t >= _wait
+        and _l.t < _wait + 2 * _secs)
+    _up, _why, _l = stays(come_up=_wait, down=10, down_as="restarting",
+                          podman=_podman)
+    checks[f"should-fix ({_how}): …a ds restarting at the first look gets "
+           f"no time: it crashed already (restarted)"] = (
+        _up is False and _why == "restarted" and _l.looks == 1)
+    _up, _why, _l = stays(down=10, podman=_podman)
+    checks[f"should-fix ({_how}): without that time, a ds not running at "
+           f"the first look is not up at once"] = (
+        _up is False and _why == "exited" and _l.looks == 1)
 
 
 # ── I am ds, ds_old runs: I stop it and keep it ───────────────────

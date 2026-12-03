@@ -1504,8 +1504,9 @@ def cut_off_watch(config):
 
     The helper writes its watch line, then `docker run -d` writes the
     new container's id under it (the full 64 hex on a line of its own,
-    measured with Docker 29.5.3 and Podman 4.9.3), and nothing else
-    comes until the verdict (`build_script`). A log that ends there is a
+    measured with Docker 29.5.3 and Podman 4.9.3; warnings and pull
+    lines may come before it), and nothing else comes until the verdict
+    (`build_script`). A log that ends there is a
     watch a reboot or a Docker restart cut off. Only that, with the id
     of the very container that is `<n>` now, lets `<n>_old` take the
     version back (delta audit over F12): a `<n>_old` Podman keeps at
@@ -1525,11 +1526,15 @@ def cut_off_watch(config):
     rest = text[at + len(HELPER_WATCH_LINE):]
     if any(word in rest for word in _WATCH_ENDS):
         return ""
-    for line in rest.splitlines():
-        line = line.strip()
-        if line:
-            return line if re.fullmatch(r"[0-9a-f]{64}", line) else ""
-    return ""
+    # `docker run -d` writes its stderr into the same log, and a warning
+    # comes before the id: Docker's "WARNING: Published ports are
+    # discarded …", Podman's "Port mappings have been discarded …" and
+    # its pull lines (measured 03.12.2026). So the id is the last line
+    # that is one; nothing else writes 64 hex on a line of its own
+    # before the verdict.
+    ids = [ln.strip() for ln in rest.splitlines()
+           if re.fullmatch(r"[0-9a-f]{64}", ln.strip())]
+    return ids[-1] if ids else ""
 
 
 def same_container(a, b):
@@ -1773,8 +1778,16 @@ STAY_FORMAT = "{{.State.Status}} " + LIFE_FORMAT[LIFE_FORMAT.index(
     "{{.RestartCount}}"):]
 
 
+#: How long `stays_up(..., come_up=)` gives a container that is not
+#: running yet to come up, at a boot. My choice, not measured: what I
+#: measured is that `podman start --all` starts in the order the
+#: containers were made, about 90 ms apart (six busybox, Podman 4.9.3,
+#: 03.12.2026) — `<n>`, the newest, comes last.
+COME_UP_SECONDS = 60
+
+
 def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
-             sleep=None, timeout=30):
+             sleep=None, timeout=30, come_up=0):
     """Does `name` stay up? `(True, "")`, `(False, why)` or `(None,
     "noanswer")`, with `why` one of the helper's words (`VERDICTS`).
 
@@ -1791,6 +1804,12 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
     look that is not `running` (`restarting` included) is not up, and
     so is "no such container". A look the daemon does not answer is not
     known.
+
+    `come_up` seconds: a container not running yet (anything but
+    `running` or `restarting`) gets that long to come up before it is
+    not up (`exited`); the window starts at its first `running` look.
+    At a boot `<n>_old` can look before the daemon has started `<n>`,
+    and took back a new version nobody had judged (review of e458cf2).
 
     One look was not enough. A container in a restart loop reads as
     `running`, Restarting false, for most of its life: measured on
@@ -1810,6 +1829,7 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
     first = None
     looks = 0
     most = int(seconds / max(interval, 0.001)) + 2
+    waited, most_waits = 0, int(come_up / max(interval, 0.001)) + 1
     while True:
         looks += 1
         try:
@@ -1832,11 +1852,18 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
             return None, "noanswer"
         status, count, health = parts[0], parts[1], parts[-1]
         started = " ".join(parts[2:-1])
+        if (first is None and status not in ("running", "restarting")
+                and clock() - start < come_up and waited < most_waits):
+            waited += 1
+            sleep(interval)
+            continue
         if status != "running":
             return False, ("restarted" if status == "restarting"
                            else "exited")
         if first is None:
             first = (count, started)
+            if waited:
+                start, looks = clock(), 1
         elif (count, started) != first:
             return False, "restarted"
         if health == "unhealthy":
