@@ -21,6 +21,11 @@ come back in name order, the live ones never overlap, and both
 `verify.py` and the ratchet wait for the live lock when another runner
 holds it, while a procedure that is not live does not.
 
+Then the temp directory every procedure gets of its own since
+03.12.2026: what a stand-in leaves there is gone after it and named in
+the summary, one that tidies up is not named, and a procedure in its own
+temp directory still takes the machine's live lock.
+
 The last part is the sentence the runner writes at the top of
 VERIFICATION.md. It said "The suite runs locally, not in CI" while
 ci.yml ran this very file; it is held against the workflow files here,
@@ -219,16 +224,24 @@ def _behind_the_lock(run, live, plain):
 # path for every runner on the machine, the same in two interpreters
 # started apart, in the machine's temp directory. A lock per process
 # would let verify.py's live lane and the ratchet's run side by side.
+# The two start the way verify.py and the ratchet do from a shell: the
+# machine's temp directory as TMPDIR, nothing handed down. This one may
+# itself run in a temp directory of its own (the pool gives every
+# procedure one), so "the machine's" is what the pool handed down.
 import subprocess  # noqa: E402
+# Read with a fallback, so a runner without them goes red here, not down.
+_MT_ENV = getattr(suitepool, "MACHINE_TMP_ENV", "DS_SUITE_MACHINE_TMP")
+_MT = getattr(suitepool, "MACHINE_TMP", tempfile.gettempdir())
 _ask = ("import sys; sys.path.insert(0, sys.argv[1]); import suitepool; "
         "print(suitepool.LOCK)")
+_shell = {k: v for k, v in os.environ.items() if k != _MT_ENV}
+_shell.update(TMPDIR=_MT)
 _seen = [subprocess.run([sys.executable, "-c", _ask, HERE],
                         capture_output=True, text=True, timeout=30,
-                        env=dict(os.environ, TMPDIR=tempfile.gettempdir())
-                        ).stdout.strip() for _ in range(2)]
+                        env=_shell).stdout.strip() for _ in range(2)]
 checks["the live lock is one file for every runner on the machine"] = (
     _seen[0] == _seen[1] == suitepool.LOCK
-    and os.path.dirname(suitepool.LOCK) == tempfile.gettempdir())
+    and os.path.dirname(suitepool.LOCK) == _MT)
 if not checks["the live lock is one file for every runner on the machine"]:
     print(f"      → lock paths {_seen!r}, here {suitepool.LOCK!r}")
 
@@ -343,6 +356,96 @@ finally:
         else:
             os.environ[_k] = _v
     shutil.rmtree(_p, ignore_errors=True)
+
+# ── a temp directory of its own for every procedure ─────────────────
+# On 03.12.2026 /tmp held 6.9 million directories the procedures had
+# made and left, the disk was out of inodes, and the ratchet's copies
+# failed with ENOSPC. Since then the pool gives each procedure its own
+# temp directory and removes it after, and verify.py names who left
+# something there. Driven on two stand-ins in a stand-in "machine" temp
+# directory (this process's `tempfile.tempdir`, which is where the pool
+# makes the procedure's, and TMPDIR, which is what a procedure would
+# get without one of its own): one leaves a directory with a file in
+# it, the other removes what it made. Started without the machine's
+# temp directory handed down, the way verify.py starts from a shell.
+_h = tempfile.mkdtemp(prefix="ds-hyg-")
+_m = os.path.join(_h, "machine")
+_s = os.path.join(_h, "scripts")
+os.makedirs(_m)
+os.makedirs(_s)
+_STAND = ("import os, shutil, sys, tempfile\n"
+          f"sys.path.insert(0, {HERE!r})\n"
+          "import suitepool\n"
+          "d = tempfile.mkdtemp(prefix='ds-leak-')\n"
+          "open(os.path.join(d, 'x'), 'w').write('x')\n"
+          "print('TMP ' + tempfile.gettempdir())\n"
+          "print('LOCK ' + suitepool.LOCK)\n")
+for _n, _tail in (("test_leaky.py", ""),
+                  ("test_tidy.py", "shutil.rmtree(d)\n")):
+    with open(os.path.join(_s, _n), "w", encoding="utf-8") as _f:
+        _f.write(_STAND + _tail + "print('  ✅ ran')\nprint('PASS')\n")
+_saved_tmp = tempfile.tempdir
+_saved_env = os.environ.get(_MT_ENV)
+_saved_tmpdir = os.environ.get("TMPDIR")
+_saved = (verify.SCRIPTS, verify.REPORT, sys.argv)
+tempfile.tempdir = _m
+os.environ.pop(_MT_ENV, None)
+os.environ["TMPDIR"] = _m
+try:
+    _leaky = os.path.join(_s, "test_leaky.py")
+    _said, _left = {}, None
+    try:
+        _r = suitepool.run(_leaky, [sys.executable, _leaky],
+                           capture_output=True, text=True, timeout=60)
+        _said = dict(l.split(" ", 1) for l in _r.stdout.splitlines()
+                     if l.startswith(("TMP ", "LOCK ")))
+        _left = getattr(suitepool, "left_behind", lambda: None)()
+    except Exception as e:                                # noqa: BLE001
+        print(f"      → suitepool.run raised: {e!r}")
+    _own = _said.get("TMP", "")
+    checks["a procedure the pool runs gets a temp directory of its own"] = (
+        _own.startswith(_m + os.sep))
+    _there = sorted(os.listdir(_m))
+    checks["…and nothing it left there stays after it"] = _there == []
+    checks["…and what it left is reported, by name"] = (
+        _left is not None and len(_left) == 1
+        and _left[0].startswith("ds-leak-"))
+    checks["a procedure the pool runs still takes the machine's live lock"] = (
+        _said.get("LOCK") == suitepool.LOCK)
+    if not _own.startswith(_m + os.sep) or _there or _said.get(
+            "LOCK") != suitepool.LOCK:
+        print(f"      → said {_said!r}, left in the machine's {_there!r}, "
+              f"reported {_left!r}, lock here {suitepool.LOCK!r}")
+
+    # And the run's summary: verify.py itself, on the two stand-ins.
+    verify.SCRIPTS = _s
+    verify.REPORT = os.path.join(_h, "VERIFICATION.md")
+    sys.argv = ["verify.py", "--quiet"]
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            verify.main()
+    except Exception as e:                                # noqa: BLE001
+        print(f"      → verify.main raised: {e!r}")
+    _warn = [l for l in buf.getvalue().splitlines() if "warn:" in l]
+    checks["the verify.py summary names the procedure that left something"] = (
+        any("test_leaky.py" in l and "ds-leak-" in l for l in _warn))
+    checks["…and not the one that removed what it made"] = (
+        bool(_warn) and not any("test_tidy.py" in l for l in _warn))
+    checks["…and after the whole run the temp directory is empty"] = (
+        os.listdir(_m) == [])
+    if not checks["the verify.py summary names the procedure that left something"]:
+        print(f"      → the summary said {buf.getvalue().splitlines()!r}")
+finally:
+    tempfile.tempdir = _saved_tmp
+    if _saved_env is not None:
+        os.environ[_MT_ENV] = _saved_env
+    if _saved_tmpdir is None:
+        os.environ.pop("TMPDIR", None)
+    else:
+        os.environ["TMPDIR"] = _saved_tmpdir
+    verify.SCRIPTS, verify.REPORT, sys.argv = _saved
+    shutil.rmtree(_h, ignore_errors=True)
 
 # ── the sentence at the top of VERIFICATION.md ───────────────────────
 _head = verify.render([])

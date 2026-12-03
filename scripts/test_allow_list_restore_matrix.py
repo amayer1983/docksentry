@@ -38,10 +38,12 @@ on 1e52ca1 with a group whose wait is `Infinity` (Python's json reads
 it): OverflowError out of `backup.restore`, not RestoreFailed.
 """
 
+import atexit
 import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -72,9 +74,16 @@ VALUES = [("missing", MISSING), ("[]", []), ("[a name]", [KNOWN]),
 en = get_translator("en")
 
 
+#: Every directory this matrix makes goes in here, and this goes when it
+#: exits: one per cell in /tmp before, 1.35 million `ds-allowmx-*` there
+#: on 03.12.2026.
+_WORK = tempfile.mkdtemp(prefix="ds-allowmx-")
+atexit.register(shutil.rmtree, _WORK, True)
+
+
 def _load(saved):
     """A real Config from_env() over a settings.json holding `saved`."""
-    work = tempfile.mkdtemp(prefix="ds-allowmx-")
+    work = tempfile.mkdtemp(prefix="cell-", dir=_WORK)
     with open(os.path.join(work, "settings.json"), "w",
               encoding="utf-8") as f:
         json.dump(saved, f)
@@ -95,7 +104,7 @@ def _load(saved):
 
 
 def _store():
-    work = tempfile.mkdtemp(prefix="ds-allowmx-")
+    work = tempfile.mkdtemp(prefix="store-", dir=_WORK)
     scfg = types.SimpleNamespace()
     for stem in ("pinned", "autoupdate", "update_windows",
                  "ask_before_major", "trust_running", "cooldown",

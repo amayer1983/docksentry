@@ -59,6 +59,11 @@ procedures and 15373 checks, and VERIFICATION.md byte for byte the
 same. Each log line says how long its procedure took, and the run ends
 with the twenty slowest.
 
+Since 03.12.2026 each procedure runs with a temp directory of its own
+that goes after it (`suitepool.run`), and the run ends with a warning
+line for every procedure that left something there. /tmp had filled up
+with 6.9 million directories the procedures made and never removed.
+
 Deliberately no timestamp in the output: a generated date would make every
 run differ from the committed file and turn the freshness check into noise
 that gets ignored.
@@ -269,6 +274,7 @@ def collect(quiet=False):
         secs = suitepool.ran_for()
         r = {
             "secs": secs,
+            "left": suitepool.left_behind(),
             "disagrees": disagrees,
             "file": f,
             "name": f[len("test_"):-len(".py")].replace("_", " "),
@@ -312,6 +318,27 @@ def slowest(results, n=20):
     """The `n` procedures that took longest, as log lines."""
     top = sorted(results, key=lambda r: -r.get("secs", 0))[:n]
     return [f"  {r['secs']:7.1f} s  {r['file'][5:-3]}" for r in top]
+
+
+def leaks(results):
+    """Warning lines for the procedures that left something in their temp
+    directory. `suitepool.run` removes it either way; these name who
+    made it, so it can be fixed where it is made. A warning, not a
+    failure, for now: on 03.12.2026 two dozen procedures still did it."""
+    bad = [r for r in results if r.get("left")]
+    if not bad:
+        return []
+    out = [f"  warn: {len(bad)} procedure(s) left files in their temp "
+           f"directory (removed after them):"]
+    for r in sorted(bad, key=lambda r: (-len(r["left"]), r["file"])):
+        kinds = {}
+        for name in r["left"]:
+            # mkdtemp's eight random characters off, so the prefix shows
+            kind = re.sub(r"[a-z0-9_]{8}$", "", name) or name
+            kinds[kind] = kinds.get(kind, 0) + 1
+        what = ", ".join(f"{k}… ×{n}" for k, n in sorted(kinds.items()))
+        out.append(f"  warn: {r['file']} left {len(r['left'])}: {what}")
+    return out
 
 
 def version():
@@ -472,6 +499,11 @@ def main():
         for line in slowest(results):
             print(line)
     text = render(results)
+    warned = leaks(results)
+    if warned:
+        print()
+        for line in warned:
+            print(line)
 
     failing = [r for r in results if r["status"] == "fail"]
 

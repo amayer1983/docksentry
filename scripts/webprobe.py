@@ -17,10 +17,12 @@ log is a list, and the socket is a byte buffer whose reads are recorded,
 so a test can say how much of a body the handler asked for.
 """
 
+import atexit
 import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -94,6 +96,22 @@ class Resp:
                 f"log={self.log[:200]!r}>")
 
 
+_WORK = []
+
+
+def _data_dir():
+    """A fresh data directory, under one parent that goes when this
+    process exits. `real_config` made one per call in /tmp and left it:
+    1.38 million `ds-signin-*` were there on 03.12.2026. The Config it
+    hands back keeps using it, so it cannot go before the procedure is
+    done."""
+    if not _WORK or not os.path.isdir(_WORK[-1]):
+        # Again if a procedure removed the temp directory it was made in.
+        _WORK.append(tempfile.mkdtemp(prefix="ds-webprobe-"))
+        atexit.register(shutil.rmtree, _WORK[-1], True)
+    return tempfile.mkdtemp(prefix="ds-signin-", dir=_WORK[-1])
+
+
 def real_config(password=None, username=None, saved_once=True,
                 setup_done=True, language="en", claimed=True):
     """A real Config on a fresh data directory.
@@ -106,7 +124,7 @@ def real_config(password=None, username=None, saved_once=True,
     password, which is what the lock is for. Since F10 a save without a
     password or the "no password" choice no longer counts as set up
     (test_firstrun_lock); `claimed=False` is such a save."""
-    work = tempfile.mkdtemp(prefix="ds-signin-")
+    work = _data_dir()
     names = ("DATA_DIR", "WEB_PASSWORD", "WEB_USERNAME", "LANGUAGE")
     keep = {k: os.environ.get(k) for k in names}
     os.environ["DATA_DIR"] = work

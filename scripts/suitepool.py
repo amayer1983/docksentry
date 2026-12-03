@@ -18,6 +18,15 @@ under a lock file that `verify.py` and the ratchet share, so a live
 procedure the ratchet runs in its copy never overlaps one that
 `verify.py` runs in the tree.
 
+Every procedure `run` starts gets a temp directory of its own (TMPDIR,
+TEMP and TMP point into it), and the directory goes once the procedure
+is done. Procedures made their directories and left them: on 03.12.2026
+/tmp held 6.9 million of them, the root filesystem was out of inodes
+with 90 GB free, and the ratchet, which runs ~2800 procedures a pass,
+scored 2455 entries "[cannot run]" because its copies failed with
+ENOSPC. What a procedure left behind is counted before it goes, so
+`verify.py` can name the ones that leak.
+
 Not a `test_*.py` file on purpose, so `verify.py` does not run it as a
 procedure.
 """
@@ -26,6 +35,7 @@ import contextlib
 import fcntl
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -37,10 +47,18 @@ from concurrent.futures import ThreadPoolExecutor
 #: new live procedure is serial the day it is written.
 _LIVE = re.compile(r"^import livefixture\b", re.M)
 
-#: One lock for every runner on this machine. Fixed at import: a caller
-#: that points `tempfile.tempdir` somewhere else for its own reasons
+#: The machine's temp directory, handed down to every procedure `run`
+#: starts. Their own TMPDIR is a directory of their own, so a runner
+#: inside one (the ratchet under `verify.py`, `collect` inside
+#: test_suite_runner) learns the machine's from this variable.
+MACHINE_TMP_ENV = "DS_SUITE_MACHINE_TMP"
+MACHINE_TMP = os.environ.get(MACHINE_TMP_ENV) or tempfile.gettempdir()
+
+#: One lock for every runner on this machine, in the machine's temp
+#: directory, not in a procedure's own. Fixed at import: a caller that
+#: points `tempfile.tempdir` somewhere else for its own reasons
 #: (`test_ratchet_copy.py` does) must not end up holding a different lock.
-LOCK = os.path.join(tempfile.gettempdir(), "docksentry-suite-live.lock")
+LOCK = os.path.join(MACHINE_TMP, "docksentry-suite-live.lock")
 
 
 def jobs():
@@ -83,23 +101,49 @@ def alone(path):
 _ran = threading.local()
 
 
+def _left(own):
+    """What a procedure left in its temp directory: the names directly in
+    it, sorted. A directory with a thousand files is one name here; it is
+    the directories nobody removes that fill /tmp."""
+    try:
+        return sorted(os.listdir(own))
+    except OSError:
+        return []
+
+
 def run(path, argv, **kw):
     """`subprocess.run(argv, **kw)` for the procedure at `path`, alone if
-    it is live. A timeout starts once the lock is held, so waiting for
-    another live procedure does not count against it, and neither does
-    the time `ran_for` reports."""
-    with alone(path):
-        t0 = time.monotonic()
-        try:
-            return subprocess.run(argv, **kw)
-        finally:
-            _ran.secs = time.monotonic() - t0
+    it is live, in a temp directory of its own that is removed afterwards
+    (what was left in it is `left_behind`). A timeout starts once the
+    lock is held, so waiting for another live procedure does not count
+    against it, and neither does the time `ran_for` reports."""
+    own = tempfile.mkdtemp(prefix="dsr")
+    env = dict(kw.pop("env", None) or os.environ)
+    env.update(TMPDIR=own, TEMP=own, TMP=own)
+    env[MACHINE_TMP_ENV] = MACHINE_TMP
+    _ran.left = []
+    try:
+        with alone(path):
+            t0 = time.monotonic()
+            try:
+                return subprocess.run(argv, env=env, **kw)
+            finally:
+                _ran.secs = time.monotonic() - t0
+    finally:
+        _ran.left = _left(own)
+        shutil.rmtree(own, ignore_errors=True)
 
 
 def ran_for():
     """How long the last `run` in this thread took, from the moment it
     held the lock: the procedure's own time, not the wait for another."""
     return getattr(_ran, "secs", 0.0)
+
+
+def left_behind():
+    """What the last `run` in this thread left in its temp directory, by
+    name, before it was removed. Empty for a procedure that tidied up."""
+    return list(getattr(_ran, "left", []))
 
 
 def each(fn, items, *, workers=None, first=(), lane=None):
