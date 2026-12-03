@@ -324,7 +324,7 @@ def leaks(results):
     """Warning lines for the procedures that left something in their temp
     directory. `suitepool.run` removes it either way; these name who
     made it, so it can be fixed where it is made. A warning, not a
-    failure, for now: on 03.12.2026 two dozen procedures still did it."""
+    failure, for now: on 03.12.2026 81 of 310 procedures still did it."""
     bad = [r for r in results if r.get("left")]
     if not bad:
         return []
