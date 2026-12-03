@@ -1017,6 +1017,34 @@ for _podman in (False, True):
         _up is False and _why == "exited" and _l.looks == 1)
 
 
+# The time to come up is bounded by the number of looks too, not only
+# by the clock: a clock that does not move must not hold the start
+# forever. The stand-in's clock stands still and it never comes up; it
+# gives up answering after 500 looks, so an unbounded wait ends here as
+# "no answer" instead of hanging the procedure.
+class FrozenLife(Life):
+    def sleep(self, s):
+        pass
+
+    def run(self, args, timeout=None, **kw):
+        if self.looks >= 500:
+            raise RuntimeError("the stand-in stopped answering")
+        return super().run(args, timeout=timeout, **kw)
+
+
+_wait = getattr(selfupdate, "COME_UP_SECONDS", 0)
+_fl = FrozenLife(down=10 ** 6)
+try:
+    _up, _why = selfupdate.stays_up(_fl.run, "ds", clock=_fl.clock,
+                                    sleep=_fl.sleep, come_up=_wait)
+except Exception as e:                                      # noqa: BLE001
+    _up, _why = None, f"{type(e).__name__}: {e}"
+checks["F13: with a clock that stands still, a ds that never comes up is "
+       "not up (exited) after a bounded number of looks"] = (
+    _up is False and _why == "exited" and _wait > 0
+    and _fl.looks <= int(_wait / 2) + 2)
+
+
 # ── I am ds, ds_old runs: I stop it and keep it ───────────────────
 r = start("ds", sibling=True)
 checks["ds beside a running ds_old on the same data starts normally"] = (
