@@ -2798,8 +2798,19 @@ class UpdateChecker:
             entry["host"] = _host
         # Under the file's lock, capped, through the one writer the
         # self-update uses too (see `append_history`).
+        #
+        # A row that cannot be written costs the row and a log line,
+        # never the message it records. On a full /data it raised ENOSPC
+        # right after the refusal that says /data is full; the except
+        # handler's own row raised again, and the user read the bare
+        # "[Errno 28]" as the disk of the update's host (delta audit
+        # over F13, measured with the real writer and fsync failing).
         from container_store import append_history
-        append_history(self.config.history_file, entry)
+        try:
+            append_history(self.config.history_file, entry)
+        except OSError as e:
+            print(f"Could not write the update history for {name} "
+                  f"(non-fatal): {e}")
 
     @staticmethod
     def _own_id_candidates():
@@ -3453,20 +3464,24 @@ class UpdateChecker:
         because we gave up too early was the previous failure mode
         (homarr-style slow shutdowns, reported in #11).
 
-        Returns (ok: bool, detail: str). `self._stop_lost` is the
-        exception when the kill got no answer at all, None otherwise: the
-        stop may then have reached the daemon or not, and `_update_standalone`
-        says so instead of "couldn't stop" (F1 Nachtrag). A kill that
-        failed on the link is no answer either, and "stop+kill both
-        failed" read as still running while `web` was stopped, with no
-        note (pre-tag audit of 3.0, P05). It is `LinkDropped` then. That
-        is read off the CLI's words (`hostcheck.link_lost`): the fix of
-        P05 waited for an exit 255, which neither CLI gives — Docker
-        exits 1 with ssh's 255 inside its text, Podman 125 (measured
-        03.12.2026, Docker 29.5.3 and Podman 4.9.3). And a kill the
-        daemon refuses because the container is not running (`_not_running`)
-        means the stop went through and only its answer was lost:
-        stopped, as after a stop.
+        Returns (ok: bool, detail: str). `self._stop_lost` is set where
+        the stop may have reached the daemon or not, None otherwise, and
+        `_update_standalone` says so instead of "couldn't stop" (F1
+        Nachtrag): the kill after a stop timeout got no answer at all
+        (the exception), or failed on the link (`LinkDropped`) — "stop+kill
+        both failed" read as still running while `web` was stopped, with
+        no note (pre-tag audit of 3.0, P05). Since the delta audit over
+        F12 a stop the link refused is looked at before any kill, and
+        `_stop_lost` (`LinkDropped`) is set with no kill sent at all:
+        when that look gets no answer, or when the look says running and
+        the link refuses the stop a second time. The link's words are
+        read off the CLI's text (`hostcheck.link_lost`): the fix of P05
+        waited for an exit 255, which neither CLI gives — Docker exits 1
+        with ssh's 255 inside its text, Podman 125 (measured 03.12.2026,
+        Docker 29.5.3 and Podman 4.9.3). And a kill the daemon refuses
+        because the container is not running (`_not_running`) means the
+        stop went through and only its answer was lost: stopped, as
+        after a stop.
         """
         self._stop_lost = None
         # Per-container stop timeout in seconds. Default to Docker's own
@@ -3912,7 +3927,38 @@ class UpdateChecker:
             return False, msg
         # Clear any stale backup from a previous interrupted run.
         self.backend.rm(old_name, force=True, timeout=self._lifecycle_timeout())
-        stop_ok, _stop_said = self._stop_container(name)
+        stop_ok, stop_said = self._stop_container(name)
+        # A stop that did not happen ends it here, as in
+        # `_update_standalone`: the stop was read for its wording only,
+        # and the running original was renamed, a second copy started
+        # in the same network namespace beside it, and the original
+        # removed with `rm -f` while it ran (delta audit over F13,
+        # measured with the stand-in daemon of test_rollback_flap.py).
+        # One that may have reached the host before the link went keeps
+        # a note, as the rename's no-answer below does.
+        if not stop_ok and self._container_exists(name):
+            lost = getattr(self, "_stop_lost", None)
+            from container_flags import host_lost
+            if lost is not None and (host_lost(lost)
+                                     or isinstance(lost, LinkDropped)):
+                kept_at = self._dependent_note(name)
+                kept = bool(kept_at) and self._mark_inflight(
+                    name, old_name, image, rename_sent=False,
+                    cid=str(config.get("Id") or ""),
+                    ran=bool((config.get("State") or {}).get("Running")),
+                    path=kept_at) is not False
+                if kept:
+                    self._keep_inflight(name, src=kept_at)
+                msg = (f"Couldn't stop container: {stop_said} — the host "
+                       f"stopped answering, so `{name}` may be stopped or "
+                       f"still running; " + (
+                           "a restart of Docksentry within a day looks "
+                           "again, after that it needs a look by hand"
+                           if kept else "it needs a look by hand"))
+            else:
+                msg = f"Couldn't stop container: {stop_said}"
+            self._save_history(name, image, False, msg)
+            return False, msg
         # Back up by renaming — only if it survived the stop (AutoRemove may
         # have deleted it, in which case we recreate straight from `config`).
         #
@@ -3942,14 +3988,13 @@ class UpdateChecker:
                     self._keep_inflight(name, src=note)
                 # The restart only looks again with a note to find; and the
                 # history row, as at the other ends (review of 1391caf).
-                # "Stopped" only where the stop said so: one the link
-                # refused may never have reached it. In the reader's
-                # words, like the refusals beside it (delta audit over F12).
+                # "Stopped": a stop that did not happen ended it above
+                # (delta audit over F13). In the reader's words, like the
+                # refusals beside it (delta audit over F12).
                 msg = self._t(
                     "dependent_rename_noanswer", old=old_name,
                     state=self._t(
-                        "dependent_rename_noanswer_stopped" if stop_ok
-                        else "dependent_rename_noanswer_unstopped",
+                        "dependent_rename_noanswer_stopped",
                         name=name, old=old_name),
                     after=self._t("dependent_rename_noanswer_kept" if kept
                                   else "dependent_rename_noanswer_nonote"))
@@ -6256,13 +6301,21 @@ class UpdateChecker:
             # Container still exists. If the stop itself failed, leave it
             # alone — same as before.
             if not stop_ok:
+                # Nothing rebuilt, nothing lost: the compose fallbacks
+                # append the losses note to whatever comes back, and said
+                # "missing on the new container" under "Couldn't stop"
+                # (delta audit over F13; the refusals above had it).
+                self._rebuild_losses = []
                 from container_flags import host_lost
                 lost = getattr(self, "_stop_lost", None)
                 if lost is not None and (host_lost(lost)
                                          or isinstance(lost, LinkDropped)):
-                    # Neither the stop nor the kill got an answer: the
-                    # host is gone, and the stop may have reached it
-                    # before it went. "Couldn't stop" read as "still
+                    # No answer to the stop (`_stop_container`): the kill
+                    # after a stop timeout got none, or a stop the link
+                    # refused found no answer to the look after it, or
+                    # the link refused that stop a second time. The stop
+                    # may have reached the host before the link went.
+                    # "Couldn't stop" read as "still
                     # running" while it was stopped (measured with a
                     # stand-in that does the stop and loses the answer),
                     # and nothing ever looked again. A note for the next
@@ -6340,6 +6393,7 @@ class UpdateChecker:
                 msg = (f"Couldn't back up the container before recreating: "
                        f"{err}{self._unrenamed_words(name, old_name, image, ran, orig_id)}")
                 self._save_history(name, image, False, msg)
+                self._rebuild_losses = []
                 return False, msg
             renamed = True
             self._debug(f"  Renamed to: {old_name}")

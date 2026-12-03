@@ -192,6 +192,73 @@ checks["F13: the full-data-directory sentences exist in 16 languages and "
 if _bad:
     print(f"      → {_bad}")
 
+# F14: an update that raised ENOSPC from a local write — the history
+# row, a note — came out as "❌ llama: [Errno 28] No space left on
+# device" under a container of dock8520, which reads as that host's disk
+# (delta audit over F13). A Python OSError is a write on this machine;
+# the engine names the folder and what to do, and prunes nothing.
+class RaisingChecker(FakeChecker):
+    def __init__(self, label, exc):
+        super().__init__(label)
+        self.exc = exc
+
+    def update_container(self, name, image, **kw):
+        self.updated.append(name)
+        raise self.exc
+
+
+for _lang in ("en", "de"):
+    _t = get_translator(_lang)
+    _local = FakeChecker("local")
+    _remote = RaisingChecker("dock8520", OSError(
+        errno.ENOSPC, os.strerror(errno.ENOSPC),
+        "/data/update_history.json.tmp"))
+    _reg = Registry([Host("local", _local, local=True),
+                     Host("dock8520", _remote)])
+    _cfg = types.SimpleNamespace(
+        pending_file="/nonexistent", auto_update_all=False,
+        disk_warn_auto_cleanup=False, disk_warn_percent=85,
+        data_dir="/data", language=_lang)
+    _res, _, _ = make_engine(_reg, _cfg)._process_update_batch(
+        [{"name": "llama", "image": "cuda:1", "host": "dock8520"}],
+        _local, auto=False)
+    _want = _t("update_raised_local_full", name="llama", path="/data")
+    checks[f"F14 ({_lang}): an update that raised ENOSPC from a local write "
+           f"says /data is full on this machine, not the bare errno"] = (
+        _want != "update_raised_local_full"
+        and any(_want in r for r in _res)
+        and not any("Errno 28" in r for r in _res))
+    checks[f"F14 ({_lang}): …and prunes nothing, on either host"] = (
+        _remote.cleanups == 0 and _local.cleanups == 0)
+# The other way: another error raised is said as it came.
+_remote = RaisingChecker("dock8520", OSError(errno.EACCES, "Permission denied"))
+_reg = Registry([Host("local", FakeChecker("local"), local=True),
+                 Host("dock8520", _remote)])
+_res, _, _ = make_engine(_reg)._process_update_batch(
+    [{"name": "llama", "image": "cuda:1", "host": "dock8520"}],
+    _reg[0].checker, auto=False)
+checks["F14, other way: another error raised is said as it came"] = any(
+    "Permission denied" in r for r in _res)
+_bad = []
+import json  # noqa: E402
+_LANG_DIR = os.path.join(os.path.dirname(__file__), "..", "app", "lang")
+with open(os.path.join(_LANG_DIR, "en.json"), encoding="utf-8") as _f:
+    _en_raw = json.load(_f).get("update_raised_local_full")
+for _lang in _LANGS:
+    with open(os.path.join(_LANG_DIR, f"{_lang}.json"), encoding="utf-8") as _f:
+        _raw = json.load(_f).get("update_raised_local_full")
+    _w = get_translator(_lang)("update_raised_local_full", name="llama",
+                               path="/data")
+    if (not _raw or (_lang != "en" and _raw == _en_raw)
+            or "no space left" in _w.lower()
+            or "/data" not in _w or "`llama`" not in _w):
+        _bad.append(_lang)
+checks["F14: that sentence exists in 16 languages, names the folder and the "
+       "container, and never says \"no space left\""] = (
+    not _bad and len(_LANGS) == 16)
+if _bad:
+    print(f"      → {_bad}")
+
 # ── an ordinary failure does NOT prune anything ──────────────────────
 local2 = FakeChecker("local", fail_with="Health check failed — rolled back")
 reg2 = Registry([Host("local", local2, local=True)])

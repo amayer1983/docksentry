@@ -48,6 +48,9 @@ from i18n import get_translator  # noqa: E402
 # older tree has neither.
 single_instance.SLEEP = lambda s: None
 STAY = getattr(selfupdate, "STAY_FORMAT", None)
+# `<n>` watching itself after a start with an open proof (delta audit
+# over F13), in place instead of in a thread of its own.
+single_instance.SPAWN = lambda fn: fn()
 
 checks = {}
 EN0 = get_translator("en")
@@ -80,8 +83,13 @@ class Daemon(container_backend.ContainerBackend):
     asked, and what it refuses."""
     cli_binary = "docker"
 
-    def __init__(self, containers, silent=False, refuse=(), on_stop=None):
+    def __init__(self, containers, silent=False, refuse=(), on_stop=None,
+                 term_on=None):
         self.c = containers
+        # A stop (SIGTERM) that comes at this verb's first call: the
+        # handler set then is called, as the kernel would (delta audit
+        # over F13).
+        self.term_on = term_on
         self.silent = silent
         self.refuse = set(refuse)
         self.on_stop = on_stop
@@ -103,6 +111,11 @@ class Daemon(container_backend.ContainerBackend):
         _key = "stay" if args[:2] == ["inspect", "--format"] and STAY and (
             STAY in args) else args[0]
         self.term_at.setdefault(_key, signal.getsignal(signal.SIGTERM))
+        if self.term_on and _key == self.term_on:
+            self.term_on = None
+            _h = signal.getsignal(signal.SIGTERM)
+            if callable(_h):
+                _h(signal.SIGTERM, None)
         if self.silent:
             raise subprocess.TimeoutExpired(args, timeout or 10)
         verb = args[0]
@@ -163,6 +176,8 @@ class Daemon(container_backend.ContainerBackend):
             if self.on_stop:
                 self.on_stop(name)
             return CP(0, args[-1] + "\n")
+        if verb == "rm" and "silent:rm" in self.refuse:
+            raise subprocess.TimeoutExpired(args, timeout or 10)
         if verb == "rm" and "rm" not in self.refuse:
             name, c = self.find(args[-1])
             if c is None:
@@ -235,6 +250,8 @@ class Daemon(container_backend.ContainerBackend):
 
 #: (user, text) handed to `discord_bot.send_private`, full runs only.
 PRIVATE = []
+#: The SIGTERM handler when the start went on past the pair check.
+TERM_AFTER = []
 
 
 class Reached(Exception):
@@ -283,12 +300,13 @@ class Hosts(Fake):
 def containers(me, sibling=None, sibling_running=True, sibling_restarting=False,
                sibling_source=SOURCE, helper=False, data=None,
                my_source=SOURCE, sibling_looping=False, sibling_health=None,
-               sibling_up_after=0):
+               sibling_up_after=0, my_looping=False):
     """`me` is "ds" or "ds_old"; the sibling is the other one. A source
     of None is a data directory that is no mount."""
     other = "ds_old" if me == "ds" else "ds"
     out = {me: {"Id": NEW_ID if me == "ds" else OLD_ID, "running": True,
-                "policy": "always", "data": data, "source": my_source}}
+                "policy": "always", "data": data, "source": my_source,
+                "looping": my_looping}}
     if sibling:
         out[other] = {"Id": OLD_ID if me == "ds" else NEW_ID,
                       "running": sibling_running,
@@ -345,6 +363,9 @@ def patched(daemon, full):
         put(audit, "AuditLog", Fake)
     else:
         def stop_here(*a, **k):
+            # The SIGTERM handler the pair check left for the rest of
+            # the start.
+            TERM_AFTER.append(signal.getsignal(signal.SIGTERM))
             raise Reached()
         put(_main, "ContainerStore", stop_here)
     handlers = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
@@ -367,9 +388,11 @@ def start(me, full=False, lang="en", prep=None, **kw):
     silent = kw.pop("silent", False)
     on_stop = kw.pop("on_stop", None)
     bare = kw.pop("podman", False)
+    term_on = kw.pop("term_on", None)
     daemon = Daemon(containers(me, data=data, **kw), silent=silent,
                     refuse=refuse,
-                    on_stop=(lambda n: on_stop(data, n)) if on_stop else None)
+                    on_stop=(lambda n: on_stop(data, n)) if on_stop else None,
+                    term_on=term_on)
     for _c in daemon.c.values():
         _c["bare"] = bare
     for _p in (prep if isinstance(prep, (tuple, list)) else (prep,)):
@@ -385,6 +408,15 @@ def start(me, full=False, lang="en", prep=None, **kw):
     res = {"exit": None, "reached": False, "daemon": daemon, "error": None,
            "dir": data}
     buf = io.StringIO()
+    TERM_AFTER.clear()
+    # A handler that ends the process ends the start here instead: as
+    # SystemExit, which nothing on the way catches as an error.
+    _real_exit = os._exit
+
+    def _exit(code):
+        raise SystemExit(code)
+    if term_on:
+        os._exit = _exit
     try:
         with patched(daemon, full), contextlib.redirect_stdout(buf):
             try:
@@ -397,6 +429,7 @@ def start(me, full=False, lang="en", prep=None, **kw):
     except Exception as e:                                  # noqa: BLE001
         res["error"] = f"{type(e).__name__}: {e}"
     finally:
+        os._exit = _real_exit
         for k, v in old_env.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -408,6 +441,7 @@ def start(me, full=False, lang="en", prep=None, **kw):
     res["told"] = list(Bot.told) if full else []
     res["skips"] = list(Bot.skips) if full else []
     res["private"] = list(PRIVATE) if full else []
+    res["term_after"] = list(TERM_AFTER)
     try:
         with open(os.path.join(data, "update_history.json"),
                   encoding="utf-8") as f:
@@ -447,7 +481,7 @@ def safe(fn):
         return False
 
 
-def cut_log(cid=None, tail="", head=""):
+def cut_log(cid=None, tail="", head="", age=0):
     """The helper log a reboot cut off: `docker stop` said the name, the
     watch line, then `docker run -d` the new container's id (measured,
     Docker 29.5.3 and Podman 4.9.3: the full 64 hex on a line), then
@@ -457,6 +491,9 @@ def cut_log(cid=None, tail="", head=""):
     def prep(data):
         with open(os.path.join(data, LOG), "w", encoding="utf-8") as f:
             f.write(f"ds\n{WATCH}\n{head}{cid or NEW_ID}\n{tail}")
+        if age:
+            _t = time.time() - age
+            os.utime(os.path.join(data, LOG), (_t, _t))
     return prep
 
 
@@ -637,11 +674,12 @@ checks["F12: …a remove the daemon refuses leaves both as they are: normal "
     and "ds_old" in r["daemon"].c and not r["daemon"].verbs("rename"))
 r = start("ds_old", sibling=True, refuse={"stay:ds"}, prep=cut_log())
 checks["F12: ds_old where the daemon does not say whether ds stays up: "
-       "normal start, nothing touched, one log line"] = (
+       "normal start, nothing touched, one log line that says so"] = (
     r["exit"] is None and r["reached"] and not acted(r, "ds_old")
     and not r["daemon"].verbs("rm") and not r["daemon"].verbs("rename")
     and sum("Single-instance check" in ln
-            for ln in r["out"].splitlines()) == 1)
+            for ln in r["out"].splitlines()) == 1
+    and "did not answer" in r["out"] and "nothing shows" not in r["out"])
 r = start("ds_old", sibling=True, sibling_health="healthy")
 checks["F13: ds_old beside a ds whose healthcheck says healthy steps down "
        "only after watching it more than once — healthy ends no watch"] = (
@@ -705,7 +743,15 @@ for _how, _prep in (
          cut_log(tail=selfupdate.HELPER_KEPT_LINE + "\n")),
         ("a helper log whose watch already decided",
          cut_log(tail=selfupdate.HELPER_NOT_UP_LINE + " (exited) — "
-                 "reverting to the previous one\n"))):
+                 "reverting to the previous one\n")),
+        # Each verdict ends the watch, the daemon's silence and a failed
+        # recreate too (delta audit over F13: only the two above were
+        # checked).
+        ("a helper log whose daemon did not answer the watch",
+         cut_log(tail=selfupdate.HELPER_NOANSWER_LINE + " — reverting to "
+                 "the previous one\n")),
+        ("a helper log whose recreate failed",
+         cut_log(tail="Selfupdate recreate failed — rolling back\n"))):
     r = start("ds_old", sibling=True, sibling_looping=True,
               prep=(_prep, history(OLD_ROW)))
     checks[f"F13: ds_old beside a looping ds, {_how}: no take-back — ds "
@@ -745,26 +791,37 @@ r = start("ds_old", sibling=True, sibling_running=False, sibling_up_after=3,
 checks["should-fix: …but one that comes up late and loops is taken back"] = (
     took_back(r))
 # `docker run -d` writes its stderr into the helper log too (`2>&1`), and
-# a warning comes before the id: Docker 29.5.3 with `--network host -p
+# lines come before the id: Docker 29.5.3 with `--network host -p
 # 18999:80` wrote "WARNING: Published ports are discarded when using host
-# network mode", Podman 4.9.3 "Port mappings have been discarded as one
-# of the Host, Container, Pod, and None network modes are in use", and a
-# pull on Podman its "Trying to pull …" lines (measured 03.12.2026). The
-# proof only took the first line and never found the id under a warning
-# (review of e458cf2).
+# network mode", and an image not there yet its pull lines. The helper
+# runs the docker CLI, against Podman's socket too: there it wrote no
+# warning, and its pull lines Docker-style ("Unable to find image …
+# locally", "<12 hex>: Pulling fs layer"); the Podman CLI's own "Port
+# mappings have been discarded …" and "Trying to pull …" never reach this
+# log (measured 03.12.2026, Docker 29.5.3 and Podman 4.9.3; the delta
+# audit over F13 found the earlier stand-ins here written in the Podman
+# CLI's words). The proof only took the first line and never found the
+# id under a warning (review of e458cf2).
 _DOCKER_WARN = ("WARNING: Published ports are discarded when using host "
                 "network mode\n")
-_PODMAN_WARN = ("Port mappings have been discarded as one of the Host, "
-                "Container, Pod, and None network modes are in use\n")
+_DOCKER_PULL = (
+    "Unable to find image 'ghcr.io/x/docksentry:latest' locally\n"
+    "latest: Pulling from x/docksentry\n"
+    "381fec8d55d0: Pulling fs layer\n"
+    "381fec8d55d0: Download complete\n"
+    "381fec8d55d0: Pull complete\n"
+    "Digest: sha256:" + "4f" * 32 + "\n"
+    "Status: Downloaded newer image for ghcr.io/x/docksentry:latest\n")
 _PODMAN_PULL = (
-    "Trying to pull ghcr.io/x/docksentry:latest...\n"
-    "Getting image source signatures\n"
-    "Copying blob sha256:" + "4f" * 32 + "\n"
-    "Copying config sha256:" + "e2" * 32 + "\n"
-    "Writing manifest to image destination\n")
+    "Unable to find image 'ghcr.io/x/docksentry:latest' locally\n"
+    "381fec8d55d0: Pulling fs layer\n"
+    "381fec8d55d0: Download complete\n"
+    "692ece1a4048: Pulling fs layer\n"
+    "692ece1a4048: Download complete\n")
 for _how, _head in (("Docker's warning", _DOCKER_WARN),
-                    ("Podman's warning", _PODMAN_WARN),
-                    ("Podman's pull lines", _PODMAN_PULL)):
+                    ("Docker's pull lines", _DOCKER_PULL),
+                    ("the pull lines through Podman's socket",
+                     _PODMAN_PULL)):
     r = start("ds_old", sibling=True, sibling_looping=True,
               prep=cut_log(head=_head))
     checks[f"should-fix: the proof is found under {_how} before the id: "
@@ -787,9 +844,9 @@ r = start("ds", sibling=True, prep=cut_log())
 checks["F13: …and so does a ds that stops a running ds_old"] = (
     r["reached"] and bool(r["daemon"].verbs("stop", "ds_old"))
     and LOG not in r["data"])
-r = start("ds", sibling=False, prep=cut_log())
-checks["F13, other way: a ds alone leaves the helper log to its own start"] = (
-    r["reached"] and LOG in r["data"])
+r = start("ds", sibling=False, helper=True, prep=cut_log())
+checks["F13, other way: a ds alone leaves the helper log to its own start "
+       "while the helper watches"] = (r["reached"] and LOG in r["data"])
 # …and the history: only the row of this self-update, from the version
 # that runs here to ds's.
 r = start("ds_old", sibling=True, sibling_looping=True,
@@ -824,11 +881,18 @@ r = start("ds_old", sibling=True, sibling_looping=True, prep=cut_log())
 _h = r["daemon"].term_at.get("stay")
 checks["F13: while ds_old watches ds, SIGTERM ends it, with code 0"] = (
     callable(_h) and _ends(_h) == 0)
-checks["F13: …and once the watch is over the handler is the one from "
-       "before (the start sets its own later)"] = (
-    r["daemon"].term_at.get("rm") in (signal.SIG_DFL, None)
-    and r["daemon"].term_at.get("rename") in (signal.SIG_DFL, None)
+# The handler went back to the default right after the watch, and a
+# stop from ds's next life that came during the take-back was ignored:
+# ds_old took the name ds with the restart policy `no` ds had just given
+# it (delta audit over F13). It is heard through the take-back now.
+checks["F14: …and through the take-back a stop is still heard: the remove "
+       "and the rename see a handler"] = (
+    callable(r["daemon"].term_at.get("rm"))
+    and callable(r["daemon"].term_at.get("rename"))
     and bool(r["daemon"].verbs("rm")))
+checks["F14: …and once the pair check is over the handler is the one from "
+       "before (the start sets its own later)"] = (
+    r["reached"] and r["term_after"] == [signal.SIG_DFL])
 
 
 def old_notes_while_stopped(data, name):
@@ -1343,6 +1407,229 @@ checks["F13 fr: the take-back and pair sentences don't call the self-update "
        "a \"mise à jour automatique\""] = all(
     "mise à jour automatique" not in _fr.get(k, "").lower()
     for k in ("pair_rolled_back", "pair_rolled_back_unrenamed") + KEYS)
+
+# ── F14: delta audit over F13 ──────────────────────────────────────
+_ROLLED = EN0("pair_rolled_back", name="ds", new="v9.9.9",
+              old=f"v{_version.VERSION}")
+_REFD = EN0("pair_take_back_refused", name="ds", old="ds_old", new="v9.9.9")
+_NOANS = EN0("pair_take_back_noanswer", name="ds", old="ds_old",
+             new="v9.9.9")
+
+
+def _private_to(r, text, user="4242"):
+    """`text` went to `user` alone: kept out of the Discord channels and
+    delivered to them."""
+    sent = [(m, sk) for m, sk in r["skips"] if text in m]
+    return (bool(sent)
+            and all(set(DISCORD_CHANNELS) <= set(sk) for _, sk in sent)
+            and any(u == user and text in t for u, t in r["private"]))
+
+
+# A — who asked stays as long as the cut-off watch of that container is
+# open. Every start after the first has no marker left to read, and it
+# dropped what the first had kept: a second start of ds inside the same
+# watch, or ds_old's own start after a refused take-back, and the
+# take-back after it told the Discord channels (delta audit over F13).
+r = start("ds", sibling=False, my_looping=True, full=True,
+          prep=(cut_log(), watch_reply(NEW_ID, _who)))
+checks["F14: a second start of ds inside the same cut-off watch keeps who "
+       "asked"] = (r["error"] is None and (r["watch_reply"] or {}) == {
+    "id": NEW_ID, "reply_to": _who})
+checks["F14: …and the proof with it, as it did not stay up"] = LOG in r["data"]
+r = start("ds", sibling=False, helper=True, full=True,
+          prep=(cut_log(), watch_reply(NEW_ID, {"discord_user": "1"}),
+                asked({"discord_user": "2"})))
+checks["F14: a fresh marker inside the watch replaces what was kept"] = (
+    (r["watch_reply"] or {}).get("reply_to") == {"discord_user": "2"})
+r = start("ds", sibling=False, helper=True, full=True,
+          prep=(cut_log(), watch_reply(NEW_ID, _who), asked(None)))
+checks["F14: …and a fresh one without a private ask drops it"] = (
+    r["error"] is None and r["watch_reply"] is None)
+
+# B — the refused take-back names the same self-update and its version:
+# it takes the same route as the take-back, to who asked alone when they
+# asked in private, else to every channel.
+r = start("ds_old", sibling=True, sibling_looping=True, refuse={"rm"},
+          full=True, prep=(cut_log(), watch_reply(NEW_ID, _who)))
+checks["F14: a refused take-back after a private /selfupdate stays out of "
+       "the Discord channels and goes to who asked"] = (
+    _REFD != "pair_take_back_refused" and _private_to(r, _REFD))
+checks["F14: …and ds_old's own start leaves who asked and the proof for "
+       "the next try"] = (
+    (r["watch_reply"] or {}).get("reply_to") == _who and LOG in r["data"])
+r = start("ds_old", sibling=True, sibling_looping=True, refuse={"rm"},
+          full=True, prep=(cut_log(), asked(_who)))
+checks["F14: …from the marker the new version never read, too"] = (
+    _private_to(r, _REFD))
+r = start("ds_old", sibling=True, sibling_looping=True, refuse={"rm"},
+          full=True, prep=cut_log())
+checks["F14, other way: with nobody asking in private it goes to every "
+       "channel"] = (
+    any(_REFD in m and sk == () for m, sk in r["skips"]) and not r["private"])
+# No answer to the remove is no refusal: the remove may have gone
+# through, and the channels read "the daemon would not remove it".
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"silent:rm"}, full=True, prep=cut_log())
+checks["F14: a remove with no answer at the take-back says no answer, not "
+       "a refusal"] = (
+    r["error"] is None and _NOANS != "pair_take_back_noanswer"
+    and any(_NOANS in m for m in r["told"])
+    and not any(_REFD in m for m in r["told"]))
+for lang in LANGS:
+    with open(os.path.join(APP, "lang", f"{lang}.json"), encoding="utf-8") as f:
+        d = json.load(f)
+    _en = json.load(open(os.path.join(APP, "lang", "en.json"),
+                         encoding="utf-8"))
+    _t = d.get("pair_take_back_noanswer", "")
+    checks[f"F14 {lang}: pair_take_back_noanswer, its own words, `{{name}}`, "
+           f"`{{old}}`, {{new}}"] = (
+        bool(_t) and all(x in _t for x in ("`{name}`", "`{old}`", "{new}"))
+        and (lang == "en" or _t != _en.get("pair_take_back_noanswer")))
+
+# A, #26 — the marker the new version never read is who asked, also once
+# it is older than an hour: the host may come back that late. Read only
+# when it belongs to the self-update whose watch was cut off (written
+# before the helper's log).
+r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+          prep=(cut_log(age=7100), asked(_who, fresh=False)))
+checks["F14: a take-back after a host was down more than an hour still "
+       "goes to who asked, from the marker of that self-update"] = (
+    _private_to(r, _ROLLED))
+r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+          prep=(cut_log(), asked(_who, fresh=False)))
+checks["F14, other way: a marker from long before the helper's log is not "
+       "this self-update's: every channel"] = (
+    any(_ROLLED in m and sk == () for m, sk in r["skips"])
+    and not r["private"])
+
+# …while a fresh marker is who asked by main's own rule, whatever the
+# times of the log say (written here ten minutes after it).
+r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+          prep=(cut_log(age=600), asked(_who)))
+checks["F14: a fresh marker the new version never read makes the take-back "
+       "private by itself, also where it isn't tied to the log"] = (
+    _private_to(r, _ROLLED))
+
+# F — a ds that comes through its own start with an open proof, no
+# helper watching, settles it. The proof stayed in /data, and a ds_old
+# the user started by hand much later took back a ds that had run fine
+# all along (delta audit over F13).
+r = start("ds", sibling=True, sibling_running=False, prep=cut_log())
+checks["F14: a ds that stays up after a start with an open proof settles "
+       "it: the proof goes"] = (
+    r["reached"] and r["error"] is None and LOG not in r["data"]
+    and "settled" in r["out"])
+checks["F14: …and touches nothing else"] = (
+    not acted(r, "ds_old") and not r["daemon"].verbs("rm")
+    and not r["daemon"].verbs("rename"))
+_r2 = start("ds_old", sibling=True, sibling_running=False)
+checks["F14: …so a ds_old started by hand afterwards takes nothing back"] = (
+    _r2["reached"] and not _r2["daemon"].verbs("rm")
+    and _r2["refused"] is None)
+r = start("ds", sibling=True, sibling_running=False, my_looping=True,
+          prep=cut_log())
+checks["F14, other way: a ds that does not stay up leaves the proof"] = (
+    r["reached"] and LOG in r["data"])
+# …also when its start runs on, with a log older than the helper's
+# longest watch: the start took that log as an old one, and the proof
+# went while ds still looped — a ds_old started by hand then found none.
+r = start("ds", sibling=True, sibling_running=False, my_looping=True,
+          full=True, prep=cut_log(age=2000))
+checks["F14: …also through a whole start, with a log older than the "
+       "helper's longest watch"] = (
+    r["error"] is None and r["reached"] and LOG in r["data"])
+r = start("ds", sibling=True, sibling_running=False, helper=True,
+          prep=cut_log())
+checks["F14, other way: …and so does one a helper still watches"] = (
+    r["reached"] and LOG in r["data"]
+    and not any(a[:2] == ["inspect", "--format"] and STAY in a
+                and a[-1] == "ds" for a in r["daemon"].calls))
+r = start("ds", sibling=True, sibling_running=False,
+          prep=cut_log(cid="12" * 32))
+checks["F14, other way: …and one whose proof names another container"] = (
+    r["reached"] and LOG in r["data"])
+# …and only the proof it watched for: one that names another container
+# by the end of the watch (a new self-update's helper wrote its log
+# meanwhile) is not ds's to end.
+_d = tempfile.mkdtemp(prefix="f14s_")
+_cfg = types.SimpleNamespace(selfupdate_helper_log=os.path.join(_d, LOG),
+                             data_dir=_d)
+cut_log()(_d)
+
+
+def _new_watch(args, timeout=None, **kw):
+    cut_log(cid="12" * 32)(_d)
+    return CP(0, "running 0 2026-12-03T00:00:00Z none\n")
+
+
+_settle = getattr(single_instance, "_settle_when_up", None)
+if _settle:
+    with contextlib.redirect_stdout(io.StringIO()):
+        _settle(_cfg, _new_watch, "ds", NEW_ID)
+checks["F14, other way: …a proof that names another container by the end "
+       "of ds's own watch stays"] = (
+    _settle is not None and os.path.exists(os.path.join(_d, LOG))
+    and selfupdate.cut_off_watch(_cfg) == "12" * 32)
+shutil.rmtree(_d, ignore_errors=True)
+# …and "the proof stays, the next start tries again" after a refused
+# remove holds for a log older than the helper's longest watch too: the
+# start that went on beside ds took it (delta audit over F13).
+r = start("ds_old", sibling=True, sibling_looping=True, refuse={"rm"},
+          full=True, prep=cut_log(age=2000))
+checks["F14: a refused take-back keeps the proof, also when the helper "
+       "log is older than the helper's longest watch"] = (
+    r["error"] is None and LOG in r["data"])
+r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+          prep=cut_log(age=2000))
+checks["F14: …and the next start, with the remove going through, takes "
+       "the version back"] = took_back(r)
+
+# G — a stop during the take-back is heard. Before the remove the stop
+# ends ds_old at once, nothing touched; from the remove on, the take-back
+# ends first (a stop between the remove and the rename left no container
+# called ds), then ds_old exits.
+for _verb in ("rm", "rename"):
+    r = start("ds_old", sibling=True, sibling_looping=True, term_on=_verb,
+              prep=(cut_log(), history(CUR_ROW)))
+    checks[f"F14: a stop that comes at the take-back's {_verb} ends ds_old "
+           f"(code 0)"] = r["exit"] == 0 and not r["reached"]
+    checks[f"F14: …({_verb}) after the take-back is done: renamed to ds, "
+           f"image left out, history marked"] = (
+        "ds_old" not in r["daemon"].c and "ds" in r["daemon"].c
+        and r["daemon"].c["ds"]["Id"] == OLD_ID
+        and (r["refused"] or {}).get("image_id") == "sha256:" + NEW_ID
+        and safe(lambda: r["history"][-1]["success"] is False))
+r = start("ds_old", sibling=True, sibling_looping=True, term_on="stay",
+          prep=cut_log())
+checks["F14, other way: a stop during the watch ends ds_old with nothing "
+       "touched"] = (
+    r["exit"] == 0 and not r["daemon"].verbs("rm")
+    and r["daemon"].c["ds"]["Id"] == NEW_ID and LOG in r["data"])
+
+# H — the start a rollback brought back is a self-update restart, both
+# kinds: the helper's rollback and the take-back. Each term of
+# `post_selfupdate_restart` could go and nothing noticed (delta audit
+# over F13).
+def rollback_note(data):
+    with open(os.path.join(data, "selfupdate_rolled_back.json"), "w",
+              encoding="utf-8") as f:
+        json.dump({"version": "9.9.9", "reason": "exited",
+                   "image": "ghcr.io/x/docksentry:latest",
+                   "image_id": "sha256:" + NEW_ID}, f)
+
+
+r = start("ds", sibling=False, full=True, prep=(deferred, rollback_note))
+checks["F14: the start a helper's rollback brought back, with the deferred "
+       "pass waiting, leaves the startup line to that pass"] = (
+    r["error"] is None and r["reached"]
+    and any("Self-update" in m or "9.9.9" in m for m in r["told"])
+    and not any(_started in m for m in r["told"]))
+r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+          prep=(cut_log(), deferred))
+checks["F14: …and so does the start that took the version back"] = (
+    r["error"] is None and took_back(r)
+    and any(_ROLLED in m for m in r["told"])
+    and not any(_started in m for m in r["told"]))
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

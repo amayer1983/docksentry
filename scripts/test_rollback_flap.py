@@ -1893,11 +1893,13 @@ try:
 finally:
     shutil.rmtree(data, ignore_errors=True)
 
-# F13: a dependent whose stop the link refused, its rename's answer lost
-# and the look after it too. The message said "`web` is stopped" for a
-# container the stop never reached (delta audit over F12); and it was
-# English only, beside refusals in the reader's language.
-for _lang, _stop_ok in (("en", False), ("de", False), ("en", True)):
+# F13: a dependent's rename with its answer lost and the look after it
+# too. The message said "`web` is stopped" for a container the stop never
+# reached (delta audit over F12); and it was English only, beside
+# refusals in the reader's language. Since the delta audit over F13 a
+# stop that did not happen ends the recreate before the rename (below),
+# so only an answered stop comes here.
+for _lang, _stop_ok in (("en", True), ("de", True)):
     data = tempfile.mkdtemp(prefix="f13-dep-")
     try:
         _after = {("rename", "web"): {("inspect", "web_old"): "lost"}}
@@ -1911,8 +1913,7 @@ for _lang, _stop_ok in (("en", False), ("de", False), ("en", True)):
         _tt = get_translator(_lang)
         _ok, _msg = dependent_on(d, patch=lambda c, _l=_lang: setattr(
             c.config, "language", _l))
-        _state = _tt("dependent_rename_noanswer_stopped" if _stop_ok
-                     else "dependent_rename_noanswer_unstopped",
+        _state = _tt("dependent_rename_noanswer_stopped",
                      name="web", old="web_old")
         _want = _tt("dependent_rename_noanswer", old="web_old", state=_state,
                     after=_tt("dependent_rename_noanswer_kept"))
@@ -1926,7 +1927,7 @@ for _lang, _stop_ok in (("en", False), ("de", False), ("en", True)):
                   _tt(_k, name="web", old="web_old", state="", after="")
                   != en(_k, name="web", old="web_old", state="", after="")
                   for _k in ("dependent_rename_noanswer",
-                             "dependent_rename_noanswer_unstopped",
+                             "dependent_rename_noanswer_stopped",
                              "dependent_rename_noanswer_kept"))),
               f"returned {(_ok, _msg)!r}, want {_want!r}, calls {d.calls}")
     finally:
@@ -2264,6 +2265,33 @@ try:
               f"the compose fallback to append",
               _ok is False and _note == "",
               f"msg {_msg!r}, losses note {_note!r}")
+    # F14: and the refusals at the stop and the rename, which kept the
+    # losses: "Couldn't stop container" and "Couldn't back up" came with
+    # "missing on the new container" (delta audit over F13).
+    for _how, _flaky in (
+            ("stop and kill refused by the daemon",
+             lambda: Flaky(refuse={("stop", "web"), ("kill", "web")})),
+            ("stop refused by the link, the look after it unanswered",
+             lambda: Flaky(refuse={("stop", "web")},
+                           refuse_err={("stop", "web"):
+                                       dropped(LINK_SSH, "stop")},
+                           after={("stop", "web"): {("inspect", "web"):
+                                                    "reply255"}})),
+            ("rename refused by the daemon",
+             lambda: Flaky(refuse={("rename", "web")}))):
+        data = tempfile.mkdtemp(prefix="f14-loss-")
+        _cap = []
+        try:
+            d = _flaky()
+            _ok, _msg = update_on(d, data, patch=_cap.append)
+            _note = _cap[0]._fallback_loss_note() if _cap else "?"
+        finally:
+            shutil.rmtree(data, ignore_errors=True)
+        check(f"F14: a refusal ({_how}) leaves no rebuild-losses note for "
+              f"the compose fallback to append",
+              _ok is False and _note == ""
+              and not [c for c in d.calls if c[0] == "run"],
+              f"msg {_msg!r}, losses note {_note!r}, calls {d.calls}")
     # The other way: an update that did rebuild still names what it lost.
     data = tempfile.mkdtemp(prefix="f13-loss-ok-")
     _cap = []
@@ -2278,6 +2306,161 @@ try:
           _ok is True and "cap_add" in _note, f"ok {_ok}, note {_note!r}")
 finally:
     _uc_mod.compose_fallback_losses = _real_losses
+
+# ── F14: delta audit over F13 ──────────────────────────────────────
+def _twice(d, verb="stop", target="web"):
+    """`d` refuses `verb target` a second time, in the same words."""
+    seen = [0]
+    real = d._do
+
+    def _do(v, t, act):
+        if (v, t) == (verb, target):
+            seen[0] += 1
+            if seen[0] == 2:
+                d.refuse.add((verb, target))
+        return real(v, t, act)
+    d._do = _do
+    return d
+
+
+# H: a stop the link refuses a second time, after a look that says
+# `web` runs, ends without a kill: nothing checked it, and `if runs is
+# None` alone sent `web` SIGKILL without a SIGTERM once the link was
+# back.
+data = tempfile.mkdtemp(prefix="f14-stop2x-")
+try:
+    d = _twice(Flaky(refuse={("stop", "web")},
+                     refuse_err={("stop", "web"): dropped(LINK_SSH, "stop")}))
+    _ok, _msg = update_on(d, data)
+    check("F14: a stop the link refuses twice, the look between saying it "
+          "runs: no kill, nothing renamed, a note",
+          _ok is False
+          and [c for c in d.calls if c[0] in ("stop", "kill")]
+          == [("stop", "web")] * 2
+          and ("rename", "web") not in d.calls and bool(notes(data))
+          and "may be stopped or still running" in str(_msg),
+          f"returned {(_ok, _msg)!r}, calls {d.calls}, notes {notes(data)}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# E: a dependent whose stop did not happen is left as it is. The stop
+# was read for its wording only: the running original was renamed, a
+# second copy ran in the same network namespace beside it, and the
+# original went with `rm -f` while it ran (delta audit over F13).
+for _how, _make, _lost in (
+        ("the daemon refuses the stop and the kill",
+         lambda: Flaky(refuse={("stop", "web"), ("kill", "web")}), False),
+        ("the link refuses the stop twice, the look between saying it runs",
+         lambda: _twice(Flaky(refuse={("stop", "web")},
+                              refuse_err={("stop", "web"):
+                                          dropped(LINK_SSH, "stop")})),
+         True),
+        ("the link refuses the stop and the look after it",
+         lambda: Flaky(refuse={("stop", "web")},
+                       refuse_err={("stop", "web"): dropped(LINK_SSH, "stop")},
+                       after={("stop", "web"): {("inspect", "web"):
+                                                "reply255"}}), True)):
+    data = tempfile.mkdtemp(prefix="f14-dep-")
+    try:
+        d = _make()
+        d.data = data
+        d.history = []
+        _ok, _msg = dependent_on(d)
+        _after = d.calls[[c[0] for c in d.calls].index("stop"):]
+        check(f"F14: a dependent where {_how}: not recreated — nothing "
+              f"renamed, run or removed after the stop",
+              _ok is False and str(_msg).startswith("Couldn't stop container")
+              and not [c for c in _after if c[0] in ("rename", "run", "rm")]
+              and d.state.get("web") == ["running", ORIG]
+              and "web_old" not in d.state,
+              f"returned {(_ok, _msg)!r}, calls {d.calls}, names {d.state}")
+        check(f"F14: …({_how}) with a history row, and "
+              + ("a note for the next start, as the host may have taken the "
+                 "stop" if _lost else "no note: the daemon said no"),
+              any(not h[2] and h[3] == str(_msg) for h in d.history)
+              and bool([f for f in os.listdir(data) if ".kept." in f
+                        and f.endswith(".json")]) == _lost
+              and (("may be stopped or still running" in str(_msg)) == _lost),
+              f"msg {_msg!r}, history {d.history}, files "
+              f"{sorted(os.listdir(data))}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# C: a full /data, with the real history writer. The refusal says /data
+# is full — then its own history row hit the same full directory, raised
+# ENOSPC, the except handler's row raised again, and the bare "[Errno 28]"
+# went up instead (delta audit over F13). Measured before with the real
+# `_save_history` and `os.fsync` failing: "raised OSError: [Errno 28]".
+def _real_history(c, data):
+    c.config.history_file = os.path.join(data, "update_history.json")
+    c._save_history = types.MethodType(UpdateChecker._save_history, c)
+
+
+data = tempfile.mkdtemp(prefix="f14-full-")
+_real_fsync = os.fsync
+
+
+def _full(fd):
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+try:
+    d = Flaky()
+    os.fsync = _full
+    try:
+        _ok, _msg = update_on(d, data,
+                              patch=lambda c: _real_history(c, data))
+    finally:
+        os.fsync = _real_fsync
+    check("F14: on a full /data the refusal comes back though its history "
+          "row cannot be written",
+          _ok is False and str(_msg) == en("update_note_nospace", name="web",
+                                           path=data)
+          and not _touched(d),
+          f"returned {(_ok, _msg)!r}")
+finally:
+    os.fsync = _real_fsync
+    shutil.rmtree(data, ignore_errors=True)
+# …and the late one, a disk that filled up right before the rename.
+data = tempfile.mkdtemp(prefix="f14-full-late-")
+import container_store as _cs14                             # noqa: E402
+_real_aw14 = _cs14.atomic_write_json
+
+
+def _late14(c):
+    _real_history(c, data)
+    c._note_unwritable = lambda: ""
+
+    def _boom(*a, **k):
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    _cs14.atomic_write_json = _boom
+try:
+    d = Flaky()
+    _ok, _msg = update_on(d, data, patch=_late14)
+finally:
+    _cs14.atomic_write_json = _real_aw14
+    shutil.rmtree(data, ignore_errors=True)
+check("F14: …and the late one, `web` started again",
+      _ok is False and str(_msg) == en(
+          "update_note_late_nospace", path=data, name="web",
+          after=en("update_note_late_runs"))
+      and d.runs(ORIG) == ["web"],
+      f"returned {(_ok, _msg)!r}, calls {d.calls}")
+# …and a dependent's refusal, too.
+data = tempfile.mkdtemp(prefix="f14-full-dep-")
+try:
+    d = Flaky()
+    d.data = data
+    os.fsync = _full
+    try:
+        _ok, _msg = dependent_on(d, patch=lambda c: _real_history(c, data))
+    finally:
+        os.fsync = _real_fsync
+    check("F14: …and a dependent's",
+          _ok is False and str(_msg) == en("update_note_nospace", name="web",
+                                           path=data),
+          f"returned {(_ok, _msg)!r}")
+finally:
+    os.fsync = _real_fsync
+    shutil.rmtree(data, ignore_errors=True)
 
 # P04: a later dependent recreate that went through left the note an
 # earlier, failed one kept; `web`, stopped by hand afterwards, was started

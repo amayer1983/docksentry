@@ -1504,7 +1504,7 @@ def cut_off_watch(config):
 
     The helper writes its watch line, then `docker run -d` writes the
     new container's id under it (the full 64 hex on a line of its own,
-    measured with Docker 29.5.3 and Podman 4.9.3; warnings and pull
+    measured with Docker 29.5.3 and Podman 4.9.3; a warning and pull
     lines may come before it), and nothing else comes until the verdict
     (`build_script`). A log that ends there is a
     watch a reboot or a Docker restart cut off. Only that, with the id
@@ -1526,12 +1526,17 @@ def cut_off_watch(config):
     rest = text[at + len(HELPER_WATCH_LINE):]
     if any(word in rest for word in _WATCH_ENDS):
         return ""
-    # `docker run -d` writes its stderr into the same log, and a warning
-    # comes before the id: Docker's "WARNING: Published ports are
-    # discarded …", Podman's "Port mappings have been discarded …" and
-    # its pull lines (measured 03.12.2026). So the id is the last line
-    # that is one; nothing else writes 64 hex on a line of its own
-    # before the verdict.
+    # `docker run -d` writes its stderr into the same log, and lines can
+    # come before the id: Docker's "WARNING: Published ports are
+    # discarded …" with host networking and ports, and the pull lines of
+    # an image not there yet ("Unable to find image … locally", "<12
+    # hex>: Pulling fs layer"). The helper runs the docker CLI against
+    # Podman's socket too, and there it writes no such warning, only the
+    # Docker-style pull lines; the Podman CLI's own "Port mappings have
+    # been discarded …" never reaches this log (measured 03.12.2026,
+    # Docker 29.5.3 and Podman 4.9.3). So the id is the last line that is
+    # one; nothing else writes 64 hex on a line of its own before the
+    # verdict.
     ids = [ln.strip() for ln in rest.splitlines()
            if re.fullmatch(r"[0-9a-f]{64}", ln.strip())]
     return ids[-1] if ids else ""
@@ -1551,21 +1556,32 @@ def _watch_reply_path(config):
                         WATCH_REPLY_NAME)
 
 
-def keep_watch_reply(config, reply_to):
+def keep_watch_reply(config, reply_to, fresh=True):
     """Keep who asked for the self-update, for the start that may take
     the version back (`watch_reply`). Called by every start once it has
-    read the self-update marker, which it removes: inside a helper's
-    watch (`cut_off_watch` names the container watched) and with a
-    private ask, who asked is written down under that id; anything else
-    drops what an earlier start kept. Without it the take-back after a
-    reboot told the Discord channels what a private /selfupdate kept
-    from them (delta audit over F12). Never raises."""
+    read the self-update marker, which it removes; `fresh` says whether
+    this start read one (`reply_to` is who asked in it).
+
+    A fresh marker inside a helper's watch (`cut_off_watch` names the
+    container watched) with a private ask: who asked is written down
+    under that id; a fresh one without a private ask drops what an
+    earlier start kept. No fresh marker: what is kept stays as long as
+    the cut-off watch of that very container is open, and goes once it
+    is not (`close_cut_off_watch` takes it with the proof). Every start
+    after the first has no marker left to read, and it dropped who asked
+    while the watch was still open: a second start of `<n>` inside it,
+    or `<n>_old`'s own after a refused take-back, and the take-back that
+    followed told the Discord channels (delta audit over F13). Without
+    any of it the take-back after a reboot told them what a private
+    /selfupdate kept from them (delta audit over F12). Never raises."""
     path = _watch_reply_path(config)
     try:
         cid = cut_off_watch(config)
-        if cid and isinstance(reply_to, dict) and reply_to:
+        if fresh and cid and isinstance(reply_to, dict) and reply_to:
             from container_store import atomic_write_json
             atomic_write_json(path, {"id": cid, "reply_to": reply_to})
+        elif not fresh and cid and watch_reply(config, cid) is not None:
+            pass
         elif os.path.exists(path):
             os.unlink(path)
     except Exception as e:                                  # noqa: BLE001
@@ -1583,6 +1599,38 @@ def watch_reply(config, cid):
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or not same_container(data.get("id"), cid):
+        return None
+    reply = data.get("reply_to")
+    if isinstance(reply, dict) and reply:
+        return reply
+    return None
+
+
+def marker_reply(config):
+    """Who asked in private, from a self-update marker no start has read
+    yet, when it belongs to the self-update whose watch was cut off: it
+    was written before the helper's log was last written, and less than
+    an hour before. Read, never removed (the start's `main` takes it).
+    None for anything else. main reads the marker's private ask only
+    for an hour, and a host that came back later took a private
+    /selfupdate back on every Discord channel (delta audit over F13).
+    Every start that gets past its pair check takes the marker away, so
+    one still there is the newest self-update's; the times tie it to
+    the log."""
+    path = getattr(config, "selfupdate_marker_file", None)
+    log = getattr(config, "selfupdate_helper_log", None)
+    if not path or not log:
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        ts = float((data or {}).get("ts"))
+        logged = os.path.getmtime(log)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    # A few seconds of slack: the marker's time is Docksentry's clock,
+    # the log's the file system's.
+    if not (-5 <= logged - ts < 3600):
         return None
     reply = data.get("reply_to")
     if isinstance(reply, dict) and reply:

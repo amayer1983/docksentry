@@ -6,13 +6,18 @@ version as `<own>` and has a `--rm` helper watch it before `<own>_old`
 goes (F8). A host reboot or a Docker restart inside that watch kills the
 helper. With `restart: always` (or Podman's boot unit for it) both
 containers come back up, on the same data directory: both poll Telegram,
-both schedule updates.
+both schedule updates. Not with Docker's `unless-stopped`: the helper's
+`docker stop` leaves `<own>_old` down at the next daemon start (measured
+for the delta audit over F13 in a throwaway Docker-in-Docker, Docker
+29.10.0; `always` brings it up), so then only `<own>` comes back, and nothing goes back on its own; a
+`docker start <own>_old` by hand does what the restart would have.
 
 So the start looks at its own pair first, before anything else runs:
 
 - I am `<n>_old` and `<n>` runs and stays up (`selfupdate.stays_up`:
-  ALIVE_SECONDS running, no restart, not unhealthy — a shorter watch
-  than the helper's): I step down. My restart policy goes to `no`, a
+  ALIVE_SECONDS running, no restart, not unhealthy — not the helper's
+  rule, which takes a first `healthy` as up and otherwise waits for a
+  healthcheck's verdict): I step down. My restart policy goes to `no`, a
   note for `<n>` goes into the data directory, and I exit. Where the
   daemon will not change the policy (Podman 4.9 has no `update
   --restart`, measured 02.12.2026) I have the daemon stop me instead,
@@ -31,6 +36,10 @@ So the start looks at its own pair first, before anything else runs:
 - I am `<n>` and `<n>_old` runs: its restart policy goes to `no` and it
   is stopped, never removed — it is the only copy of the version before.
   The start message says so.
+- I am `<n>`, nothing watches, and the helper log still proves a cut-off
+  watch of me: I watch myself the same way, and when I stay up the proof
+  goes, as the helper's "kept" would have ended it. Until then the start
+  leaves the log alone; a `<n>_old` started later can still go back.
 - A helper still watching (`selfupdate.helper_watching`) is the normal
   window: nothing happens.
 - A daemon that does not answer one of the questions: nothing happens,
@@ -58,6 +67,11 @@ NOTE_TRUST_SECONDS = 24 * 3600
 #: None is the real ones. A check sets them.
 CLOCK = None
 SLEEP = None
+
+#: How `<n>` watches itself after a start with an open proof
+#: (`_settle_when_up`): None is a thread of its own. A check runs it in
+#: place.
+SPAWN = None
 
 
 class _NoAnswer(Exception):
@@ -196,6 +210,9 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
       `<n>_old` up on the same data that is no proof of a hard kill.
       `old_ran`: `<n>_old` was up (not just its note), so its start may
       have rewritten the version file with its own version.
+    - `settling`: I am `<n>`, the helper log proves a cut-off watch of
+      me and nothing watches; I watch myself (`_settle_when_up`), and
+      the caller leaves the helper log alone.
     - `{}`: nothing to do or nothing known.
 
     Never raises."""
@@ -262,6 +279,13 @@ def _check(config, backend, inspect_self, clock):
                 up, why = selfupdate.stays_up(
                     run, base, clock=CLOCK, sleep=SLEEP,
                     come_up=selfupdate.COME_UP_SECONDS if proof else 0)
+                if up is False and proof:
+                    # The stop stays heard through the take-back: the
+                    # handler went back to the default right after the
+                    # watch, and a stop from `<n>`'s next life that came
+                    # in the take-back was ignored (delta audit over
+                    # F13). `_take_back` says how it is heard there.
+                    return _take_back(config, run, mine, base, other, why)
             finally:
                 _restore_term(before)
             if up is None:
@@ -269,8 +293,6 @@ def _check(config, backend, inspect_self, clock):
             if up:
                 selfupdate.close_cut_off_watch(config)
                 return _step_down(config, run, mine, base, clock)
-            if proof:
-                return _take_back(config, run, mine, base, other, why)
             print(f"Single-instance check: I am {mine}, and {base} did not "
                   f"stay up ({why}), but nothing shows that a self-update "
                   f"watch of it was cut off — starting normally beside it, "
@@ -296,10 +318,56 @@ def _check(config, backend, inspect_self, clock):
         except OSError:
             pass
         return result
+    # The proof of a cut-off watch of me, with no helper watching: I see
+    # it through myself (`_settle_when_up`). It stayed in /data while
+    # nothing ended it, and a `<n>_old` started by hand much later took
+    # back a `<n>` that had run fine all along (delta audit over F13).
+    # `settling`: the start leaves the helper log alone meanwhile. It took
+    # one older than the helper's longest watch, and the proof went with
+    # it while `<n>` was still looping.
+    result = {}
     if note:
-        return {"stopped": True, "restart_off": bool(note.get("restart_off")),
-                "name": mine, "old": note.get("old") or old}
-    return {}
+        result = {"stopped": True,
+                  "restart_off": bool(note.get("restart_off")),
+                  "name": mine, "old": note.get("old") or old}
+    import selfupdate
+    if selfupdate.same_container(selfupdate.cut_off_watch(config),
+                                 me.get("Id")) and not watching(mine):
+        result["settling"] = True
+        (SPAWN or _spawn)(lambda: _settle_when_up(config, run, mine,
+                                                  me.get("Id")))
+    return result
+
+
+def _spawn(fn):
+    import threading
+    threading.Thread(target=fn, name="pair-settle", daemon=True).start()
+
+
+def _settle_when_up(config, run, mine, my_id):
+    """I am `<n>`, started with the helper log's proof that its watch of
+    me was cut off, and no helper watches: I watch myself as `<n>_old`
+    would (`selfupdate.stays_up`). Up for the whole window, the proof
+    goes (`selfupdate.close_cut_off_watch`), as the helper's "kept"
+    verdict would have ended it: a later `<n>_old` takes nothing back.
+    Not up, no answer, or I die first: it stays, and `<n>_old` can still
+    go back. Never raises."""
+    import selfupdate
+    try:
+        up, why = selfupdate.stays_up(run, mine, clock=CLOCK, sleep=SLEEP)
+        if up and selfupdate.same_container(selfupdate.cut_off_watch(config),
+                                            my_id):
+            print(f"Single-instance check: I am {mine} and stayed up after a "
+                  f"self-update whose watch a restart cut off — it is "
+                  f"settled, a later {mine}_old takes nothing back.")
+            selfupdate.close_cut_off_watch(config)
+        elif up is False:
+            print(f"Single-instance check: I am {mine}, after a self-update "
+                  f"whose watch a restart cut off, and did not stay up "
+                  f"({why}) — the proof stays for {mine}_old.")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: watching myself after a cut-off "
+              f"self-update failed (non-fatal): {e}")
 
 
 def _exit_on_term():
@@ -375,11 +443,43 @@ def _take_back(config, run, mine, base, other, why):
     answer leaves me as `<n>_old`, or not known: `renamed` is False or
     None then, `name` stays `<n>` and `running` is `<n>_old`, and
     `message` says the rename was not confirmed instead of "runs as
-    `<n>` again" (review of 1391caf)."""
+    `<n>` again" (review of 1391caf).
+
+    Who asked in private comes with both ends (`reply_to`), read before
+    anything is touched: what the new version's start kept
+    (`selfupdate.watch_reply`), or the marker it never read
+    (`selfupdate.marker_reply`). A remove with no answer is
+    `take_back_refused` with `noanswer`.
+
+    A stop (SIGTERM) is heard here as in the watch before it: until
+    the remove is sent I exit at once, nothing touched. From the remove
+    on it waits for the end of the take-back — a stop in between left
+    no container called `<n>` — and then I exit (delta audit over
+    F13)."""
     print(f"Single-instance check: I am {mine}, and {base} did not stay up "
           f"({why}) — a self-update whose watch a restart cut off. Going "
           f"back: removing {base}, taking its name.")
     import selfupdate
+    term = {"late": False, "came": False}
+
+    def on_term(*_):
+        if not term["late"]:
+            os._exit(0)
+        term["came"] = True
+    try:
+        signal.signal(signal.SIGTERM, on_term)
+    except (ValueError, OSError, TypeError):
+        pass
+
+    def heard(result):
+        if term["came"]:
+            print(f"Single-instance check: a stop came during the "
+                  f"take-back; it is over, so I exit now as "
+                  f"{result.get('running') or mine}.")
+            os._exit(0)
+        return result
+    reply_to = (selfupdate.watch_reply(config, (other or {}).get("Id"))
+                or selfupdate.marker_reply(config))
     labels = ((other or {}).get("Config") or {}).get("Labels") or {}
     note = {"version": str(labels.get("org.opencontainers.image.version")
                            or ""),
@@ -387,6 +487,8 @@ def _take_back(config, run, mine, base, other, why):
                          or ""),
             "image_id": str((other or {}).get("Image") or ""),
             "reason": why}
+    noanswer = False
+    term["late"] = True
     try:
         r = (types.SimpleNamespace(returncode=0) if why == "gone"
              else run(["rm", "-f", base], timeout=60))
@@ -398,14 +500,18 @@ def _take_back(config, run, mine, base, other, why):
     except Exception as e:                                  # noqa: BLE001
         print(f"Single-instance check: no answer to the remove of {base} "
               f"({e}) — starting normally beside it.")
-        removed = False
+        removed, noanswer = False, True
     if not removed:
         # Two Docksentry on one data directory, and only stdout said so
         # (delta audit over F12). The proof stays: the next start tries
-        # again. Neither the exit marker nor the version file is mine.
-        return {"take_back_refused": True, "name": base, "old": mine,
-                "new": selfupdate._not_alive_name(note),
-                "old_ran": True, "exit_unknown": True}
+        # again — `main` leaves the helper log alone after this, which
+        # it took when the log was older than the helper's longest watch
+        # (delta audit over F13). Neither the exit marker nor the
+        # version file is mine.
+        return heard({"take_back_refused": True, "name": base, "old": mine,
+                      "new": selfupdate._not_alive_name(note),
+                      "noanswer": noanswer, "reply_to": reply_to,
+                      "old_ran": True, "exit_unknown": True})
     try:
         r = run(["rename", mine, base], timeout=30)
         renamed = getattr(r, "returncode", 1) == 0
@@ -425,19 +531,15 @@ def _take_back(config, run, mine, base, other, why):
                                     note, container=base, old=VERSION)
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not mark the rolled-back self-update (non-fatal): {e}")
-    # Who asked in private, as the new version's start kept it — read
-    # before the proof goes. The marker, where the new version never
-    # read it, is the caller's (`main`).
-    reply_to = selfupdate.watch_reply(config, (other or {}).get("Id"))
     selfupdate.close_cut_off_watch(config)
-    return {"rolled_back": True, "name": base, "old": mine,
-            "renamed": renamed, "running": base if renamed else mine,
-            "new": selfupdate._not_alive_name(note), "skipped": skipped,
-            "why": why, "reply_to": reply_to,
-            # The exit marker on the shared data is the new version's,
-            # and so is the version file: no hard kill to claim, no
-            # update to announce.
-            "exit_unknown": True, "old_ran": True}
+    return heard({"rolled_back": True, "name": base, "old": mine,
+                  "renamed": renamed, "running": base if renamed else mine,
+                  "new": selfupdate._not_alive_name(note),
+                  "skipped": skipped, "why": why, "reply_to": reply_to,
+                  # The exit marker on the shared data is the new
+                  # version's, and so is the version file: no hard kill
+                  # to claim, no update to announce.
+                  "exit_unknown": True, "old_ran": True})
 
 
 def _stop_old(config, run, mine, old):
@@ -485,7 +587,10 @@ def message(t, result):
                 f"{selfupdate.HELPER_NOT_UP_LINE} ({result['why']})"))
         return text
     if result and result.get("take_back_refused"):
-        return t("pair_take_back_refused", name=result.get("name", ""),
+        # No answer is not a refusal: the remove may have gone through
+        # (delta audit over F13).
+        return t("pair_take_back_noanswer" if result.get("noanswer")
+                 else "pair_take_back_refused", name=result.get("name", ""),
                  old=result.get("old", ""), new=result.get("new", "?"))
     if not result or result.get("step_down") or "stopped" not in result:
         return ""

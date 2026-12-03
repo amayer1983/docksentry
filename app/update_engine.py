@@ -178,6 +178,30 @@ def _now(engine=None):
     return (getattr(engine, "_clock", None) or _t.monotonic)()
 
 
+def _raised_words(engine, u, e):
+    """What an update that raised `e` says. A Python OSError for a full
+    disk (ENOSPC) is a write on the machine Docksentry runs on — the
+    CLI's own words for a full disk on the update's host come back as
+    text, not raised. Said bare, "[Errno 28] No space left on device"
+    under a remote container read as that host's disk (delta audit over
+    F13). So it names the local folder and what to do. Never the CLI's
+    words "no space left", which start the host's cleanup."""
+    import errno
+    if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+        data = getattr(getattr(engine, "config", None), "data_dir", "") or ""
+        where = os.path.dirname(e.filename) if isinstance(
+            getattr(e, "filename", None), str) and e.filename else ""
+        if data and (not where or where == data
+                     or where.startswith(data.rstrip("/") + "/")):
+            where = data
+        try:
+            return engine._t("update_raised_local_full", name=u["name"],
+                             path=where or data or "/data")
+        except Exception:                                   # noqa: BLE001
+            pass
+    return clip(e)
+
+
 def _may_prune_local(engine, u_host):
     """Whether a batch for `u_host` may prune the LOCAL disk between its
     updates (the proactive prune in `_process_update_batch`).
@@ -3395,7 +3419,8 @@ class UpdateEngine:
                                 u["name"], members[1:], checker,
                                 max_wait=wait_s)))
             except Exception as e:
-                _say(update_result.of_update(u, False, clip(e), why="raised"))
+                _say(update_result.of_update(u, False, _raised_words(self, u, e),
+                                             why="raised"))
                 if cur_group:
                     group_aborted.add(abort_key)
                 _report_result(self, u["name"], u.get("image", "?"), False,

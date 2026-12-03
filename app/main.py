@@ -510,12 +510,15 @@ def main():
         restart_signal = None
     # The same for a take-back after a reboot cut the watch off (F11,
     # F12): the marker if the new version never read it, else what its
-    # start kept (`selfupdate.keep_watch_reply`). And this start keeps
-    # who asked, should a reboot cut off the watch it runs in.
-    if pair.get("rolled_back"):
+    # start kept (`selfupdate.keep_watch_reply`) — and so for a take-back
+    # the daemon would not finish (delta audit over F13). The start that
+    # reads the marker keeps who asked, should a reboot cut off the watch
+    # it runs in; a later one inside the same watch leaves that alone.
+    if pair.get("rolled_back") or pair.get("take_back_refused"):
         selfupdate_reply_to = selfupdate_reply_to or pair.get("reply_to")
     selfupdate.keep_watch_reply(
-        config, selfupdate_reply_to if selfupdate_restart else None)
+        config, selfupdate_reply_to if selfupdate_restart else None,
+        fresh=selfupdate_restart)
     # A self-update restart is the start that read a fresh self-update
     # marker, or the one a rollback brought back. The deferred-check
     # marker alone said it until F12 kept that marker through the
@@ -1001,7 +1004,14 @@ def main():
     # While the helper still watches this very start (F8) the log stays:
     # what it decides goes in there, for the start that comes after.
     try:
-        _hcontent = selfupdate.take_helper_log(config.selfupdate_helper_log)
+        # Not while the log is the proof of a cut-off watch nobody has
+        # settled: after a take-back the daemon would not finish (the
+        # next start tries again with it), or while I watch myself after
+        # one (`single_instance`). One older than the helper's longest
+        # watch went here, and the proof with it (delta audit over F13).
+        _hcontent = ("" if pair.get("take_back_refused")
+                     or pair.get("settling") else
+                     selfupdate.take_helper_log(config.selfupdate_helper_log))
         if _hcontent:
             if "rolling back" in _hcontent:
                 _tail = _hcontent.strip()[-900:]
@@ -1126,8 +1136,12 @@ def main():
         print(f"Could not word the single-instance notice (non-fatal): {e}")
     # The take-back answers a self-update somebody asked for, like the
     # helper's rollback: to them alone when they asked in private (delta
-    # audit over F12). The rest are notices for everybody.
-    _taken_back = bool(pair_msg and pair.get("rolled_back"))
+    # audit over F12). So does one the daemon would not finish: it names
+    # the same self-update and its version (delta audit over F13). With
+    # nobody asking in private both go to every channel. The rest are
+    # notices for everybody.
+    _taken_back = bool(pair_msg and (pair.get("rolled_back")
+                                     or pair.get("take_back_refused")))
     if hard_kill or recovery_msg or killed_stopping or (
             pair_msg and not _taken_back):
         parts = []
