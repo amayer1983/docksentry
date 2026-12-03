@@ -286,7 +286,7 @@ try:
     def _flaky_lost(bot):
         def _gone(*a, **k):
             raise ContainerListUnavailable(
-                "could not list containers (rc=255): "
+                "could not list containers (rc=1): "
                 + m.MatrixBackend.refused_stderr)
         bot.hosts.get("flaky").checker.check_all = _gone
     rec, bot = run("multi", "/check web", prep=_flaky_lost)

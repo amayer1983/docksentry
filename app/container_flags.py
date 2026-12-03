@@ -416,8 +416,9 @@ def find_on_hosts(targets, *, backend_for, arg, include_stopped=True,
     from `on_host` is the caller's and is not swallowed.
 
     Unreachable is an exception from the backend OR a CLI exit ≠ 0: a
-    dead host raises its timeout, a refused SSH returns 255 with empty
-    output, and neither may come back as "not found" or take the whole
+    dead host raises its timeout, a refused SSH exits non-zero with
+    empty output (Docker 1, Podman 125, measured 03.12.2026; ssh's own
+    255 only inside the words), and neither may come back as "not found" or take the whole
     command down. Nothing a host does is raised from here — but a bad
     argument from the caller is: only `backend_for` and the backend's
     own `run` are treated as the host's doing.

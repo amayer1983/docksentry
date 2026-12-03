@@ -59,6 +59,12 @@ m = d.m
 
 import hosts as hostslib                                    # noqa: E402
 import readouts                                             # noqa: E402
+import recovery                                             # noqa: E402
+import selfupdate                                           # noqa: E402
+
+# The "stays up" watch of a finished swap (F12) without the real thirty
+# seconds.
+recovery.SLEEP = lambda s: None
 from i18n import get_translator                             # noqa: E402
 
 checks = {}
@@ -66,6 +72,11 @@ en = get_translator("en")
 
 
 def check(label, ok, why=""):
+    # One key, one check (F12): the /check row once reused the /status
+    # row's key, and the second result overwrote the first, so the
+    # /status one could never go red on its own.
+    if label in checks:
+        checks[f"{label} — a second check under the same key"] = False
     checks[label] = bool(ok)
     if not ok and why:
         print(f"      → {label}: {why}")
@@ -113,8 +124,8 @@ try:
           dialed[3:4] == ["local"], f"dialed {dialed!r}")
 
     # ── 2. Discord /status and /check say the UX5 sentence (A05) ─────────
-    # The matrix's `multi`: `dead` times out, `refused` exits 255 with
-    # ssh's "Connection refused", `flaky` answers but its registry fails.
+    # The matrix's `multi`: `dead` times out, `refused` exits 1 with
+    # ssh's "Connection refused" in the CLI's wrapper, `flaky` answers but its registry fails.
     # A read remembers a dead host, so its sentence has the next try (60 s
     # on the matrix's frozen clock) — Telegram's /status and /check say
     # exactly that (test_dead_host_line).
@@ -139,7 +150,7 @@ try:
     check("Discord /check: a host that timed out is the UX5 sentence",
           not esc and dead("dead", "timeout", 60) in lines,
           f"text {text!r}")
-    check("…a refused one says it was refused",
+    check("…a refused one says it was refused (/check)",
           dead("refused", "refused", 60) in lines, f"text {text!r}")
     check("…a host whose daemon answered keeps its own words",
           any(ln.startswith("⚠️ Host `flaky` could not be checked:")
@@ -523,6 +534,9 @@ class Link:
                 return R(1, "", f"Error: No such object: {args[-1]}")
             if "{{.State.Status}}" in args:
                 return R(0, self.status.get(args[-1], "running") + "\n")
+            if getattr(selfupdate, "STAY_FORMAT", None) in args:
+                return R(0, self.status.get(args[-1], "running")
+                         + " 0 2026-12-03T00:00:00Z none\n")
             return R(0, "id")
         if args[:1] == ["inspect"]:
             return R(0, json.dumps([{

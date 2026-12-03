@@ -178,6 +178,13 @@ checks["…and <body> carries the saved toast in German"] = (
 cfg = w.real_config(saved_once=False)
 cfg.language = "de"
 r = w.Instance(cfg).request("GET", "/setup")
+# F12: the wizard's restore runs the same dsBackupImport as Settings, and
+# its input had none of the words, so app.js asked in English.
+WIZ_IMPORT_TAG = r'<input[^>]*id="wiz-restore-file"[^>]*>'
+for name, (key, _v) in attrs.items():
+    checks[f"F12: the wizard's restore input carries {name} in German"] = (
+        r.status == 200 and data_attr(r.text, name, WIZ_IMPORT_TAG)
+        == de_or(key))
 checks["wizard (German): Telegram badge and webhook label German, no "
        "English"] = (
     r.status == 200
@@ -282,5 +289,46 @@ else:
         said.get("alert", [None, None])[1:2] == [want_ok + "\n\nGesperrt"])
     if not all(v for k, v in checks.items() if k.startswith("run:")):
         print(f"      → {said} {getattr(r, 'stderr', '')[:300]}")
+
+    # F12: the ?saved=1 toast, run rather than read. A regex over the
+    # source held it, and a trailing comment on the line satisfied that.
+    # The lines from `var qs = …` to the saved toast run here against a
+    # <body> that carries the German word, with and without ?saved=1.
+    _lines = app.splitlines()
+    _a = next((i for i, ln in enumerate(_lines)
+               if "var qs = new URLSearchParams(window.location.search)"
+               in ln), None)
+    _b = next((i for i, ln in enumerate(_lines)
+               if _a is not None and i >= _a and "'saved'" in ln), None)
+    _block = "\n".join(_lines[_a:_b + 1]) if None not in (_a, _b) else ""
+
+    def _run_saved(search):
+        js = (
+            "if (typeof globalThis.print !== 'function') {"
+            " globalThis.print = function (s) { console.log(s); }; }\n"
+            "var said = [];\n"
+            "var window = {location: {search: " + json.dumps(search) + "},"
+            " dsToast: function (m, k) { said.push([m, k]); }};\n"
+            "function URLSearchParams(s) { this.get = function (k) {"
+            " var m = new RegExp('[?&]' + k + '=([^&]*)').exec(s);"
+            " return m ? decodeURIComponent(m[1]) : null; }; }\n"
+            "var document = {body: {dataset: {msgSaved: "
+            + json.dumps(DE.get("web_saved", "")) + "}}};\n"
+            + (msg or "function dsMsg() { return ''; }") + "\n"
+            + "(function () {\n" + _block + "\n})();\n"
+            + "print(JSON.stringify(said));\n")
+        try:
+            out = subprocess.run(
+                [engine, "-c" if engine.endswith("gjs") else "-e", js],
+                capture_output=True, text=True, timeout=60)
+            return json.loads(out.stdout.strip().splitlines()[-1])
+        except (subprocess.SubprocessError, ValueError, IndexError) as e:
+            print(f"      → js: {e!r}")
+            return None
+    checks["F12 run: ?saved=1 shows the toast in the word <body> carries "
+           "(German)"] = bool(_block) and _run_saved("?saved=1") == [
+        [DE.get("web_saved", "\0"), "success"]]
+    checks["F12 run: …and without ?saved=1 no toast"] = (
+        bool(_block) and _run_saved("?x=1") == [])
 
 sys.exit(w.report(checks))

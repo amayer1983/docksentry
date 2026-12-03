@@ -162,7 +162,7 @@ try:
          "timeout"),
         ("no answer within 30 seconds", "timeout"),
         (REFUSED, "refused"),
-        ("could not list containers (rc=255): " + REFUSED, "refused"),
+        ("could not list containers (rc=1): " + REFUSED, "refused"),
         ('error during connect: Get "http://192.0.2.20:2375/v1.47/'
          'containers/json": dial tcp 192.0.2.20:2375: connect: connection '
          'refused', "refused"),
@@ -276,7 +276,7 @@ try:
 
         def _gone(*a, **k):
             raise ContainerListUnavailable(
-                "could not list containers (rc=255): " + REFUSED)
+                "could not list containers (rc=1): " + REFUSED)
         ch.check_all = _gone
     for _text, _retry in (("/check web", 60), ("/check --dry-run", 60),
                           ("/update web @all", None)):
@@ -437,7 +437,7 @@ try:
         _printed.append(sink.getvalue())
         return tg.got, others.got
 
-    _refused_err = ("could not list containers (rc=255): " + REFUSED)
+    _refused_err = ("could not list containers (rc=1): " + REFUSED)
     told, others = _alert(ContainerListUnavailable(_refused_err))
     checks["scheduler: a refused host's alert is the sentence"] = (
         told == [line(en, "nas", "refused")])
@@ -449,7 +449,7 @@ try:
     checks["…and the other channels how long it waited"] = (
         others == [en("host_check_failed", host="nas",
                       error=en("error_timed_out", seconds=30))])
-    _other_err = ("could not list containers (rc=255): "
+    _other_err = ("could not list containers (rc=1): "
                   "kex_exchange_identification: read: Connection reset "
                   "by peer")
     told, others = _alert(ContainerListUnavailable(_other_err))
@@ -475,7 +475,7 @@ try:
     checks["…and logs nothing twice: _run printed the words already"] = (
         "unreachable" not in "".join(_printed))
     hostdiag._home_ssh = lambda: NO_SSH_DIR
-    _denied = ("could not list containers (rc=255): user@nas: Permission "
+    _denied = ("could not list containers (rc=1): user@nas: Permission "
                "denied (publickey).")
     try:
         told, others = _alert(ContainerListUnavailable(_denied))

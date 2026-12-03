@@ -13,8 +13,8 @@ Three set-ups, the same rows in each:
 
   * `multi`    — the Telegram matrices' five-host registry: `local` and
                  `nas` answer, `dead` raises TimeoutExpired on every
-                 call, `refused` returns rc=255 with ssh's "Connection
-                 refused", `flaky` lists its containers but its checker's
+                 call, `refused` exits 1 with ssh's "Connection refused"
+                 inside the CLI's wrapper (the real shape), `flaky` lists its containers but its checker's
                  `check_all` raises. Telegram configured;
   * `one`      — a registry holding only the local host (main.py always
                  hands the Web UI a registry). Telegram configured;
@@ -1689,8 +1689,11 @@ EXPECTED = {
                         "'ssh://dead', 'ps', '--format', '{{.Names}}|{{.Image}}']' timed "
                         'out after 30 seconds',
                         '<log> Web UI check error on refused: could not list containers '
-                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Connection '
-                        'refused',
+                        '(rc=1): error during connect: Post '
+                        '"http://docker.example.com/v1.54/containers/json": command [ssh '
+                        '-o ConnectTimeout=30 -T -- 192.0.2.30 docker system dial-stdio] '
+                        'has exited with exit status 255, make sure the URL is valid, and '
+                        'Docker 18.09 or…#5c2178aa61',
                         '<log> Web UI check error on flaky: registry did not answer in 15s',
                         '<telegram> 🔄 *2 updates*\n'
                         '\n'
@@ -4325,11 +4328,16 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'check_one: name=refused/web'): {'steps': [{'do': 'POST /api/check_one name=refused/web',
                 'http': '200 | Content-Type: application/json | body: {"error": "could not '
-                        'list containers (rc=255): ssh: connect to host 192.0.2.30 port '
-                        '22: Connection refused", "ok": false}',
+                        'list containers (rc=1): error during connect: Post '
+                        '\\"http://docker.example.com/v1.54/containers/json\\": command '
+                        '[ssh -o ConnectTimeout=30 -T -- 192.0.2.30 docker system '
+                        'dial-stdio] has exited ", "ok": false}',
                 'out': ['<log> Web UI single check error: could not list containers '
-                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Connection '
-                        'refused'],
+                        '(rc=1): error during connect: Post '
+                        '"http://docker.example.com/v1.54/containers/json": command [ssh '
+                        '-o ConnectTimeout=30 -T -- 192.0.2.30 docker system dial-stdio] '
+                        'has exited with exit status 255, make sure the URL is valid, and '
+                        'Docker 18.09 or lat…#2eaa8b01ef'],
                 'hosts': {'refused': 'ps --format'},
                 'events': ["check_all@refused only=['web']"]}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -6140,13 +6148,26 @@ EXPECTED = {
                         "<log> Cleanup: ❌ Cleanup error: Command '['docker', '-H', "
                         "'ssh://dead', 'image', 'prune', '-a', '--force', '--filter', "
                         "'until=24h']' timed out after 180 seconds @dead",
-                        '<telegram> ❌ Cleanup failed: ssh: connect to host 192.0.2.30 port '
-                        '22: Connection refused @refused',
+                        '<telegram> ❌ Cleanup failed: error during connect: Post '
+                        '"http://docker.example.com/v1.54/containers/json": command [ssh '
+                        '-o ConnectTimeout=30 -T -- 192.0.2.30 docker system dial-stdio] '
+                        'has exited with exit status 255, make sure the URL is valid, and '
+                        'Docker 18.09 or later is installed on the remote host: '
+                        'stderr=ssh: connect to host 192.0.2.30 port 22: Connection '
+                        'refused @refused',
                         '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ❌ Cleanup '
-                        'failed: ssh: connect to host 192.0.2.30 port 22: Connection '
-                        'refused @refused"}',
-                        '<log> Cleanup: ❌ Cleanup failed: ssh: connect to host 192.0.2.30 '
-                        'port 22: Connection refused @refused',
+                        'failed: error during connect: Post '
+                        '\\"http://docker.example.com/v1.54/containers/json\\": command '
+                        '[ssh -o ConnectTimeout=30 -T -- 192.0.2.30 docker system '
+                        'dial-stdio] has exited with exit status 255, make sure the URL is '
+                        'valid, and Docker 18.09 or lat…#1951ad0f63',
+                        '<log> Cleanup: ❌ Cleanup failed: error during connect: Post '
+                        '"http://docker.example.com/v1.54/containers/json": command [ssh '
+                        '-o ConnectTimeout=30 -T -- 192.0.2.30 docker system dial-stdio] '
+                        'has exited with exit status 255, make sure the URL is valid, and '
+                        'Docker 18.09 or later is installed on the remote host: '
+                        'stderr=ssh: connect to host 192.0.2.30 port 22: Connection '
+                        'refused @refused',
                         '<telegram> ✅ Total reclaimed space: 0 B @flaky',
                         '<webhook ok> {"event": "message", "text": "🧹 Cleanup: ✅ Total '
                         'reclaimed space: 0 B @flaky"}',
@@ -8507,8 +8528,11 @@ EXPECTED = {
                         "'ssh://dead', 'ps', '--format', '{{.Names}}|{{.Image}}']' timed "
                         'out after 30 seconds',
                         '<log> Web UI check error on refused: could not list containers '
-                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Connection '
-                        'refused',
+                        '(rc=1): error during connect: Post '
+                        '"http://docker.example.com/v1.54/containers/json": command [ssh '
+                        '-o ConnectTimeout=30 -T -- 192.0.2.30 docker system dial-stdio] '
+                        'has exited with exit status 255, make sure the URL is valid, and '
+                        'Docker 18.09 or…#5c2178aa61',
                         '<log> Web UI check error on flaky: registry did not answer in 15s',
                         '<telegram> 🔄 *2 updates*\n'
                         '\n'
@@ -8543,8 +8567,11 @@ EXPECTED = {
                 'out': ['<log> Web UI check error on dead: no answer within 30 seconds '
                         '(from the last try, not asked again for 60s)',
                         '<log> Web UI check error on refused: could not list containers '
-                        '(rc=255): ssh: connect to host 192.0.2.30 port 22: Connection '
-                        'refused (from the last try, not asked again for 60s)',
+                        '(rc=1): error during connect: Post '
+                        '"http://docker.example.com/v1.54/containers/json": command [ssh '
+                        '-o ConnectTimeout=30 -T -- 192.0.2.30 docker system dial-stdio] '
+                        'has exited with exit status 255, make sure the URL is valid, and '
+                        'Docker 18.09 or…#2d4dd68c87',
                         '<log> Web UI check error on flaky: registry did not answer in 15s',
                         '<telegram> 🔄 *2 updates*\n'
                         '\n'

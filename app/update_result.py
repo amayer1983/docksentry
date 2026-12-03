@@ -56,12 +56,18 @@ class Detail(str):
     history, the notifier cards and every caller treat it as one; the
     change rides along for whoever wants the numbers rather than the
     sentence. Anything built from it (`+`, an f-string) is a plain string
-    again, without the change."""
-    change = None
+    again, without the change.
 
-    def __new__(cls, text, change=None):
+    `no_space`: the update was refused because the data directory has no
+    space left for its note (ENOSPC). The engine's cleanup reads this,
+    not the words, which are in the reader's language."""
+    change = None
+    no_space = False
+
+    def __new__(cls, text, change=None, no_space=False):
         obj = super().__new__(cls, text)
         obj.change = change
+        obj.no_space = bool(no_space)
         return obj
 
 

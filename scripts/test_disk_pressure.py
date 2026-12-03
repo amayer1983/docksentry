@@ -133,6 +133,39 @@ checks["…and the batch says so, naming the host"] = any(
 checks["…while the failed update still reports as ❌"] = any(
     r.startswith("❌") and "llama" in r for r in results)
 
+# ── a full data directory refused the update (F12) ──────────────────
+# The refusal is in the reader's language; the engine read "no space
+# left" off English words, so it never cleaned up for it. The refusal is
+# made by the real checker here (German), with the cause it saw.
+import errno  # noqa: E402
+from update_checker import UpdateChecker  # noqa: E402
+
+
+def _refusal(code):
+    uc = UpdateChecker.__new__(UpdateChecker)
+    uc.config = types.SimpleNamespace(language="de")
+    uc._note_error = OSError(code, os.strerror(code))
+    words = getattr(uc, "_unwritable_words", None)
+    if words is None:
+        return None
+    return words("llama", "/data")
+
+
+for _code, _want in ((errno.ENOSPC, 1), (errno.EROFS, 0)):
+    _msg = _refusal(_code)
+    _local = FakeChecker("local")
+    _remote = FakeChecker("dock8520", fail_with=_msg or "x")
+    _reg = Registry([Host("local", _local, local=True),
+                     Host("dock8520", _remote)])
+    make_engine(_reg)._process_update_batch(
+        [{"name": "llama", "image": "cuda:1", "host": "dock8520"}],
+        _local, auto=False)
+    checks[f"F12: a refusal for {errno.errorcode[_code]} in the data "
+           f"directory (German words) — "
+           f"{'cleanup on that host' if _want else 'no cleanup'}"] = (
+        _msg is not None and _remote.cleanups == _want
+        and "no space left" not in str(_msg).lower())
+
 # ── an ordinary failure does NOT prune anything ──────────────────────
 local2 = FakeChecker("local", fail_with="Health check failed — rolled back")
 reg2 = Registry([Host("local", local2, local=True)])

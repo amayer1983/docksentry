@@ -38,9 +38,12 @@ def split_content(text, limit=CONTENT_MAX):
             lines, size, add = [], 0, len(line)
         lines.append(line)
         size += add
-    if lines or not pieces:
+    if lines:
         pieces.append("\n".join(lines))
-    return pieces
+    # Never an empty piece: a line of exactly `limit` before an empty one
+    # left one at the end, and Discord refuses a message with no content
+    # (delta audit of 3.0). Nothing to say is no post at all.
+    return [p for p in pieces if p.strip()]
 
 
 class DiscordNotifier(BaseNotifier):

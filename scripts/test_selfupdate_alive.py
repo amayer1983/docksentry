@@ -35,6 +35,7 @@ import types
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
 import selfupdate  # noqa: E402
+from i18n import get_translator  # noqa: E402
 from update_checker import UpdateChecker as _UC  # noqa: E402
 
 checks = {}
@@ -369,6 +370,28 @@ checks["a restart loop (unless-stopped) counts as not up and is rolled back"] = 
 deaf = drive("deaf")
 checks["no answer from the daemon about the new one is not up either"] = (
     back(deaf) and (deaf.note or {}).get("reason") == "noanswer")
+# F12: the helper's own line for it does not say the new one "did not
+# stay up" — not known — and the rollback message quotes that line under
+# a headline that says so (delta audit of 3.0: the two contradicted).
+checks["F12: the helper's line for noanswer says the daemon did not answer, "
+       "not that the new one did not stay up"] = (
+    "did not stay up" not in deaf.log
+    and "did not answer while the new container was checked (noanswer)"
+    in deaf.log)
+_na_msg = selfupdate.rollback_message(
+    get_translator("en"), {"version": "3.0.1", "reason": "noanswer"},
+    "2.21.0", log_text=deaf.log)
+_na_bare = selfupdate.rollback_message(
+    get_translator("en"), {"version": "3.0.1", "reason": "noanswer"},
+    "2.21.0")
+checks["F12: …and the rollback message for it, with the helper's log and "
+       "without, never says it did not stay up"] = (
+    "did not stay up" not in _na_msg and "did not stay up" not in _na_bare
+    and "(noanswer)" in _na_bare)
+checks["F12, other way: a verdict still quotes \"did not stay up (exited)\""] = (
+    "did not stay up (exited)" in selfupdate.rollback_message(
+        get_translator("en"), {"version": "3.0.1", "reason": "exited"},
+        "2.21.0"))
 
 # ── a look that fails after one that answered (pre-tag audit P14/P33) ──
 # A failed inspect kept the look before it. A new container that

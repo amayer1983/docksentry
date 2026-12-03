@@ -479,8 +479,9 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
                  '@dead',
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection refused @refused',
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/v1.54/containers '
+                 '@refused',
                  '🧹 Nothing to clean up right now — no unused images or build '
                  'cache. @flaky'],
          'raised': None},
@@ -510,8 +511,9 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
                  '@dead',
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection refused @refused',
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/v1.54/containers '
+                 '@refused',
                  '🧹 Nothing to clean up right now — no unused images or build '
                  'cache. @flaky'],
          'raised': None},
@@ -1422,8 +1424,8 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
                  ".}}'\n"
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection refused\n'
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/v1.54/containers\n'
                  '🧹 @flaky — nothing to reclaim.  []'],
          'raised': None},
     ('discord', 'multi', 'plain', '/checkimages host:nas'):
@@ -1453,8 +1455,8 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
                  ".}}'\n"
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection refused\n'
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/v1.54/containers\n'
                  '🧹 @flaky — nothing to reclaim.  []'],
          'raised': None},
     ('discord', 'one', 'plain', '/audit'):
@@ -1806,8 +1808,9 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
                  '@dead',
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection refused @refused',
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/v1.54/containers '
+                 '@refused',
                  '⚠️ Host `flaky` could not be checked: system df blocked '
                  '(403) — socket-proxy may need SYSTEM=1 @flaky'],
          'raised': None},
@@ -1848,8 +1851,9 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
                  '@dead',
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection refused @refused',
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/v1.54/containers '
+                 '@refused',
                  '⚠️ Host `flaky` could not be checked: system df blocked '
                  '(403) — socket-proxy may need SYSTEM=1 @flaky'],
          'raised': None},
@@ -3163,8 +3167,8 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
                  ".}}'\n"
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection re…#780bbaba5f  []'],
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/…#822e3c78f8  []'],
          'raised': None},
     ('discord', 'multi', 'rich', '/checkimages host:nas'):
         {'escapes': [],
@@ -3193,8 +3197,8 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
                  ".}}'\n"
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection re…#780bbaba5f  []'],
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/…#822e3c78f8  []'],
          'raised': None},
     ('discord', 'one', 'rich', '/audit'):
         {'escapes': [],
@@ -3363,8 +3367,9 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
                  '@dead',
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection refused @refused',
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/v1.54/containers '
+                 '@refused',
                  '⚠️ Host `flaky` could not be checked: system df blocked '
                  '(403) — socket-proxy may need SYSTEM=1 @flaky'],
          'raised': None},
@@ -3399,8 +3404,9 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
                  '@dead',
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection refused @refused',
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/v1.54/containers '
+                 '@refused',
                  '⚠️ Host `flaky` could not be checked: system df blocked '
                  '(403) — socket-proxy may need SYSTEM=1 @flaky'],
          'raised': None},
@@ -3524,8 +3530,8 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
                  ".}}'\n"
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection re…#c9eebea97b  []'],
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/…#488f756d8f  []'],
          'raised': None},
     ('discord', 'multi', 'rich_auto', '/checkimages host:nas'):
         {'escapes': [],
@@ -3554,8 +3560,8 @@ GOLDEN = {
                  "⚠️ Host `dead` could not be checked: Command '['docker', "
                  "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
                  ".}}'\n"
-                 '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                 '192.0.2.30 port 22: Connection re…#c9eebea97b  []'],
+                 '⚠️ Host `refused` could not be checked: error during '
+                 'connect: Post "http://docker.example.com/…#488f756d8f  []'],
          'raised': None},
     ('discord', 'one', 'rich_auto', '/checkimages'):
         {'escapes': [],

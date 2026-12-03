@@ -272,6 +272,35 @@ def _gone(text):
     return "no such container" in low or "no such object" in low
 
 
+#: The CLI's words for "the call did not get through, or its answer
+#: did not come back". Measured on 03.12.2026 with the Docker CLI 29.5.3
+#: and Podman 4.9.3: neither ever exits 255. `docker -H ssh://…` exits 1
+#: and wraps ssh's exit in the text — "error during connect: … command
+#: [ssh … docker system dial-stdio] has exited with exit status 255 …
+#: stderr=…" — for a refused port and for a link dropped in the middle
+#: of a call alike; `podman --url ssh://…` exits 125 with "Cannot
+#: connect to Podman … unable to connect to Podman socket". A TCP
+#: endpoint with nothing behind it says "Cannot connect to the Docker
+#: daemon", a missing socket "failed to connect to the docker API".
+_LINK_WORDS = ("error during connect", "exited with exit status 255",
+               "cannot connect to the docker daemon",
+               "failed to connect to the docker api",
+               "cannot connect to podman", "unable to connect to podman")
+_LINK_CLOSED = __import__("re").compile(r"\bconnection\b[^\n]{0,80}\bclosed\b")
+
+
+def link_lost(text):
+    """Did the call fail on the way to the daemon or back, rather than
+    with the daemon's own answer? Decided on the words (`_LINK_WORDS`,
+    ssh's "Connection to … closed"), never on the exit code: the code is
+    the CLI's, 1 for Docker and 125 for Podman, the same as for a
+    refusal. Such a call may have reached the daemon before the link
+    went, so it is no answer."""
+    low = (text or "").lower()
+    return (any(w in low for w in _LINK_WORDS)
+            or bool(_LINK_CLOSED.search(low)))
+
+
 #: How much of a typed endpoint goes back into the answer.
 #:
 #: `{error}` was already bounded at 300 and `{endpoint}` was not, so a

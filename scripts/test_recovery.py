@@ -34,6 +34,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
 from recovery import (recover_interrupted_update, previous_run_died,
                       INFLIGHT_TRUST_SECONDS)
+import recovery                                             # noqa: E402
+import selfupdate                                           # noqa: E402
+
+# The "stays up" watch of a finished swap (F12) without the real thirty
+# seconds.
+recovery.SLEEP = lambda s: None
 
 
 class FakeBackend:
@@ -67,6 +73,12 @@ class FakeBackend:
             # finished" asks).
             return types.SimpleNamespace(returncode=0, stdout="running\n",
                                          stderr="")
+        if args[:3] == ["inspect", "--format",
+                        getattr(selfupdate, "STAY_FORMAT", None)]:
+            # …and stays up, the same at every look (F12).
+            return types.SimpleNamespace(
+                returncode=0, stdout="running 0 2026-12-03T00:00:00Z none\n",
+                stderr="")
         return types.SimpleNamespace(returncode=0, stdout="", stderr="")
 
 

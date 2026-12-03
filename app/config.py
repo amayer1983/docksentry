@@ -517,10 +517,17 @@ def page_of(key):
 
 def set_again(key):
     """The end of a start-log line about a saved `key` that cannot be
-    used: where to set it again (`page_of`)."""
+    used: where to set it again (`page_of`).
+
+    For a key no page sets, the variable alone does not do it: the saved
+    value is left as it is and outranks the variable, so the line said
+    to set API_TOKENS and that changed nothing (measured 03.12.2026: a
+    saved `"api_tokens": 5` with API_TOKENS set still read 5; the key
+    taken out of settings.json, the variable's tokens applied)."""
     if key in ENV_ONLY_KEYS:
-        return (f"it is set through the {page_of(key)} environment "
-                f"variable only, no page has a field for it")
+        return (f"no page has a field for it, and the saved value outranks "
+                f"the {page_of(key)} environment variable: take \"{key}\" "
+                f"out of settings.json, then {page_of(key)} applies")
     return f"set it again under {page_of(key)}"
 
 
@@ -648,11 +655,12 @@ def check_setting(key, value):
             # The documented form, and the one every reader takes:
             # "name:token", as in API_TOKENS. Only dicts were kept, so a
             # saved list in that form was emptied at the start and every
-            # scraper got 401 (pre-tag audit of 3.0, P11). A dict stays
-            # as it did.
-            kept = [v for v in value if isinstance(v, dict)
-                    or (isinstance(v, str)
-                        and v.partition(":")[2].strip())]
+            # scraper got 401 (pre-tag audit of 3.0, P11). A dict was
+            # kept as well, and the token reader takes strings only: every
+            # request that carried a token raised on it (delta audit of
+            # 3.0). Anything but "name:token" is left out now, and said.
+            kept = [v for v in value if isinstance(v, str)
+                    and v.partition(":")[2].strip()]
         else:
             kept = [str(v) if isinstance(v, int) and not isinstance(v, bool)
                     else v for v in value]
@@ -1549,7 +1557,11 @@ class Config:
         Read off `.setup_state`. Without a state on record (a data
         directory from before 3.0 whose settings.json is gone, or a
         state file that can't be read) it answers what the lock asked
-        before: has a settings.json ever been here?
+        before: has a settings.json ever been here? A copy moved aside
+        as damaged says one has, also where 2.18 or older never wrote
+        `.settings_seen`: a chat save in the start that moved it aside
+        recorded "open" there, and the next start opened the Web UI
+        (delta audit of 3.0). The same rule as `_stamp_setup_state`.
         """
         try:
             with open(self.setup_state_file, encoding="utf-8") as f:
@@ -1560,7 +1572,7 @@ class Config:
             return True
         if said == "open":
             return False
-        return self.settings_ever_saved()
+        return self.settings_ever_saved() or self._settings_moved_aside()
 
     def _note_setup_state(self, claimed):
         """Write "claimed" or "open" into `.setup_state`, best-effort, and

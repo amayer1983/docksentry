@@ -133,7 +133,7 @@ checks["…they follow DOCKER_STOP_TIMEOUT like the rest"] = (
 body = srcslice.section(src, "def recreate_dependent", "\n    def ",
                         label="update_checker.py: recreate_dependent")
 checks["recreate_dependent renames through the safe helper"] = (
-    body is not None and "self._rename_container(name, old_name)" in body)
+    body is not None and "self._rename_container(name, old_name" in body)
 checks["…and returns a reason instead of throwing"] = (
     body is not None and "could not rename to" in body)
 
@@ -231,8 +231,14 @@ c2.config = types.SimpleNamespace(docker_stop_timeout=60, debug=False)
 c2._backend = types.SimpleNamespace(
     run=lambda args, timeout=None: (
         R(0) if args[-1] == "there"
-        else R(255, err="ssh: connect to host nas port 22: Connection "
-                        "refused") if args[-1] == "unreachable"
+        else R(1, err="error during connect: Get \"http://docker.example"
+                      ".com/v1.54/containers/unreachable/json\": command "
+                      "[ssh -o ConnectTimeout=30 -T -- nas docker system "
+                      "dial-stdio] has exited with exit status 255, make "
+                      "sure the URL is valid, and Docker 18.09 or later is "
+                      "installed on the remote host: stderr=ssh: connect "
+                      "to host nas port 22: Connection refused")
+        if args[-1] == "unreachable"
         else R(1, err=f"Error: No such object: {args[-1]}")))
 checks["the probe says True for a container that is there"] = (
     c2._container_probe("there") is True)

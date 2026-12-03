@@ -422,6 +422,18 @@ checks["…/api/status answers 401 there, as on 2.x"] = (
 checks["…WEB_PASSWORD and a restart signs in (pre-3.0, moved aside, "
        "saved again)"] = signs_in(boot(work, password="envpw"), "envpw")
 
+# F12: the same from before 2.19, which never wrote `.settings_seen`: a
+# damaged settings.json moved aside at this start, and a chat save in
+# the same run. The save recorded "open", and the next start opened the
+# Web UI (delta audit of 3.0).
+work = legacy({"settings.json": "{not json"})
+c1 = boot(work)
+checks["F12: pre-2.19 damaged settings.json (no .settings_seen): locked "
+       "at the start that moves it aside"] = is_locked(c1)
+via_tg_debug(c1)
+checks["F12: …a chat save in that run keeps it locked after a restart"] = (
+    is_locked(boot(work)))
+
 # A directory that can't be listed can't show there is no such copy:
 # it counts as set up.
 c1 = boot(work)

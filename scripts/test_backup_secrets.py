@@ -72,7 +72,9 @@ SECRETS = {
     "matrix_token": "MATRIXSECRET",
     "apprise_urls": "pover://user@APPRISESECRET",
     "gotify_token": "GOTIFYSECRET",
-    "api_tokens": [{"name": "ci", "token": "APITOKENSECRET"}],
+    # The documented form, the one the token reader takes (F12: a dict
+    # never matched a request and is left out at the load now).
+    "api_tokens": ["ci:APITOKENSECRET"],
     # Addresses with a credential in them.
     "ntfy_url": "https://alice:NTFYURLSECRET@ntfy.example/topic",
     "gotify_url": "https://gotify.example/?token=GOTIFYURLSECRET",

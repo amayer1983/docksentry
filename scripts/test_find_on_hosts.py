@@ -3,7 +3,7 @@
 
 `/status web` on an instance with a dead host or one whose SSH refuses
 got one of two wrong answers: the timeout raised through the loop, or
-the refused `ps` came back with exit 255 and empty output, which the
+the refused `ps` came back non-zero with nothing on stdout, which the
 resolver read as an empty host and answered "Container `web` not
 found." Neither says which machine was missing (#2).
 
@@ -104,9 +104,18 @@ class Backend:
 DEAD_ERR = subprocess.TimeoutExpired(
     ["docker", "-H", "ssh://root@dead", "ps", "-a", "--format",
      "{{.Names}}"], 10)
-REFUSED_ERR = ("ssh: connect to host refused.lan port 22: "
-               "Connection refused\n")
-LOCKED_ERR = "ssh: Permission denied (publickey).\n"
+# The Docker CLI's own shape for a link that ssh could not open
+# (measured 03.12.2026, Docker CLI 29.5.3): exit 1, never 255, ssh's
+# exit and its words wrapped into the text.
+_WRAP = ('error during connect: Get "http://docker.example.com/v1.54/'
+         'containers/json?all=1": command [ssh -o ConnectTimeout=30 -T -- '
+         '{h} docker system dial-stdio] has exited with exit status 255, '
+         'make sure the URL is valid, and Docker 18.09 or later is '
+         'installed on the remote host: stderr=')
+REFUSED_ERR = (_WRAP.format(h="refused.lan") + "ssh: connect to host "
+               "refused.lan port 22: Connection refused\n")
+LOCKED_ERR = (_WRAP.format(h="locked.lan")
+              + "ssh: Permission denied (publickey).\n")
 
 
 def host(name, *, is_local=False, endpoint=""):
@@ -126,8 +135,8 @@ def backends():
         "local": Backend("local", ["db", "proxy", "proxy2", "web_old"]),
         "nas": Backend("nas", ["web", "nasdb", "webcam"]),
         "dead": Backend("dead", raises=DEAD_ERR),
-        "refused": Backend("refused", rc=255, stderr=REFUSED_ERR),
-        "locked": Backend("locked", rc=255, stderr=LOCKED_ERR),
+        "refused": Backend("refused", rc=1, stderr=REFUSED_ERR),
+        "locked": Backend("locked", rc=1, stderr=LOCKED_ERR),
     }
 
 
@@ -334,7 +343,7 @@ if callable(find_on_hosts):
     res, raised = run_find("web", targets=[REFUSED], bk=bk)
     checks["a non-zero exit with no stderr says the exit code, translated"] = (
         raised is None and len(res.unreachable) == 1
-        and res.unreachable[0][1] == "<error_exit_code|code=255>")
+        and res.unreachable[0][1] == "<error_exit_code|code=1>")
 
     def _no_backend(h):
         raise RuntimeError("no backend for nas")
@@ -466,8 +475,8 @@ if callable(resolve_checked):
     checks["checked resolve: a raise is the failure, the exception itself"] = (
         n is None and r is None and f is DEAD_ERR)
     n, r, f = resolve_checked("web", backend=b["refused"])
-    checks["checked resolve: exit 255 is the failure (rc, stderr)"] = (
-        n is None and r is None and f == (255, REFUSED_ERR))
+    checks["checked resolve: exit 1 is the failure (rc, stderr)"] = (
+        n is None and r is None and f == (1, REFUSED_ERR))
     b = backends()
     resolve_checked("web", backend=b["nas"])
     resolve_checked("web", backend=b["local"], timeout=7)
@@ -496,8 +505,8 @@ if callable(glob_checked):
     checks["checked glob: a raise is the failure, the exception itself"] = (
         glob_checked("*", backend=b["dead"]) == ([], DEAD_ERR)
         and glob_checked("*", backend=b["dead"])[1] is DEAD_ERR)
-    checks["checked glob: exit 255 is the failure (rc, stderr)"] = (
-        glob_checked("*", backend=b["refused"]) == ([], (255, REFUSED_ERR)))
+    checks["checked glob: exit 1 is the failure (rc, stderr)"] = (
+        glob_checked("*", backend=b["refused"]) == ([], (1, REFUSED_ERR)))
     for pat in ("*", "p*", "PROXY?", "[dp]*", "zz*"):
         for stopped in (True, False):
             ob, nb = backends()["local"], backends()["local"]
@@ -697,12 +706,12 @@ if callable(find_on_hosts):
         res, raised = run_find("web", targets=[REFUSED], bk=bk,
                                use_cache=True)
         checks["W7w cache: an exit with no stderr is remembered as \"exit "
-               "code N\", in no language"] = mem == (60.0, "exit code 255")
+               "code N\", in no language"] = mem == (60.0, "exit code 1")
         checks["W7w cache: …and a skipped read says it translated"] = (
             res is not None and bk["refused"].calls == []
             and [tuple(u)[1] for u in res.unreachable]
             == [t("host_skipped_retry",
-                  error=t("error_exit_code", code=255), seconds=60)])
+                  error=t("error_exit_code", code=1), seconds=60)])
         # A glob takes the same memory.
         hostslib.forget_unreachable()
         hostslib.mark_unreachable("refused", "refused earlier", cooldown=5)
@@ -739,12 +748,12 @@ if callable(find_on_hosts):
 # ── the old ones are unchanged: a refused host still reads as empty ───
 b = backends()
 _n, _r = cf.resolve_container("web", backend=b["refused"])
-checks["unchanged: resolve_container reads exit 255 as 'not found'"] = (
+checks["unchanged: resolve_container reads a refused link as 'not found'"] = (
     _n is None and _r is not None and _r.key == "resolve_not_found")
 _n, _r = cf.resolve_container("web", backend=b["dead"])
 checks["unchanged: resolve_container folds a raise into chan_list_failed"] = (
     _n is None and _r is not None and _r.key == "chan_list_failed")
-checks["unchanged: match_glob reads exit 255 and a raise as no match"] = (
+checks["unchanged: match_glob reads a refused link and a raise as no match"] = (
     lifecycle.match_glob("*", backend=b["refused"]) == []
     and lifecycle.match_glob("*", backend=b["dead"]) == [])
 

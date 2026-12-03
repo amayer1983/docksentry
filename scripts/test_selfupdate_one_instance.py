@@ -36,9 +36,18 @@ sys.path.insert(0, APP)
 
 import container_backend  # noqa: E402
 import main as _main  # noqa: E402
+import selfupdate  # noqa: E402
+import single_instance  # noqa: E402
 from i18n import get_translator  # noqa: E402
 
+# The "stays up" watch of `ds` (F12) without the real thirty seconds; an
+# older tree has neither.
+single_instance.SLEEP = lambda s: None
+STAY = getattr(selfupdate, "STAY_FORMAT", None)
+
 checks = {}
+EN0 = get_translator("en")
+import version as _version  # noqa: E402
 LANGS = sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
                if f.endswith(".json"))
 KEYS = ("pair_old_stopped", "pair_old_stopped_policy", "pair_old_running")
@@ -104,6 +113,13 @@ class Daemon(container_backend.ContainerBackend):
                     for _, c in found))
             if fmt == "{{.Name}}":
                 return CP(0, "".join("/" + n + "\n" for n, _ in found))
+            if STAY and fmt == STAY:
+                if any(f"stay:{n}" in self.refuse for n, _ in found):
+                    return CP(1, "", "error during connect: Get \"http://"
+                              "docker.example.com/v1.54/containers/ds/json\""
+                              ": EOF\n")
+                return CP(0, "".join(self._stay(c) + "\n"
+                                     for _, c in found))
             if fmt == "{{.Id}}|{{.Config.Hostname}}":
                 return CP(0, "".join(f"{c['Id']}|{c['Id'][:12]}\n"
                                      for _, c in found))
@@ -131,20 +147,52 @@ class Daemon(container_backend.ContainerBackend):
             if self.on_stop:
                 self.on_stop(name)
             return CP(0, args[-1] + "\n")
+        if verb == "rm" and "rm" not in self.refuse:
+            name, c = self.find(args[-1])
+            if c is None:
+                return CP(1, "", f"Error: No such container: {args[-1]}\n")
+            del self.c[name]
+            return CP(0, args[-1] + "\n")
+        if verb == "rename" and "rename" not in self.refuse:
+            name, c = self.find(args[1])
+            if c is None or args[2] in self.c:
+                return CP(1, "", "Error response from daemon: rename\n")
+            self.c[args[2]] = self.c.pop(name)
+            return CP(0, "")
         if verb in ("rm", "rename", "kill", "start", "run", "restart"):
             return CP(1, "", f"the stand-in refuses {verb}\n")
         return CP(1, "", f"unknown verb {verb}\n")
 
     @staticmethod
+    def _stay(c):
+        """`selfupdate.STAY_FORMAT`. A loop as the daemons show it
+        (measured 03.12.2026, Docker 29.5.3 and Podman 4.9.3): running,
+        not restarting, with a new RestartCount and StartedAt after each
+        crash — here after every look."""
+        c["looks"] = c.get("looks", 0) + 1
+        if c.get("restarting"):
+            return "restarting 3 2026-12-03T00:00:00Z none"
+        if not c["running"]:
+            return "exited 0 2026-12-03T00:00:00Z none"
+        if c.get("looping"):
+            return (f"running {c['looks']} "
+                    f"2026-12-03T00:00:{c['looks']:02d}.5Z none")
+        return f"running 0 2026-12-03T00:00:00Z {c.get('health', 'none')}"
+
+    @staticmethod
     def _ins(name, c):
         return {"Id": c["Id"], "Name": "/" + name,
+                "Image": "sha256:" + c["Id"],
                 "State": {"Running": c["running"],
                           "Restarting": c.get("restarting", False)},
                 "HostConfig": {"RestartPolicy": {"Name": c["policy"]}},
                 "Mounts": ([] if c.get("source") is None else
                            [{"Type": "bind", "Source": c["source"],
                              "Destination": c["data"]}]),
-                "Config": {"Hostname": c["Id"][:12]}}
+                "Config": {"Hostname": c["Id"][:12],
+                           "Image": "ghcr.io/x/docksentry:latest",
+                           "Labels": {"org.opencontainers.image.version":
+                                      "9.9.9" if name == "ds" else "9.9.8"}}}
 
     def verbs(self, verb, name=None):
         return [a for a in self.calls
@@ -194,7 +242,7 @@ class Hosts(Fake):
 
 def containers(me, sibling=None, sibling_running=True, sibling_restarting=False,
                sibling_source=SOURCE, helper=False, data=None,
-               my_source=SOURCE):
+               my_source=SOURCE, sibling_looping=False, sibling_health=None):
     """`me` is "ds" or "ds_old"; the sibling is the other one. A source
     of None is a data directory that is no mount."""
     other = "ds_old" if me == "ds" else "ds"
@@ -204,6 +252,8 @@ def containers(me, sibling=None, sibling_running=True, sibling_restarting=False,
         out[other] = {"Id": OLD_ID if me == "ds" else NEW_ID,
                       "running": sibling_running,
                       "restarting": sibling_restarting,
+                      "looping": sibling_looping,
+                      "health": sibling_health or "none",
                       "policy": "always", "data": data,
                       "source": sibling_source}
     if helper:
@@ -352,6 +402,34 @@ checks["…with a SIGTERM handler set before that stop (PID 1 ignores a "
        "signal it has no handler for)"] = (
     r["daemon"].term_at_stop not in (None, signal.SIG_DFL, signal.SIG_IGN))
 
+
+# F12: …and that handler ends the process. Run here with `os._exit`
+# stood in, so the check sees the exit instead of being ended by it.
+class _Exited(Exception):
+    pass
+
+
+def _ends(handler):
+    real = os._exit
+
+    def fake(code):
+        raise _Exited(code)
+    os._exit = fake
+    try:
+        handler(signal.SIGTERM, None)
+    except _Exited as e:
+        return e.args[0]
+    except Exception:                                       # noqa: BLE001
+        return None
+    finally:
+        os._exit = real
+    return None
+
+
+checks["F12: …and that handler ends the process, with code 0"] = (
+    callable(r["daemon"].term_at_stop)
+    and _ends(r["daemon"].term_at_stop) == 0)
+
 # counter-directions on the ds_old side
 r = start("ds_old", sibling=True, helper=True)
 checks["ds_old with a helper still watching: normal start, nothing touched"] = (
@@ -362,11 +440,67 @@ checks["ds_old without a ds: normal start, nothing touched"] = (
     r["reached"] and not acted(r, "ds_old") and r["note"] is None)
 r = start("ds_old", sibling=True, sibling_running=False)
 checks["ds_old beside a stopped ds: normal start, nothing touched"] = (
-    r["reached"] and not acted(r, "ds_old") and not acted(r, "ds"))
-r = start("ds_old", sibling=True, sibling_restarting=True)
-checks["ds_old beside a ds in a restart loop stays (a ds that cannot "
-       "stay up is no reason to leave)"] = (
-    r["reached"] and not acted(r, "ds_old") and not acted(r, "ds"))
+    r["reached"] and not acted(r, "ds_old") and not acted(r, "ds")
+    and not r["daemon"].verbs("rm") and not r["daemon"].verbs("rename"))
+
+# ── I am ds_old, ds does not stay up: I take its place (F12) ────────
+# One look was not enough: a loop reads as running, not restarting, at
+# most looks (measured), and ds_old stepped down beside a ds that died
+# again. Now ds_old watches ds the helper's way; a ds that does not stay
+# up is removed (its image stays) and ds_old takes the name.
+def took_back(r):
+    d = r["daemon"]
+    return (r["exit"] is None and r["reached"] and "ds" in d.c
+            and d.c["ds"]["Id"] == OLD_ID and "ds_old" not in d.c
+            and bool(d.verbs("rm", "ds")))
+
+
+for _how, _kw in (
+        ("in a restart loop as the daemons show it (running, a new "
+         "RestartCount after each crash)", {"sibling_looping": True}),
+        ("restarting at the first look", {"sibling_restarting": True}),
+        ("running with an unhealthy healthcheck",
+         {"sibling_health": "unhealthy"})):
+    r = start("ds_old", sibling=True, **_kw)
+    checks[f"F12: ds_old beside a ds {_how}: does not step down — ds goes, "
+           f"ds_old takes its name and starts normally"] = took_back(r)
+    checks[f"F12: …({_how}) its own restart policy untouched, no note"] = (
+        safe(lambda: r["daemon"].c["ds"]["policy"] == "always")
+        and r["note"] is None)
+r = start("ds_old", sibling=True, sibling_looping=True)
+checks["F12: …and the image ds ran is left out of the automatic "
+       "self-update, as after the helper's rollback"] = (
+    "selfupdate_refused.json" in r["data"])
+r = start("ds_old", sibling=True, sibling_looping=True, full=True)
+checks["F12: …and the start says it went back, with no hard kill"] = (
+    r["error"] is None
+    and EN0("pair_rolled_back", name="ds", new="v9.9.9", old="v1")
+    != "pair_rolled_back" and any(
+        EN0("pair_rolled_back", name="ds", new="v9.9.9",
+            old=f"v{_version.VERSION}") in m for m in r["told"])
+    and not any(EN0("startup_hard_kill") in m for m in r["told"]))
+r = start("ds_old", sibling=True, sibling_looping=True, refuse={"rm"})
+checks["F12: …a remove the daemon refuses leaves both as they are: normal "
+       "start as ds_old"] = (
+    r["exit"] is None and r["reached"] and "ds" in r["daemon"].c
+    and "ds_old" in r["daemon"].c and not r["daemon"].verbs("rename"))
+r = start("ds_old", sibling=True, refuse={"stay:ds"})
+checks["F12: ds_old where the daemon does not say whether ds stays up: "
+       "normal start, nothing touched, one log line"] = (
+    r["exit"] is None and r["reached"] and not acted(r, "ds_old")
+    and not r["daemon"].verbs("rm") and not r["daemon"].verbs("rename")
+    and sum("Single-instance check" in ln
+            for ln in r["out"].splitlines()) == 1)
+r = start("ds_old", sibling=True, sibling_health="healthy")
+checks["F12: ds_old beside a ds whose healthcheck says healthy steps down "
+       "after one look, as the helper takes it"] = (
+    r["exit"] == 0 and not r["daemon"].verbs("rm")
+    and r["daemon"].c["ds"].get("looks") == 1)
+r = start("ds_old", sibling=True)
+checks["F12, other way: ds_old beside a ds that stays up still steps down, "
+       "having watched it more than once"] = (
+    r["exit"] == 0 and not r["daemon"].verbs("rm")
+    and r["daemon"].c["ds"].get("looks", 0) > 1)
 r = start("ds_old", sibling=True, sibling_source="/srv/other")
 checks["ds_old beside a ds on other data: normal start, nothing touched"] = (
     r["reached"] and not acted(r, "ds_old") and not acted(r, "ds"))
@@ -415,6 +549,10 @@ r = start("ds", sibling=False)
 checks["ds without a ds_old: nothing touched"] = (
     r["reached"] and not r["daemon"].verbs("update")
     and not r["daemon"].verbs("stop"))
+# F12: "no such container" is the daemon's answer, not a silence: a
+# normal start without a sibling says nothing about the check.
+checks["F12: …and no single-instance line in the log"] = (
+    r["reached"] and "Single-instance check" not in r["out"])
 r = start("ds", sibling=True, sibling_running=False)
 checks["ds beside a stopped ds_old: nothing touched"] = (
     r["reached"] and not acted(r, "ds_old"))
@@ -569,6 +707,16 @@ checks["…and after a ds_old that stepped down itself (it exits before it "
        "writes anything else), too"] = (
     r["error"] is None and said(r, "pair_old_stopped") and updated(r))
 
+# F12: ds_old that took ds's place after ds did not stay up. The version
+# file is the new version's (its start wrote it), the exit marker too: no
+# "updated" from the version file, no hard kill.
+r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+          prep=no_marker)
+checks["F12: ds_old that went back says no 'Docksentry updated' from the "
+       "version file the new version wrote, and no hard kill"] = (
+    r["error"] is None and bool(r["told"]) and not updated(r)
+    and not any(EN("startup_hard_kill") in m for m in r["told"]))
+
 # 16 languages, through the start
 for lang in LANGS:
     r = start("ds", sibling=True, full=True, lang=lang)
@@ -584,6 +732,39 @@ for lang in LANGS:
     checks[f"{lang}: all three sentences, names in backticks"] = all(
         "`{old}`" in d.get(k, "") and "`{name}`" in d.get(k, "")
         for k in KEYS)
+
+for lang in LANGS:
+    with open(os.path.join(APP, "lang", f"{lang}.json"), encoding="utf-8") as f:
+        d = json.load(f)
+    _en = json.load(open(os.path.join(APP, "lang", "en.json"),
+                         encoding="utf-8"))
+    _t = d.get("pair_rolled_back", "")
+    checks[f"F12 {lang}: the going-back sentence, its own words, `{{name}}` "
+           f"in backticks, both versions"] = (
+        "`{name}`" in _t and "{new}" in _t and "{old}" in _t
+        and (lang == "en" or _t != _en.get("pair_rolled_back")))
+
+# F12: the Podman sentence (the policy stayed) no longer advises a
+# rename alone — a renamed copy keeps `restart: always`, and the boot unit
+# starts it beside `{name}` under a name nothing checks (measured on
+# Podman 4.9.3 with the unit's own start command, limited to a throwaway
+# container). It says to keep the image instead.
+for lang in LANGS:
+    with open(os.path.join(APP, "lang", f"{lang}.json"), encoding="utf-8") as f:
+        d = json.load(f)
+    _t = d.get("pair_old_stopped_policy", "")
+    checks[f"F12 {lang}: the sentence where the policy stayed names keeping "
+           f"the image (podman tag / docker tag) and removing `{{old}}`"] = (
+        "`podman tag`" in _t and "`docker tag`" in _t
+        and _t.rfind("`{old}`") > _t.find("`podman tag`"))
+# F12 (hi): the words hi.json uses elsewhere, not Latin-script English.
+with open(os.path.join(APP, "lang", "hi.json"), encoding="utf-8") as f:
+    _hi = json.load(f)
+checks["F12 hi: the pair sentences say डेमॉन and रीस्टार्ट नीति, not "
+       "\"daemon\" or \"restart policy\""] = all(
+    "daemon" not in _hi.get(k, "daemon")
+    and "restart policy" not in _hi.get(k, "restart policy")
+    for k in KEYS) and "डेमॉन" in _hi.get("pair_old_running", "")
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

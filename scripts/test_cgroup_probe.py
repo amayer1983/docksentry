@@ -296,7 +296,7 @@ def _recreate_on(path, daemon):
             exists[n] = False
         return True, ""
     c._stop_container = _stop
-    c._rename_container = lambda src, dst: True
+    c._rename_container = lambda src, dst, **kw: True
     c._get_image_defaults = lambda img: {}
     c._image_config = lambda img: {}
     c._layer_farewell = lambda n: ""

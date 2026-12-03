@@ -1157,6 +1157,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             """
             import hmac as _hmac
             configured = getattr(config, "api_tokens", []) or []
+            # A saved value the start left as it is (it decides who gets
+            # in) may be no list of strings; no request may raise on it.
+            if not isinstance(configured, (list, tuple)):
+                return ""
             if not configured:
                 return ""
             supplied = ""
@@ -1176,6 +1180,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             if not supplied:
                 return ""
             for entry in configured:
+                if not isinstance(entry, str):
+                    continue
                 name, _, token = entry.partition(":")
                 if not token:
                     continue
@@ -4547,7 +4553,11 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <hr class="section-divider" style="margin:18px 0 12px">
 <p class="form-help" style="margin:0 0 8px 0">{t("web_setup_restore_intro")}</p>
 <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('wiz-restore-file').click()">⬆ {t("web_setup_restore_btn")}</button>
-<input type="file" id="wiz-restore-file" accept=".json,application/json" style="display:none" onchange="dsBackupImport(this)">
+<input type="file" id="wiz-restore-file" accept=".json,application/json" style="display:none" onchange="dsBackupImport(this)"
+    data-msg-confirm="{_e(t("web_backup_import_confirm", name="{name}"))}"
+    data-msg-failed="{_e(t("web_backup_import_failed", error="{error}"))}"
+    data-msg-restored="{_e(t("web_backup_import_restored", keys="{keys}"))}"
+    data-msg-nothing="{_e(t("web_backup_import_nothing"))}">
 </div>
 
 <!-- ── Step 2: Language ──────────────────────────────────── -->
@@ -7067,6 +7077,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             silently fails to save is worse than no field.
             """
             configured = getattr(config, "api_tokens", []) or []
+            if not isinstance(configured, (list, tuple)):
+                configured = [str(configured)]
             seen = getattr(getattr(self, "server", None), "token_seen", {}) or {}
             # `api_tokens` is a persistent key, so a saved empty list beats
             # a set `API_TOKENS` — and then the variable is in the compose

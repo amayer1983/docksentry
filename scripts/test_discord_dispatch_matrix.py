@@ -13,7 +13,8 @@ Two set-ups, the same rows in each:
 
   * `multi` — the Telegram matrices' five-host registry: `local` and
               `nas` answer, `dead` raises TimeoutExpired on every call,
-              `refused` returns rc=255 with ssh's "Connection refused",
+              `refused` exits 1 with ssh's "Connection refused" inside
+              the Docker CLI's "error during connect" (the real shape),
               `flaky` lists its containers but its checker's `check_all`
               raises;
   * `one`   — a registry holding only the local host. main.py always
@@ -6679,9 +6680,8 @@ EXPECTED = {
                         "❌ Cleanup error: Command '['docker', '-H', 'ssh://dead', 'image', "
                         "'prune', '-a', '--force', '--filter', 'until=24h']' timed out "
                         'after 180 seconds @dead\n'
-                        '❌ Cleanup failed: ssh: connect to host 192.0.2.30 port 22: '
-                        'Connection refused @refused\n'
-                        '✅ Total reclaimed space: 0 B @flaky  []'],
+                        '❌ Cleanup failed: error during connect: Post '
+                        '"http://docker.example.com/v1.54/contain…#d2be8dda57  []'],
                 'hosts': {'local': 'image prune -a --force --filter t=180',
                           'nas': 'image prune -a --force --filter t=180',
                           'dead': 'image prune -a --force --filter t=180',
@@ -6727,9 +6727,8 @@ EXPECTED = {
                         "❌ Cleanup error: Command '['docker', '-H', 'ssh://dead', 'image', "
                         "'prune', '-a', '--force', '--filter', 'until=24h']' timed out "
                         'after 180 seconds @dead\n'
-                        '❌ Cleanup failed: ssh: connect to host 192.0.2.30 port 22: '
-                        'Connection refused @refused\n'
-                        '✅ Total reclaimed space: 0 B @flaky  []'],
+                        '❌ Cleanup failed: error during connect: Post '
+                        '"http://docker.example.com/v1.54/contain…#d2be8dda57  []'],
                 'hosts': {'local': 'image prune -a --force --filter t=180',
                           'nas': 'image prune -a --force --filter t=180',
                           'dead': 'image prune -a --force --filter t=180',
@@ -6775,8 +6774,8 @@ EXPECTED = {
                         '🧹 @nas — nothing to reclaim.\n'
                         "⚠️ Host `dead` could not be checked: Command '['docker', '-H', "
                         "'ssh://dead', 'system', 'df', '--format', '{{json .}}'\n"
-                        '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                        '192.0.2.30 port 22: Connection refused\n'
+                        '⚠️ Host `refused` could not be checked: error during connect: '
+                        'Post "http://docker.example.com/v1.54/containers\n'
                         '🧹 @flaky — nothing to reclaim.  []'],
                 'hosts': {'local': 'system df --format t=15, images --filter --format t=20',
                           'nas': 'system df --format t=15, images --filter --format t=20',
@@ -6815,8 +6814,8 @@ EXPECTED = {
                         '🧹 @nas — nothing to reclaim.\n'
                         "⚠️ Host `dead` could not be checked: Command '['docker', '-H', "
                         "'ssh://dead', 'system', 'df', '--format', '{{json .}}'\n"
-                        '⚠️ Host `refused` could not be checked: ssh: connect to host '
-                        '192.0.2.30 port 22: Connection refused\n'
+                        '⚠️ Host `refused` could not be checked: error during connect: '
+                        'Post "http://docker.example.com/v1.54/containers\n'
                         '🧹 @flaky — nothing to reclaim.  []'],
                 'hosts': {'local': 'system df --format t=15, images --filter --format t=20',
                           'nas': 'system df --format t=15, images --filter --format t=20',

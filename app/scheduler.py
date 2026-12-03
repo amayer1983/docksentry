@@ -420,8 +420,10 @@ class Scheduler:
 
     def _resume_deferred_check(self):
         """If a deferred-check marker exists and is fresh, run check_all
-        immediately on a background thread. Always remove the marker
-        afterwards so a failed run doesn't loop forever.
+        immediately on a background thread. The marker is removed once a
+        self-update helper no longer watches this version, before the
+        pass runs, so a failed run doesn't loop forever; a stale or
+        unreadable one at once.
 
         ALSO claims the current minute via `self._resumed_minute` so the
         main scheduler loop in _run() skips its cron-tick for the same
@@ -440,7 +442,6 @@ class Scheduler:
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
-            os.remove(path)
             ts = datetime.fromisoformat(data.get("trigger_time", ""))
             # Strip tz so we can subtract — datetime.now() is naive.
             if ts.tzinfo is not None:
@@ -448,6 +449,7 @@ class Scheduler:
             age = datetime.now() - ts
             if age > _DEFERRED_CHECK_TTL:
                 print(f"Deferred check marker is stale ({age}), discarding")
+                os.remove(path)
                 return
             print(f"Resuming deferred check after self-update (marker age: {age})")
         except Exception as e:
@@ -475,6 +477,14 @@ class Scheduler:
                 # (`update_container`).
                 import selfupdate
                 selfupdate.wait_while_watching(self.config)
+                # The marker goes only now. Removed before the wait, a
+                # helper that rolled this version back during it left the
+                # version it went back to without the pass (delta audit
+                # of 3.0): that start finds the marker and runs it.
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
                 from version import VERSION
                 resumed_msg = self.bot.t("selfupdate_resumed_check", version=VERSION)
                 # Routine, so the seam's `announce`: quiet hours apply,

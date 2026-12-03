@@ -336,7 +336,7 @@ if callable(check_on_hosts):
         ck7 = {"local": Checker("local"),
                "nas": Checker("nas", raises=timeout),
                "pve": Checker("pve", raises=ContainerListUnavailable(
-                   "could not list containers (rc=255): ssh: refused")),
+                   "could not list containers (rc=1): ssh: refused")),
                "flaky": Checker("flaky", raises=RuntimeError(
                    "registry did not answer in 15s"))}
         fl = Host("flaky")
@@ -347,7 +347,7 @@ if callable(check_on_hosts):
             _mem("nas") == (60.0, errfmt.clip(timeout)))
         checks["W7 cache: a host that could not list its containers is "
                "remembered"] = (
-            _mem("pve") == (60.0, "could not list containers (rc=255): "
+            _mem("pve") == (60.0, "could not list containers (rc=1): "
                                   "ssh: refused"))
         checks["W7 cache: a host whose daemon answered but whose check "
                "failed is NOT remembered"] = _mem("flaky") == (0.0, "")
@@ -370,7 +370,7 @@ if callable(check_on_hosts):
         # hints: it is a check of the remembered words and of this
         # container's ~/.ssh, and both are still here (review of W7: the
         # first /status had the sentence, /check in its cooldown lost it).
-        denied = ("could not list containers (rc=255): user@192.0.2.30: "
+        denied = ("could not list containers (rc=1): user@192.0.2.30: "
                   "Permission denied (publickey).")
         want_hint = hostdiag.hint(b.endpoint, denied, t=en)
         for asked_hint in (True, False):
@@ -420,13 +420,13 @@ if callable(check_on_hosts):
         de = get_translator("de")
         dead_ck = {"nas": Checker("nas", raises=timeout),
                    "pve": Checker("pve", raises=ContainerListUnavailable(
-                       "could not list containers (rc=255): ssh: refused"))}
+                       "could not list containers (rc=1): ssh: refused"))}
         de_nas = de("host_skipped_retry",
                     error=de("error_timed_out", seconds="30"), seconds=60)
         en_nas = ("no answer within 30 seconds (from the last try, not "
                   "asked again for 60s)")
         de_pve = de("host_skipped_retry", error="could not list containers "
-                    "(rc=255): ssh: refused", seconds=60)
+                    "(rc=1): ssh: refused", seconds=60)
         for first, then, want_nas, want_pve, label in (
                 (None, de, de_nas, de_pve, "a Web click, then a German chat"),
                 (de, None, en_nas, None, "a German chat, then a Web click"),
@@ -448,7 +448,7 @@ if callable(check_on_hosts):
             checks[f"W7w: {label}: what was remembered does not depend on "
                    f"who asked"] = mem == ((60.0, errfmt.clip(timeout)),
                                            (60.0, "could not list containers "
-                                                  "(rc=255): ssh: refused"))
+                                                  "(rc=1): ssh: refused"))
         # A German lookup (Telegram's /status <name>) then a Web click:
         # the lookup's memory is language-free too.
         hostslib.forget_unreachable()

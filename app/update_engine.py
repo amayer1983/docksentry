@@ -3311,7 +3311,11 @@ class UpdateEngine:
                 # host's batch beside a local one (read from the code;
                 # pre-tag audit of 3.0, P22).
                 try:
-                    if not success and "no space left" in str(msg).lower():
+                    # The CLI's own words for a full disk, or the mark a
+                    # refusal carries when the data directory itself is
+                    # full (`Detail.no_space`, in the reader's language).
+                    if not success and (getattr(msg, "no_space", False)
+                                        or "no space left" in str(msg).lower()):
                         _ok, _cmsg = u_checker.cleanup_images()
                         _say(update_result.note(
                             "cleanup_enospc",

@@ -1256,8 +1256,9 @@ def rollback_message(t, note, running, log_text="", skipped=False):
     reason = str(note.get("reason") or "") if isinstance(note, dict) else ""
     if not re.fullmatch(r"[a-z]+", reason):
         reason = ""
-    if reason and f"did not stay up ({reason})" not in tail:
-        tail = f"{HELPER_NOT_UP_LINE} ({reason})" + (
+    line = HELPER_NOANSWER_LINE if reason == "noanswer" else HELPER_NOT_UP_LINE
+    if reason and f"{line} ({reason})" not in tail:
+        tail = f"{line} ({reason})" + (
             f"\n…\n{tail}" if tail else "")
     if tail:
         text += "\n" + t("selfupdate_not_alive_log", detail=tail)
@@ -1358,6 +1359,11 @@ HELPER_KEPT_LINE = ("Selfupdate: the new container stayed up — removing "
 #: The start of the line the helper writes when it rolls back (F8),
 #: followed by ` (<reason>)`.
 HELPER_NOT_UP_LINE = "Selfupdate: the new container did not stay up"
+#: …and its line where the daemon gave no answer (`noanswer`): whether
+#: the new container stayed up is not known, so the line does not say it
+#: did not (delta audit of 3.0: it contradicted the headline above it).
+HELPER_NOANSWER_LINE = ("Selfupdate: the daemon did not answer while the "
+                        "new container was checked")
 
 
 def helper_still_watching(text, mtime, now=None, running=None):
@@ -1467,7 +1473,7 @@ def _own_name_local(run=None):
 
 
 def wait_while_watching(config, own_name=None, run=None, sleep=None,
-                        clock=None):
+                        clock=None, mono=None):
     """Hold an update of any other container while a self-update helper
     still watches the version that runs here; the seconds it waited.
 
@@ -1483,15 +1489,24 @@ def wait_while_watching(config, own_name=None, run=None, sleep=None,
 
     The helper log is read first, and the daemon only asked where the log
     has the watch line and no verdict (`helper_still_watching`): an
-    install that never self-updated pays no call for it. A helper that
-    has no data directory to write its log to is not waited for. Never
-    longer than HEALTH_WAIT_MAX + 120 s; never raises."""
+    install that never self-updated pays no call for it. Then the daemon
+    comes first, as in `helper_watching`: while it says the helper runs,
+    this holds, however old the log looks. The age of the log decided
+    before the daemon was asked, by the wall clock, so a log older than
+    HEALTH_WAIT_MAX + 120 s — or a clock that jumped forward — let an
+    update go ahead beside a helper that still watched (delta audit of
+    3.0). The age only counts where the daemon does not answer. A
+    helper that has no data directory to write its log to is not
+    waited for. Never longer than HEALTH_WAIT_MAX + 120 s, by the time
+    slept and by `mono`, a clock that does not jump; never raises."""
     import time as _time
     path = getattr(config, "selfupdate_helper_log", None)
     if not path:
         return 0
     sleep = sleep or _time.sleep
     clock = clock or _time.time
+    mono = mono or _time.monotonic
+    began = mono()
     waited = 0
     try:
         while True:
@@ -1501,7 +1516,8 @@ def wait_while_watching(config, own_name=None, run=None, sleep=None,
                 mtime = os.path.getmtime(path)
             except OSError:
                 text, mtime = "", 0.0
-            if not helper_still_watching(text, mtime, now=clock()):
+            # The watch line and no verdict, whatever its age.
+            if not helper_still_watching(text, mtime, now=mtime):
                 break
             own = own_name() if callable(own_name) else own_name
             if own is None:
@@ -1509,7 +1525,8 @@ def wait_while_watching(config, own_name=None, run=None, sleep=None,
             if not helper_still_watching(text, mtime, now=clock(),
                                          running=helper_running(own, run)):
                 break
-            if waited >= HEALTH_WAIT_MAX + 120:
+            if (waited >= HEALTH_WAIT_MAX + 120
+                    or mono() - began >= HEALTH_WAIT_MAX + 120):
                 print(f"Update held for {waited} s while a self-update "
                       f"still checks the new version — going ahead")
                 break
@@ -1577,6 +1594,83 @@ LIFE_FORMAT = ("{{.State.Running}} {{.RestartCount}} {{.State.StartedAt}} "
                "{{.State.Health.Status}}{{else}}none{{end}}"
                "{{else}}none{{end}}")
 HEALTH_FORMAT = LIFE_FORMAT[LIFE_FORMAT.index("{{if"):]
+
+#: What `stays_up` asks: the status word first (Docker says `restarting`
+#: there during a restart loop's pause), then what LIFE_FORMAT asks.
+#: StartedAt is RFC 3339 through the Docker API and has spaces through
+#: the Podman CLI, so it is read as everything between the count and
+#: the last word.
+STAY_FORMAT = "{{.State.Status}} " + LIFE_FORMAT[LIFE_FORMAT.index(
+    "{{.RestartCount}}"):]
+
+
+def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
+             sleep=None, timeout=30):
+    """Does `name` stay up? `(True, "")`, `(False, why)` or `(None,
+    "noanswer")`, with `why` one of the helper's words (`VERDICTS`).
+
+    The helper's rule (`_alive_check`), asked by the start instead of
+    the helper: up when it runs for `seconds` with its RestartCount and
+    StartedAt as at the first look, and its healthcheck never
+    `unhealthy` — `healthy` is up at once, a check that has not decided
+    by the end is no verdict. Any look that is not `running`
+    (`restarting` included) is not up, and so is "no such container".
+    A look the daemon does not answer is not known.
+
+    One look was not enough. A container in a restart loop reads as
+    `running`, Restarting false, for most of its life: measured on
+    03.12.2026 with busybox `sleep 3; exit 1` and `--restart always`,
+    sampled every half second for 40 s — Docker 29.5.3 47 of 80 looks
+    `running` (the rest `restarting`, in the pauses), Podman 4.9.3 79 of
+    80 (one `stopped`, never `restarting`). RestartCount and StartedAt
+    changed at every crash on both.
+
+    `run` is a backend's `run`; `clock` and `sleep` are passed in so a
+    check can drive the time. The looks are bounded by their number as
+    well, so a clock that does not move cannot hold this forever."""
+    import time as _time
+    clock = clock or _time.monotonic
+    sleep = sleep or _time.sleep
+    start = clock()
+    first = None
+    looks = 0
+    most = int(seconds / max(interval, 0.001)) + 2
+    while True:
+        looks += 1
+        try:
+            r = run(["inspect", "--format", STAY_FORMAT, name],
+                    timeout=timeout)
+        except Exception as e:                              # noqa: BLE001
+            print(f"Stays-up check of {name}: no answer ({str(e)[:200]})")
+            return None, "noanswer"
+        out = (getattr(r, "stdout", "") or "").strip()
+        if getattr(r, "returncode", 1) != 0:
+            from hostcheck import _gone
+            said = f"{getattr(r, 'stderr', '') or ''}\n{out}"
+            if _gone(said):
+                return False, "gone"
+            print(f"Stays-up check of {name}: no answer "
+                  f"({said.strip()[:200]})")
+            return None, "noanswer"
+        parts = out.split()
+        if len(parts) < 4:
+            return None, "noanswer"
+        status, count, health = parts[0], parts[1], parts[-1]
+        started = " ".join(parts[2:-1])
+        if status != "running":
+            return False, ("restarted" if status == "restarting"
+                           else "exited")
+        if first is None:
+            first = (count, started)
+        elif (count, started) != first:
+            return False, "restarted"
+        if health == "unhealthy":
+            return False, "unhealthy"
+        if health == "healthy":
+            return True, ""
+        if clock() - start >= seconds or looks >= most:
+            return True, ""
+        sleep(interval)
 
 
 def health_wait(*healthchecks):
@@ -1692,8 +1786,11 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
         f"elif [ $w -ge {int(alive)} ]; then break; fi; "
         "done; "
         'if [ -n "$why" ]; then '
-        'echo "Selfupdate: the new container did not stay up ($why) — '
+        'if [ "$why" = noanswer ]; then '
+        f'echo "{HELPER_NOANSWER_LINE} ($why) — '
         'reverting to the previous one"; '
+        'else echo "Selfupdate: the new container did not stay up ($why) — '
+        'reverting to the previous one"; fi; '
         f"docker logs --tail 30 {qname} 2>&1; "
         f"{note}"
         f"{rollback}; exit 1; fi; "

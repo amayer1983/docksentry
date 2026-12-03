@@ -248,10 +248,12 @@ def f9_api_tokens():
           == (["prom:abc", "graf:x"], None),
           repr(config_mod.check_setting("api_tokens", ["prom:abc"])))
     got, note = config_mod.check_setting(
-        "api_tokens", ["prom:abc", {"name": "x"}, "no-token", "empty:"])
-    check("F9 P11 …a dict stays as before, an entry without a token is "
+        "api_tokens", ["prom:abc", {"name": "x"}, "no-token", "empty:", 7])
+    # F12: a dict was kept, and the token reader takes strings only, so
+    # every request that carried a token raised. Left out now, and said.
+    check("F9 P11 / F12 …an entry without a token, a dict and a number are "
           "left out and said",
-          got == ["prom:abc", {"name": "x"}] and note == "2 entries left out",
+          got == ["prom:abc"] and note == "4 entries left out",
           f"{got!r} {note!r}")
     # P15/P27: a damaged value sent people to Settings, which has no
     # field for the tokens; only API_TOKENS sets them.
@@ -273,6 +275,63 @@ def f9_api_tokens():
     check("F9 P15 …the password still under Settings",
           "set it again under Settings" in out.getvalue(),
           repr(out.getvalue()))
+    # F12: that advice, followed. The saved value is left as it is and
+    # outranks API_TOKENS, so "set API_TOKENS" changed nothing; the line
+    # says to take the key out of settings.json, and that is what works.
+    import tempfile as _tf
+    import shutil as _sh
+    data = _tf.mkdtemp(prefix="f12-m8-")
+    keep = {k: os.environ.get(k) for k in ("DATA_DIR", "API_TOKENS",
+                                           "WEB_UI")}
+    try:
+        os.environ.update({"DATA_DIR": data, "API_TOKENS": "prom:tok123",
+                           "WEB_UI": "true"})
+        path = os.path.join(data, "settings.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"api_tokens": 5}, f)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            before = config_mod.Config.from_env().api_tokens
+        line = next((ln for ln in out.getvalue().splitlines()
+                     if "api_tokens" in ln), "")
+        says_out = ('take "api_tokens" out of settings.json' in line)
+        if says_out:
+            with open(path, encoding="utf-8") as f:
+                saved = json.load(f)
+            saved.pop("api_tokens", None)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(saved, f)
+        with contextlib.redirect_stdout(io.StringIO()):
+            after = config_mod.Config.from_env().api_tokens
+        check("F12: a saved api_tokens that cannot be used, API_TOKENS set — "
+              "the start log says to take the key out of settings.json, and "
+              "done, API_TOKENS applies",
+              before == 5 and says_out and after == ["prom:tok123"],
+              f"before {before!r}, line {line!r}, after {after!r}")
+    finally:
+        for k, v in keep.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        _sh.rmtree(data, ignore_errors=True)
+    # F12: no request that carries a token may raise on what is saved.
+    import webprobe as w
+    for saved, label in (([{"name": "x"}, 7, "prom:abc"], "a list with a "
+                          "dict and a number"), (5, "a number")):
+        cfg = w.real_config(password="hunter2")
+        cfg.api_tokens = saved
+        inst = w.Instance(cfg)
+        try:
+            r1 = inst.request("GET", "/metrics?token=abc", addr="10.9.0.1")
+            r2 = inst.request("GET", "/metrics?token=nope", addr="10.9.0.2")
+            got = (r1.status, r2.status)
+        except Exception as e:                              # noqa: BLE001
+            got = repr(e)
+        want = (200, 401) if isinstance(saved, list) else (401, 401)
+        check(f"F12: api_tokens holding {label} — a token request does not "
+              f"raise; the right string token gets in, any other is refused",
+              got == want, f"got {got!r}")
 
 
 def f9_docs():

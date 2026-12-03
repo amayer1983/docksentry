@@ -13,8 +13,9 @@ before anything moved.
 Three set-ups, same rows in each:
 
   * `multi`  — a five-host registry: `local` and `nas` answer, `dead`
-               raises TimeoutExpired on every call, `refused` returns
-               rc=255 with ssh's "Connection refused", `flaky` lists its
+               raises TimeoutExpired on every call, `refused` exits
+               1 with ssh's "Connection refused" inside the Docker CLI's
+               "error during connect" (the real shape), `flaky` lists its
                containers but its checker's `check_all` raises.
   * `none`   — no registry at all (`hosts=None`).
   * `one`    — a registry holding only the local host.
@@ -260,14 +261,27 @@ def _render(fmt, obj):
     return re.sub(r"\{\{.*?\}\}", "", out)          # range/if: empty
 
 
+def refused_words(verb, tail):
+    """What `docker -H ssh://…` prints when ssh cannot get through: the
+    CLI's wrapper with ssh's own words at the end (`tail`)."""
+    return (f'error during connect: Post "http://docker.example.com/v1.54/'
+            f'{verb}": command [ssh -o ConnectTimeout=30 -T -- 192.0.2.30 '
+            f'docker system dial-stdio] has exited with exit status 255, '
+            f'make sure the URL is valid, and Docker 18.09 or later is '
+            f'installed on the remote host: stderr={tail}')
+
+
 class MatrixBackend(ContainerBackend):
     """One host's CLI. Only `run` is replaced; the typed helpers (ps,
     inspect, logs, …) are the real ones, so their argv is the real argv."""
 
     cli_binary = "docker"
     #: What a refused host prints. W3's extra checks swap it for one row.
-    refused_stderr = ("ssh: connect to host 192.0.2.30 port 22: "
-                      "Connection refused")
+    #: The real CLI's shape, measured on 03.12.2026 (Docker CLI 29.5.3):
+    #: exit 1, never 255, with ssh's exit and its words wrapped in.
+    refused_stderr = refused_words(
+        "containers/json", "ssh: connect to host 192.0.2.30 port 22: "
+        "Connection refused")
 
     def __init__(self, name, containers, mode="ok"):
         self.name = name
@@ -290,7 +304,7 @@ class MatrixBackend(ContainerBackend):
         if self.mode == "dead":
             raise subprocess.TimeoutExpired(self.build(a), timeout or 30)
         if self.mode == "refused":
-            return _CP(self.build(a), 255, "", self.refused_stderr)
+            return _CP(self.build(a), 1, "", self.refused_stderr)
         return self._answer(a)
 
     def _answer(self, a):
@@ -2928,7 +2942,7 @@ EXPECTED = {
              '✅ Total reclaimed space: 0 B',
              '✅ Total reclaimed space: 0 B @nas',
              "❌ Cleanup error: Command '['docker', '-H', 'ssh://dead', 'image', 'prune', '-a', '--force', '--filter', 'until=24h']' timed out after 180 seconds @dead",
-             '❌ Cleanup failed: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '❌ Cleanup failed: error during connect: Post "http://docker.example.com/v1.54/containers/json": command [ssh -o ConnectTimeout=30 -T -- 192.0.2.30 docker system dial-stdio] has exited with exit status 255, make sure the URL is valid, and Docker 18.09 or later is installed on the remote host: stderr=ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
              '✅ Total reclaimed space: 0 B @flaky'],
         hosts={'local': 'image prune -a --force --filter t=180',
                'nas': 'image prune -a --force --filter t=180',
@@ -2948,7 +2962,7 @@ EXPECTED = {
              '✅ Total reclaimed space: 0 B',
              '✅ Total reclaimed space: 0 B @nas',
              "❌ Cleanup error: Command '['docker', '-H', 'ssh://dead', 'image', 'prune', '-a', '--force', '--filter', 'until=24h']' timed out after 180 seconds @dead",
-             '❌ Cleanup failed: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '❌ Cleanup failed: error during connect: Post "http://docker.example.com/v1.54/containers/json": command [ssh -o ConnectTimeout=30 -T -- 192.0.2.30 docker system dial-stdio] has exited with exit status 255, make sure the URL is valid, and Docker 18.09 or later is installed on the remote host: stderr=ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
              '✅ Total reclaimed space: 0 B @flaky'],
         hosts={'local': 'image prune -a --force --filter t=180',
                'nas': 'image prune -a --force --filter t=180',
@@ -2968,7 +2982,7 @@ EXPECTED = {
              '✅ Total reclaimed space: 0 B',
              '✅ Total reclaimed space: 0 B @nas',
              "❌ Cleanup error: Command '['docker', '-H', 'ssh://dead', 'image', 'prune', '-a', '--force', '--filter', 'until=24h']' timed out after 180 seconds @dead",
-             '❌ Cleanup failed: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '❌ Cleanup failed: error during connect: Post "http://docker.example.com/v1.54/containers/json": command [ssh -o ConnectTimeout=30 -T -- 192.0.2.30 docker system dial-stdio] has exited with exit status 255, make sure the URL is valid, and Docker 18.09 or later is installed on the remote host: stderr=ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
              '✅ Total reclaimed space: 0 B @flaky'],
         hosts={'local': 'image prune -a --force --filter t=180',
                'nas': 'image prune -a --force --filter t=180',
@@ -3000,7 +3014,7 @@ EXPECTED = {
              '✅ Total reclaimed space: 0 B',
              '✅ Total reclaimed space: 0 B @nas',
              "❌ Cleanup error: Command '['docker', '-H', 'ssh://dead', 'image', 'prune', '-a', '--force', '--filter', 'until=24h']' timed out after 180 seconds @dead",
-             '❌ Cleanup failed: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '❌ Cleanup failed: error during connect: Post "http://docker.example.com/v1.54/containers/json": command [ssh -o ConnectTimeout=30 -T -- 192.0.2.30 docker system dial-stdio] has exited with exit status 255, make sure the URL is valid, and Docker 18.09 or later is installed on the remote host: stderr=ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
              '✅ Total reclaimed space: 0 B @flaky'],
         hosts={'local': 'image prune -a --force --filter t=180',
                'nas': 'image prune -a --force --filter t=180',
@@ -3043,7 +3057,7 @@ EXPECTED = {
              '✅ Total reclaimed space: 0 B',
              '✅ Total reclaimed space: 0 B @nas',
              "❌ Cleanup error: Command '['docker', '-H', 'ssh://dead', 'image', 'prune', '-a', '--force', '--filter', 'until=24h']' timed out after 180 seconds @dead",
-             '❌ Cleanup failed: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '❌ Cleanup failed: error during connect: Post "http://docker.example.com/v1.54/containers/json": command [ssh -o ConnectTimeout=30 -T -- 192.0.2.30 docker system dial-stdio] has exited with exit status 255, make sure the URL is valid, and Docker 18.09 or later is installed on the remote host: stderr=ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
              '✅ Total reclaimed space: 0 B @flaky'],
         hosts={'local': 'image prune -a --force --filter t=180',
                'nas': 'image prune -a --force --filter t=180',
@@ -3111,7 +3125,7 @@ EXPECTED = {
         out=['🧹 Nothing to clean up right now — no unused images or build cache. @local',
              '🧹 Nothing to clean up right now — no unused images or build cache. @nas',
              "⚠️ Host `dead` could not be checked: Command '['docker', '-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' @dead",
-             '⚠️ Host `refused` could not be checked: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '⚠️ Host `refused` could not be checked: error during connect: Post "http://docker.example.com/v1.54/containers @refused',
              '🧹 Nothing to clean up right now — no unused images or build cache. @flaky'],
         hosts={'local': 'system df --format t=15, images --filter --format t=20',
                'nas': 'system df --format t=15, images --filter --format t=20',
@@ -3129,7 +3143,7 @@ EXPECTED = {
         out=['🧹 Nothing to clean up right now — no unused images or build cache. @local',
              '🧹 Nothing to clean up right now — no unused images or build cache. @nas',
              "⚠️ Host `dead` could not be checked: Command '['docker', '-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' @dead",
-             '⚠️ Host `refused` could not be checked: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '⚠️ Host `refused` could not be checked: error during connect: Post "http://docker.example.com/v1.54/containers @refused',
              '🧹 Nothing to clean up right now — no unused images or build cache. @flaky'],
         hosts={'local': 'system df --format t=15, images --filter --format t=20',
                'nas': 'system df --format t=15, images --filter --format t=20',
@@ -3147,7 +3161,7 @@ EXPECTED = {
         out=['🧹 Nothing to clean up right now — no unused images or build cache. @local',
              '🧹 Nothing to clean up right now — no unused images or build cache. @nas',
              "⚠️ Host `dead` could not be checked: Command '['docker', '-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' @dead",
-             '⚠️ Host `refused` could not be checked: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '⚠️ Host `refused` could not be checked: error during connect: Post "http://docker.example.com/v1.54/containers @refused',
              '🧹 Nothing to clean up right now — no unused images or build cache. @flaky'],
         hosts={'local': 'system df --format t=15, images --filter --format t=20',
                'nas': 'system df --format t=15, images --filter --format t=20',
@@ -3175,7 +3189,7 @@ EXPECTED = {
         out=['🧹 Nothing to clean up right now — no unused images or build cache. @local',
              '🧹 Nothing to clean up right now — no unused images or build cache. @nas',
              "⚠️ Host `dead` could not be checked: Command '['docker', '-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' @dead",
-             '⚠️ Host `refused` could not be checked: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '⚠️ Host `refused` could not be checked: error during connect: Post "http://docker.example.com/v1.54/containers @refused',
              '🧹 Nothing to clean up right now — no unused images or build cache. @flaky'],
         hosts={'local': 'system df --format t=15, images --filter --format t=20',
                'nas': 'system df --format t=15, images --filter --format t=20',
@@ -3213,7 +3227,7 @@ EXPECTED = {
         out=['🧹 Nothing to clean up right now — no unused images or build cache. @local',
              '🧹 Nothing to clean up right now — no unused images or build cache. @nas',
              "⚠️ Host `dead` could not be checked: Command '['docker', '-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' @dead",
-             '⚠️ Host `refused` could not be checked: ssh: connect to host 192.0.2.30 port 22: Connection refused @refused',
+             '⚠️ Host `refused` could not be checked: error during connect: Post "http://docker.example.com/v1.54/containers @refused',
              '🧹 Nothing to clean up right now — no unused images or build cache. @flaky'],
         hosts={'local': 'system df --format t=15, images --filter --format t=20',
                'nas': 'system df --format t=15, images --filter --format t=20',

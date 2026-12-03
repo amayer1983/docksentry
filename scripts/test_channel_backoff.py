@@ -566,6 +566,41 @@ checks["…and the bot channel the same, not cut at 1900"] = (
 checks["F9 P18, other way: a short one is one post, as it was"] = (
     _hook_posts[_n_hook:] == ["short"] and _bot_posts[_n_bot:_n_bot + 1]
     == ["short"])
+# F12: never an empty piece. A line of exactly the limit followed by an
+# empty one left an empty last piece, posted as an empty message, which
+# Discord refuses (delta audit of 3.0).
+_hook_posts2 = []
+_nd.post_json_with_retry = lambda url, payload, *a, **k: _hook_posts2.append(
+    payload.get("content"))
+try:
+    _discord().send_message("y" * _nd.CONTENT_MAX + "\n")
+    _discord().send_message("y" * _nd.CONTENT_MAX + "\n\n\nz")
+finally:
+    _nd.post_json_with_retry = _real_pj
+checks["F12: a line of exactly the limit and an empty one after it — no "
+       "empty post, nothing lost"] = (
+    bool(_hook_posts2) and all((p or "").strip() for p in _hook_posts2)
+    and _hook_posts2[0] == "y" * _nd.CONTENT_MAX
+    and _hook_posts2[-1].strip() == "z")
+# F12: a piece that does not arrive stops the rest; the retry queue sends
+# the whole text again (`_post_text`'s promise).
+_tries = []
+
+
+def _down(url, payload, *a, on_network_failure=None, **k):
+    _tries.append(payload.get("content"))
+    if on_network_failure:
+        on_network_failure()
+
+
+_nd.post_json_with_retry = _down
+try:
+    _arrived = _discord()._post_text(_LONG)
+finally:
+    _nd.post_json_with_retry = _real_pj
+checks["F12: a piece of a long notice that does not arrive stops the rest, "
+       "and says it did not arrive"] = (
+    len(_tries) == 1 and _arrived is False)
 checks["…and a single payload over the limit is cut with a mark in the "
        "bot channel, not in silence"] = (
     len(_bot_posts) == _n_bot + 2 and len(_bot_posts[-1]) <= 1900

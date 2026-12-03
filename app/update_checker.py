@@ -206,9 +206,20 @@ class ContainerListUnavailable(Exception):
 
 
 class LinkDropped(Exception):
-    """A call that came back with ssh's exit 255: the link dropped, and
-    the call may have reached the daemon before it did. No answer, like
-    a timeout (`_stop_container`)."""
+    """A call that failed on the link, not at the daemon
+    (`hostcheck.link_lost`): it may have reached the daemon before the
+    link went. No answer, like a timeout (`_stop_container`). The CLI
+    never exits 255 for it — Docker exits 1 with ssh's 255 inside its
+    text, Podman 125 (measured 03.12.2026)."""
+
+
+def _not_running(text):
+    """Did the daemon refuse a kill because the container is not
+    running? Docker 29.5.3: "cannot kill container: … is not running";
+    Podman 4.9.3, through either CLI: "can only kill running
+    containers" (measured 03.12.2026)."""
+    low = (text or "").lower()
+    return "is not running" in low or "can only kill running" in low
 
 
 def parse_mirrors(entries):
@@ -2511,6 +2522,7 @@ class UpdateChecker:
         original `<name>_old` (pre-tag audit of 3.0, P03). So an update
         asks first, before it stops anything, with a file of its own that
         no reader takes for a note."""
+        self._note_error = None
         path = self._inflight_path()
         if not path:
             return ""
@@ -2528,8 +2540,23 @@ class UpdateChecker:
                 os.unlink(probe)
         except OSError as e:
             self._debug(f"  Cannot write the note to {folder}: {e}")
+            self._note_error = e
             return folder
         return ""
+
+    def _unwritable_words(self, name, folder):
+        """The refusal for a note `_note_unwritable` could not write, with
+        its cause. No space left (ENOSPC) says so, and carries `no_space`
+        for the engine's cleanup (`update_result.Detail`): the cause was
+        only in the debug log, and the engine looks for "no space left"
+        in the words, which are the reader's language here (delta audit
+        of 3.0)."""
+        import errno
+        err = getattr(self, "_note_error", None)
+        if getattr(err, "errno", None) == errno.ENOSPC:
+            return _Detail(self._t("update_note_nospace", name=name,
+                                   path=folder), no_space=True)
+        return self._t("update_note_unwritable", name=name, path=folder)
 
     def _inflight_path(self):
         """This host's journal file (`recovery.inflight_path`): one per
@@ -2956,7 +2983,8 @@ class UpdateChecker:
         False only where the daemon says so in its own words, "no such
         container" or "no such object" (`hostcheck._gone`), as
         `_probe_id` has read it since F7. Any non-zero exit counted, and a
-        link that fails fast — ssh exits 255 — is non-zero too: the
+        link that fails fast — the CLI's exit 1 or 125, ssh's 255 only in
+        its words — is non-zero too: the
         update took `web` for auto-removed, ran onto its name and said
         "auto-removed … Conflict", with `web` left stopped and no note
         (pre-tag audit of 3.0, P01/P06, measured with the stand-in daemon
@@ -3071,9 +3099,9 @@ class UpdateChecker:
                         f"trying the rename anyway")
         back = self._rename_container(old_name, name, unknown=True)
         if back is None:
-            # A non-zero exit is not always the daemon's refusal: ssh
-            # exits 255 when the link drops after the rename went
-            # through. Read as a refusal, the message said `old_name` was
+            # A non-zero exit is not always the daemon's refusal: the
+            # link can drop after the rename went through (the CLI exits
+            # 1 or 125 with ssh's 255 in its words). Read as a refusal, the message said `old_name` was
             # left stopped while `name` was back (review of 303e4ee,
             # measured with the stand-in daemon of test_rollback_flap.py).
             # Looked at once; this is where that got no answer either.
@@ -3107,8 +3135,9 @@ class UpdateChecker:
         not, None when that is not known. Never raises.
 
         A start that did not come back with exit 0 is looked at once
-        (`_runs`). A non-zero exit can be the link failing fast — ssh
-        exits 255 when the link drops after the start went through — and
+        (`_runs`). A non-zero exit can be the link failing fast — the
+        link drops after the start went through, and the CLI exits 1 or
+        125 with ssh's 255 in its words — and
         was read as the daemon's refusal: "did not start again; it needs
         a hand" while it ran (review of 303e4ee, measured with the
         stand-in daemon of test_rollback_flap.py). After a start that
@@ -3159,8 +3188,9 @@ class UpdateChecker:
         reason, the next start took the two names for a finished swap and
         removed the older one without a word (review of 616c382, measured
         with the stand-in daemon of test_rollback_flap.py). A non-zero
-        exit is not always the daemon's refusal either: ssh exits 255
-        when the link drops after the rename went through.
+        exit is not always the daemon's refusal either: the link can drop
+        after the rename went through (the CLI's exit 1 or 125, ssh's 255
+        only in its words).
 
         So ask: `name` still the container the update started from →
         the rename did not happen; the journal goes, and `name` is
@@ -3320,8 +3350,8 @@ class UpdateChecker:
         "There is none" only in the daemon's words, "no such container"
         or "no such object" (`hostcheck._gone`). Any refused inspect
         counted, and a link that fails fast instead of timing out —
-        `error during connect`, ssh exit 255, "Cannot connect to the
-        Docker daemon" — is refused too: the rollback took `web_old` for
+        `error during connect` (with ssh's 255 in it), "Cannot connect
+        to the Docker daemon" — is refused too: the rollback took `web_old` for
         not there, said `web` was stopped under its name while it was
         `web_old`, and after a failed health check said there was no
         `web_old`, which the next start then removed (review of 616c382,
@@ -3413,12 +3443,17 @@ class UpdateChecker:
         Returns (ok: bool, detail: str). `self._stop_lost` is the
         exception when the kill got no answer at all, None otherwise: the
         stop may then have reached the daemon or not, and `_update_standalone`
-        says so instead of "couldn't stop" (F1 Nachtrag). A kill that comes
-        back with exit 255 is no answer either: ssh exits so when the link
-        drops after the call went through, and "stop+kill both failed"
-        read as still running while `web` was stopped, with no note (pre-
-        tag audit of 3.0, P05, measured with the stand-in daemon of
-        test_rollback_flap.py). It is `LinkDropped` then.
+        says so instead of "couldn't stop" (F1 Nachtrag). A kill that
+        failed on the link is no answer either, and "stop+kill both
+        failed" read as still running while `web` was stopped, with no
+        note (pre-tag audit of 3.0, P05). It is `LinkDropped` then. That
+        is read off the CLI's words (`hostcheck.link_lost`): the fix of
+        P05 waited for an exit 255, which neither CLI gives — Docker
+        exits 1 with ssh's 255 inside its text, Podman 125 (measured
+        03.12.2026, Docker 29.5.3 and Podman 4.9.3). And a kill the
+        daemon refuses because the container is not running (`_not_running`)
+        means the stop went through and only its answer was lost:
+        stopped, as after a stop.
         """
         self._stop_lost = None
         # Per-container stop timeout in seconds. Default to Docker's own
@@ -3473,14 +3508,23 @@ class UpdateChecker:
 
         # Fallback: force-kill so we don't leave the recreate flow
         # half-finished.
+        from hostcheck import link_lost
         try:
             kill = self.backend.kill(name, timeout=self._lifecycle_timeout())
             if kill.returncode == 0:
                 return True, "killed after stop timeout"
+            full = f"{kill.stderr or ''}\n{getattr(kill, 'stdout', '') or ''}"
             said = (kill.stderr or '').strip()[:120]
-            if kill.returncode == 255:
-                self._stop_lost = LinkDropped(said)
-                return False, f"the kill got no answer: {said}"
+            if _not_running(full):
+                # The daemon's own answer: there is nothing to kill. The
+                # stop went through and its answer was lost on the way
+                # back, so `name` is stopped.
+                self._debug(f"  Kill: {name} is not running — the stop "
+                            f"went through")
+                return True, "stopped"
+            if link_lost(full):
+                self._stop_lost = LinkDropped(clip(full)[:200])
+                return False, f"the kill got no answer: {clip(full)[:200]}"
             return False, f"stop+kill both failed: {said}"
         except subprocess.SubprocessError as e:
             self._stop_lost = e
@@ -3812,15 +3856,22 @@ class UpdateChecker:
         old_name = f"{name}_old"
         # Not the original an earlier recreate kept there for the next
         # start (`_kept_backup`, F7 Nachtrag).
+        #
+        # Both ends write their history row, like an update's (P08): the
+        # restart-dependents button has nowhere else to show them on a
+        # Web-only install (delta audit of 3.0).
         held = self._kept_backup(name, old_name)
         if held:
-            return False, f"Not recreated: {held}"
+            msg = f"Not recreated: {held}"
+            self._save_history(name, image, False, msg)
+            return False, msg
         # Nor where its note could not be written (pre-tag audit of 3.0,
         # P03): its failure path keeps one for the next start.
         folder = self._note_unwritable()
         if folder:
-            return False, self._t("update_note_unwritable", name=name,
-                                  path=folder)
+            msg = self._unwritable_words(name, folder)
+            self._save_history(name, image, False, msg)
+            return False, msg
         # Clear any stale backup from a previous interrupted run.
         self.backend.rm(old_name, force=True, timeout=self._lifecycle_timeout())
         self._stop_container(name)
@@ -3831,9 +3882,31 @@ class UpdateChecker:
         # what actually happened. Called bare, a `TimeoutExpired` escaped
         # this whole function: no rebuild, no rollback, and the container
         # left under `<name>_old` for good (#2, @famewolf).
+        #
+        # A rename that came back non-zero is looked at once, as in
+        # `_update_standalone`: the link can drop after it went through.
+        # Read as the daemon's refusal, the message said "left untouched"
+        # while the dependent was stopped as `<name>_old`, with no note
+        # (delta audit of 3.0, measured with the stand-in daemon of
+        # test_rollback_flap.py). No answer there keeps a note for the
+        # next start and says the host stopped answering.
         renamed = False
         if self._container_exists(name):
-            if not self._rename_container(name, old_name):
+            got = self._rename_container(name, old_name, unknown=True)
+            if got is None:
+                note = self._dependent_note(name)
+                if note and self._mark_inflight(
+                        name, old_name, image,
+                        cid=str(config.get("Id") or ""),
+                        ran=bool((config.get("State") or {}).get("Running")),
+                        path=note) is not False:
+                    self._keep_inflight(name, src=note)
+                return False, (
+                    f"the host stopped answering at the rename to "
+                    f"`{old_name}`: `{name}` is stopped, as `{name}` or as "
+                    f"`{old_name}`; a restart of Docksentry within a day "
+                    f"looks again, after that it needs a look by hand")
+            if not got:
                 return False, ("could not rename to " + old_name +
                                " — container left untouched")
             renamed = True
@@ -6060,8 +6133,7 @@ class UpdateChecker:
             # promise above about the next start stands on (P03).
             folder = self._note_unwritable()
             if folder:
-                msg = self._t("update_note_unwritable", name=name,
-                              path=folder)
+                msg = self._unwritable_words(name, folder)
                 self._save_history(name, image, False, msg)
                 return False, msg
 
@@ -6184,20 +6256,18 @@ class UpdateChecker:
                 # Writable a moment ago, not now (a disk that just filled
                 # up): no rename on a note nobody wrote. `name` is stopped
                 # under its own name and started again where it ran.
-                msg = (f"Not updated: the note in "
-                       f"{os.path.dirname(self._inflight_path()) or '.'} "
-                       f"could not be written right before the rename, so "
-                       f"`{name}` was not renamed")
+                # In the reader's words, like `update_note_unwritable`
+                # (delta audit of 3.0: this one was English only).
+                after = "update_note_late_stopped"
                 if ran:
                     runs = self._start_and_look(name)
-                    msg += {True: " and runs again",
-                            False: ", is stopped and did not start again; "
-                                   "it needs a hand",
-                            None: ", and the host did not answer its "
-                                  "start, so whether it runs is not "
-                                  "known"}[runs]
-                else:
-                    msg += " and is stopped, as it was before the update"
+                    after = {True: "update_note_late_runs",
+                             False: "update_note_late_not_started",
+                             None: "update_note_late_unknown"}[runs]
+                msg = self._t(
+                    "update_note_late",
+                    path=os.path.dirname(self._inflight_path()) or ".",
+                    name=name, after=self._t(after))
                 self._save_history(name, image, False, msg)
                 return False, msg
             journaled = True

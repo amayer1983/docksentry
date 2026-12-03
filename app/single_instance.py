@@ -10,11 +10,16 @@ both schedule updates.
 
 So the start looks at its own pair first, before anything else runs:
 
-- I am `<n>_old` and `<n>` runs: I step down. My restart policy goes to
-  `no`, a note for `<n>` goes into the data directory, and I exit. Where
-  the daemon will not change the policy (Podman 4.9 has no
-  `update --restart`, measured 02.12.2026) I have the daemon stop me
-  instead, which a restart policy leaves alone until the next boot.
+- I am `<n>_old` and `<n>` runs and stays up (`selfupdate.stays_up`,
+  the helper's rule, up to ALIVE_SECONDS): I step down. My restart
+  policy goes to `no`, a note for `<n>` goes into the data directory,
+  and I exit. Where the daemon will not change the policy (Podman 4.9
+  has no `update --restart`, measured 02.12.2026) I have the daemon
+  stop me instead, which a restart policy leaves alone until the next
+  boot.
+- I am `<n>_old` and `<n>` does not stay up: I do what the helper would
+  have done. `<n>` goes (its image stays), I take the name `<n>`, the
+  automatic self-update leaves that image out, and the start says so.
 - I am `<n>` and `<n>_old` runs: its restart policy goes to `no` and it
   is stopped, never removed — it is the only copy of the version before.
   The start message says so.
@@ -32,6 +37,7 @@ import os
 import signal
 import subprocess
 import time
+import types
 
 #: The note a stepped-down `<n>_old` leaves for `<n>`, in the data
 #: directory: the only thing it writes there.
@@ -39,6 +45,11 @@ NOTE_NAME = "pair_stepped_down.json"
 
 #: How old a note may be and still be said at the start of `<n>`.
 NOTE_TRUST_SECONDS = 24 * 3600
+
+#: The clock and the sleep of the "stays up" watch (`selfupdate.stays_up`);
+#: None is the real ones. A check sets them.
+CLOCK = None
+SLEEP = None
 
 
 class _NoAnswer(Exception):
@@ -211,10 +222,22 @@ def _check(config, backend, inspect_self, clock):
         base = mine[:-4]
         other = _inspect(run, base)
         running, restarting = _state(other)
-        if other and running and not restarting and same_data(other):
+        if other and (running or restarting) and same_data(other):
             if watching(base):
                 return {}
-            return _step_down(config, run, mine, base, clock)
+            # One look at `<n>` was not enough: a restart loop reads as
+            # running, not restarting, for most of its life (delta audit
+            # of 3.0, measured on Docker 29.5.3 and Podman 4.9.3), and I
+            # stepped down beside a `<n>` that did not stay up. Watched
+            # now, the helper's way.
+            import selfupdate
+            up, why = selfupdate.stays_up(run, base, clock=CLOCK,
+                                          sleep=SLEEP)
+            if up is None:
+                raise _NoAnswer(f"whether {base} stays up")
+            if up:
+                return _step_down(config, run, mine, base, clock)
+            return _take_back(config, run, mine, base, other, why)
 
     old = f"{mine}_old"
     other = _inspect(run, old)
@@ -271,6 +294,62 @@ def _step_down(config, run, mine, base, clock):
     return {"step_down": True, "restart_off": off, "name": base, "old": mine}
 
 
+def _take_back(config, run, mine, base, other, why):
+    """`<n>` did not stay up beside me, `<n>_old`: what the helper would
+    have done had the restart not cut it off. `<n>` goes (its image
+    stays), I take its name, and the automatic self-update leaves that
+    image out (`selfupdate.remember_refused`). A remove the daemon does
+    not do leaves everything as it is; a rename it does not do leaves me
+    running as `<n>_old`, which the log says."""
+    print(f"Single-instance check: I am {mine}, and {base} did not stay up "
+          f"({why}) — an interrupted self-update. Going back: removing "
+          f"{base}, taking its name.")
+    try:
+        r = (types.SimpleNamespace(returncode=0) if why == "gone"
+             else run(["rm", "-f", base], timeout=60))
+        removed = getattr(r, "returncode", 1) == 0
+        if not removed:
+            print(f"Single-instance check: the daemon would not remove "
+                  f"{base}: {(getattr(r, 'stderr', '') or '').strip()[:200]}"
+                  f" — starting normally, nothing else touched.")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: no answer to the remove of {base} "
+              f"({e}) — starting normally.")
+        removed = False
+    if not removed:
+        return {}
+    try:
+        r = run(["rename", mine, base], timeout=30)
+        if getattr(r, "returncode", 1) != 0:
+            print(f"Single-instance check: the daemon would not rename "
+                  f"{mine} to {base}: "
+                  f"{(getattr(r, 'stderr', '') or '').strip()[:200]} — "
+                  f"running on as {mine}.")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: no answer to the rename of {mine} "
+              f"({e}) — running on as {mine} if it did not happen.")
+    import selfupdate
+    labels = ((other or {}).get("Config") or {}).get("Labels") or {}
+    note = {"version": str(labels.get("org.opencontainers.image.version")
+                           or ""),
+            "image": str(((other or {}).get("Config") or {}).get("Image")
+                         or ""),
+            "image_id": str((other or {}).get("Image") or ""),
+            "reason": why}
+    skipped = selfupdate.remember_refused(config, note)
+    try:
+        selfupdate.mark_rolled_back(getattr(config, "history_file", None),
+                                    note)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not mark the rolled-back self-update (non-fatal): {e}")
+    return {"rolled_back": True, "name": base, "old": mine,
+            "new": selfupdate._not_alive_name(note), "skipped": skipped,
+            # The exit marker on the shared data is the new version's,
+            # and so is the version file: no hard kill to claim, no
+            # update to announce.
+            "exit_unknown": True, "old_ran": True}
+
+
 def _stop_old(config, run, mine, old):
     print(f"Single-instance check: {old} runs beside me on the same data — "
           f"an interrupted self-update brought both up. Stopping it and "
@@ -296,6 +375,13 @@ def _stop_old(config, run, mine, old):
 
 def message(t, result):
     """The start's sentence for what `check` did, or ""."""
+    if result and result.get("rolled_back"):
+        from version import VERSION
+        text = t("pair_rolled_back", name=result.get("name", ""),
+                 new=result.get("new", "?"), old=f"v{VERSION}")
+        if result.get("skipped"):
+            text += " " + t("selfupdate_not_alive_skip")
+        return text
     if not result or result.get("step_down") or "stopped" not in result:
         return ""
     if not result.get("stopped"):

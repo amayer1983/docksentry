@@ -4,7 +4,7 @@
 Bare `/status` on Telegram walked its hosts inside the command handler:
 `ps -q` and `inspect` against each host, one after the other, ten
 seconds each, and a host that did not answer — a dead one raises its
-timeout, a refused SSH returns exit 255 — went into an "unreachable"
+timeout, a refused SSH exits non-zero — went into an "unreachable"
 list with the SSH hint under it. Until a genuinely dead host proved
 otherwise, the raise escaped the loop and `/status` said nothing at all
 (#2).
@@ -18,7 +18,7 @@ that did not answer. Telegram keeps the formatting, the summary, the
 bot uptime, the queue line and the chunking.
 
 The hosts are the Telegram matrix's (T2) registry: local, nas, dead
-(TimeoutExpired), refused (exit 255 + ssh stderr), flaky. Only `run`
+(TimeoutExpired), refused (exit 1, ssh's words in the CLI's wrapper), flaky. Only `run`
 is a stand-in; the walk, the classification and the hint are real.
 T2's /status rows pin the rendered output byte for byte; this pins what
 the core hands back.
@@ -214,7 +214,7 @@ try:
         checks["unreadable inspect output: no rows, not unreachable"] = (
             ov.inspected == [] and ov.unreachable == [])
         long_err = "x" * 900
-        run, calls = by(ps=cp(255, "", long_err))
+        run, calls = by(ps=cp(1, "", long_err))
         ov = collect([Host("x", run)], backend_for=lambda h: h.backend, t=en)
         checks["the error is clipped like every other host line"] = (
             len(ov.unreachable) == 1 and len(ov.unreachable[0][1]) == 400)

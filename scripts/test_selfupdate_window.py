@@ -766,6 +766,78 @@ for _how, _log in (("no helper log", None), ("a log with the verdict", KEPT)):
 
 
 
+# F12: the daemon first, then the log's age. A watch log older than
+# HEALTH_WAIT_MAX + 120 s — or one that looks that old because the clock
+# jumped forward — let an update go ahead beside a helper the daemon
+# still said runs (delta audit of 3.0).
+set_log(WATCH, age=selfupdate.HEALTH_WAIT_MAX + 1000)
+_ev = []
+with _flip_world(3, _ev):
+    _r = _update_through_gate(_ev)
+_up = [i for i, e in enumerate(_ev) if e == ("update", "web")]
+checks["F12: a watch log that looks old (a clock jump) while the daemon "
+       "says the helper runs — the update waits for it, then runs"] = (
+    _r == (True, "OK") and len(_up) == 1 and _ev.count("ask") == 4
+    and _up[0] > max(i for i, e in enumerate(_ev) if e == "ask"))
+# The other way: the same old log, the helper gone — no wait.
+set_log(WATCH, age=selfupdate.HEALTH_WAIT_MAX + 1000)
+_ev = []
+with _flip_world(0, _ev):
+    _r = _update_through_gate(_ev)
+checks["F12, other way: the same old log and no helper — the update runs "
+       "at once"] = (
+    _r == (True, "OK") and ("update", "web") in _ev and not _sleeps(_ev))
+
+
+# The cap: a helper the daemon says runs for ever holds every update for
+# HEALTH_WAIT_MAX + 120 s and no longer. Without it the hold is endless;
+# the sleep stands in and gives up long after the cap, so a missing cap
+# reads as a wait far too long, not as a hang.
+class _Runaway(Exception):
+    pass
+
+
+def _capped(mono=None):
+    set_log(WATCH)
+    slept = []
+    cap = selfupdate.HEALTH_WAIT_MAX + 120
+
+    def _sleep(sec):
+        slept.append(sec)
+        if sum(slept) > 3 * cap:
+            raise _Runaway()
+    kw = {"mono": mono} if mono is not None else {}
+    with contextlib.redirect_stdout(io.StringIO()):
+        try:
+            got = selfupdate.wait_while_watching(
+                _cfg(), own_name=OWN,
+                run=lambda args, **k: _answer("runs", args), sleep=_sleep,
+                clock=lambda: 0.0, **kw)
+        except (_Runaway, TypeError):
+            got = None
+    return got, sum(slept)
+
+
+_got, _slept = _capped()
+checks["F12: a helper that runs for ever holds an update for "
+       "HEALTH_WAIT_MAX + 120 s, then lets it go"] = (
+    _got == selfupdate.HEALTH_WAIT_MAX + 120
+    and _slept == selfupdate.HEALTH_WAIT_MAX + 120)
+# …and by a clock that does not jump: a sleep that takes longer than it
+# says (here each one an hour) ends the hold at the first look past it.
+_m = [0.0]
+
+
+def _mono():
+    _m[0] += 3600
+    return _m[0]
+
+
+_got, _slept = _capped(mono=_mono)
+checks["F12: …and no longer by a clock that does not jump, where each "
+       "sleep takes longer than it said"] = (
+    _got is not None and _slept <= selfupdate.WATCH_POLL)
+
 # The restart-dependents button (/groups) recreates a netns sidecar
 # through `recreate_dependent` without `update_container`: a rename and a
 # run all the same, so it waits too (review of F9).
@@ -850,6 +922,25 @@ checks["F9 P02, other way: no helper watching — the deferred pass runs "
        "after its 3 s, as before"] = (
     _sleeps(_ev) == [3] and "ask" not in _ev
     and ("pass", "Deferred check") in _ev)
+
+# F12: the deferred pass's marker goes only after the wait. Removed
+# before it, a helper that rolled this version back during the wait left
+# the version it went back to without the pass (delta audit of 3.0).
+_marker = os.path.join(WDIR, "deferred.json")
+_seen = []
+_real_wait = selfupdate.wait_while_watching
+selfupdate.wait_while_watching = lambda cfg, *a, **k: _seen.append(
+    os.path.exists(_marker)) or 0
+try:
+    _ev = []
+    with _flip_world(0, _ev):
+        _deferred(_ev)
+finally:
+    selfupdate.wait_while_watching = _real_wait
+checks["F12: the deferred pass's marker is still there while it waits "
+       "for the helper"] = _seen == [True]
+checks["F12: …and gone once the pass has run"] = (
+    ("pass", "Deferred check") in _ev and not os.path.exists(_marker))
 
 # ── the Web UI button inside the watch says so (P17) ─────────────────
 # Without Telegram the press was a log line and `?saved=1`; Discord's
