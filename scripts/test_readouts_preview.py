@@ -476,12 +476,12 @@ GOLDEN = {
                  'cache. @local',
                  '🧹 Nothing to clean up right now — no unused images or build '
                  'cache. @nas',
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
-                 '@dead',
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds @dead',
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/v1.54/containers '
-                 '@refused',
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: connect to host 192.0.2.30 '
+                 'port 22: Connection refused @refused',
                  '🧹 Nothing to clean up right now — no unused images or build '
                  'cache. @flaky'],
          'raised': None},
@@ -508,12 +508,12 @@ GOLDEN = {
                  'cache. @local',
                  '🧹 Nothing to clean up right now — no unused images or build '
                  'cache. @nas',
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
-                 '@dead',
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds @dead',
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/v1.54/containers '
-                 '@refused',
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: connect to host 192.0.2.30 '
+                 'port 22: Connection refused @refused',
                  '🧹 Nothing to clean up right now — no unused images or build '
                  'cache. @flaky'],
          'raised': None},
@@ -1421,11 +1421,12 @@ GOLDEN = {
                  '<edit> **Reclaimable image space**\n'
                  '🧹 @local — nothing to reclaim.\n'
                  '🧹 @nas — nothing to reclaim.\n'
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
-                 ".}}'\n"
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds\n'
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/v1.54/containers\n'
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: connect to host 192.0.2.30 '
+                 'port 22: Connection refused\n'
                  '🧹 @flaky — nothing to reclaim.  []'],
          'raised': None},
     ('discord', 'multi', 'plain', '/checkimages host:nas'):
@@ -1452,11 +1453,12 @@ GOLDEN = {
                  '<edit> **Reclaimable image space**\n'
                  '🧹 @local — nothing to reclaim.\n'
                  '🧹 @nas — nothing to reclaim.\n'
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
-                 ".}}'\n"
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds\n'
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/v1.54/containers\n'
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: connect to host 192.0.2.30 '
+                 'port 22: Connection refused\n'
                  '🧹 @flaky — nothing to reclaim.  []'],
          'raised': None},
     ('discord', 'one', 'plain', '/audit'):
@@ -1805,12 +1807,12 @@ GOLDEN = {
                  '💡 Auto-cleanup on disk warning: OFF — set '
                  '`DISK_WARN_AUTO_CLEANUP=true` (or enable it in Web UI → '
                  'Settings) to reclaim automatically. @nas',
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
-                 '@dead',
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds @dead',
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/v1.54/containers '
-                 '@refused',
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: connect to host 192.0.2.30 '
+                 'port 22: Connection refused @refused',
                  '⚠️ Host `flaky` could not be checked: system df blocked '
                  '(403) — socket-proxy may need SYSTEM=1 @flaky'],
          'raised': None},
@@ -1848,12 +1850,12 @@ GOLDEN = {
                  '💡 Auto-cleanup on disk warning: OFF — set '
                  '`DISK_WARN_AUTO_CLEANUP=true` (or enable it in Web UI → '
                  'Settings) to reclaim automatically. @nas',
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
-                 '@dead',
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds @dead',
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/v1.54/containers '
-                 '@refused',
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: connect to host 192.0.2.30 '
+                 'port 22: Connection refused @refused',
                  '⚠️ Host `flaky` could not be checked: system df blocked '
                  '(403) — socket-proxy may need SYSTEM=1 @flaky'],
          'raised': None},
@@ -3164,11 +3166,11 @@ GOLDEN = {
                  '<edit> **Reclaimable image space**\n'
                  '🧹 @local — 2.5 GB reclaimable.\n'
                  '🧹 @nas — 512 MB reclaimable.\n'
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
-                 ".}}'\n"
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds\n'
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/…#822e3c78f8  []'],
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: c…#e80e254c17  []'],
          'raised': None},
     ('discord', 'multi', 'rich', '/checkimages host:nas'):
         {'escapes': [],
@@ -3194,11 +3196,11 @@ GOLDEN = {
                  '<edit> **Reclaimable image space**\n'
                  '🧹 @local — 2.5 GB reclaimable.\n'
                  '🧹 @nas — 512 MB reclaimable.\n'
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
-                 ".}}'\n"
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds\n'
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/…#822e3c78f8  []'],
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: c…#e80e254c17  []'],
          'raised': None},
     ('discord', 'one', 'rich', '/audit'):
         {'escapes': [],
@@ -3364,12 +3366,12 @@ GOLDEN = {
                  '🧹 Up to *512 MB* could be freed by `/cleanup` — the '
                  "runtime's own estimate, and an upper bound.\n"
                  '✅ Auto-cleanup on disk warning: ON. @nas',
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
-                 '@dead',
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds @dead',
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/v1.54/containers '
-                 '@refused',
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: connect to host 192.0.2.30 '
+                 'port 22: Connection refused @refused',
                  '⚠️ Host `flaky` could not be checked: system df blocked '
                  '(403) — socket-proxy may need SYSTEM=1 @flaky'],
          'raised': None},
@@ -3401,12 +3403,12 @@ GOLDEN = {
                  '🧹 Up to *512 MB* could be freed by `/cleanup` — the '
                  "runtime's own estimate, and an upper bound.\n"
                  '✅ Auto-cleanup on disk warning: ON. @nas',
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json .}}' "
-                 '@dead',
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds @dead',
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/v1.54/containers '
-                 '@refused',
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: connect to host 192.0.2.30 '
+                 'port 22: Connection refused @refused',
                  '⚠️ Host `flaky` could not be checked: system df blocked '
                  '(403) — socket-proxy may need SYSTEM=1 @flaky'],
          'raised': None},
@@ -3527,11 +3529,11 @@ GOLDEN = {
                  '<edit> **Reclaimable image space**\n'
                  '🧹 @local — 2.5 GB reclaimable.\n'
                  '🧹 @nas — 512 MB reclaimable.\n'
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
-                 ".}}'\n"
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds\n'
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/…#488f756d8f  []'],
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: c…#e7860b6353  []'],
          'raised': None},
     ('discord', 'multi', 'rich_auto', '/checkimages host:nas'):
         {'escapes': [],
@@ -3557,11 +3559,11 @@ GOLDEN = {
                  '<edit> **Reclaimable image space**\n'
                  '🧹 @local — 2.5 GB reclaimable.\n'
                  '🧹 @nas — 512 MB reclaimable.\n'
-                 "⚠️ Host `dead` could not be checked: Command '['docker', "
-                 "'-H', 'ssh://dead', 'system', 'df', '--format', '{{json "
-                 ".}}'\n"
+                 '⚠️ Host `dead` could not be checked: no answer within 15 '
+                 'seconds\n'
                  '⚠️ Host `refused` could not be checked: error during '
-                 'connect: Post "http://docker.example.com/…#488f756d8f  []'],
+                 'connect: Post "http://docker.example.com/v1.54/ […] nstalled '
+                 'on the remote host: stderr=ssh: c…#e7860b6353  []'],
          'raised': None},
     ('discord', 'one', 'rich_auto', '/checkimages'):
         {'escapes': [],

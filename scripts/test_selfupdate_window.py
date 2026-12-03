@@ -312,6 +312,11 @@ def _ctx(said):
         _swap_in_flight=False)
 
 
+#: True: `docker inspect` gives the pulled image's id bare, as the Podman
+#: CLI does (`docker` an alias for it; measured, Podman 4.9.3).
+BARE = [False]
+
+
 @contextlib.contextmanager
 def _daemon(helper, calls):
     """`docker` for the self-update code: the helper as `helper` says,
@@ -325,8 +330,9 @@ def _daemon(helper, calls):
         if a[:2] == ["docker", "pull"]:
             return types.SimpleNamespace(returncode=0, stdout="", stderr="")
         if a[:3] == ["docker", "inspect", "--format"] and "{{.Id}}" in a[3]:
+            _nid = NEW_ID[len("sha256:"):] if BARE[0] else NEW_ID
             return types.SimpleNamespace(
-                returncode=0, stdout=f"{NEW_ID}||2026-12-02T00:00:00Z",
+                returncode=0, stdout=f"{_nid}||2026-12-02T00:00:00Z",
                 stderr="")
         if a[:3] == ["docker", "image", "inspect"]:
             return types.SimpleNamespace(
@@ -547,6 +553,30 @@ checks["once the refused image runs outside a watch, its id is "
 _sw, _c, _p, _acfg = auto_now("gone", WATCH, refused=NEW_ID, running=OLD_ID)
 checks["…while the old version runs it stays, and the image is not "
        "taken"] = os.path.exists(_acfg.selfupdate_refused_file) and not _sw
+# Review of 1391caf: the ids in two forms. The refused file holds
+# `sha256:…`; with the Podman CLI the ids the automatic check compares
+# are bare hex (measured, Podman 4.9.3: `podman inspect` and `podman
+# image inspect` give the same hex without the prefix, the compat API
+# and the Docker CLI with it). Compared as strings, the refused image
+# was taken again on every tick and never forgotten.
+BARE[0] = True
+try:
+    _sw, _c, _p, _acfg = auto_now("gone", WATCH, refused=NEW_ID,
+                                  running=OLD_ID[len("sha256:"):])
+    checks["F12 review: AUTO_SELFUPDATE leaves the refused image out when "
+           "the CLI gives its id bare"] = (
+        not _sw and "skipped" in _p
+        and os.path.exists(_acfg.selfupdate_refused_file))
+    _sw, _c, _p, _acfg = auto_now("gone", WATCH, refused=NEW_ID,
+                                  running=NEW_ID[len("sha256:"):])
+    checks["F12 review: …and forgets it once it runs, by its bare id"] = (
+        not os.path.exists(_acfg.selfupdate_refused_file))
+finally:
+    BARE[0] = False
+_sw, _c, _p, _acfg = auto_now("gone", WATCH, refused="sha256:" + "cd" * 32,
+                              running=OLD_ID[len("sha256:"):])
+checks["F12 review, other way: another refused image does not hold back "
+       "this one"] = _sw and os.path.exists(_acfg.selfupdate_refused_file)
 
 # ── the recovery texts say what the next update does ─────────────────
 _files = sorted(glob.glob(os.path.join(APP, "lang", "*.json")))
@@ -837,6 +867,41 @@ _got, _slept = _capped(mono=_mono)
 checks["F12: …and no longer by a clock that does not jump, where each "
        "sleep takes longer than it said"] = (
     _got is not None and _slept <= selfupdate.WATCH_POLL)
+
+# Review of 1391caf: the cap counted per call (`began` set on each
+# entry), so a helper left running held every update and every
+# dependent recreate for the whole cap again. Once across calls now, for
+# one watch (the same helper log), by the same monotonic clock.
+_clock = [0.0]
+
+
+def _held_again():
+    def _adv(sec):
+        _clock[0] += sec
+        if _clock[0] > 100 * (selfupdate.HEALTH_WAIT_MAX + 120):
+            raise _Runaway()
+    with contextlib.redirect_stdout(io.StringIO()):
+        try:
+            return selfupdate.wait_while_watching(
+                _cfg(), own_name=OWN,
+                run=lambda args, **k: _answer("runs", args), sleep=_adv,
+                clock=lambda: 0.0, mono=lambda: _clock[0])
+        except (_Runaway, TypeError):
+            return None
+
+
+_CAP = selfupdate.HEALTH_WAIT_MAX + 120
+# A fresh process: nothing held yet (the rows above held by other clocks).
+getattr(selfupdate, "_HELD", {}).update(log=None, since=0.0)
+set_log(WATCH)
+_first, _second = _held_again(), _held_again()
+checks["F12 review: a helper left running holds the first update for the "
+       "cap"] = _first == _CAP
+checks["F12 review: …and the next one no more: the cap counts once for "
+       "that watch, not per call"] = _second == 0
+set_log(WATCH)
+checks["F12 review, other way: a new watch (a new helper log) holds again"] = (
+    _held_again() == _CAP)
 
 # The restart-dependents button (/groups) recreates a netns sidecar
 # through `recreate_dependent` without `update_container`: a rename and a

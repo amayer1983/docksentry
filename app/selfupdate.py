@@ -1147,6 +1147,21 @@ def note_reply_to(note):
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{12,64}")
 
 
+def canon_image_id(text):
+    """`text` as Docker writes an image id: `sha256:<hex>`. The Podman
+    CLI gives the same 64 hex digits without the prefix (measured,
+    Podman 4.9.3: `podman inspect` of a container and `podman image
+    inspect`; its compat API and the Docker CLI against its socket add
+    the prefix). Compared as they come, the rolled-back start wrote no
+    refused image under Podman and the automatic self-update took the
+    failing one again (review of 1391caf). Anything else stays as it
+    is."""
+    text = str(text or "").strip()
+    if re.fullmatch(r"[0-9a-f]{64}", text):
+        return "sha256:" + text
+    return text
+
+
 #: The helper's reasons that are a verdict on the new version
 #: (`_alive_check`). `noanswer` is none: the daemon did not say.
 VERDICTS = ("exited", "restarted", "unhealthy", "gone")
@@ -1163,6 +1178,7 @@ def remember_refused(config, note):
     path = getattr(config, "selfupdate_refused_file", None)
     image_id = str((note or {}).get("image_id") or "") if isinstance(
         note, dict) else ""
+    image_id = canon_image_id(image_id)
     if not path or not _IMAGE_ID.fullmatch(image_id):
         return False
     if note.get("reason") not in VERDICTS:
@@ -1208,7 +1224,8 @@ def forget_refused(config, running_id):
     rolled back again, the rolled-back start keeps its id again. True
     when it removed the file. Never raises."""
     path = getattr(config, "selfupdate_refused_file", None)
-    if not path or not running_id or refused_image(config) != running_id:
+    if not path or not running_id or (
+            refused_image(config) != canon_image_id(running_id)):
         return False
     try:
         os.unlink(path)
@@ -1472,6 +1489,15 @@ def _own_name_local(run=None):
     return name if getattr(r, "returncode", 1) == 0 and name else None
 
 
+#: The watch `wait_while_watching` holds for, across its calls: the
+#: helper log it read (`(mtime, length)`; by `build_script`, the helper
+#: writes nothing after the new container's id until its verdict) and
+#: `mono()` when the first call held for it. The cap counted per call, so a helper left running
+#: held every update and every dependent recreate for the whole cap again
+#: (review of 1391caf).
+_HELD = {"log": None, "since": 0.0}
+
+
 def wait_while_watching(config, own_name=None, run=None, sleep=None,
                         clock=None, mono=None):
     """Hold an update of any other container while a self-update helper
@@ -1498,7 +1524,9 @@ def wait_while_watching(config, own_name=None, run=None, sleep=None,
     3.0). The age only counts where the daemon does not answer. A
     helper that has no data directory to write its log to is not
     waited for. Never longer than HEALTH_WAIT_MAX + 120 s, by the time
-    slept and by `mono`, a clock that does not jump; never raises."""
+    slept and by `mono`, a clock that does not jump — counted once for
+    one watch, from the first call that held for it (`_HELD`), not again
+    on every call; never raises."""
     import time as _time
     path = getattr(config, "selfupdate_helper_log", None)
     if not path:
@@ -1506,7 +1534,6 @@ def wait_while_watching(config, own_name=None, run=None, sleep=None,
     sleep = sleep or _time.sleep
     clock = clock or _time.time
     mono = mono or _time.monotonic
-    began = mono()
     waited = 0
     try:
         while True:
@@ -1525,10 +1552,15 @@ def wait_while_watching(config, own_name=None, run=None, sleep=None,
             if not helper_still_watching(text, mtime, now=clock(),
                                          running=helper_running(own, run)):
                 break
+            if _HELD["log"] != (mtime, len(text)):
+                _HELD.update(log=(mtime, len(text)), since=mono())
+            began = _HELD["since"]
             if (waited >= HEALTH_WAIT_MAX + 120
                     or mono() - began >= HEALTH_WAIT_MAX + 120):
                 print(f"Update held for {waited} s while a self-update "
-                      f"still checks the new version — going ahead")
+                      f"still checks the new version — going ahead "
+                      f"({int(mono() - began)} s since the first hold for "
+                      f"this watch)")
                 break
             if not waited:
                 print("Update held: a self-update is still checking that "

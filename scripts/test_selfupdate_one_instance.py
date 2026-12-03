@@ -153,6 +153,8 @@ class Daemon(container_backend.ContainerBackend):
                 return CP(1, "", f"Error: No such container: {args[-1]}\n")
             del self.c[name]
             return CP(0, args[-1] + "\n")
+        if f"silent:{verb}" in self.refuse:
+            raise subprocess.TimeoutExpired(args, timeout or 10)
         if verb == "rename" and "rename" not in self.refuse:
             name, c = self.find(args[1])
             if c is None or args[2] in self.c:
@@ -182,7 +184,9 @@ class Daemon(container_backend.ContainerBackend):
     @staticmethod
     def _ins(name, c):
         return {"Id": c["Id"], "Name": "/" + name,
-                "Image": "sha256:" + c["Id"],
+                # The Podman CLI gives the image id bare, Docker's with
+                # `sha256:` (measured, Podman 4.9.3 and Docker 29.5.3).
+                "Image": ("" if c.get("bare") else "sha256:") + c["Id"],
                 "State": {"Running": c["running"],
                           "Restarting": c.get("restarting", False)},
                 "HostConfig": {"RestartPolicy": {"Name": c["policy"]}},
@@ -319,9 +323,12 @@ def start(me, full=False, lang="en", prep=None, **kw):
     refuse = kw.pop("refuse", ())
     silent = kw.pop("silent", False)
     on_stop = kw.pop("on_stop", None)
+    bare = kw.pop("podman", False)
     daemon = Daemon(containers(me, data=data, **kw), silent=silent,
                     refuse=refuse,
                     on_stop=(lambda n: on_stop(data, n)) if on_stop else None)
+    for _c in daemon.c.values():
+        _c["bare"] = bare
     if prep:
         prep(data)
     before = set(os.listdir(data))
@@ -360,6 +367,12 @@ def start(me, full=False, lang="en", prep=None, **kw):
             res["note"] = json.load(f)
     except (OSError, ValueError):
         res["note"] = None
+    try:
+        with open(os.path.join(data, "selfupdate_refused.json"),
+                  encoding="utf-8") as f:
+            res["refused"] = json.load(f)
+    except (OSError, ValueError):
+        res["refused"] = None
     shutil.rmtree(data, ignore_errors=True)
     return res
 
@@ -471,6 +484,18 @@ r = start("ds_old", sibling=True, sibling_looping=True)
 checks["F12: …and the image ds ran is left out of the automatic "
        "self-update, as after the helper's rollback"] = (
     "selfupdate_refused.json" in r["data"])
+checks["F12 review: …kept as the automatic self-update compares it "
+       "(sha256:…)"] = (r["refused"] or {}).get("image_id") == (
+    "sha256:" + NEW_ID)
+# The Podman CLI gives the image id bare. `remember_refused` took only
+# `sha256:…` and wrote nothing, and the automatic self-update took the
+# failing image again on its next tick (review of 1391caf, measured with
+# `podman create busybox` and Podman 4.9.3).
+r = start("ds_old", sibling=True, sibling_looping=True, podman=True)
+checks["F12 review: …with the Podman CLI's bare image id too, kept as "
+       "sha256:…"] = (
+    took_back(r) and (r["refused"] or {}).get("image_id") == (
+        "sha256:" + NEW_ID))
 r = start("ds_old", sibling=True, sibling_looping=True, full=True)
 checks["F12: …and the start says it went back, with no hard kill"] = (
     r["error"] is None
@@ -479,6 +504,24 @@ checks["F12: …and the start says it went back, with no hard kill"] = (
         EN0("pair_rolled_back", name="ds", new="v9.9.9",
             old=f"v{_version.VERSION}") in m for m in r["told"])
     and not any(EN0("startup_hard_kill") in m for m in r["told"]))
+# The rename after the remove, refused or not answered: no container is
+# called ds then, and the start said "runs as `ds` again" (review of
+# 1391caf). It says the rename was not confirmed and names ds_old.
+_unren = EN0("pair_rolled_back_unrenamed", name="ds", running="ds_old",
+             new="v9.9.9", old=f"v{_version.VERSION}")
+for _how, _ref in (("refuses", {"rename"}),
+                   ("does not answer", {"silent:rename"})):
+    r = start("ds_old", sibling=True, sibling_looping=True, refuse=_ref,
+              full=True)
+    checks[f"F12 review: a rename the daemon {_how} after the remove: the "
+           f"start does not say it runs as ds again, it names ds_old"] = (
+        r["error"] is None and r["exit"] is None and "ds" not in r["daemon"].c
+        and _unren != "pair_rolled_back_unrenamed"
+        and any(_unren in m for m in r["told"])
+        and not any(EN0("pair_rolled_back", name="ds", new="v9.9.9",
+                        old=f"v{_version.VERSION}") in m for m in r["told"]))
+    checks[f"F12 review: …({_how}) the image is still left out"] = (
+        (r["refused"] or {}).get("image_id") == "sha256:" + NEW_ID)
 r = start("ds_old", sibling=True, sibling_looping=True, refuse={"rm"})
 checks["F12: …a remove the daemon refuses leaves both as they are: normal "
        "start as ds_old"] = (
@@ -743,6 +786,19 @@ for lang in LANGS:
            f"in backticks, both versions"] = (
         "`{name}`" in _t and "{new}" in _t and "{old}" in _t
         and (lang == "en" or _t != _en.get("pair_rolled_back")))
+
+for lang in LANGS:
+    with open(os.path.join(APP, "lang", f"{lang}.json"), encoding="utf-8") as f:
+        d = json.load(f)
+    _en = json.load(open(os.path.join(APP, "lang", "en.json"),
+                         encoding="utf-8"))
+    _t = d.get("pair_rolled_back_unrenamed", "")
+    checks[f"F12 review {lang}: the going-back sentence for an unconfirmed "
+           f"rename, its own words, `{{running}}` and `{{name}}`, both "
+           f"versions, and not the 'runs as `{{name}}` again' one"] = (
+        "`{running}`" in _t and "`{name}`" in _t and "{new}" in _t
+        and "{old}" in _t and _t != d.get("pair_rolled_back")
+        and (lang == "en" or _t != _en.get("pair_rolled_back_unrenamed")))
 
 # F12: the Podman sentence (the policy stayed) no longer advises a
 # rename alone — a renamed copy keeps `restart: always`, and the boot unit

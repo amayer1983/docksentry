@@ -405,6 +405,16 @@ def _human(err, t):
         return errfmt.human(err)
 
 
+def _reclaim_error(err, t):
+    """`err` for the one line /checkimages gives a host it could not
+    read: a timeout as `errfmt.human` says it, anything else clipped
+    from the middle to 160 characters, so the line stays one line beside
+    the other hosts'."""
+    import errfmt
+    text = _human(err, t)
+    return errfmt.clip(text, limit=160, head=60)
+
+
 def find_on_hosts(targets, *, backend_for, arg, include_stopped=True,
                   on_host=None, timeout=None, remote_timeout=None,
                   use_cache=False, t):
@@ -897,12 +907,16 @@ def read_logs(targets, *, backend_for, partial, tail=30):
     return None, None, "", first_err
 
 
-def reclaimable(targets, *, checker_for):
+def reclaimable(targets, *, checker_for, t=None):
     """How much each host could free. Returns `(replies, total)`.
 
     A host that will not answer is reported rather than dropped: silence
     there reads as "nothing to reclaim", which is the opposite of what an
-    unreachable host means.
+    unreachable host means. Its error keeps both ends (`errfmt`, #2):
+    the first 80 characters of the CLI's words for a refused SSH link
+    were the preamble and a URL, ssh's reason at the end was cut off, and
+    a timeout quoted Python's argv (review of 1391caf). `t` says the
+    timeout in the reader's language.
     """
     replies = []
     total = 0
@@ -930,7 +944,7 @@ def reclaimable(targets, *, checker_for):
         except Exception as e:
             replies.append(Reply("host_check_failed",
                                  {"host": getattr(host, "name", "local"),
-                                  "error": str(e)[:80]},
+                                  "error": _reclaim_error(e, t)},
                                  host=host, host_is_local=local, ok=False))
             continue
         total += free

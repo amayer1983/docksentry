@@ -2876,7 +2876,7 @@ class DiscordBot:
             return aim.error
         targets = aim.targets
         replies, total = container_flags.reclaimable(
-            targets, checker_for=self._checker_for)
+            targets, checker_for=self._checker_for, t=self.t)
         if not replies:
             return self.t("chan_no_backend")
         lines = []

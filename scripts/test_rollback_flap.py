@@ -1863,6 +1863,40 @@ try:
           f"said {_said!r}, names {d.state}")
 finally:
     shutil.rmtree(data, ignore_errors=True)
+# Review of 1391caf: the same, with the note not written after the
+# rename. The message still promised that a restart looks again, with
+# nothing there for it to find; and neither end wrote a history row,
+# though the restart-dependents button has nowhere else to show them on
+# a Web-only install (M3).
+for _kept in (True, False):
+    data = tempfile.mkdtemp(prefix="f12-s1c-")
+    try:
+        d = Flaky({("rename", "web"): "reply255"},
+                  after={("rename", "web"): {("inspect", "web_old"): "lost"}})
+        d.data = data
+        d.history = []
+        _ok, _msg = dependent_on(d, patch=None if _kept else (
+            lambda c: setattr(c, "_mark_inflight", lambda *a, **k: False)))
+        _note = read_kept(data)
+        if _kept:
+            check("F12 review: a dependent's rename with no answer, the note "
+                  "kept — the promise stays, and a history row says it",
+                  _ok is False and PROMISE in str(_msg) and _note
+                  and [h[2:] for h in d.history] == [(False, str(_msg))],
+                  f"returned {(_ok, _msg)!r}, note {_note}, "
+                  f"history {d.history}")
+        else:
+            check("F12 review: …the note not written — no promise of a "
+                  "restart that finds nothing: it needs a look by hand, "
+                  "and a history row says it",
+                  _ok is False and PROMISE not in str(_msg)
+                  and "stopped answering" in str(_msg)
+                  and "by hand" in str(_msg) and _note is None
+                  and [h[2:] for h in d.history] == [(False, str(_msg))],
+                  f"returned {(_ok, _msg)!r}, note {_note}, "
+                  f"history {d.history}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
 # The other way: a rename the daemon refuses, and the look after it says
 # so (`web` still there, no `web_old`), is a refusal as before.
 d = Flaky(refuse={("rename", "web")})

@@ -3458,7 +3458,10 @@ class TelegramBot:
         # minutes on a failing version and a rollback message each time.
         # The Web UI button (`asked`) is somebody asking: on an install
         # without Telegram or Discord it is the only way to try it again.
-        if new_id == selfupdate.refused_image(self.config):
+        # The ids compared in one form: with the Podman CLI they come
+        # bare, the refused one is kept as `sha256:…` (review of 1391caf).
+        if selfupdate.canon_image_id(new_id) == selfupdate.refused_image(
+                self.config):
             if not asked:
                 print(f"Selfupdate check: skipped — {new_id[:19]} was "
                       f"rolled back, it did not stay up. Waiting for a "
@@ -5232,7 +5235,8 @@ class TelegramBot:
             return
         targets = targets or [None]
         replies, _total = container_flags.reclaimable(
-            targets, checker_for=lambda h: self._checker_for(h, checker))
+            targets, checker_for=lambda h: self._checker_for(h, checker),
+            t=self.t)
         for r in replies:
             tag = self._host_message_tag(r.host)
             if not r.ok:

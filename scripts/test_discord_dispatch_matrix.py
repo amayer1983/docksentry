@@ -6772,10 +6772,11 @@ EXPECTED = {
                         '<edit> **Reclaimable image space**\n'
                         '🧹 @local — nothing to reclaim.\n'
                         '🧹 @nas — nothing to reclaim.\n'
-                        "⚠️ Host `dead` could not be checked: Command '['docker', '-H', "
-                        "'ssh://dead', 'system', 'df', '--format', '{{json .}}'\n"
+                        '⚠️ Host `dead` could not be checked: no answer within 15 seconds\n'
                         '⚠️ Host `refused` could not be checked: error during connect: '
-                        'Post "http://docker.example.com/v1.54/containers\n'
+                        'Post "http://docker.example.com/v1.54/ […] nstalled on the remote '
+                        'host: stderr=ssh: connect to host 192.0.2.30 port 22: Connection '
+                        'refused\n'
                         '🧹 @flaky — nothing to reclaim.  []'],
                 'hosts': {'local': 'system df --format t=15, images --filter --format t=20',
                           'nas': 'system df --format t=15, images --filter --format t=20',
@@ -6812,10 +6813,11 @@ EXPECTED = {
                         '<edit> **Reclaimable image space**\n'
                         '🧹 @local — nothing to reclaim.\n'
                         '🧹 @nas — nothing to reclaim.\n'
-                        "⚠️ Host `dead` could not be checked: Command '['docker', '-H', "
-                        "'ssh://dead', 'system', 'df', '--format', '{{json .}}'\n"
+                        '⚠️ Host `dead` could not be checked: no answer within 15 seconds\n'
                         '⚠️ Host `refused` could not be checked: error during connect: '
-                        'Post "http://docker.example.com/v1.54/containers\n'
+                        'Post "http://docker.example.com/v1.54/ […] nstalled on the remote '
+                        'host: stderr=ssh: connect to host 192.0.2.30 port 22: Connection '
+                        'refused\n'
                         '🧹 @flaky — nothing to reclaim.  []'],
                 'hosts': {'local': 'system df --format t=15, images --filter --format t=20',
                           'nas': 'system df --format t=15, images --filter --format t=20',

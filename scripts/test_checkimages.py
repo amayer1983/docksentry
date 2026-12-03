@@ -105,6 +105,64 @@ def main():
         and by_host["dock8520"].key == "host_check_failed"
         and by_host["dock8520"].ok is False)
 
+    # The line for a host that could not be read kept its first 80
+    # characters: with the CLI's real words for a refused SSH link that
+    # is the preamble and a URL, and ssh's reason at the end was cut off;
+    # a timeout quoted Python's argv (review of 1391caf, the T2/T3
+    # goldens). Both ends now, through errfmt as in #2, and a timeout
+    # says how long it waited, in the reader's language.
+    import subprocess
+    refused_words = (
+        'error during connect: Post "http://docker.example.com/v1.54/'
+        'containers/json": command [ssh -o ConnectTimeout=30 -T -- '
+        '192.0.2.30 docker system dial-stdio] has exited with exit status '
+        '255, make sure the URL is valid, and Docker 18.09 or later is '
+        'installed on the remote host: stderr=ssh: connect to host '
+        '192.0.2.30 port 22: Connection refused')
+
+    class _Raises:
+        def __init__(self, exc):
+            self.exc = exc
+
+        def reclaimable_breakdown(self):
+            raise self.exc
+    de = get_translator("de")
+    raising = {"refused": _Raises(RuntimeError(refused_words)),
+               "dead": _Raises(subprocess.TimeoutExpired(
+                   ["docker", "-H", "ssh://dead", "system", "df"], 15))}
+    targets2 = [types.SimpleNamespace(name=n, is_local=False)
+                for n in raising]
+    try:
+        replies2, _ = container_flags.reclaimable(
+            targets2, checker_for=lambda h: raising[h.name], t=de)
+    except TypeError:
+        replies2, _ = container_flags.reclaimable(
+            targets2, checker_for=lambda h: raising[h.name])
+    err2 = {getattr(r.host, "name", None): r.params.get("error", "")
+            for r in replies2}
+    checks["walk: a refused SSH link keeps ssh's reason at the end"] = (
+        err2.get("refused", "").endswith("port 22: Connection refused")
+        and err2["refused"].startswith("error during connect")
+        and len(err2["refused"]) <= 200)
+    checks["walk: a host that timed out says how long, in the reader's "
+           "language, not Python's argv"] = (
+        err2.get("dead") == de("error_timed_out", seconds="15"))
+
+    # …and the chats hand it their reader's language: the matrices run
+    # in English, where a missing `t` reads the same.
+    import ast
+    app_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "..", "app")
+    for fname in ("telegram_bot.py", "discord_bot.py"):
+        with open(os.path.join(app_dir, fname), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                 and getattr(n.func, "attr", "") == "reclaimable"]
+        checks[f"{fname}: /checkimages hands reclaimable its translator"] = (
+            bool(calls) and all(
+                any(k.arg == "t" and ast.unparse(k.value) == "self.t"
+                    for k in n.keywords) for n in calls))
+
     # ── selfupdate hint via checker.has_selfupdate_available (not updates list) ──
     # Driven through the real /check (`TelegramBot._run_full_check`), the
     # one place the hint is said. The checks here used to run their own

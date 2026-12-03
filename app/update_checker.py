@@ -2136,11 +2136,14 @@ class UpdateChecker:
             err = (getattr(r, "stderr", "") or "").strip()
             low = err.lower()
             if "403" in low or "forbidden" in low:
-                # Kept short: the human-facing reply clips the error to 80
+                # Kept short: the human-facing reply clips the error to 160
                 # chars, and SYSTEM=1 is the actionable half — it must survive.
                 raise RuntimeError(
                     "system df blocked (403) — socket-proxy may need SYSTEM=1")
-            raise RuntimeError(err[:70] or "docker system df failed")
+            # Whole, clipped from the middle: the first 70 characters were
+            # the CLI's preamble and a URL, and ssh's reason at the end was
+            # lost (review of 1391caf). /checkimages clips it for its line.
+            raise RuntimeError(clip(err) or "docker system df failed")
         out = {}
         for line in (r.stdout or "").strip().splitlines():
             try:
@@ -3895,17 +3898,24 @@ class UpdateChecker:
             got = self._rename_container(name, old_name, unknown=True)
             if got is None:
                 note = self._dependent_note(name)
-                if note and self._mark_inflight(
-                        name, old_name, image,
-                        cid=str(config.get("Id") or ""),
-                        ran=bool((config.get("State") or {}).get("Running")),
-                        path=note) is not False:
+                kept = bool(note) and self._mark_inflight(
+                    name, old_name, image,
+                    cid=str(config.get("Id") or ""),
+                    ran=bool((config.get("State") or {}).get("Running")),
+                    path=note) is not False
+                if kept:
                     self._keep_inflight(name, src=note)
-                return False, (
-                    f"the host stopped answering at the rename to "
-                    f"`{old_name}`: `{name}` is stopped, as `{name}` or as "
-                    f"`{old_name}`; a restart of Docksentry within a day "
-                    f"looks again, after that it needs a look by hand")
+                # The restart only looks again with a note to find; and the
+                # history row, as at the other ends (review of 1391caf).
+                msg = (f"the host stopped answering at the rename to "
+                       f"`{old_name}`: `{name}` is stopped, as `{name}` or "
+                       f"as `{old_name}`; ") + (
+                    "a restart of Docksentry within a day looks again, "
+                    "after that it needs a look by hand" if kept else
+                    "no note for the next start could be written, so it "
+                    "needs a look by hand")
+                self._save_history(name, image, False, msg)
+                return False, msg
             if not got:
                 return False, ("could not rename to " + old_name +
                                " — container left untouched")

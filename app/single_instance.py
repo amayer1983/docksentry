@@ -299,8 +299,11 @@ def _take_back(config, run, mine, base, other, why):
     have done had the restart not cut it off. `<n>` goes (its image
     stays), I take its name, and the automatic self-update leaves that
     image out (`selfupdate.remember_refused`). A remove the daemon does
-    not do leaves everything as it is; a rename it does not do leaves me
-    running as `<n>_old`, which the log says."""
+    not do leaves everything as it is. A rename it refuses or does not
+    answer leaves me as `<n>_old`, or not known: `renamed` is False or
+    None then, `name` stays `<n>` and `running` is `<n>_old`, and
+    `message` says the rename was not confirmed instead of "runs as
+    `<n>` again" (review of 1391caf)."""
     print(f"Single-instance check: I am {mine}, and {base} did not stay up "
           f"({why}) — an interrupted self-update. Going back: removing "
           f"{base}, taking its name.")
@@ -320,7 +323,8 @@ def _take_back(config, run, mine, base, other, why):
         return {}
     try:
         r = run(["rename", mine, base], timeout=30)
-        if getattr(r, "returncode", 1) != 0:
+        renamed = getattr(r, "returncode", 1) == 0
+        if not renamed:
             print(f"Single-instance check: the daemon would not rename "
                   f"{mine} to {base}: "
                   f"{(getattr(r, 'stderr', '') or '').strip()[:200]} — "
@@ -328,6 +332,7 @@ def _take_back(config, run, mine, base, other, why):
     except Exception as e:                                  # noqa: BLE001
         print(f"Single-instance check: no answer to the rename of {mine} "
               f"({e}) — running on as {mine} if it did not happen.")
+        renamed = None
     import selfupdate
     labels = ((other or {}).get("Config") or {}).get("Labels") or {}
     note = {"version": str(labels.get("org.opencontainers.image.version")
@@ -343,6 +348,7 @@ def _take_back(config, run, mine, base, other, why):
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not mark the rolled-back self-update (non-fatal): {e}")
     return {"rolled_back": True, "name": base, "old": mine,
+            "renamed": renamed, "running": base if renamed else mine,
             "new": selfupdate._not_alive_name(note), "skipped": skipped,
             # The exit marker on the shared data is the new version's,
             # and so is the version file: no hard kill to claim, no
@@ -377,8 +383,14 @@ def message(t, result):
     """The start's sentence for what `check` did, or ""."""
     if result and result.get("rolled_back"):
         from version import VERSION
-        text = t("pair_rolled_back", name=result.get("name", ""),
-                 new=result.get("new", "?"), old=f"v{VERSION}")
+        if result.get("renamed", True):
+            text = t("pair_rolled_back", name=result.get("name", ""),
+                     new=result.get("new", "?"), old=f"v{VERSION}")
+        else:
+            text = t("pair_rolled_back_unrenamed",
+                     name=result.get("name", ""),
+                     running=result.get("running", ""),
+                     new=result.get("new", "?"), old=f"v{VERSION}")
         if result.get("skipped"):
             text += " " + t("selfupdate_not_alive_skip")
         return text
