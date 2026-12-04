@@ -1958,6 +1958,10 @@ checks["F15: …and one that never says ends it at the end of the helper's "
 # that worked (delta audit 6 over F15).
 for _h0, _how in (("unhealthy", "the old one was unhealthy before the stop"),
                   ("none", "the old one had no healthcheck"),
+                  ("starting", "the old one was still starting before the "
+                               "stop"),
+                  ("unknown", "the daemon gave the helper no health for the "
+                              "old one"),
                   (None, "a log from a helper before F16, no h0 in it")):
     r = start("ds", sibling=True, sibling_running=False,
               prep=cut_log(h0=_h0),

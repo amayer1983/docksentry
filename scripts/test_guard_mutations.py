@@ -18106,6 +18106,19 @@ GUARDED = [
      '        wait = selfupdate.HEALTH_WAIT_MAX if h0 == "healthy" else 0\n',
      '        wait = selfupdate.HEALTH_WAIT_MAX if h0 in ("healthy", None) else 0\n',
      'test_selfupdate_one_instance.py'),
+    # Review of 543c059: `starting` and `unknown` (no h0 from the daemon,
+    # `${h0:-unknown}`) are not `healthy` either, so the helper does not
+    # wait for them.
+    ('F16: …and an old one still starting before the stop gets the half minute',
+     'app/single_instance.py',
+     '        wait = selfupdate.HEALTH_WAIT_MAX if h0 == "healthy" else 0\n',
+     '        wait = selfupdate.HEALTH_WAIT_MAX if h0 in ("healthy", "starting") else 0\n',
+     'test_selfupdate_one_instance.py'),
+    ('F16: …and so does one the daemon gave the helper no health for',
+     'app/single_instance.py',
+     '        wait = selfupdate.HEALTH_WAIT_MAX if h0 == "healthy" else 0\n',
+     '        wait = selfupdate.HEALTH_WAIT_MAX if h0 in ("healthy", "unknown") else 0\n',
+     'test_selfupdate_one_instance.py'),
     # B: the refused advice says the stopped case, as the no-answer one.
     ('F16: the refused advice says how to start <old> and give the policy back',
      'app/lang/en.json',
