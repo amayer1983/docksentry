@@ -518,7 +518,8 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None):
     A take-back that went through gives me `<n>`'s restart policy
     (`_take_policy`), with or without a stop in it: `<n>`'s next life
     sets mine to `no` before its stop, and that stop may never come
-    (delta audit over F14)."""
+    (delta audit over F14). So does a remove refused or not answered
+    with no stop in it: I run on as `<n>_old` (review of d68d37b)."""
     print(f"Single-instance check: I am {mine}, and {base} did not stay up "
           f"({why}) — a self-update whose watch a restart cut off. Going "
           f"back: removing {base}, taking its name.")
@@ -587,6 +588,14 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None):
         # it took when the log was older than the helper's longest watch
         # (delta audit over F13). Neither the exit marker nor the
         # version file is mine.
+        if not term["came"]:
+            # I run on as `<n>_old`, maybe the only Docksentry, and
+            # `<n>`'s start may have left me on `no`: whoever follows the
+            # advice (remove `<n>`, rename me) kept the one that runs on
+            # `no`, and a reboot left it down (review of d68d37b). A stop
+            # in here is `heard()`'s: one known to have `<n>` beside it
+            # keeps the policy `<n>`'s start gave it.
+            _take_policy(run, mine, other, my_id)
         return heard({"take_back_refused": True, "name": base, "old": mine,
                       "new": selfupdate._not_alive_name(note),
                       "noanswer": noanswer, "reply_to": reply_to,

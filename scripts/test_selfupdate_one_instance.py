@@ -2015,6 +2015,29 @@ checks["F15: a take-back with no stop in it still gives ds_old, now ds, "
              and r["daemon"].c["ds"]["policy"] == "always")
     and r["daemon"].verbs("update") == [["update", "--restart=always",
                                          OLD_ID]])
+# Review of d68d37b — a take-back whose remove is refused or gets no
+# answer, with no stop in it: ds_old runs on, and ds's start had left it
+# on `no`. Whoever followed the advice (remove ds, rename ds_old) kept
+# the only Docksentry on `no`, and a reboot left it down.
+for _why, _ref in (("gets no answer, nor does whether ds is still there",
+                    {"silent:rm", "dark:rm"}),
+                   ("gets no answer, ds still there", {"silent:rm"}),
+                   ("is refused", {"rm"})):
+    r = start("ds_old", sibling=True, sibling_looping=True, my_policy="no",
+              refuse=_ref, prep=cut_log())
+    checks[f"Review of d68d37b: a take-back whose remove {_why}, no stop "
+           f"in it: ds_old runs on with ds's restart policy, by its id"] = (
+        r["error"] is None and r["reached"] and r["exit"] is None
+        and safe(lambda: r["daemon"].c["ds"]["Id"] == NEW_ID
+                 and r["daemon"].c["ds_old"]["policy"] == "always")
+        and r["daemon"].verbs("update") == [["update", "--restart=always",
+                                             OLD_ID]])
+r = start("ds_old", sibling=True, sibling_looping=True, refuse={"rm"},
+          term_on="rm", my_policy="no", prep=cut_log())
+checks["Review of d68d37b, other way: a refused remove with a stop in it: "
+       "ds_old exits, its policy as ds's start left it"] = (
+    r["exit"] == 0 and not r["daemon"].verbs("update")
+    and safe(lambda: r["daemon"].c["ds_old"]["policy"] == "no"))
 
 # E — a take-back said at a later start does not say "at this start".
 r = start("ds_old", sibling=True, sibling_looping=True, term_on="rm",

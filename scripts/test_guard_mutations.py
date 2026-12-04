@@ -18055,6 +18055,24 @@ GUARDED = [
      '    if not result.get("rolled_back"):\n        _take_policy(run, now, other, my_id)\n',
      '    _take_policy(run, now, other, my_id)\n',
      'test_selfupdate_one_instance.py'),
+    # Review of d68d37b: a take-back whose remove is refused or gets no
+    # answer, with no stop in it, leaves <n>_old running, and it gets
+    # <n>'s restart policy too, by its id; with a stop in it, not.
+    ("Review of d68d37b: a remove refused or not answered, no stop: <n>_old gets <n>'s restart policy",
+     'app/single_instance.py',
+     '            _take_policy(run, mine, other, my_id)\n',
+     '            pass\n',
+     'test_selfupdate_one_instance.py'),
+    ('Review of d68d37b: …by its id',
+     'app/single_instance.py',
+     '            _take_policy(run, mine, other, my_id)\n',
+     '            _take_policy(run, mine, other, None)\n',
+     'test_selfupdate_one_instance.py'),
+    ('Review of d68d37b, other way: …not with a stop in it',
+     'app/single_instance.py',
+     '        if not term["came"]:\n            # I run on as `<n>_old`',
+     '        if True:\n            # I run on as `<n>_old`',
+     'test_selfupdate_one_instance.py'),
     # G: the pool keeps the environment it is handed.
     ('F15: a procedure the pool runs keeps the environment it was handed',
      'scripts/suitepool.py',
