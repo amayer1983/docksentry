@@ -1387,8 +1387,9 @@ def logged_script(update_script, data_dir):
     return f"({update_script}) > {shlex.quote(logpath)} 2>&1"
 
 
-#: What the helper writes right before `docker run -d`, and once the
-#: new container stayed up. A start reads them to tell whether the
+#: What the helper writes before `docker run -d` (the h0 line,
+#: `HELPER_H0_LINE`, comes between), and once the new container stayed
+#: up. A start reads them to tell whether the
 #: helper is still watching it (`take_helper_log`).
 HELPER_WATCH_LINE = ("Selfupdate: starting the new container — the old "
                      "one stays until the new one is up")
@@ -1402,6 +1403,14 @@ HELPER_NOT_UP_LINE = "Selfupdate: the new container did not stay up"
 #: did not (delta audit of 3.0: it contradicted the headline above it).
 HELPER_NOANSWER_LINE = ("Selfupdate: the daemon did not answer while the "
                         "new container was checked")
+#: …and right after its watch line, followed by ` <h0>`: the old
+#: container's health before the stop, the one word `HEALTH_FORMAT` gives
+#: (`unknown` where the daemon gave none). Only with `healthy` does the
+#: helper wait for the new one's verdict (`_alive_check`), and `<n>`
+#: watching itself after a cut-off watch follows it from here
+#: (`cut_off_health`). The words come first on the line, so it never
+#: reads as the container id `docker run -d` writes after it.
+HELPER_H0_LINE = "Selfupdate: health of the old container before the stop:"
 
 
 def helper_still_watching(text, mtime, now=None, running=None):
@@ -1502,8 +1511,9 @@ def cut_off_watch(config):
     """The id of the new container a self-update helper was watching when
     it went away without a verdict, from its log; "" for anything else.
 
-    The helper writes its watch line, then `docker run -d` writes the
-    new container's id under it (the full 64 hex on a line of its own,
+    The helper writes its watch line and the old one's health
+    (`HELPER_H0_LINE`, never a line of 64 hex), then `docker run -d`
+    writes the new container's id under them (the full 64 hex on a line of its own,
     measured with Docker 29.5.3 and Podman 4.9.3; a warning and pull
     lines may come before it), and nothing else comes until the verdict
     (`build_script`). A log that ends there is a
@@ -1540,6 +1550,29 @@ def cut_off_watch(config):
     ids = [ln.strip() for ln in rest.splitlines()
            if re.fullmatch(r"[0-9a-f]{64}", ln.strip())]
     return ids[-1] if ids else ""
+
+
+def cut_off_health(config):
+    """The old container's health before the stop, as the helper of the
+    last watch in the log wrote it after its watch line
+    (`HELPER_H0_LINE`): `healthy`, `unhealthy`, `starting`, `none` or
+    `unknown`. None where there is no such line: a helper from before
+    F16, or no log. Read for the watch `cut_off_watch` reads."""
+    path = getattr(config, "selfupdate_helper_log", None)
+    if not path:
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return None
+    at = text.rfind(HELPER_WATCH_LINE)
+    if at < 0:
+        return None
+    for ln in text[at + len(HELPER_WATCH_LINE):].splitlines():
+        if ln.startswith(HELPER_H0_LINE):
+            return ln[len(HELPER_H0_LINE):].strip() or "unknown"
+    return None
 
 
 def same_container(a, b):
@@ -2146,6 +2179,8 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
         f"{{ echo 'Selfupdate backup failed — restarting unchanged'; "
         f"docker start {qname}; exit 1; }}; }} && "
         f"{{ echo {shlex.quote(HELPER_WATCH_LINE)}; "
+        f"printf '%s %s\\n' {shlex.quote(HELPER_H0_LINE)} "
+        f'"${{h0:-unknown}}"; '
         f"docker run -d {run_parts} {qimage}{_tail} || "
         f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}; }} && "
         f"{{ {alive_check}; }} && "

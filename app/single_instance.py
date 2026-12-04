@@ -39,9 +39,10 @@ So the start looks at its own pair first, before anything else runs:
   is stopped, never removed — it is the only copy of the version before.
   The start message says so.
 - I am `<n>`, nothing watches, and the helper log still proves a cut-off
-  watch of me: I watch myself the same way, and with a healthcheck also
+  watch of me: I watch myself the same way, and where the helper's log
+  says the old one was healthy before the stop, with a healthcheck also
   until its first verdict (up to `selfupdate.HEALTH_WAIT_MAX`), as the
-  helper would where the old one was healthy. When I stay up the proof
+  helper would. When I stay up the proof
   goes. Until then the start leaves the log alone; a `<n>_old` started
   later can still go back. A helper that dies while I keep running (no
   restart of mine) leaves the proof until my next start.
@@ -396,18 +397,28 @@ def _spawn(fn):
 def _settle_when_up(config, run, mine, my_id):
     """I am `<n>`, started with the helper log's proof that its watch of
     me was cut off, and no helper watches: I watch myself as `<n>_old`
-    would (`selfupdate.stays_up`), and with a healthcheck until its first
-    verdict, up to `selfupdate.HEALTH_WAIT_MAX` (`verdict=`). Docksentry's
-    own check runs every 60 s, so it was still `starting` at the end of
-    the half minute, and a `<n>` that turned unhealthy after it had ended
-    the proof (delta audit over F14). Up, the proof goes
+    would (`selfupdate.stays_up`), and by the helper's rule for the
+    healthcheck: where the old container was healthy before the stop
+    (`h0`, which the helper wrote into its log, `selfupdate.
+    cut_off_health`), until my check's first verdict, up to
+    `selfupdate.HEALTH_WAIT_MAX` (`verdict=`). Docksentry's own check
+    runs every 60 s, so it was still `starting` at the end of the half
+    minute, and a `<n>` that turned unhealthy after it had ended the
+    proof (delta audit over F14). Otherwise the half minute, as the
+    helper keeps a new version then: a Docksentry whose check never
+    passes (SMTP alone gives healthcheck.py nothing to look at) waited
+    for the verdict, read `unhealthy` and kept the proof at every start
+    (delta audit 6 over F15). A log without `h0` (a helper from before
+    F16) gets the half minute too. Up, the proof goes
     (`selfupdate.close_cut_off_watch`): a later `<n>_old` takes nothing
     back. Not up, no answer, or I die first: it stays, and `<n>_old` can
     still go back. Never raises."""
     import selfupdate
     try:
+        h0 = selfupdate.cut_off_health(config)
+        wait = selfupdate.HEALTH_WAIT_MAX if h0 == "healthy" else 0
         up, why = selfupdate.stays_up(run, mine, clock=CLOCK, sleep=SLEEP,
-                                      verdict=selfupdate.HEALTH_WAIT_MAX)
+                                      verdict=wait)
         if up and selfupdate.same_container(selfupdate.cut_off_watch(config),
                                             my_id):
             print(f"Single-instance check: I am {mine} and stayed up after a "
@@ -519,7 +530,10 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None):
     (`_take_policy`), with or without a stop in it: `<n>`'s next life
     sets mine to `no` before its stop, and that stop may never come
     (delta audit over F14). So does a remove refused or not answered
-    with no stop in it: I run on as `<n>_old` (review of d68d37b)."""
+    with no stop in it: I run on as `<n>_old` (review of d68d37b). That
+    holds until `<n>` starts once more: its start sets mine to `no` and
+    stops me (`_stop_old`), so the advice says how to start me and give
+    the policy back after the rename (delta audit 6 over F15)."""
     print(f"Single-instance check: I am {mine}, and {base} did not stay up "
           f"({why}) — a self-update whose watch a restart cut off. Going "
           f"back: removing {base}, taking its name.")
@@ -592,9 +606,11 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None):
             # I run on as `<n>_old`, maybe the only Docksentry, and
             # `<n>`'s start may have left me on `no`: whoever follows the
             # advice (remove `<n>`, rename me) kept the one that runs on
-            # `no`, and a reboot left it down (review of d68d37b). A stop
-            # in here is `heard()`'s: one known to have `<n>` beside it
-            # keeps the policy `<n>`'s start gave it.
+            # `no`, and a reboot left it down (review of d68d37b). A next
+            # start of a looping `<n>` sets `no` again and stops me; the
+            # advice covers that case. A stop in here is `heard()`'s: one
+            # known to have `<n>` beside it keeps the policy `<n>`'s
+            # start gave it.
             _take_policy(run, mine, other, my_id)
         return heard({"take_back_refused": True, "name": base, "old": mine,
                       "new": selfupdate._not_alive_name(note),

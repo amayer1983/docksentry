@@ -700,7 +700,7 @@
   "pair_rolled_back_before": "⚠️ 之前的一次启动回滚了自我更新（那次启动在报告之前被停止）：新版本（{new}）仍在检查时被一次重启打断，且它没有保持运行。Docksentry 已回到之前的版本 {old}，并再次以 `{name}` 运行；新容器已删除，其镜像保留。",
   "pair_rolled_back_unrenamed_before": "⚠️ 之前的一次启动回滚了自我更新（那次启动在报告之前被停止）：新版本（{new}）仍在检查时被一次重启打断，且它没有保持运行。Docksentry 已回到之前的版本 {old}；新容器已删除，其镜像保留。守护进程没有确认把 `{running}` 改回 `{name}`：如果 Docksentry 仍以 `{running}` 运行，请把它重命名为 `{name}`。",
   "pair_rolled_back_log": "启动时在删除新容器之前看到的内容：\n```\n{detail}\n```",
-  "pair_take_back_refused": "⚠️ 在新版本仍在检查时，一次重启中断了到 {new} 的自更新，`{name}` 没有保持运行。回退失败：守护进程不肯删除 `{name}`，所以之前的版本 `{old}` 在同一份数据上与它并行运行。请手动删除 `{name}`（其镜像保留），然后把 `{old}` 重命名为 `{name}`。",
+  "pair_take_back_refused": "⚠️ 在新版本仍在检查时，一次重启中断了到 {new} 的自更新，`{name}` 没有保持运行。回退失败：守护进程不肯删除 `{name}`，所以之前的版本 `{old}` 在同一份数据上与它并行运行。请手动删除 `{name}`（其镜像保留），然后把 `{old}` 重命名为 `{name}`。如果那时 `{old}` 已停止，`{name}` 的某次启动可能已把它的重启策略设为 `no`：重命名后用 `docker start {name}` 启动它，并恢复策略，例如 `docker update --restart=always {name}`。",
   "pair_take_back_noanswer": "⚠️ 在新版本仍在检查时，一次重启中断了到 {new} 的自更新，`{name}` 没有保持运行。回退未得到确认：守护进程没有回应对 `{name}` 的删除，所以之前的版本 `{old}` 继续以 `{old}` 的名字运行，可能在同一份数据上与它并行。如果 `{name}` 还在，请手动删除（其镜像保留），然后把 `{old}` 重命名为 `{name}`。如果那时 `{old}` 已停止，`{name}` 的某次启动可能已把它的重启策略设为 `no`：重命名后用 `docker start {name}` 启动它，并恢复策略，例如 `docker update --restart=always {name}`。",
   "recovery_new_not_running": "⚠️ `{name}` 的一次更新在等待新容器时被中断，新容器没有保持运行。它和更新前的 `{old}` 都存在。请确认保留哪一个：`{name}` 的下一次更新会删除 `{old}`，如果要保留的是它，请先给它改名。",
   "update_note_unwritable": "⚠️ 未更新：我无法在 {path} 中写入我的记录，所以没有开始更新 `{name}` —— 没有停止或重命名任何东西。",

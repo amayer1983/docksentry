@@ -175,7 +175,7 @@ elif cmd == "run":
         rc = 125
     else:
         cs[n] = {"gen": "new", "t0": now, "profile": st["profile"]}
-        print("newid")
+        print(st.get("run_id") or "newid")
 elif cmd == "start":
     st["note_at_start"].append(os.path.exists(st["note_path"]))
     if argv[-1] in cs:
@@ -276,7 +276,7 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None):
 
 
 def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
-          reply_to=None):
+          reply_to=None, run_id=None):
     """Run the helper script once. What is left afterwards. `boot`:
     when the new version reaches its start's helper-log block — at the
     helper's first look at it (`inspect`), or between the verdict and
@@ -301,7 +301,7 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
                                          "profile": old}},
                    "profile": profile, "shape": shape, "calls": [],
                    "note_path": note, "note_at_start": [],
-                   "boot": boot},
+                   "boot": boot, "run_id": run_id},
                   open(state, "w"))
         script = _script(data, hc=hc, reply_to=reply_to)
         env = dict(os.environ, FAKE_STATE=state, FAKE_CLOCK=clock,
@@ -542,6 +542,42 @@ try:
         == (sick.log, False))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
+
+# ── F16: the helper writes h0 into its log, after the watch line ─────
+# `<n>` watching itself after a cut-off watch follows the helper's rule
+# for the healthcheck only where the old one was healthy before the stop,
+# and reads that here. The log is cut where a reboot would cut it, right
+# after `docker run -d` wrote the new container's id; the id must still
+# be what `cut_off_watch` reads, not the h0 line.
+_RID = "9f" * 32
+_h0_line = getattr(selfupdate, "HELPER_H0_LINE", None)
+_cut_health = getattr(selfupdate, "cut_off_health", None)
+for _old, _shape, _want in (("old_healthy", "docker", "healthy"),
+                            ("old_unhealthy", "docker", "unhealthy"),
+                            ("old_none", "docker", "none"),
+                            ("old_none", "podman", "none")):
+    o = drive("up", old=_old, shape=_shape, run_id=_RID)
+    _lines = o.log.splitlines()
+    _at = (_lines.index(selfupdate.HELPER_WATCH_LINE)
+           if selfupdate.HELPER_WATCH_LINE in _lines else -1)
+    _cut = "\n".join(_lines[:_lines.index(_RID) + 1]) + "\n" if (
+        _RID in _lines) else ""
+    tmp = tempfile.mkdtemp(prefix="f16h0-")
+    try:
+        _cfg = types.SimpleNamespace(
+            selfupdate_helper_log=os.path.join(tmp, "selfupdate_helper.log"))
+        with open(_cfg.selfupdate_helper_log, "w", encoding="utf-8") as f:
+            f.write(_cut)
+        _read = (selfupdate.cut_off_watch(_cfg),
+                 _cut_health(_cfg) if _cut_health else None)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    checks[f"F16 ({_old}, {_shape}): the helper writes the old one's health "
+           f"before the stop on the line after its watch line"] = bool(
+        _h0_line and kept(o) and 0 <= _at < len(_lines) - 1
+        and _lines[_at + 1] == f"{_h0_line} {_want}")
+    checks[f"F16 ({_old}, {_shape}): …a log cut after the run reads as the "
+           f"new container's id and that health"] = _read == (_RID, _want)
 
 # ── the wait, sized from the healthcheck ─────────────────────────────
 hw = getattr(selfupdate, "health_wait", None)

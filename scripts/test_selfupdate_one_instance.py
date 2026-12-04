@@ -67,6 +67,11 @@ SOURCE = "/srv/ds-data"
 LOG = "selfupdate_helper.log"
 WATCH_REPLY = "selfupdate_watch_reply.json"
 WATCH = selfupdate.HELPER_WATCH_LINE
+#: The line a helper since F16 writes after the watch line, followed by
+#: the old container's health before the stop. The words stand here too,
+#: so the checks run (and fail) on a tree from before it.
+H0 = getattr(selfupdate, "HELPER_H0_LINE",
+             "Selfupdate: health of the old container before the stop:")
 
 NEW_ID = "ab" * 32
 OLD_ID = "cd" * 32
@@ -529,16 +534,19 @@ def safe(fn):
         return False
 
 
-def cut_log(cid=None, tail="", head="", age=0):
+def cut_log(cid=None, tail="", head="", age=0, h0=None):
     """The helper log a reboot cut off: `docker stop` said the name, the
     watch line, then `docker run -d` the new container's id (measured,
     Docker 29.5.3 and Podman 4.9.3: the full 64 hex on a line), then
     nothing. `tail` is what came after, for a watch that ended; `head`
     what `docker run -d` wrote before the id (its stderr goes into the
-    same log)."""
+    same log). `h0`: the old container's health before the stop, on the
+    line a helper since F16 writes after the watch line; None is the log
+    of an older helper, without it."""
     def prep(data):
+        _h0 = "" if h0 is None else f"{H0} {h0}\n"
         with open(os.path.join(data, LOG), "w", encoding="utf-8") as f:
-            f.write(f"ds\n{WATCH}\n{head}{cid or NEW_ID}\n{tail}")
+            f.write(f"ds\n{WATCH}\n{_h0}{head}{cid or NEW_ID}\n{tail}")
         if age:
             _t = time.time() - age
             os.utime(os.path.join(data, LOG), (_t, _t))
@@ -1919,23 +1927,73 @@ checks["F15: a ds that stays up after a start with an open proof settles it "
 # healthcheck, its first verdict, not only the half minute. Docksentry's
 # own (60 s interval) is still `starting` at the end of that half minute,
 # and the proof went for a ds that turned unhealthy a minute later.
-r = start("ds", sibling=True, sibling_running=False, prep=cut_log(),
+# Since F16 only where the helper would have waited too: the old one was
+# healthy before the stop (`h0`, in the helper log).
+r = start("ds", sibling=True, sibling_running=False,
+          prep=cut_log(h0="healthy"),
           my_health=["starting"] * 25 + ["unhealthy"])
 checks["F15: a ds whose healthcheck is still starting after the half minute "
        "and then says unhealthy leaves the proof"] = (
     r["reached"] and r["error"] is None and LOG in r["data"]
     and "unhealthy" in r["out"])
-r = start("ds", sibling=True, sibling_running=False, prep=cut_log(),
+r = start("ds", sibling=True, sibling_running=False,
+          prep=cut_log(h0="healthy"),
           my_health=["starting"] * 25 + ["healthy"])
 checks["F15: …one that then says healthy ends it"] = (
     r["reached"] and LOG not in r["data"] and "settled" in r["out"])
-r = start("ds", sibling=True, sibling_running=False, prep=cut_log(),
-          my_health=["starting"])
+r = start("ds", sibling=True, sibling_running=False,
+          prep=cut_log(h0="healthy"), my_health=["starting"])
 checks["F15: …and one that never says ends it at the end of the helper's "
        "longest wait, as the helper keeps it then"] = (
     r["reached"] and LOG not in r["data"]
     and len([a for a in r["daemon"].calls if STAY in a])
     > selfupdate.HEALTH_WAIT_MAX // 2)
+
+# F16 A — by the helper's rule, its h0 half too: the helper waits for the
+# new one's verdict only where the old one was healthy before the stop.
+# A Docksentry whose check never passes (SMTP alone, nothing for
+# healthcheck.py to see) was kept by the helper after the half minute,
+# and its own look waited for the verdict, read `unhealthy` and kept the
+# proof at every start: a `<n>_old` started later took back a version
+# that worked (delta audit 6 over F15).
+for _h0, _how in (("unhealthy", "the old one was unhealthy before the stop"),
+                  ("none", "the old one had no healthcheck"),
+                  (None, "a log from a helper before F16, no h0 in it")):
+    r = start("ds", sibling=True, sibling_running=False,
+              prep=cut_log(h0=_h0),
+              my_health=["starting"] * 25 + ["unhealthy"])
+    _looks = len([a for a in r["daemon"].calls if STAY in a])
+    checks[f"F16: {_how}: a ds still starting after the half minute ends "
+           f"the proof then, as the helper keeps it then"] = (
+        r["reached"] and r["error"] is None and LOG not in r["data"]
+        and "settled" in r["out"] and 0 < _looks <= 20)
+r = start("ds", sibling=True, sibling_running=False,
+          prep=cut_log(h0="healthy"),
+          my_health=["starting"] * 25 + ["unhealthy"])
+checks["F16, other way: the old one healthy before the stop: the proof waits "
+       "for the verdict and stays on unhealthy"] = (
+    r["reached"] and r["error"] is None and LOG in r["data"]
+    and "unhealthy" in r["out"]
+    and len([a for a in r["daemon"].calls if STAY in a]) > 20)
+# The h0 line is no container id: a log that ends with it (the reboot
+# came before `docker run -d` wrote anything) proves no watch of anyone,
+# whatever the daemon said for the health.
+_d16 = tempfile.mkdtemp(prefix="f16h0_")
+_cfg16 = types.SimpleNamespace(selfupdate_helper_log=os.path.join(_d16, LOG),
+                               data_dir=_d16)
+with open(os.path.join(_d16, LOG), "w", encoding="utf-8") as _f:
+    _f.write(f"ds\n{WATCH}\n{H0} {NEW_ID}\n")
+_none16 = selfupdate.cut_off_watch(_cfg16)
+cut_log(h0="healthy")(_d16)
+_both16 = (selfupdate.cut_off_watch(_cfg16),
+           getattr(selfupdate, "cut_off_health", lambda c: "?")(_cfg16))
+cut_log()(_d16)
+_old16 = getattr(selfupdate, "cut_off_health", lambda c: "?")(_cfg16)
+shutil.rmtree(_d16, ignore_errors=True)
+checks["F16: the h0 line is not read as the new container's id"] = (
+    _none16 == "" and _both16[0] == NEW_ID)
+checks["F16: …and is read as what it is: healthy, and nothing for a log "
+       "without it"] = _both16[1] == "healthy" and _old16 is None
 
 # D — only the proof of my own container makes the start leave the log:
 # one about another container (ds recreated by hand since) is an old
@@ -2038,6 +2096,30 @@ checks["Review of d68d37b, other way: a refused remove with a stop in it: "
        "ds_old exits, its policy as ds's start left it"] = (
     r["exit"] == 0 and not r["daemon"].verbs("update")
     and safe(lambda: r["daemon"].c["ds_old"]["policy"] == "no"))
+# F16 B — and the next life of a looping ds, on the same data: its start
+# sets ds_old's policy to `no` and stops it, so the policy the refused
+# take-back gave it is gone again. Whoever follows the refused advice
+# (remove ds, rename ds_old) has the only Docksentry stopped and on `no`:
+# the advice says how to start it and give the policy back, as the
+# no-answer one does (delta audit 6 over F15).
+_d16b = tempfile.mkdtemp(prefix="f16ref_")
+try:
+    r = start("ds_old", sibling=True, sibling_looping=True, refuse={"rm"},
+              my_policy="no", full=True, prep=cut_log(), dir=_d16b)
+    r2 = start("ds", sibling=True, my_looping=True, dir=_d16b)
+finally:
+    shutil.rmtree(_d16b, ignore_errors=True)
+_said16 = [m for m in r["told"] if "`ds_old`" in m and "`ds`" in m]
+checks["F16: a refused take-back, then ds's next life on the same data: ds "
+       "sets ds_old to `no` and stops it"] = (
+    r["error"] is None and r2["error"] is None
+    and ["update", "--restart=no", "ds_old"] in r2["daemon"].calls
+    and r2["daemon"].verbs("stop") != [])
+checks["F16: …and the refused advice says how to start it after the rename "
+       "and set its policy back"] = (
+    len(_said16) == 1 and "`docker start ds`" in _said16[0]
+    and "`docker update --restart=always ds`" in _said16[0]
+    and "`no`" in _said16[0])
 
 # E — a take-back said at a later start does not say "at this start".
 r = start("ds_old", sibling=True, sibling_looping=True, term_on="rm",
@@ -2070,6 +2152,13 @@ for lang in LANGS:
            f"and give it its restart policy back"] = (
         "`docker start {name}`" in _na and "`docker update --restart=" in _na
         and "`no`" in _na)
+    # F16 B — and so does the refused one, in its own words.
+    _rf = _t15.get("pair_take_back_refused", "")
+    checks[f"F16 {lang}: pair_take_back_refused says how to start `{{name}}` "
+           f"and give it its restart policy back"] = (
+        "`docker start {name}`" in _rf and "`docker update --restart=" in _rf
+        and "`no`" in _rf and (lang == "en" or _rf != _en15.get(
+            "pair_take_back_refused")))
 
 # H — the start a rollback brought back is a self-update restart, both
 # kinds: the helper's rollback and the take-back. Each term of

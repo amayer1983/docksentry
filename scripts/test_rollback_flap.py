@@ -2334,6 +2334,23 @@ try:
           _ok is False and "cap_add" in _note
           and ("run", "web") in d.calls,
           f"msg {_msg!r}, losses note {_note!r}, calls {d.calls}")
+    # F16 C: and so does the run that recreates a `--rm` container that
+    # went with its stop, the other `docker run` of `_update_standalone`.
+    # Nothing held that half (delta audit 6 over F15).
+    data = tempfile.mkdtemp(prefix="f16-loss-rm-")
+    _cap = []
+    try:
+        d = Vanishing(cuts={("run", "web"): "reply"})
+        _ok, _msg = update_on(d, data, patch=_cap.append)
+        _note = _cap[0]._fallback_loss_note() if _cap else ""
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+    check("F16: the recreate of a `--rm` container gone with its stop, its "
+          "run gone out with no answer, keeps the rebuild-losses note",
+          _ok is False and "cap_add" in _note
+          and ("run", "web") in d.calls
+          and not [c for c in d.calls if c[:2] == ("rename", "web")],
+          f"msg {_msg!r}, losses note {_note!r}, calls {d.calls}")
     # The other way: an update that did rebuild still names what it lost.
     data = tempfile.mkdtemp(prefix="f13-loss-ok-")
     _cap = []

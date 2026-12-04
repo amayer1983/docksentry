@@ -3919,9 +3919,14 @@ def core_checks():
             got = _try(r.read_events, path)
             checks[f"read_events: {state} reads as stored"] = (
                 got == want[state], f"got {got!r}"[:300])
-        for path in (None, "", os.path.join(tmp, "missing.json"), tmp):
+        # Named by what they are, not by the temp path: that changed the
+        # check's name, and VERIFICATION.md, at every run.
+        for label, path in (("None", None), ("''", ""),
+                            ("a file that is not there",
+                             os.path.join(tmp, "missing.json")),
+                            ("a directory", tmp)):
             got = _try(r.read_events, path)
-            checks[f"read_events: {path!r} is no events"] = (
+            checks[f"read_events: {label} is no events"] = (
                 got == [], f"got {got!r}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
