@@ -1020,7 +1020,11 @@ def main():
         # next start tries again with it), or while I watch myself after
         # one (`single_instance`). One older than the helper's longest
         # watch went here, and the proof with it (delta audit over F13).
+        # Nor when the pair check got no answer and the log still is
+        # such a proof: nothing is known then (delta audit over F14).
         _hcontent = ("" if pair.get("take_back_refused")
+                     or (pair.get("unknown")
+                         and selfupdate.cut_off_watch(config))
                      or pair.get("settling") else
                      selfupdate.take_helper_log(config.selfupdate_helper_log))
         if _hcontent:

@@ -179,13 +179,16 @@ def _now(engine=None):
 
 
 def _raised_words(engine, u, e):
-    """What an update that raised `e` says. A Python OSError for a full
-    disk (ENOSPC) is a write on the machine Docksentry runs on — the
-    CLI's own words for a full disk on the update's host come back as
-    text, not raised. Said bare, "[Errno 28] No space left on device"
-    under a remote container read as that host's disk (delta audit over
-    F13). So it names the local folder and what to do. Never the CLI's
-    words "no space left", which start the host's cleanup."""
+    """What an update that raised `e` says, on every surface: the batch's
+    line, the card the other channels get, and the tap's own result. A
+    Python OSError for a full disk (ENOSPC) is a write on the machine
+    Docksentry runs on — the CLI's own words for a full disk on the
+    update's host come back as text, not raised. Said bare, "[Errno 28]
+    No space left on device" under a remote container read as that
+    host's disk (delta audit over F13). So it names the local folder and
+    what to do; for a remote container also that it is not that host's
+    disk, for a local one not, as that host is this machine (delta audit
+    over F14)."""
     import errno
     if isinstance(e, OSError) and e.errno == errno.ENOSPC:
         data = getattr(getattr(engine, "config", None), "data_dir", "") or ""
@@ -195,8 +198,10 @@ def _raised_words(engine, u, e):
                      or where.startswith(data.rstrip("/") + "/")):
             where = data
         try:
-            return engine._t("update_raised_local_full", name=u["name"],
-                             path=where or data or "/data")
+            return engine._t(
+                "update_raised_full_here" if entry_host(u) == LOCAL_HOST
+                else "update_raised_local_full", name=u["name"],
+                path=where or data or "/data")
         except Exception:                                   # noqa: BLE001
             pass
     return clip(e)
@@ -3423,10 +3428,15 @@ class UpdateEngine:
                                              why="raised"))
                 if cur_group:
                     group_aborted.add(abort_key)
+                # The same words on the card and the tap's own result:
+                # they said the bare errno under a remote container, and
+                # the tapper got the batch's line beside it as a second
+                # one, as it no longer matched (delta audit over F14).
+                _words = _raised_words(self, u, e)
                 _report_result(self, u["name"], u.get("image", "?"), False,
-                               clip(e), u.get("source_url", ""))
+                               _words, u.get("source_url", ""))
                 if on_result is not None:
-                    on_result(u, False, clip(e))
+                    on_result(u, False, _words)
             prev_group = abort_key
             # Remembered past the end of this batch: a single update run
             # right after it (a queued tap) waits what the next entry in

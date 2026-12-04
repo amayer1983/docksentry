@@ -192,11 +192,14 @@ checks["F13: the full-data-directory sentences exist in 16 languages and "
 if _bad:
     print(f"      → {_bad}")
 
-# F14: an update that raised ENOSPC from a local write — the history
-# row, a note — came out as "❌ llama: [Errno 28] No space left on
-# device" under a container of dock8520, which reads as that host's disk
-# (delta audit over F13). A Python OSError is a write on this machine;
-# the engine names the folder and what to do, and prunes nothing.
+# F14: an update that raised ENOSPC came out as "❌ llama: [Errno 28] No
+# space left on device" under a container of dock8520, which reads as
+# that host's disk (delta audit over F13). A Python OSError is a write on
+# this machine; the engine names the folder and what to do. Which write
+# is not known any more: the history row and the notes catch their own
+# OSError since F14, so the raise here is a stand-in for one I have not
+# found. Since F15 a local container's sentence leaves out the other
+# host, which is this machine there.
 class RaisingChecker(FakeChecker):
     def __init__(self, label, exc):
         super().__init__(label)
@@ -228,8 +231,23 @@ for _lang in ("en", "de"):
         _want != "update_raised_local_full"
         and any(_want in r for r in _res)
         and not any("Errno 28" in r for r in _res))
-    checks[f"F14 ({_lang}): …and prunes nothing, on either host"] = (
-        _remote.cleanups == 0 and _local.cleanups == 0)
+    # F15: a local container's update says the folder is full, without
+    # "not the disk of its host": that host is this machine (delta audit
+    # over F14).
+    _here = RaisingChecker("local", OSError(
+        errno.ENOSPC, os.strerror(errno.ENOSPC),
+        "/data/update_history.json.tmp"))
+    _reg = Registry([Host("local", _here, local=True)])
+    _res, _, _ = make_engine(_reg, _cfg)._process_update_batch(
+        [{"name": "llama", "image": "cuda:1", "host": "local"}],
+        _here, auto=False)
+    _want_here = _t("update_raised_full_here", name="llama", path="/data")
+    checks[f"F15 ({_lang}): …and for a local container the same without "
+           f"another host to point away to"] = (
+        _want_here not in ("update_raised_full_here", _want)
+        and any(_want_here in r for r in _res)
+        and not any(_want in r for r in _res)
+        and not any("Errno 28" in r for r in _res))
 # The other way: another error raised is said as it came.
 _remote = RaisingChecker("dock8520", OSError(errno.EACCES, "Permission denied"))
 _reg = Registry([Host("local", FakeChecker("local"), local=True),
@@ -256,6 +274,26 @@ for _lang in _LANGS:
 checks["F14: that sentence exists in 16 languages, names the folder and the "
        "container, and never says \"no space left\""] = (
     not _bad and len(_LANGS) == 16)
+if _bad:
+    print(f"      → {_bad}")
+# F15: and the local one, which says nothing about another host.
+_bad = []
+with open(os.path.join(_LANG_DIR, "en.json"), encoding="utf-8") as _f:
+    _en_raw = json.load(_f).get("update_raised_full_here")
+for _lang in _LANGS:
+    with open(os.path.join(_LANG_DIR, f"{_lang}.json"), encoding="utf-8") as _f:
+        _raw = json.load(_f).get("update_raised_full_here")
+    _t = get_translator(_lang)
+    _w = _t("update_raised_full_here", name="llama", path="/data")
+    _far = _t("update_raised_local_full", name="llama", path="/data")
+    if (not _raw or (_lang != "en" and _raw == _en_raw)
+            or "no space left" in _w.lower() or _w == _far
+            or "/data" not in _w or "`llama`" not in _w
+            or len(_w) >= len(_far)):
+        _bad.append(_lang)
+checks["F15: the local sentence exists in 16 languages, names the folder and "
+       "the container, is shorter than the remote one, and never says \"no "
+       "space left\""] = not _bad and len(_LANGS) == 16
 if _bad:
     print(f"      → {_bad}")
 

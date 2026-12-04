@@ -358,12 +358,14 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             #
             # Only when `name` stays up (`selfupdate.stays_up`: half a
             # minute running, no restart, not unhealthy — not the
-            # self-update helper's rule (`_alive_check`), which takes a
-            # first `healthy` as up and otherwise waits for a
-            # healthcheck's verdict; without a healthcheck both watch the
-            # same half minute): that is the best sign the swap
-            # finished and the backup is not the copy someone still
-            # needs — not a proof; a new container can still die later.
+            # self-update helper's rule (`_alive_check`), which, where the
+            # old container was healthy before the stop, takes a first
+            # `healthy` as up and otherwise waits for a healthcheck's
+            # verdict; without a healthcheck, or an old one that was not
+            # healthy, both watch the same half minute): that is the
+            # best sign the swap finished and the backup is not the copy
+            # someone still needs — not a proof; a new container can
+            # still die later.
             # "`name` is there" was taken for it, and
             # the journal is cleared only after the health wait, which runs
             # for minutes: Docksentry killed inside it (a reboot, a stop

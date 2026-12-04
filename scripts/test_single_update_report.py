@@ -725,6 +725,45 @@ except Exception as e:                                      # noqa: BLE001
 checks["F9 P20 run_keys: a tap whose host does not answer fails, and no "
        "second line about the dead host is noted beside it"] = (
     [r[2] for r in res] == [False] and _notes == [])
+
+# F15: an update that raised ENOSPC (a write on this machine) says the
+# folder is full on every surface, not only in the batch's line: the
+# card the other channels get and the tap's own result line said the
+# bare "[Errno 28] No space left on device" under a remote container,
+# and the tapper got the batch's sentence beside it as a second line
+# (delta audit over F14).
+import errno as _errno  # noqa: E402
+
+_dd = getattr(eng.config, "data_dir", "") or "/data"
+for _key, _entry, _wkey in (
+        ("nas/web", {"name": "web", "image": "nginx:1.25", "host": "nas"},
+         "update_raised_local_full"),
+        ("db", {"name": "db", "image": "postgres:16"},
+         "update_raised_full_here")):
+    _pending_mod.write(pf, [_entry])
+    _notes, _rep = [], []
+    del rec.results[:]
+    _boom = OSError(_errno.ENOSPC, os.strerror(_errno.ENOSPC),
+                    os.path.join(_dd, "update_history.json.tmp"))
+    try:
+        res, done = _rk([_key], _Ck(_boom),
+                        note=lambda k, line: _notes.append(str(line)),
+                        report=lambda *a: _rep.append(a[2:]))
+    except Exception as e:                                  # noqa: BLE001
+        res, done = [("raised " + type(e).__name__,) * 5], None
+    _want = eng._t(_wkey, name=_entry["name"], path=_dd)
+    checks[f"F15 run_keys ({_key}): a raised ENOSPC is the full-folder "
+           f"sentence on the tap's result, the report and the card"] = (
+        _want != _wkey and [r[2:4] for r in res] == [(False, _want)]
+        and _rep == [(False, _want)]
+        and [r[3] for r in rec.results] == [_want])
+    checks[f"F15 run_keys ({_key}): …and the tapper gets no second line "
+           f"with it"] = _notes == []
+    if not (checks[f"F15 run_keys ({_key}): a raised ENOSPC is the "
+                   f"full-folder sentence on the tap's result, the report "
+                   f"and the card"] and _notes == []):
+        print(f"      → res {res!r}, report {_rep!r}, cards "
+              f"{rec.results!r}, notes {_notes!r}, want {_want!r}")
 os.unlink(pf)
 res, done = _rk(["db"], ck)
 checks["run_keys: no file is 'no_pending_updates', nothing ran"] = (

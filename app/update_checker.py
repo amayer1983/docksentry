@@ -3928,16 +3928,23 @@ class UpdateChecker:
         # Clear any stale backup from a previous interrupted run.
         self.backend.rm(old_name, force=True, timeout=self._lifecycle_timeout())
         stop_ok, stop_said = self._stop_container(name)
-        # A stop that did not happen ends it here, as in
-        # `_update_standalone`: the stop was read for its wording only,
-        # and the running original was renamed, a second copy started
-        # in the same network namespace beside it, and the original
-        # removed with `rm -f` while it ran (delta audit over F13,
-        # measured with the stand-in daemon of test_rollback_flap.py).
-        # One that may have reached the host before the link went keeps
-        # a note, as the rename's no-answer below does.
+        # Read now, before another daemon call: `_stop_lost` is the
+        # checker's, and a stop of another container on it in between
+        # (the restart-dependents button runs in its own thread) set it
+        # back to None, and a stop the link took was read as the
+        # daemon's no (delta audit over F14, forced with the stand-in).
+        lost = getattr(self, "_stop_lost", None)
+        # A stop that did not happen ends it here, as `_update_standalone`
+        # ends at its own: the stop was read for its wording only, and
+        # the running original was renamed, a second copy started in the
+        # same network namespace beside it, and the original removed with
+        # `rm -f` while it ran (delta audit over F13, measured with the
+        # stand-in daemon of test_rollback_flap.py). One that may have
+        # reached the host before the link went keeps a note, as the
+        # rename's no-answer below does. Unlike there, this end writes
+        # its history row (see above); `_update_standalone`'s "Couldn't
+        # stop" ends write none.
         if not stop_ok and self._container_exists(name):
-            lost = getattr(self, "_stop_lost", None)
             from container_flags import host_lost
             if lost is not None and (host_lost(lost)
                                      or isinstance(lost, LinkDropped)):
@@ -3949,14 +3956,14 @@ class UpdateChecker:
                     path=kept_at) is not False
                 if kept:
                     self._keep_inflight(name, src=kept_at)
-                msg = (f"Couldn't stop container: {stop_said} — the host "
-                       f"stopped answering, so `{name}` may be stopped or "
-                       f"still running; " + (
-                           "a restart of Docksentry within a day looks "
-                           "again, after that it needs a look by hand"
-                           if kept else "it needs a look by hand"))
+                # In the reader's words, like the rename's no-answer below
+                # (delta audit over F14: English only).
+                then = self._t("dependent_rename_noanswer_kept" if kept
+                               else "dependent_rename_noanswer_nonote")
+                msg = self._t("dependent_stop_noanswer", detail=stop_said,
+                              name=name, after=then)
             else:
-                msg = f"Couldn't stop container: {stop_said}"
+                msg = self._t("dependent_stop_failed", detail=stop_said)
             self._save_history(name, image, False, msg)
             return False, msg
         # Back up by renaming — only if it survived the stop (AutoRemove may
@@ -6168,6 +6175,10 @@ class UpdateChecker:
         # stopped and not renamed yet; and whether it ran before (F1
         # Nachtrag).
         stopped = ran = False
+        # Whether this run sent a `docker run`: until then nothing was
+        # rebuilt, so nothing was lost, and the `except` below takes the
+        # losses away for the compose fallbacks (delta audit over F14).
+        built = False
         # Recreate container: stop, rename old, create new with same config, start, remove old
         try:
             # Get full container config for recreation
@@ -6260,6 +6271,7 @@ class UpdateChecker:
                     inherited=self._image_config(config.get("Image")),
                     cgroup_version=self._cgroup_version(self.backend),
                 )
+                built = True
                 run = self.backend.run(cmd[1:], timeout=120)
                 if run.returncode != 0:
                     msg = (f"Container was auto-removed when stopped and the "
@@ -6413,6 +6425,7 @@ class UpdateChecker:
             self._debug(f"  Run cmd: docker run -d --name {name} ... {image}")
 
             # Create and start new container
+            built = True
             result = self.backend.run(cmd[1:], timeout=120)
 
             if result.returncode != 0:
@@ -6555,6 +6568,13 @@ class UpdateChecker:
 
         except Exception as e:
             self._debug(f"  Error: {clip(e)}")
+            if not built:
+                # No `docker run` was sent: the compose fallbacks append
+                # the losses note to whatever comes back, and said
+                # "missing on the new container" under "`web` is stopped"
+                # (delta audit over F14, measured with the stand-in daemon
+                # of test_rollback_flap.py).
+                self._rebuild_losses = []
             # Try to restore on any failure. Use the literal "<name>_old"
             # (not the `old_name` local, which may be undefined if the
             # exception fired before the rename step). _rollback_to_old

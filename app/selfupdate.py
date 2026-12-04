@@ -1837,16 +1837,18 @@ COME_UP_SECONDS = 60
 
 
 def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
-             sleep=None, timeout=30, come_up=0):
+             sleep=None, timeout=30, come_up=0, verdict=0):
     """Does `name` stay up? `(True, "")`, `(False, why)` or `(None,
     "noanswer")`, with `why` one of the helper's words (`VERDICTS`).
 
     Asked by the start, where the helper was cut off. Not the helper's
-    rule (`_alive_check`), which waits up to `health_wait()` for a
-    healthcheck's verdict and wants a RestartCount of 0: this one
-    watches for `seconds` and no longer. Up when, over the whole of that
-    window, every look reads `running` with RestartCount and StartedAt
-    as at the first look and a healthcheck that is not `unhealthy`.
+    rule (`_alive_check`), which, where the old container was healthy
+    before the stop, waits up to `health_wait()` for a healthcheck's
+    verdict, and wants a RestartCount of 0: this one watches for
+    `seconds` and no longer (unless `verdict`, below). Up when, over the
+    whole of that window, every look reads `running` with RestartCount
+    and StartedAt as at the first look and a healthcheck that is not
+    `unhealthy`.
     `healthy` ends nothing early: a loop whose check passes inside each
     short life read as up at its first look (delta audit over F12). A
     check still `starting` at the end is no verdict, so such a container
@@ -1860,6 +1862,15 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
     not up (`exited`); the window starts at its first `running` look.
     At a boot `<n>_old` can look before the daemon has started `<n>`,
     and took back a new version nobody had judged (review of e458cf2).
+
+    `verdict` seconds: a healthcheck still `starting` at the end of the
+    window is looked at further, every look as above, until it says
+    `healthy` (up) or `unhealthy` (not up), at most until that long after
+    the window began; one that says neither by then is up. That is the
+    helper's rule where the old container was healthy, minus its early
+    `healthy`: `<n>` watching itself (`single_instance._settle_when_up`)
+    ended the proof after the half minute, while Docksentry's own check
+    (60 s interval) was still `starting` (delta audit over F14).
 
     One look was not enough. A container in a restart loop reads as
     `running`, Restarting false, for most of its life: measured on
@@ -1879,6 +1890,7 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
     first = None
     looks = 0
     most = int(seconds / max(interval, 0.001)) + 2
+    most_verdict = int(verdict / max(interval, 0.001)) + 2
     waited, most_waits = 0, int(come_up / max(interval, 0.001)) + 1
     while True:
         looks += 1
@@ -1919,6 +1931,10 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
         if health == "unhealthy":
             return False, "unhealthy"
         if clock() - start >= seconds or looks >= most:
+            if (health == "starting" and clock() - start < verdict
+                    and looks < most_verdict):
+                sleep(interval)
+                continue
             return True, ""
         sleep(interval)
 

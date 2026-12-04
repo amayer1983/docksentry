@@ -2292,6 +2292,48 @@ try:
               _ok is False and _note == ""
               and not [c for c in d.calls if c[0] == "run"],
               f"msg {_msg!r}, losses note {_note!r}, calls {d.calls}")
+    # F15: and the ends in the `except` that come before any `docker
+    # run`: a rename with no answer that did not happen, and the link
+    # lost while the old `web_old` is cleared after the stop. Both said
+    # "missing on the new container" under "`web` is stopped" (delta
+    # audit over F14, measured with this stand-in).
+    for _how, _flaky in (
+            ("rename with no answer, not done",
+             lambda: Flaky(cuts={("rename", "web"): "lost"})),
+            ("link lost clearing web_old after the stop",
+             lambda: Flaky(cuts={("rm", "web_old"): "lost"})),
+            ("rename with no answer, the look after it unanswered",
+             lambda: Flaky(cuts={("rename", "web"): "lost"},
+                           after={("rename", "web"): {("inspect", "web_old"):
+                                                      "lost"}}))):
+        data = tempfile.mkdtemp(prefix="f15-loss-")
+        _cap = []
+        try:
+            d = _flaky()
+            _ok, _msg = update_on(d, data, patch=_cap.append)
+            _note = _cap[0]._fallback_loss_note() if _cap else "?"
+        finally:
+            shutil.rmtree(data, ignore_errors=True)
+        check(f"F15: an end in the except before any run ({_how}) leaves no "
+              f"rebuild-losses note for the compose fallback to append",
+              _ok is False and _note == "" and "stopped" in str(_msg)
+              and not [c for c in d.calls if c[0] == "run"],
+              f"msg {_msg!r}, losses note {_note!r}, calls {d.calls}")
+    # …while a `docker run` that went out and lost its answer may have
+    # built the new container: the note stays.
+    data = tempfile.mkdtemp(prefix="f15-loss-run-")
+    _cap = []
+    try:
+        d = Flaky(cuts={("run", "web"): "reply"})
+        _ok, _msg = update_on(d, data, patch=_cap.append)
+        _note = _cap[0]._fallback_loss_note() if _cap else ""
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+    check("F15, other way: a run that went out with no answer keeps the "
+          "rebuild-losses note",
+          _ok is False and "cap_add" in _note
+          and ("run", "web") in d.calls,
+          f"msg {_msg!r}, losses note {_note!r}, calls {d.calls}")
     # The other way: an update that did rebuild still names what it lost.
     data = tempfile.mkdtemp(prefix="f13-loss-ok-")
     _cap = []
@@ -2385,6 +2427,109 @@ for _how, _make, _lost in (
               f"{sorted(os.listdir(data))}")
     finally:
         shutil.rmtree(data, ignore_errors=True)
+
+
+# F15 C: the same refusal, the other halves of its condition (delta audit
+# over F14). A stop that timed out and a kill with no answer either is
+# the host going quiet (`host_lost`), not the daemon's no: a note, and
+# "may be stopped". Nothing drove that half.
+def _dep(d, lang=None, patch=None):
+    data = tempfile.mkdtemp(prefix="f15-dep-")
+    try:
+        d.data = data
+        d.history = []
+
+        def _p(c):
+            if lang:
+                c.config.language = lang
+            if patch:
+                patch(c)
+        _ok, _msg = dependent_on(d, patch=_p)
+        _kept = [f for f in os.listdir(data) if ".kept." in f
+                 and f.endswith(".json")]
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+    return _ok, _msg, _kept
+
+
+d = Flaky(cuts={("stop", "web"): "lost", ("kill", "web"): "lost"})
+_ok, _msg, _kept = _dep(d)
+_after = d.calls[[c[0] for c in d.calls].index("stop"):]
+check("F15: a dependent whose stop and kill got no answer: not recreated, a "
+      "note for the next start, \"may be stopped\"",
+      _ok is False and str(_msg).startswith("Couldn't stop container")
+      and "may be stopped or still running" in str(_msg) and bool(_kept)
+      and not [c for c in _after if c[0] in ("rename", "run", "rm")]
+      and any(h[3] == str(_msg) for h in d.history),
+      f"returned {(_ok, _msg)!r}, calls {d.calls}, kept {_kept}")
+
+
+# …and a `--rm` dependent the failed stop took away is no stop that did
+# not happen: it is recreated from what was read before, as before F14.
+class _GoneOnStop(Flaky):
+    def stop(self, n, **k):
+        def act():
+            self.state.pop(n, None)
+            return R()
+        self._do("stop", n, act)
+        raise subprocess.TimeoutExpired(
+            ["docker", "-H", "ssh://nas", "stop", n], 30)
+
+
+d = _GoneOnStop()
+_ok, _msg, _kept = _dep(d)
+check("F15: a --rm dependent gone after a failed stop is recreated, not "
+      "refused",
+      (_ok, str(_msg)) == (True, "recreated")
+      and (d.state.get("web") or [None])[0] == "running",
+      f"returned {(_ok, _msg)!r}, calls {d.calls}, names {d.state}")
+
+
+# …and what the stop said is read right after it: a stop of another
+# container on the same checker in between (the /groups button runs its
+# own thread) took "no answer" for the daemon's no, and the note went.
+def _between(c):
+    real = c._container_exists
+
+    def _exists(n):
+        c._stop_container("other")
+        return real(n)
+    c._container_exists = _exists
+
+
+d = Flaky(refuse={("stop", "web")},
+          refuse_err={("stop", "web"): dropped(LINK_SSH, "stop")},
+          after={("stop", "web"): {("inspect", "web"): "reply255"}})
+_ok, _msg, _kept = _dep(d, patch=_between)
+check("F15: a dependent's stop with no answer keeps its note when another "
+      "stop runs on the same checker right after",
+      _ok is False and "may be stopped or still running" in str(_msg)
+      and bool(_kept),
+      f"returned {(_ok, _msg)!r}, kept {_kept}")
+
+# …and in the reader's language, both of them: the refusal was the one
+# sentence on this path left in English (the rename's beside it is not).
+_de15 = get_translator("de")
+_P15 = "Couldn't stop container: "
+for _how, _make, _lost in (
+        ("the daemon refuses the stop and the kill",
+         lambda: Flaky(refuse={("stop", "web"), ("kill", "web")}), False),
+        ("stop and kill without an answer",
+         lambda: Flaky(cuts={("stop", "web"): "lost",
+                             ("kill", "web"): "lost"}), True)):
+    _ok, _en_msg, _ = _dep(_make())
+    _detail = str(_en_msg)[len(_P15):].split(" — the host stopped")[0]
+    d = _make()
+    _ok, _msg, _kept = _dep(d, lang="de")
+    _want = (_de15("dependent_stop_noanswer", detail=_detail, name="web",
+                   after=_de15("dependent_rename_noanswer_kept"))
+             if _lost else _de15("dependent_stop_failed", detail=_detail))
+    check(f"F15 (de): a dependent where {_how} says so in German, history "
+          f"row included",
+          _ok is False and str(_en_msg).startswith(_P15)
+          and str(_msg) == _want and _want.split(":")[0] != _P15[:-2]
+          and any(h[3] == _want for h in d.history),
+          f"en {_en_msg!r}, de {_msg!r}, want {_want!r}")
 
 # C: a full /data, with the real history writer. The refusal says /data
 # is full — then its own history row hit the same full directory, raised

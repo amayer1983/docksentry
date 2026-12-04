@@ -84,8 +84,11 @@ class Daemon(container_backend.ContainerBackend):
     cli_binary = "docker"
 
     def __init__(self, containers, silent=False, refuse=(), on_stop=None,
-                 term_on=None):
+                 term_on=None, during_watch=None):
         self.c = containers
+        # Called once at the first "stays up" look: what happens beside
+        # the watch, such as the other one ending the proof (F15).
+        self.during_watch = during_watch
         # A stop (SIGTERM) that comes at this verb's first call: the
         # handler set then is called, as the kernel would (delta audit
         # over F13).
@@ -111,6 +114,9 @@ class Daemon(container_backend.ContainerBackend):
         _key = "stay" if args[:2] == ["inspect", "--format"] and STAY and (
             STAY in args) else args[0]
         self.term_at.setdefault(_key, signal.getsignal(signal.SIGTERM))
+        if self.during_watch and _key == "stay":
+            _w, self.during_watch = self.during_watch, None
+            _w()
         if self.term_on and _key == self.term_on:
             self.term_on = None
             _h = signal.getsignal(signal.SIGTERM)
@@ -236,7 +242,12 @@ class Daemon(container_backend.ContainerBackend):
         if c.get("looping"):
             return (f"running {c['looks']} "
                     f"2026-12-03T00:00:{c['looks']:02d}.5Z none")
-        return f"running 0 2026-12-03T00:00:00Z {c.get('health', 'none')}"
+        _h = c.get('health', 'none')
+        if isinstance(_h, (list, tuple)):
+            # One word per look, the last one from then on (F15: a
+            # healthcheck still `starting` before its first verdict).
+            _h = _h[min(c["looks"], len(_h)) - 1]
+        return f"running 0 2026-12-03T00:00:00Z {_h}"
 
     @staticmethod
     def _ins(name, c):
@@ -312,13 +323,14 @@ class Hosts(Fake):
 def containers(me, sibling=None, sibling_running=True, sibling_restarting=False,
                sibling_source=SOURCE, helper=False, data=None,
                my_source=SOURCE, sibling_looping=False, sibling_health=None,
-               sibling_up_after=0, my_looping=False, my_policy="always"):
+               sibling_up_after=0, my_looping=False, my_policy="always",
+               my_health=None):
     """`me` is "ds" or "ds_old"; the sibling is the other one. A source
     of None is a data directory that is no mount."""
     other = "ds_old" if me == "ds" else "ds"
     out = {me: {"Id": NEW_ID if me == "ds" else OLD_ID, "running": True,
                 "policy": my_policy, "data": data, "source": my_source,
-                "looping": my_looping}}
+                "looping": my_looping, "health": my_health or "none"}}
     if sibling:
         out[other] = {"Id": OLD_ID if me == "ds" else NEW_ID,
                       "running": sibling_running,
@@ -395,7 +407,15 @@ def start(me, full=False, lang="en", prep=None, **kw):
     `exit` (SystemExit code or None), `reached` (the start went on),
     `daemon`, `out` (stdout), `data` (files in the data directory),
     `told` (start notices, full runs only), `error` (anything else)."""
-    data = tempfile.mkdtemp(prefix="f11_")
+    # `dir`: a data directory of the caller's, kept after the start, for
+    # a start that must see what the one before it left (F15).
+    keep_dir = kw.pop("dir", None)
+    data = keep_dir or tempfile.mkdtemp(prefix="f11_")
+    during_watch = kw.pop("during_watch", None)
+    # `term_when_set`: a stop that comes the moment the handler of that
+    # name is set — before anything after it runs (F15: the take-back's
+    # handler before its remove, which no daemon call reaches).
+    term_when_set = kw.pop("term_when_set", None)
     refuse = kw.pop("refuse", ())
     silent = kw.pop("silent", False)
     on_stop = kw.pop("on_stop", None)
@@ -404,7 +424,9 @@ def start(me, full=False, lang="en", prep=None, **kw):
     daemon = Daemon(containers(me, data=data, **kw), silent=silent,
                     refuse=refuse,
                     on_stop=(lambda n: on_stop(data, n)) if on_stop else None,
-                    term_on=term_on)
+                    term_on=term_on,
+                    during_watch=(lambda: during_watch(data))
+                    if during_watch else None)
     for _c in daemon.c.values():
         _c["bare"] = bare
     for _p in (prep if isinstance(prep, (tuple, list)) else (prep,)):
@@ -427,8 +449,20 @@ def start(me, full=False, lang="en", prep=None, **kw):
 
     def _exit(code):
         raise SystemExit(code)
-    if term_on:
+    if term_on or term_when_set:
         os._exit = _exit
+    _real_signal = single_instance.signal
+    if term_when_set:
+        def _set(sig, h):
+            before = _real_signal.signal(sig, h)
+            if (sig == _real_signal.SIGTERM and callable(h)
+                    and getattr(h, "__name__", "") == term_when_set):
+                h(sig, None)
+            return before
+        single_instance.signal = types.SimpleNamespace(
+            **{k: getattr(_real_signal, k) for k in dir(_real_signal)
+               if not k.startswith("__")})
+        single_instance.signal.signal = _set
     try:
         with patched(daemon, full), contextlib.redirect_stdout(buf):
             try:
@@ -442,6 +476,7 @@ def start(me, full=False, lang="en", prep=None, **kw):
         res["error"] = f"{type(e).__name__}: {e}"
     finally:
         os._exit = _real_exit
+        single_instance.signal = _real_signal
         for k, v in old_env.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -476,7 +511,8 @@ def start(me, full=False, lang="en", prep=None, **kw):
             res["refused"] = json.load(f)
     except (OSError, ValueError):
         res["refused"] = None
-    shutil.rmtree(data, ignore_errors=True)
+    if not keep_dir:
+        shutil.rmtree(data, ignore_errors=True)
     return res
 
 
@@ -1426,6 +1462,13 @@ _ROLLED = EN0("pair_rolled_back", name="ds", new="v9.9.9",
 _REFD = EN0("pair_take_back_refused", name="ds", old="ds_old", new="v9.9.9")
 _NOANS = EN0("pair_take_back_noanswer", name="ds", old="ds_old",
              new="v9.9.9")
+# Said at a later start, from the note a stop left: not "at this start"
+# (F15).
+_ROLLED_BEFORE = EN0("pair_rolled_back_before", name="ds", new="v9.9.9",
+                     old=f"v{_version.VERSION}")
+_UNREN_BEFORE = EN0("pair_rolled_back_unrenamed_before", name="ds",
+                    running="ds_old", new="v9.9.9",
+                    old=f"v{_version.VERSION}")
 
 
 def _private_to(r, text, user="4242"):
@@ -1526,7 +1569,12 @@ checks["F14: a fresh marker the new version never read makes the take-back "
 # helper watching, settles it. The proof stayed in /data, and a ds_old
 # the user started by hand much later took back a ds that had run fine
 # all along (delta audit over F13).
-r = start("ds", sibling=True, sibling_running=False, prep=cut_log())
+# The ds_old after it starts on the same data directory: on a fresh one
+# it had no helper log at all and could not have taken anything back
+# (delta audit over F14).
+_d15 = tempfile.mkdtemp(prefix="f15same_")
+r = start("ds", sibling=True, sibling_running=False, prep=cut_log(),
+          dir=_d15)
 checks["F14: a ds that stays up after a start with an open proof settles "
        "it: the proof goes"] = (
     r["reached"] and r["error"] is None and LOG not in r["data"]
@@ -1534,10 +1582,11 @@ checks["F14: a ds that stays up after a start with an open proof settles "
 checks["F14: …and touches nothing else"] = (
     not acted(r, "ds_old") and not r["daemon"].verbs("rm")
     and not r["daemon"].verbs("rename"))
-_r2 = start("ds_old", sibling=True, sibling_running=False)
+_r2 = start("ds_old", sibling=True, sibling_running=False, dir=_d15)
+shutil.rmtree(_d15, ignore_errors=True)
 checks["F14: …so a ds_old started by hand afterwards takes nothing back"] = (
     _r2["reached"] and not _r2["daemon"].verbs("rm")
-    and _r2["refused"] is None)
+    and _r2["refused"] is None and "ds" in _r2["daemon"].c)
 r = start("ds", sibling=True, sibling_running=False, my_looping=True,
           prep=cut_log())
 checks["F14, other way: a ds that does not stay up leaves the proof"] = (
@@ -1692,15 +1741,14 @@ def _note_as(note):
 r = start("ds", sibling=False, full=True, prep=(no_marker, _note_as(_note)))
 checks["F14 review: …the next start says the take-back, to who asked "
        "alone, and no hard kill"] = (
-    r["error"] is None and r["reached"] and _private_to(r, _ROLLED)
+    r["error"] is None and r["reached"] and _private_to(r, _ROLLED_BEFORE)
     and NOTE not in r["data"]
     and not any(EN0("startup_hard_kill") in m for m in r["told"]))
 r = start("ds_old", sibling=True, sibling_looping=True, my_policy="no",
           prep=(cut_log(), asked(_who)))
+# Since F15 the policy goes back without a stop too (#3, below).
 checks["F14 review, other way: a take-back with no stop in it leaves no "
-       "note and no policy change"] = (
-    took_back(r) and r["note"] is None
-    and not r["daemon"].verbs("update"))
+       "note"] = took_back(r) and r["note"] is None
 
 # Should-fix batch over aef95b2 — a remove or a rename with no answer
 # may still have gone through. The take-back took the silence as "not
@@ -1780,7 +1828,7 @@ checks["Should-fix: …with a stop in it, the note is under ds, and ds gets "
              and r["daemon"].c["ds"]["policy"] == "always"))
 r = start("ds", sibling=False, full=True, prep=(no_marker, _note_as(_ren)))
 checks["Should-fix: …and ds's next start says it went back"] = (
-    r["error"] is None and r["reached"] and _private_to(r, _ROLLED))
+    r["error"] is None and r["reached"] and _private_to(r, _ROLLED_BEFORE))
 r = start("ds_old", sibling=True, sibling_looping=True,
           refuse={"silent:rename", "dark:rename"}, term_on="rm",
           my_policy="no", prep=(cut_log(), asked(_who)))
@@ -1791,18 +1839,19 @@ checks["Should-fix: a rename with no answer either way, a stop in it: the "
     and (_unk or {}).get("or_name") == "ds")
 r = start("ds", sibling=False, full=True, prep=(no_marker, _note_as(_unk)))
 checks["Should-fix: …the next start as ds says it runs as ds again"] = (
-    r["error"] is None and r["reached"] and _private_to(r, _ROLLED))
+    r["error"] is None and r["reached"] and _private_to(r, _ROLLED_BEFORE))
 r = start("ds_old", sibling=False, full=True,
           prep=(no_marker, cut_log(), _note_as(_unk)))
 checks["Should-fix: …the next start as ds_old says the rename was not "
        "confirmed"] = (
-    r["error"] is None and r["reached"] and _private_to(r, _unren))
+    r["error"] is None and r["reached"] and _private_to(r, _UNREN_BEFORE))
 r = start("ds", sibling=True, sibling_running=False, full=True,
           prep=(no_marker, _note_as(_unk)))
 checks["Should-fix, other way: …a ds beside a ds_old that is still there "
        "is another container: nothing said about a take-back"] = (
     r["error"] is None and r["reached"] and _unk is not None
-    and not any(_ROLLED in m or _unren in m for m in r["told"]))
+    and not any(x in m for m in r["told"]
+                for x in (_ROLLED, _unren, _ROLLED_BEFORE, _UNREN_BEFORE)))
 r = start("ds_old", sibling=True, sibling_looping=True,
           refuse={"silent:rename", "dark:rename"}, term_on="rm",
           my_policy="no", prep=(cut_log(), asked(_who)))
@@ -1840,7 +1889,164 @@ r = start("ds", sibling=False, full=True,
           prep=(no_marker, _note_as(_lostren)))
 checks["Follow-up: …and ds's next start says it went back, to who asked "
        "alone"] = (
-    r["error"] is None and r["reached"] and _private_to(r, _ROLLED))
+    r["error"] is None and r["reached"] and _private_to(r, _ROLLED_BEFORE))
+
+# ── F15: delta audit over F14 ──────────────────────────────────────
+# D — ds watching itself, on the thread it runs on in production: every
+# check above runs it in place (`SPAWN`), and nothing noticed when the
+# thread never started.
+import threading  # noqa: E402
+
+_d15 = tempfile.mkdtemp(prefix="f15thr_")
+single_instance.SPAWN = None
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        r = start("ds", sibling=True, sibling_running=False, prep=cut_log(),
+                  dir=_d15)
+        for _th in threading.enumerate():
+            if _th.name == "pair-settle":
+                _th.join(30)
+    _left15 = os.path.exists(os.path.join(_d15, LOG))
+finally:
+    single_instance.SPAWN = lambda fn: fn()
+    shutil.rmtree(_d15, ignore_errors=True)
+checks["F15: a ds that stays up after a start with an open proof settles it "
+       "on a thread of its own: the proof goes"] = (
+    r["reached"] and r["error"] is None and not _left15
+    and r["daemon"].verbs("inspect") != [])
+
+# D — the self-watch ends the proof by the helper's rule: with a
+# healthcheck, its first verdict, not only the half minute. Docksentry's
+# own (60 s interval) is still `starting` at the end of that half minute,
+# and the proof went for a ds that turned unhealthy a minute later.
+r = start("ds", sibling=True, sibling_running=False, prep=cut_log(),
+          my_health=["starting"] * 25 + ["unhealthy"])
+checks["F15: a ds whose healthcheck is still starting after the half minute "
+       "and then says unhealthy leaves the proof"] = (
+    r["reached"] and r["error"] is None and LOG in r["data"]
+    and "unhealthy" in r["out"])
+r = start("ds", sibling=True, sibling_running=False, prep=cut_log(),
+          my_health=["starting"] * 25 + ["healthy"])
+checks["F15: …one that then says healthy ends it"] = (
+    r["reached"] and LOG not in r["data"] and "settled" in r["out"])
+r = start("ds", sibling=True, sibling_running=False, prep=cut_log(),
+          my_health=["starting"])
+checks["F15: …and one that never says ends it at the end of the helper's "
+       "longest wait, as the helper keeps it then"] = (
+    r["reached"] and LOG not in r["data"]
+    and len([a for a in r["daemon"].calls if STAY in a])
+    > selfupdate.HEALTH_WAIT_MAX // 2)
+
+# D — only the proof of my own container makes the start leave the log:
+# one about another container (ds recreated by hand since) is an old
+# log, and the start takes it. Nothing guarded the start's half.
+r = start("ds", sibling=True, sibling_running=False, full=True,
+          prep=cut_log(cid="12" * 32, age=2000))
+checks["F15: a start whose open proof names another container takes the old "
+       "log and does not watch itself"] = (
+    r["error"] is None and r["reached"] and LOG not in r["data"]
+    and not any(STAY in a and a[-1] == "ds" for a in r["daemon"].calls))
+
+# E — a stop right after the take-back's own handler is set, before the
+# remove: ds_old exits at once, nothing touched. No check reached that
+# branch; the stand-in's stops come at daemon calls, and there is none
+# before the remove.
+r = start("ds_old", sibling=True, sibling_looping=True,
+          term_when_set="on_term", prep=cut_log())
+checks["F15: a stop before the take-back's remove ends ds_old (code 0) with "
+       "nothing touched"] = (
+    r["exit"] == 0 and not r["reached"] and not r["daemon"].verbs("rm")
+    and not r["daemon"].verbs("rename") and not r["daemon"].verbs("update")
+    and r["daemon"].c["ds"]["Id"] == NEW_ID and LOG in r["data"])
+
+# E — a marker written after the cut-off watch's log is not that
+# self-update's (a later /selfupdate whose helper never wrote): only the
+# hour before the log counts.
+r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+          prep=(cut_log(age=7300), asked(_who, fresh=False)))
+checks["F15: a marker written after the cut-off watch's log does not make "
+       "the take-back private"] = (
+    took_back(r) and any(_ROLLED in m and sk == () for m, sk in r["skips"])
+    and not r["private"])
+
+# E — a pair check with no answer leaves an open proof alone: the start
+# took a log older than the helper's longest watch, and a ds_old started
+# by hand later found nothing.
+r = start("ds", sibling=True, sibling_running=False, full=True,
+          refuse={"inspect:ds_old"}, prep=cut_log(age=2000))
+checks["F15: a start whose pair check got no answer leaves an open proof "
+       "where it is"] = (
+    r["error"] is None and r["reached"] and LOG in r["data"]
+    and "did not answer" in r["out"])
+r = start("ds", sibling=True, sibling_running=False, full=True,
+          refuse={"inspect:ds_old"},
+          prep=cut_log(age=2000, tail=selfupdate.HELPER_KEPT_LINE + "\n"))
+checks["F15, other way: …and still takes a log whose watch ended"] = (
+    r["error"] is None and r["reached"] and LOG not in r["data"])
+
+
+# E — who asked is read before the watch: ds settling itself meanwhile
+# ends the proof and takes the kept reply with it, and the take-back went
+# to every channel.
+def _settled_meanwhile(data):
+    for _f in (LOG, WATCH_REPLY):
+        try:
+            os.unlink(os.path.join(data, _f))
+        except OSError:
+            pass
+
+
+r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+          prep=(cut_log(), watch_reply(NEW_ID, _who)),
+          during_watch=_settled_meanwhile)
+checks["F15: who asked is read before the watch: a kept reply gone during "
+       "it still makes the take-back private"] = (
+    took_back(r) and _private_to(r, _ROLLED))
+
+# E — the take-back gives ds_old ds's restart policy also without a stop
+# in it: ds's next life sets ds_old's policy to `no` before its stop, and
+# the stop may never come (delta audit over F14, #3).
+r = start("ds_old", sibling=True, sibling_looping=True, my_policy="no",
+          prep=cut_log())
+checks["F15: a take-back with no stop in it still gives ds_old, now ds, "
+       "ds's restart policy, by its id"] = (
+    took_back(r) and r["note"] is None
+    and safe(lambda: r["daemon"].c["ds"]["Id"] == OLD_ID
+             and r["daemon"].c["ds"]["policy"] == "always")
+    and r["daemon"].verbs("update") == [["update", "--restart=always",
+                                         OLD_ID]])
+
+# E — a take-back said at a later start does not say "at this start".
+r = start("ds_old", sibling=True, sibling_looping=True, term_on="rm",
+          my_policy="no", prep=(cut_log(), asked(_who)))
+r = start("ds", sibling=False, full=True,
+          prep=(no_marker, _note_as(r["note"])))
+checks["F15: a take-back said at the next start says it was an earlier "
+       "start, not this one"] = (
+    _ROLLED_BEFORE != "pair_rolled_back_before"
+    and r["error"] is None and _private_to(r, _ROLLED_BEFORE)
+    and not any(_ROLLED in m for m in r["told"]))
+for lang in LANGS:
+    _t15 = json.load(open(os.path.join(APP, "lang", f"{lang}.json"),
+                          encoding="utf-8"))
+    _en15 = json.load(open(os.path.join(APP, "lang", "en.json"),
+                           encoding="utf-8"))
+    checks[f"F15 {lang}: the said-later take-back sentences, their own words "
+           f"and the same fields"] = all(
+        bool(_t15.get(k)) and (lang == "en" or _t15[k] != _en15.get(k))
+        and _t15[k] != _t15.get(k[:-len("_before")])
+        and all(f"{{{f}}}" in _t15[k] for f in fields)
+        for k, fields in (
+            ("pair_rolled_back_before", ("name", "new", "old")),
+            ("pair_rolled_back_unrenamed_before",
+             ("name", "running", "new", "old"))))
+    # E — the no-answer advice says the old one may be stopped with `no`
+    # by then, and how to start it and set the policy back.
+    _na = _t15.get("pair_take_back_noanswer", "")
+    checks[f"F15 {lang}: pair_take_back_noanswer says how to start `{{name}}` "
+           f"and give it its restart policy back"] = (
+        "`docker start {name}`" in _na and "`docker update --restart=" in _na
+        and "`no`" in _na)
 
 # H — the start a rollback brought back is a self-update restart, both
 # kinds: the helper's rollback and the take-back. Each term of

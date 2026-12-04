@@ -16,8 +16,10 @@ So the start looks at its own pair first, before anything else runs:
 
 - I am `<n>_old` and `<n>` runs and stays up (`selfupdate.stays_up`:
   ALIVE_SECONDS running, no restart, not unhealthy — not the helper's
-  rule, which takes a first `healthy` as up and otherwise waits for a
-  healthcheck's verdict): I step down. My restart policy goes to `no`, a
+  rule, which, where the old container was healthy before the stop and
+  the new one has a healthcheck, takes a first `healthy` as up and
+  otherwise waits for its verdict, and a check that gives none in time
+  counts as up; otherwise it too watches ALIVE_SECONDS): I step down. My restart policy goes to `no`, a
   note for `<n>` goes into the data directory, and I exit. Where the
   daemon will not change the policy (Podman 4.9 has no `update
   --restart`, measured 02.12.2026) I have the daemon stop me instead,
@@ -37,9 +39,12 @@ So the start looks at its own pair first, before anything else runs:
   is stopped, never removed — it is the only copy of the version before.
   The start message says so.
 - I am `<n>`, nothing watches, and the helper log still proves a cut-off
-  watch of me: I watch myself the same way, and when I stay up the proof
-  goes, as the helper's "kept" would have ended it. Until then the start
-  leaves the log alone; a `<n>_old` started later can still go back.
+  watch of me: I watch myself the same way, and with a healthcheck also
+  until its first verdict (up to `selfupdate.HEALTH_WAIT_MAX`), as the
+  helper would where the old one was healthy. When I stay up the proof
+  goes. Until then the start leaves the log alone; a `<n>_old` started
+  later can still go back. A helper that dies while I keep running (no
+  restart of mine) leaves the proof until my next start.
 - A helper still watching (`selfupdate.helper_watching`) is the normal
   window: nothing happens.
 - A daemon that does not answer one of the questions: nothing happens,
@@ -228,7 +233,10 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
     - `settling`: I am `<n>`, the helper log proves a cut-off watch of
       me and nothing watches; I watch myself (`_settle_when_up`), and
       the caller leaves the helper log alone.
-    - `{}`: nothing to do or nothing known.
+    - `{"unknown": True}`: the daemon did not answer, or the check
+      failed: nothing known about the pair, so the caller leaves an open
+      proof alone too (delta audit over F14).
+    - `{}`: nothing to do.
 
     Never raises."""
     try:
@@ -238,7 +246,7 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
               f"starting normally.")
     except Exception as e:                                  # noqa: BLE001
         print(f"Single-instance check failed ({e}) — starting normally.")
-    return {}
+    return {"unknown": True}
 
 
 def _check(config, backend, inspect_self, clock):
@@ -276,6 +284,12 @@ def _check(config, backend, inspect_self, clock):
         # look is part of the watch too (delta audit over F12).
         proof = bool(other) and selfupdate.same_container(
             selfupdate.cut_off_watch(config), (other or {}).get("Id"))
+        # Who asked, read now with the proof: `<n>` watching itself
+        # (`_settle_when_up`) can end the proof during my watch and take
+        # what it kept with it, and the take-back went to every channel
+        # (delta audit over F14).
+        asked = (selfupdate.watch_reply(config, (other or {}).get("Id"))
+                 or selfupdate.marker_reply(config)) if proof else None
         if other and (running or restarting or proof) and same_data(other):
             if watching(base):
                 return {}
@@ -301,7 +315,7 @@ def _check(config, backend, inspect_self, clock):
                     # in the take-back was ignored (delta audit over
                     # F13). `_take_back` says how it is heard there.
                     return _take_back(config, run, mine, base, other, why,
-                                      me.get("Id"))
+                                      me.get("Id"), asked)
             finally:
                 _restore_term(before)
             if up is None:
@@ -353,6 +367,9 @@ def _check(config, backend, inspect_self, clock):
         # (`_left_for_next_start`): said now, as it would have been.
         # It holds a remove with no answer too (`take_back_refused`).
         result = dict(note["rolled_back"])
+        # Said now, done at an earlier start: not "at this start"
+        # (delta audit over F14).
+        result["before"] = True
         if result.get("rolled_back") and result.get("renamed") is None:
             # Nobody could tell then whether the rename went through;
             # the name I start under tells now (`running` is `<n>_old`
@@ -379,14 +396,18 @@ def _spawn(fn):
 def _settle_when_up(config, run, mine, my_id):
     """I am `<n>`, started with the helper log's proof that its watch of
     me was cut off, and no helper watches: I watch myself as `<n>_old`
-    would (`selfupdate.stays_up`). Up for the whole window, the proof
-    goes (`selfupdate.close_cut_off_watch`), as the helper's "kept"
-    verdict would have ended it: a later `<n>_old` takes nothing back.
-    Not up, no answer, or I die first: it stays, and `<n>_old` can still
-    go back. Never raises."""
+    would (`selfupdate.stays_up`), and with a healthcheck until its first
+    verdict, up to `selfupdate.HEALTH_WAIT_MAX` (`verdict=`). Docksentry's
+    own check runs every 60 s, so it was still `starting` at the end of
+    the half minute, and a `<n>` that turned unhealthy after it had ended
+    the proof (delta audit over F14). Up, the proof goes
+    (`selfupdate.close_cut_off_watch`): a later `<n>_old` takes nothing
+    back. Not up, no answer, or I die first: it stays, and `<n>_old` can
+    still go back. Never raises."""
     import selfupdate
     try:
-        up, why = selfupdate.stays_up(run, mine, clock=CLOCK, sleep=SLEEP)
+        up, why = selfupdate.stays_up(run, mine, clock=CLOCK, sleep=SLEEP,
+                                      verdict=selfupdate.HEALTH_WAIT_MAX)
         if up and selfupdate.same_container(selfupdate.cut_off_watch(config),
                                             my_id):
             print(f"Single-instance check: I am {mine} and stayed up after a "
@@ -464,7 +485,7 @@ def _step_down(config, run, mine, base, clock):
     return {"step_down": True, "restart_off": off, "name": base, "old": mine}
 
 
-def _take_back(config, run, mine, base, other, why, my_id=None):
+def _take_back(config, run, mine, base, other, why, my_id=None, asked=None):
     """`<n>` did not stay up beside me, `<n>_old`, and the helper log
     proves its watch of this `<n>` was cut off: the helper's rollback,
     done by the start. `<n>` goes (its image stays), I take its name,
@@ -477,10 +498,10 @@ def _take_back(config, run, mine, base, other, why, my_id=None):
     `message` says the rename was not confirmed instead of "runs as
     `<n>` again" (review of 1391caf).
 
-    Who asked in private comes with both ends (`reply_to`), read before
-    anything is touched: what the new version's start kept
-    (`selfupdate.watch_reply`), or the marker it never read
-    (`selfupdate.marker_reply`). A remove or rename with no answer is
+    Who asked in private comes with both ends (`reply_to`): `asked`, read
+    by `_check` with the proof, before the watch and before anything is
+    touched: what the new version's start kept (`selfupdate.watch_reply`),
+    or the marker it never read (`selfupdate.marker_reply`). A remove or rename with no answer is
     asked about once more (`_there`): a remove that went through goes on
     as one that answered; one not known is `take_back_refused` with
     `noanswer`. A rename still not known is `renamed` None.
@@ -492,7 +513,12 @@ def _take_back(config, run, mine, base, other, why, my_id=None):
     F13), with `<n>`'s restart policy and the take-back left for my
     next start to say (`_left_for_next_start`, review of 0598f4f). So
     is a remove with no answer where nobody could say whether `<n>` is
-    still there; one known to be there runs and says the rest."""
+    still there; one known to be there runs and says the rest.
+
+    A take-back that went through gives me `<n>`'s restart policy
+    (`_take_policy`), with or without a stop in it: `<n>`'s next life
+    sets mine to `no` before its stop, and that stop may never come
+    (delta audit over F14)."""
     print(f"Single-instance check: I am {mine}, and {base} did not stay up "
           f"({why}) — a self-update whose watch a restart cut off. Going "
           f"back: removing {base}, taking its name.")
@@ -523,8 +549,7 @@ def _take_back(config, run, mine, base, other, why, my_id=None):
                   f"take-back; it is over, so I exit now as {now}.")
             os._exit(0)
         return result
-    reply_to = (selfupdate.watch_reply(config, (other or {}).get("Id"))
-                or selfupdate.marker_reply(config))
+    reply_to = asked
     labels = ((other or {}).get("Config") or {}).get("Labels") or {}
     note = {"version": str(labels.get("org.opencontainers.image.version")
                            or ""),
@@ -596,6 +621,7 @@ def _take_back(config, run, mine, base, other, why, my_id=None):
                                     note, container=base, old=VERSION)
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not mark the rolled-back self-update (non-fatal): {e}")
+    _take_policy(run, base if renamed else mine, other, my_id)
     selfupdate.close_cut_off_watch(config)
     return heard({"rolled_back": True, "name": base, "old": mine,
                   "renamed": renamed, "running": base if renamed else mine,
@@ -624,7 +650,13 @@ def _left_for_next_start(config, run, now, other, result, my_id=None):
     start), not to a name: a rename that went through with no answer,
     and no answer to the inspect after it either, left `now` at
     `<n>_old`, a name that was gone, and I stayed down with `no`
-    (follow-up to fecf61d). Never raises."""
+    (follow-up to fecf61d). A take-back that went through gave it
+    already (`_take_policy`); here it is for a remove with no answer.
+    The policy brings me back at the next daemon start only with
+    `always`: with `unless-stopped` a container a `docker stop` stopped
+    stays down after a reboot (measured for the delta audit over F13 in
+    a throwaway Docker-in-Docker, Docker 29.10.0), and only a `docker
+    start` by hand brings it back. Never raises."""
     note = {"name": now, "ts": time.time(), "rolled_back": result}
     start_it = f"`docker start {now}`"
     if result.get("rolled_back") and result.get("renamed") is None:
@@ -642,6 +674,14 @@ def _left_for_next_start(config, run, now, other, result, my_id=None):
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not leave the take-back for the next start "
               f"(non-fatal): {e}")
+    if not result.get("rolled_back"):
+        _take_policy(run, now, other, my_id)
+
+
+def _take_policy(run, now, other, my_id=None):
+    """Give my container (`my_id`, else the name `now`) the restart
+    policy `other` (`<n>`) had. Nothing for `no` or none. Never
+    raises."""
     pol = (((other or {}).get("HostConfig") or {}).get("RestartPolicy")
            or {})
     name = str(pol.get("Name") or "")
@@ -688,11 +728,14 @@ def message(t, result):
     """The start's sentence for what `check` did, or ""."""
     if result and result.get("rolled_back"):
         from version import VERSION
+        # Said at a later start, from the note a stop left
+        # (`_left_for_next_start`): not "at this start".
+        later = "_before" if result.get("before") else ""
         if result.get("renamed", True):
-            text = t("pair_rolled_back", name=result.get("name", ""),
+            text = t("pair_rolled_back" + later, name=result.get("name", ""),
                      new=result.get("new", "?"), old=f"v{VERSION}")
         else:
-            text = t("pair_rolled_back_unrenamed",
+            text = t("pair_rolled_back_unrenamed" + later,
                      name=result.get("name", ""),
                      running=result.get("running", ""),
                      new=result.get("new", "?"), old=f"v{VERSION}")

@@ -417,6 +417,35 @@ try:
         print(f"      → said {_said!r}, left in the machine's {_there!r}, "
               f"reported {_left!r}, lock here {suitepool.LOCK!r}")
 
+    # …and keeps the environment it is handed: the ratchet hands it
+    # PYTHONDONTWRITEBYTECODE=1, and without it stale .pyc files once
+    # certified a cosmetic edit as a caught mutation (delta audit over
+    # F14). Handed a variable this process does not have.
+    _probe = os.path.join(_s, "test_env_probe.py")
+    with open(_probe, "w", encoding="utf-8") as _f:
+        _f.write("import os, tempfile\n"
+                 "print('ENV ' + os.environ.get('DS_SUITE_ENV_PROBE', '-'))\n"
+                 "print('BC ' + os.environ.get('PYTHONDONTWRITEBYTECODE', '-'))\n"
+                 "print('TMP ' + tempfile.gettempdir())\n")
+    _env = dict(os.environ, DS_SUITE_ENV_PROBE="handed",
+                PYTHONDONTWRITEBYTECODE="1")
+    _penv = {}
+    try:
+        _r = suitepool.run(_probe, [sys.executable, _probe], env=_env,
+                           capture_output=True, text=True, timeout=60)
+        _penv = dict(l.split(" ", 1) for l in _r.stdout.splitlines()
+                     if l.startswith(("ENV ", "BC ", "TMP ")))
+    except Exception as e:                                # noqa: BLE001
+        print(f"      → suitepool.run raised: {e!r}")
+    os.unlink(_probe)
+    checks["a procedure the pool runs keeps the environment it was handed"] = (
+        "DS_SUITE_ENV_PROBE" not in os.environ
+        and _penv.get("ENV") == "handed" and _penv.get("BC") == "1"
+        and _penv.get("TMP", "").startswith(_m + os.sep))
+    if not checks["a procedure the pool runs keeps the environment it was "
+                  "handed"]:
+        print(f"      → the probe said {_penv!r}")
+
     # And the run's summary: verify.py itself, on the two stand-ins.
     verify.SCRIPTS = _s
     verify.REPORT = os.path.join(_h, "VERIFICATION.md")
