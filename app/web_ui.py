@@ -996,6 +996,38 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     out[kname] = version or ""
             return out
 
+        def _kept_originals(self, host_name, found):
+            """Which of `found` (`<name>_old` beside a running `<name>` on
+            `host_name`) are an original an update kept, not debris.
+
+            Two places say so. A kept note that names `<name>`
+            (`recovery.kept_paths`), at any age: the update failed or was
+            cut off, `<name>_old` may be the only copy that ran, and the
+            next start looks at it. And what a start remembered after it
+            named `<name>_old` beside `<name>` and dropped the note
+            (`recovery.said_original`): "check which one to keep" there,
+            while this page offered `docker rm` for it as a stopped copy
+            of a container that updated successfully.
+
+            Files only, no call to the daemon. Should the reading raise,
+            every one of `found` counts as kept: the page then holds a
+            command back rather than offer one for an original."""
+            import recovery
+            try:
+                out = set()
+                for _p in recovery.kept_paths(config, host_name):
+                    _rec = recovery.read_inflight(config, path=_p) or {}
+                    if _rec.get("name"):
+                        out.add(_rec.get("old_name")
+                                or f'{_rec["name"]}_old')
+                for n in found:
+                    if recovery.said_original(config, host_name,
+                                              n[:-4]) == n:
+                        out.add(n)
+                return out
+            except Exception:
+                return set(found)
+
         def _own_container_name_safe(self):
             """Docksentry's own container name, or "" if it cannot be found."""
             try:
@@ -5513,6 +5545,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             # Failure is silent: a host that cannot answer costs its own
             # notice, not the page.
             leftovers = []
+            kept_old = []
+            own_old = ""
             for _v in views:
                 _live = {c["name"] for c in (_v.get("containers") or ())}
                 _be = _v.get("backend")
@@ -5536,10 +5570,26 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # it. Following that advice removes the one thing a
                 # failed update would have fallen back to.
                 _busy = self._updating_now(_v.get("host") or "")
-                leftovers += [n for n in _all
-                              if n.endswith("_old") and n[:-4] in _live
-                              and n[:-4] not in _busy]
+                _found = [n for n in _all
+                          if n.endswith("_old") and n[:-4] in _live
+                          and n[:-4] not in _busy]
+                # …and not where it is an original an update kept, or our
+                # own version before: `docker rm` there removes what may
+                # be the only copy that worked (`_kept_originals`). Those
+                # are named on a card of their own, without a command.
+                _host = _v.get("host") or LOCAL_HOST
+                _held = self._kept_originals(_host, _found)
+                _own = _v.get("own_name") if _host == LOCAL_HOST else ""
+                for n in _found:
+                    if _own and n == f"{_own}_old":
+                        own_old = n
+                    elif n in _held:
+                        kept_old.append(n if _host == LOCAL_HOST
+                                        else f"{n} @{_host}")
+                    else:
+                        leftovers.append(n)
             leftovers = sorted(set(leftovers))
+            kept_old = sorted(set(kept_old))
 
             update_banner = self._update_banner(t)
 
@@ -5550,6 +5600,21 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 <p class="card-intro">{t("web_leftover_intro", count=len(leftovers))}</p>
 <pre>docker rm {_e(" ".join(leftovers))}</pre>
 </div>"""
+            if kept_old or own_old:
+                _kept_p = ""
+                if kept_old:
+                    _intro = t("web_kept_old_intro", count=len(kept_old))
+                    _names = " ".join("<code>" + _e(n) + "</code>"
+                                      for n in kept_old)
+                    _kept_p += (f'<p class="card-intro">{_intro}</p>\n'
+                                f"<p>{_names}</p>\n")
+                if own_old:
+                    _self = t("web_kept_old_self",
+                              name="<code>" + _e(own_old) + "</code>")
+                    _kept_p += f'<p class="card-intro">{_self}</p>\n'
+                leftover_banner += f"""<div class="card card-warn">
+<h2>{_ICONS["alert"]} {t("web_kept_old_title")}</h2>
+{_kept_p}</div>"""
 
             if rows_mp:
                 major_banner = f"""<div class="card card-warn">

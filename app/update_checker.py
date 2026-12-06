@@ -2761,11 +2761,17 @@ class UpdateChecker:
         refused left nothing for the start to say, and nothing running
         (review of 1dacd8a, measured)."""
         try:
-            from recovery import kept_path
+            from recovery import drop_said, kept_path
             path = kept_path(self.config, getattr(
                 getattr(self, "backend", None), "name", None), name)
             if path and os.path.exists(path):
                 os.unlink(path)
+            # And what a start remembered of the `<name>_old` it named
+            # beside it (`recovery._said_both`). Every caller but the
+            # auto-remove path gets here after this update's
+            # `rm -f <name>_old`, so a `<name>_old` found later is not it.
+            drop_said(self.config, getattr(
+                getattr(self, "backend", None), "name", None), name)
         except OSError as e:
             self._debug(f"  Could not drop the kept note: {e}")
 

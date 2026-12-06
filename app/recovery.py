@@ -70,6 +70,60 @@ def kept_path(config, host, name):
     return f"{root}.kept.{safe(host or 'local')}.{safe(name)}{ext}"
 
 
+def said_path(config, host, name):
+    """Where the start remembers that it named `<name>_old` beside
+    `<name>` as the container an update started from (`_said_both`):
+    one file per container, beside the notes, under a name that does not
+    start like the journal's, so nothing that looks for notes takes it
+    for one."""
+    path = getattr(config, "inflight_file", "")
+    if not path:
+        return ""
+    safe = lambda v: "".join(                               # noqa: E731
+        c if c.isalnum() or c in "-_." else "_" for c in str(v))
+    return os.path.join(os.path.dirname(path) or ".",
+                        f"said_original.{safe(host or 'local')}."
+                        f"{safe(name)}.json")
+
+
+def _said_both(config, host, name, old_name):
+    """Remember that this start named `old_name` beside `name` and
+    dropped the note. Never raises.
+
+    The note was the only thing that said `old_name` is an original and
+    not debris, and the start drops it once it has said so (the hold
+    ends with that message). The Status page's leftover card then
+    offered `docker rm` for it, as a stopped copy of a container that
+    updated successfully: on a Web-only install the one notice anybody
+    sees (the start's message reaches only the log there, measured in the
+    pre-tag audit of 3.0), about the one copy that may have worked. The
+    page reads this (`said_original`); a later update of `name` that
+    ends with it running drops it (`drop_said`)."""
+    try:
+        from container_store import atomic_write_json
+        atomic_write_json(said_path(config, host, name),
+                          {"host": host or "local", "name": name,
+                           "old_name": old_name, "ts": time.time()})
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Recovery: could not remember {old_name} beside {name} "
+              f"(non-fatal): {e}")
+
+
+def said_original(config, host, name):
+    """The `<name>_old` a start named beside `name` on `host`
+    (`_said_both`), or ""."""
+    rec = read_inflight(config, path=said_path(config, host, name))
+    if not isinstance(rec, dict) or rec.get("name") != name or (
+            (rec.get("host") or "local") != (host or "local")):
+        return ""
+    return str(rec.get("old_name") or f"{name}_old")
+
+
+def drop_said(config, host, name):
+    """Forget what `_said_both` remembered for `name` on `host`."""
+    clear_inflight(config, path=said_path(config, host, name))
+
+
 def kept_paths(config, host=None):
     """The kept notes (`kept_path`) that name `host`, read from their
     content: a file name cannot tell host `a` from host `a.b`.
@@ -293,12 +347,14 @@ def recover_interrupted_update(config, backend, t=None, host=None,
                 if read_inflight(config, host, path):
                     # The note stays (no answer); the next start says it.
                     return said
+                _said_both(config, host, name, old_name)
                 if not said:
                     return _t("recovery_kept_running_beside", name=label,
                               old=old_name)
                 return (f"{said} "
                         f"{_t('recovery_old_beside', name=label, old=old_name)}")
             clear_inflight(config, host, path)
+            _said_both(config, host, name, old_name)
             return _t("recovery_kept_both", name=label, old=old_name)
 
         if live and backup and path and _is(backend, name, rec.get("id")):
@@ -322,6 +378,7 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             # never have started" here (review of 616c382). Both stay;
             # said as it was.
             clear_inflight(config, host, path)
+            _said_both(config, host, name, old_name)
             return _t("recovery_rollback_unfinished", name=label,
                       old=old_name)
 
@@ -335,6 +392,7 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             # review, measured with a stand-in that creates `name` and then
             # drops the link). Both stay; the user picks.
             clear_inflight(config, host, path)
+            _said_both(config, host, name, old_name)
             return _t("recovery_kept_both", name=label, old=old_name)
 
         if live and not backup and path:
@@ -395,6 +453,7 @@ def recover_interrupted_update(config, backend, t=None, host=None,
                               old=old_name)
                 if not up:
                     clear_inflight(config, host, path)
+                    _said_both(config, host, name, old_name)
                     return _t("recovery_new_not_running", name=label,
                               old=old_name)
                 backend.rm(old_name, force=True, timeout=30)
