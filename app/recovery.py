@@ -95,10 +95,11 @@ def _said_both(config, host, name, old_name):
     ends with that message). The Status page's leftover card then
     offered `docker rm` for it, as a stopped copy of a container that
     updated successfully: on a Web-only install the one notice anybody
-    sees (the start's message reaches only the log there, measured in the
-    pre-tag audit of 3.0), about the one copy that may have worked. The
-    page reads this (`said_original`); a later update of `name` that
-    ends with it running drops it (`drop_said`)."""
+    sees (the start's message reaches only the log there: main.py hands
+    it to the log and to `boot_announce`, which has no channel on such
+    an install; read from the code, not measured), about the one copy
+    that may have worked. The page reads this (`said_original`); a later
+    update of `name` that ends with it running drops it (`drop_said`)."""
     try:
         from container_store import atomic_write_json
         atomic_write_json(said_path(config, host, name),

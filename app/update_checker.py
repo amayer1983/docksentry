@@ -2745,7 +2745,7 @@ class UpdateChecker:
                 f"stopped before touching anything. A restart of Docksentry "
                 f"looks at it, or it needs a hand")
 
-    def _drop_kept(self, name):
+    def _drop_kept(self, name, old_name=None):
         """Remove the note an earlier, cut-off update kept for `name` on
         this host (`_keep_inflight`), once this update ends with `name`
         running under its name: it went through, or its rollback put the
@@ -2759,19 +2759,29 @@ class UpdateChecker:
         then failed or was cut off itself: with `web` created and never
         started beside the original `web_old`, a later stop the daemon
         refused left nothing for the start to say, and nothing running
-        (review of 1dacd8a, measured)."""
+        (review of 1dacd8a, measured).
+
+        `old_name`: the caller did not rename `name` to it, so whether the
+        `<name>_old` a start named is gone is not known from the update
+        (`_unrenamed_words`)."""
         try:
-            from recovery import drop_said, kept_path
+            from recovery import drop_said, kept_path, said_original
+            host = getattr(getattr(self, "backend", None), "name", None)
             path = kept_path(self.config, getattr(
                 getattr(self, "backend", None), "name", None), name)
             if path and os.path.exists(path):
                 os.unlink(path)
             # And what a start remembered of the `<name>_old` it named
-            # beside it (`recovery._said_both`). Every caller but the
-            # auto-remove path gets here after this update's
-            # `rm -f <name>_old`, so a `<name>_old` found later is not it.
-            drop_said(self.config, getattr(
-                getattr(self, "backend", None), "name", None), name)
+            # beside it (`recovery._said_both`). Where this update renamed
+            # `name` to `<name>_old`, that one was gone first: the daemon
+            # does not rename onto a name in use. Where it did not, the
+            # `rm -f <name>_old` before the rename is not read, and a
+            # refused one left the original there; it is forgotten only
+            # where the host says it is gone.
+            if (old_name and said_original(self.config, host, name)
+                    and self._probe_id(old_name) != ""):
+                return
+            drop_said(self.config, host, name)
         except OSError as e:
             self._debug(f"  Could not drop the kept note: {e}")
 
@@ -3250,7 +3260,7 @@ class UpdateChecker:
         if runs is False:
             return (f" — `{name}` was not renamed, is stopped under its "
                     f"name and did not start again; it needs a hand")
-        self._drop_kept(name)
+        self._drop_kept(name, old_name=old_name)
         return f" — `{name}` was not renamed and runs again"
 
     def _rollback_words(self, name, old_name, back, failed=False, src=None):

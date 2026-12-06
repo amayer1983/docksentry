@@ -1009,15 +1009,38 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             while this page offered `docker rm` for it as a stopped copy
             of a container that updated successfully.
 
+            The host's journal too (`recovery.inflight_path`). A name in
+            flight is not in `found`, so a journal read here is one the
+            start left for the next start: the host did not answer it (a
+            NAS slower than Docksentry after a power cut), or Docksentry
+            was cut off and has not looked yet. The page offered
+            `docker rm` for the container it names once the host
+            answered.
+
+            Not from a note whose update sent no rename (`rename_sent`
+            False): its `<name>_old` is an earlier run's, as recovery and
+            the next update's hold read it, and the kept card would say
+            it is what an update started from.
+
             Files only, no call to the daemon. Should the reading raise,
             every one of `found` counts as kept: the page then holds a
             command back rather than offer one for an original."""
             import recovery
             try:
                 out = set()
-                for _p in recovery.kept_paths(config, host_name):
+                _notes = list(recovery.kept_paths(config, host_name))
+                _journal = recovery.inflight_path(config, host_name)
+                if _journal:
+                    _notes.append(_journal)
+                for _p in _notes:
                     _rec = recovery.read_inflight(config, path=_p) or {}
-                    if _rec.get("name"):
+                    if _p == _journal and (
+                            (_rec.get("host") or host_name) != host_name):
+                        # An earlier version's note for another host in
+                        # the local journal (`_hand_on_legacy_note`).
+                        continue
+                    if _rec.get("name") and (
+                            _rec.get("rename_sent") is not False):
                         out.add(_rec.get("old_name")
                                 or f'{_rec["name"]}_old')
                 for n in found:

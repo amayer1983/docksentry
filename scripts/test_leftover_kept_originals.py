@@ -394,6 +394,113 @@ page = render(cfg_both, Daemon(NAMES), RUNNING)
 checks["once a later update of web ends with web running, its web_old is "
        "a leftover again"] = offers_rm(page, "web_old")
 
+# ── a host's journal the start left for the next start ──────────────
+# A host that does not answer at start (a NAS slower than Docksentry
+# after a power cut) keeps its journal where it is: no kept note, nothing
+# remembered. With nothing in flight on that host, the journal names the
+# container an update was cut off from.
+d6 = tempfile.mkdtemp()
+cfg6 = _config(d6)
+with open(recovery.inflight_path(cfg6, "nas"), "w", encoding="utf-8") as f:
+    json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+               "ts": time.time(), "id": "sha-orig"}, f)
+
+
+def _no_answer():
+    raise RuntimeError("stand-in: no answer")
+
+
+said = recovery.recover_interrupted_update(
+    cfg6, Inspector({}, {}), None, host="nas", path=None, names=_no_answer)
+checks["(the start could not reach nas and left its journal)"] = (
+    said.startswith("recovery_host_unreachable")
+    and os.path.exists(recovery.inflight_path(cfg6, "nas"))
+    and not recovery.kept_paths(cfg6, "nas"))
+page = render(cfg6, Daemon(["nginx"]), ["nginx"],
+              remote=("nas", Daemon(NAMES), RUNNING))
+checks["once nas answers, the web_old its journal names is not offered "
+       "docker rm"] = not offers_rm(page, "web_old")
+checks["…it is on the kept card, with the host"] = (
+    "<code>web_old @nas</code>" in page)
+
+d7 = tempfile.mkdtemp()
+cfg7 = _config(d7)
+with open(recovery.inflight_path(cfg7, "local"), "w", encoding="utf-8") as f:
+    json.dump({"name": "web", "old_name": "web_old", "host": "local",
+               "ts": time.time(), "id": "sha-orig"}, f)
+page = render(cfg7, Daemon(NAMES), RUNNING)
+checks["the local journal left for the next start holds its web_old too"] = (
+    not offers_rm(page, "web_old") and "<code>web_old</code>" in page)
+
+# An earlier version's note for another host in the local journal (one
+# `_hand_on_legacy_note` could not move) says nothing about this host.
+d8 = tempfile.mkdtemp()
+cfg8 = _config(d8)
+with open(recovery.inflight_path(cfg8, "local"), "w", encoding="utf-8") as f:
+    json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+               "ts": time.time()}, f)
+page = render(cfg8, Daemon(NAMES), RUNNING)
+checks["another host's note in the local journal leaves this host's "
+       "web_old a leftover"] = offers_rm(page, "web_old")
+
+# ── a note whose update sent no rename ───────────────────────────────
+# Cut off at or right after the stop: the `<name>_old` there is an
+# earlier run's, not the container this update started from. Recovery
+# and the next update's hold both treat it as a leftover, and the kept
+# card would say it is what an update started from.
+d9 = tempfile.mkdtemp()
+cfg9 = _config(d9)
+write_note(cfg9, "web", id="sha-web", rename_sent=False, ran=True)
+page = render(cfg9, Daemon(NAMES), RUNNING)
+checks["a note that sent no rename does not put web_old on the kept card"] = (
+    "<code>web_old</code>" not in page)
+checks["…it stays a leftover with the command, as recovery reads it"] = (
+    offers_rm(page, "web_old"))
+
+# ── an update whose rename of web did not happen ─────────────────────
+# Its `rm -f web_old` before the rename is not read; where the daemon
+# refused it, the rename fails, web is started again, and the original
+# the start named is still there as web_old.
+def unrenamed(probe):
+    """A start names both (kept_both); then a later update of web whose
+    rename did not happen and that starts web again. `probe`: what the
+    host says of each name's Id afterwards. Returns (the update's words,
+    what is remembered, the page)."""
+    d = tempfile.mkdtemp()
+    cfg = _config(d)
+    p = write_note(cfg, "web", id="sha-new-never-ran")
+    recovery.recover_interrupted_update(
+        cfg, Inspector({"web": "sha-other", "web_old": "sha-orig"}, {}),
+        None, host="local", path=p, names=lambda: set(NAMES))
+    uc = UpdateChecker(cfg, backend=Inspector({}, {}))
+    uc._probe_id = lambda n: probe.get(n)
+    uc._start_and_look = lambda n: True
+    words = uc._unrenamed_words("web", "web_old", "web:1", True, "sha-other")
+    return (words, recovery.said_original(cfg, "local", "web"),
+            render(cfg, Daemon(NAMES), RUNNING))
+
+
+words, kept, page = unrenamed({"web": "sha-other", "web_old": "sha-orig"})
+checks["(the update says web was not renamed and runs again)"] = (
+    "runs again" in words)
+checks["an update that did not rename web keeps what the start remembered "
+       "while web_old is there"] = kept == "web_old"
+checks["…so web_old is still not offered docker rm"] = (
+    not offers_rm(page, "web_old"))
+words, kept, page = unrenamed({"web": "sha-other"})
+checks["…also where the host does not say whether web_old is there"] = (
+    kept == "web_old")
+words, kept, page = unrenamed({"web": "sha-other", "web_old": ""})
+checks["…and forgets it once the host says web_old is gone"] = kept == ""
+
+# Where nothing is remembered, that end asks the host no more than it did.
+_uc = UpdateChecker(_config(tempfile.mkdtemp()), backend=Inspector({}, {}))
+_asked = []
+_uc._probe_id = lambda n: _asked.append(n) or "sha"
+_uc._drop_kept("web", old_name="web_old")
+checks["…and asks the host nothing where nothing is remembered"] = (
+    not _asked)
+
 # ── rendering stays a read ───────────────────────────────────────────
 d4 = tempfile.mkdtemp()
 cfg4 = _config(d4)
