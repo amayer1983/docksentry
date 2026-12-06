@@ -3620,7 +3620,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/restart @nas'): dict(
-        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        out=['❓ Which container? Name one along with the host. Only a bare `/restart`, with no host, restarts Docksentry itself.'],
         hosts={},
         events=[],
         raised=None),
@@ -3630,7 +3630,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/restart @all'): dict(
-        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        out=['❓ Which container? Name one along with the host. Only a bare `/restart`, with no host, restarts Docksentry itself.'],
         hosts={},
         events=[],
         raised=None),
@@ -3650,7 +3650,7 @@ EXPECTED = {
         events=[],
         raised=None),
     ('multi', '/restart @local'): dict(
-        out=['Usage: `/start <name>`, `/stop <name>`, or `/restart <name>`. Partial name matching works the same as `/pin`.'],
+        out=['❓ Which container? Name one along with the host. Only a bare `/restart`, with no host, restarts Docksentry itself.'],
         hosts={},
         events=[],
         raised=None),

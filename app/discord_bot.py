@@ -1279,8 +1279,8 @@ class DiscordBot:
         "restore": _handler("_cmd_restore", "opts", "data"),
         "update": _handler("_cmd_update", "opts"),
         "updateall": _handler("_cmd_updateall", "opts", "data"),
-        # No container named: restart Docksentry itself. Same rule as
-        # Telegram's bare `/restart`, and the same refusal when the
+        # No container and no host named: restart Docksentry itself. Same
+        # rule as Telegram's bare `/restart`, and the same refusal when the
         # container has no restart policy to bring it back.
         "restart": _handler("_cmd_lifecycle", "name", "opts", "data",
                             no_container="_cmd_restart_self"),
@@ -1309,7 +1309,12 @@ class DiscordBot:
         if entry is None:
             return self.t("chan_unknown_command", name=name)
         if entry.no_container is not None and not opts.get("container"):
-            return getattr(self, entry.no_container)()
+            # Only with no host either: `/restart host:nas` restarted
+            # Docksentry itself, the host dropped without a word. A host
+            # and no container goes on to the handler, which asks which
+            # container.
+            if not (opts.get("host") or "").strip():
+                return getattr(self, entry.no_container)()
         values = {"opts": opts, "data": data, "name": name}
         # Hosts are picked here, from the declaration, not in the handler.
         aim = self._aim_for(name, opts)
@@ -2721,6 +2726,10 @@ class DiscordBot:
     def _cmd_lifecycle(self, action, opts, data, *, aim):
         import lifecycle
         arg = (opts.get("container") or "").strip()
+        if not arg and action == "restart":
+            # A host and no container (`_dispatch` keeps the bare one).
+            # An unknown host says so first, as Telegram's `/restart @typo`.
+            return aim.error or self.t("restart_host_needs_container")
         if not arg:
             return self.t("chan_usage_container", command=action)
         if aim.error:

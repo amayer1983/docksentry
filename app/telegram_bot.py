@@ -4678,6 +4678,11 @@ class TelegramBot:
         if host_err:
             self.send_message(host_err)
             return
+        if action == "restart" and raw_arg and not arg:
+            # `/restart @nas`: a host and no name. The bare `/restart` never
+            # gets here; this says the same as Discord's `host:` alone.
+            self.send_message(self.t("restart_host_needs_container"))
+            return
         hint = self._local_hint(aim)
         targets = targets or [None]
         core = dict(backend_for=self._backend_for,

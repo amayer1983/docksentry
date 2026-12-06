@@ -173,8 +173,11 @@ for name in sorted(_TABLE):
                 {"name": k, "value": v} for k, v in _opts.items()]}})
         except Exception as e:  # noqa: BLE001 — a FAIL line, not a traceback
             _got.append(("raised", repr(e)))
+        # The bare /restart only with no host either (B2): a host and no
+        # container goes to the handler, with its aim.
         _want_m = (_entry.no_container
                    if _entry.no_container and not _opts.get("container")
+                   and not (_opts.get("host") or "").strip()
                    else _entry.method)
         _aim_for = getattr(_bot, "_aim_for", None)
         if _want_m != _entry.method:

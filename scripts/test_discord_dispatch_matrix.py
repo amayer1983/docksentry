@@ -701,6 +701,8 @@ EXTRA = [
     ("/logs container:web host:local", [_c("logs", ("container", "web"),
                                            ("host", "local"))]),
     ("/status host:local", [_c("status", ("host", "local"))]),
+    ("/restart host:local", [_c("restart", ("host", "local"))]),
+    ("/restart host:'  '", [_c("restart", ("host", "  "))]),
     ("/status container:web host:local", [_c(
         "status", ("container", "web"), ("host", "local"))]),
     ("/status container:media", [_c("status", ("container", "media"))]),
@@ -925,10 +927,6 @@ for _setup_ in SETUPS:
         KNOWN_DEFECTS[(_setup_, f"/logs container:web lines:{_l}")] = (
             "no slice yet: the heading says 'last 30 lines' whatever "
             "`lines` asked for (`logs_title` has the 30 baked in)")
-for _h_ in ("nas", "all", "zzz"):
-    KNOWN_DEFECTS[("multi", f"/restart host:{_h_}")] = (
-        "no slice yet: with no container the host is ignored and "
-        "Docksentry restarts itself (:1417)")
 for _r_ in ("/stop container:web host:all", "/stop container:web* host:all",
             "stop host:all: press"):
     KNOWN_DEFECTS[("multi", _r_)] = (
@@ -1576,7 +1574,10 @@ BRANCH_NOTES = {
                   "approved (:2583); on a held lock it queues exactly that "
                   "(Q15).",
     "/restart": ":1417 bare restarts Docksentry (go_down after the answer), "
-                ":1422 with a container goes to lifecycle.",
+                ":1422 with a container goes to lifecycle. Since B2 "
+                "(beta.2) a host and no container is no longer bare: it "
+                "goes to lifecycle too, which answers the unknown host or "
+                "asks which container; blanks are no host.",
     "/stop": ":1422 → :2654, plan first, then a confirmation; the press "
              "re-runs lifecycle.act on the raw argument.",
     "/start": ":1422 → :2654 lifecycle.act directly.",
@@ -5823,7 +5824,9 @@ EXPECTED = {
                          '"zzz"}, "source": "discord"}']}},
     # ── /restart ────────────────────────────────────────────────────
     # :1417 bare restarts Docksentry (go_down after the answer), :1422 with
-    # a container goes to lifecycle.
+    # a container goes to lifecycle. Since B2 (beta.2) a host and no
+    # container is no longer bare: it goes to lifecycle too, which answers
+    # the unknown host or asks which container; blanks are no host.
     ('multi', '/restart'): {'steps': [{'do': 'cmd /restart',
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔄 Restarting — back in a moment. (restart policy: '
@@ -5846,70 +5849,46 @@ EXPECTED = {
                'files': {'restart_request.json': '{"by": "discord", "ts": <epoch>}'}}},
     ('multi', '/restart host:nas'): {'steps': [{'do': "cmd /restart host:'nas'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔄 Restarting — back in a moment. (restart policy: '
-                        '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
-                                   'inspect --format t=15'},
-                'events': ['selfrestart.go_down']}],
+                        '<edit> ❓ Which container? Name one along with the host. Only a '
+                        'bare `/restart`, with no host, restarts Docksentry itself.  []']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "nas"}, '
-                         '"source": "discord"}'],
-               'files': {'restart_request.json': '{"by": "discord", "ts": <epoch>}'}}},
+                         '"source": "discord"}']}},
     ('one', '/restart host:nas'): {'steps': [{'do': "cmd /restart host:'nas'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔄 Restarting — back in a moment. (restart policy: '
-                        '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
-                                   'inspect --format t=15'},
-                'events': ['selfrestart.go_down']}],
+                        '<edit> ❓ Which container? Name one along with the host. Only a '
+                        'bare `/restart`, with no host, restarts Docksentry itself.  []']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "nas"}, '
-                         '"source": "discord"}'],
-               'files': {'restart_request.json': '{"by": "discord", "ts": <epoch>}'}}},
+                         '"source": "discord"}']}},
     ('multi', '/restart host:all'): {'steps': [{'do': "cmd /restart host:'all'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔄 Restarting — back in a moment. (restart policy: '
-                        '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
-                                   'inspect --format t=15'},
-                'events': ['selfrestart.go_down']}],
+                        '<edit> ❓ Which container? Name one along with the host. Only a '
+                        'bare `/restart`, with no host, restarts Docksentry itself.  []']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "all"}, '
-                         '"source": "discord"}'],
-               'files': {'restart_request.json': '{"by": "discord", "ts": <epoch>}'}}},
+                         '"source": "discord"}']}},
     ('one', '/restart host:all'): {'steps': [{'do': "cmd /restart host:'all'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔄 Restarting — back in a moment. (restart policy: '
-                        '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
-                                   'inspect --format t=15'},
-                'events': ['selfrestart.go_down']}],
+                        '<edit> ❓ Which container? Name one along with the host. Only a '
+                        'bare `/restart`, with no host, restarts Docksentry itself.  []']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "all"}, '
-                         '"source": "discord"}'],
-               'files': {'restart_request.json': '{"by": "discord", "ts": <epoch>}'}}},
+                         '"source": "discord"}']}},
     ('multi', '/restart host:zzz'): {'steps': [{'do': "cmd /restart host:'zzz'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔄 Restarting — back in a moment. (restart policy: '
-                        '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
-                                   'inspect --format t=15'},
-                'events': ['selfrestart.go_down']}],
+                        '<edit> ❌ Unknown host `zzz`. Managed hosts: `local`, `nas`, '
+                        '`dead`, `refused`, `flaky`  []']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "zzz"}, '
-                         '"source": "discord"}'],
-               'files': {'restart_request.json': '{"by": "discord", "ts": <epoch>}'}}},
+                         '"source": "discord"}']}},
     ('one', '/restart host:zzz'): {'steps': [{'do': "cmd /restart host:'zzz'",
                 'out': ['<ack deferred ephemeral>',
-                        '<edit> 🔄 Restarting — back in a moment. (restart policy: '
-                        '`unless-stopped`)  []'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
-                                   'inspect --format t=15'},
-                'events': ['selfrestart.go_down']}],
+                        '<edit> ❓ Which container? Name one along with the host. Only a '
+                        'bare `/restart`, with no host, restarts Docksentry itself.  []']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "zzz"}, '
-                         '"source": "discord"}'],
-               'files': {'restart_request.json': '{"by": "discord", "ts": <epoch>}'}}},
+                         '"source": "discord"}']}},
     ('multi', '/restart container:web'): {'steps': [{'do': "cmd /restart container:'web'",
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
@@ -7095,6 +7074,42 @@ EXPECTED = {
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/status", "actor": "u7", "detail": {"host": '
                          '"local"}, "source": "discord"}']}},
+    ('multi', '/restart host:local'): {'steps': [{'do': "cmd /restart host:'local'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❓ Which container? Name one along with the host. Only a '
+                        'bare `/restart`, with no host, restarts Docksentry itself.  []']}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": '
+                         '"local"}, "source": "discord"}']}},
+    ('one', '/restart host:local'): {'steps': [{'do': "cmd /restart host:'local'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❓ Which container? Name one along with the host. Only a '
+                        'bare `/restart`, with no host, restarts Docksentry itself.  []']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": '
+                         '"local"}, "source": "discord"}']}},
+    ('multi', "/restart host:'  '"): {'steps': [{'do': "cmd /restart host:'  '",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> 🔄 Restarting — back in a moment. (restart policy: '
+                        '`unless-stopped`)  []'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
+                'events': ['selfrestart.go_down']}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "  "}, '
+                         '"source": "discord"}'],
+               'files': {'restart_request.json': '{"by": "discord", "ts": <epoch>}'}}},
+    ('one', "/restart host:'  '"): {'steps': [{'do': "cmd /restart host:'  '",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> 🔄 Restarting — back in a moment. (restart policy: '
+                        '`unless-stopped`)  []'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
+                                   'inspect --format t=15'},
+                'events': ['selfrestart.go_down']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "  "}, '
+                         '"source": "discord"}'],
+               'files': {'restart_request.json': '{"by": "discord", "ts": <epoch>}'}}},
     ('multi', '/status container:web host:local'): {'steps': [{'do': "cmd /status container:'web' host:'local'",
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔎 **web** — ✅ running (healthy) · ⏱ ?\n'
