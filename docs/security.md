@@ -68,6 +68,17 @@ volumes:
 
 > **Alternative:** [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy) is a drop-in replacement with the same environment variables and rootless support.
 
+### Docksentry leaves the proxy alone
+
+The proxy is a container on the host it serves, and Docksentry talks to that host through it. Stopping it from Docksentry goes through the proxy itself: the daemon stops it, and from then on nothing reaches that host until someone starts the proxy there by hand. So Docksentry never stops, restarts or recreates the container that carries its connection. Its updates are still reported, with the command to run on the host, they are never applied unattended, and `/stop`, `/restart` and the update button say why they refuse.
+
+Docksentry recognises that container when the endpoint is `tcp://` (`DOCKER_HOST` here, or a host's endpoint in `DOCKER_HOSTS`) and the container publishes the endpoint's port, has the endpoint's address itself, or, locally, is what the endpoint's name points to on a network Docksentry shares with it, as in the example above. A proxy running with `network_mode: host` publishes nothing and has no address of its own, so it can't be recognised. Label that one yourself:
+
+```yaml
+    labels:
+      - docksentry.monitor-only=true
+```
+
 ## Multi-host: how Docksentry reaches the other machines
 
 Two directions, and they need different things. A reverse proxy protects

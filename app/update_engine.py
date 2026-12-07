@@ -2881,6 +2881,17 @@ class UpdateEngine:
                         failed.append((dep, detail or "no reason given"))
                         print(f"Failed to recreate netns dependent {dep}: {detail}")
                 else:
+                    # Not the container that carries our connection to
+                    # this host: the restart goes through it, and a
+                    # restart is a stop first (srv30, 06.12.2026).
+                    carries = getattr(checker, "endpoint_carries", None)
+                    if carries is not None and carries(dep):
+                        failed.append((dep, checker._t(
+                            "endpoint_guard_action", action="restart",
+                            name=dep)))
+                        print(f"Not restarting dependent {dep}: it carries "
+                              f"the connection to its host")
+                        continue
                     r = backend.restart(dep, timeout=30)
                     if r.returncode == 0:
                         restarted.append(dep)

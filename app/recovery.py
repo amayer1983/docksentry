@@ -310,6 +310,13 @@ def recover_interrupted_update(config, backend, t=None, host=None,
         # that was tried and failed. The CLI's words go to the log.
         print(f"Recovery of {label}: the host did not answer, the note "
               f"stays for the next start ({str(e)[:200]})")
+        # Past a day "the next start tries again" is no longer true: no
+        # later start starts or renames anything on a note that old
+        # (`_kept_alone`, `recovery_stale`). A host that never answers
+        # again — its socket proxy was the container that got stopped —
+        # said it at every start, for good (srv30, 06.12.2026).
+        if age > INFLIGHT_TRUST_SECONDS:
+            return _t("recovery_host_unreachable_old", name=label)
         return _t("recovery_host_unreachable", name=label, old=old_name)
 
     try:

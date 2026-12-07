@@ -14,6 +14,10 @@ exist:
   * Never stop or restart Docksentry itself. PID 1 dies before the
     recreate can finish — the same class of accident as #16. `/selfupdate`
     is the supported way.
+  * Never stop or restart the container that carries Docksentry's
+    connection to the host (a socket proxy publishing the endpoint). The
+    stop goes through it, and the host is gone until someone starts it
+    there by hand (`endpoint_guard`).
   * Nothing while an update flow runs. A stop during the post-update
     health wait reads as unhealthy and triggers a rollback of a perfectly
     good update; a restart can land on a container that is mid
@@ -127,6 +131,16 @@ def _guard(action, name, checker, store, update_running):
         try:
             if checker._would_kill_self(name):
                 return Reply("lifecycle_refused_self",
+                             {"action": action, "name": name}, ok=False)
+        except Exception:
+            pass
+        # Nor the container that carries our connection to this host: the
+        # stop goes through it, and the host is gone for good. A restart
+        # too — it is a stop first, and nobody has measured that the
+        # daemon finishes it once the connection that asked for it dies.
+        try:
+            if checker.endpoint_carries(name):
+                return Reply("endpoint_guard_action",
                              {"action": action, "name": name}, ok=False)
         except Exception:
             pass

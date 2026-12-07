@@ -48,8 +48,14 @@ def updates_available(updates, lang="en", version_of=None, bullet="•"):
     """(title, body) for "these containers have updates"."""
     t = _t(lang)
     title = t("notify_updates_title", count=len(updates))
-    lines = [container_line(u, (version_of(u) if version_of else ""), bullet)
-             for u in updates]
+    lines = []
+    for u in updates:
+        lines.append(container_line(u, (version_of(u) if version_of else ""),
+                                    bullet))
+        # Only reported: the container carrying Docksentry's connection to
+        # its host, with the command that updates it there.
+        if isinstance(u, dict) and u.get("endpoint_guard"):
+            lines.append(f"  {u['endpoint_guard']}")
     return title, t("notify_updates_intro") + "\n\n" + "\n".join(lines)
 
 

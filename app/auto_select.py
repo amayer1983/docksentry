@@ -72,6 +72,11 @@ def select(updates, *, checker, store_for, host_of, all_auto, policy_of,
         keeps a container manual even under AUTO_UPDATE_ALL, `auto=true`
         opts it in without touching the Web UI. No label → previous
         behaviour."""
+        # The container that carries Docksentry's connection to its host
+        # (`endpoint_guard`) is never applied unattended, whatever asks
+        # for it: its update is refused anyway, every pass.
+        if u.get("endpoint_guard"):
+            return False
         lab = None
         if checker is not None:
             try:

@@ -1,0 +1,657 @@
+#!/usr/bin/env python3
+"""The container that carries Docksentry's connection to a host is never
+stopped from here (srv30, 06.12.2026).
+
+srv30 is reached as tcp://10.10.10.30:2375, and that port is published by
+`socket-proxy` on srv30 itself. Docksentry offered its update, pulled, and
+sent `docker stop socket-proxy` — through socket-proxy. The daemon
+stopped it, the answer died with it, and srv30 was gone for good: every
+later start only said the host did not answer, and nothing from here
+could ever start the proxy again.
+
+The stand-in below is that host: a stop of the carrier sets it to exited
+and answers EOF, and every call after that is refused. What it holds:
+
+  * an update of the carrier is refused before any pull or stop, the
+    carrier keeps running, and the answer is in the reader's language and
+    says how to do it on the host — remote (published port) and local
+    (`DOCKER_HOST=tcp://socket-proxy:2375`, a network alias);
+  * a netns dependent and a restart-dependents member are left alone;
+  * `/stop` and `/restart` of it are refused before anyone is asked;
+  * the scan reports it with that line, the unattended pass leaves it to
+    a person, the Telegram offer has no update button for it, and the
+    other channels carry the line;
+  * an unrelated container on the same host is still updated;
+  * a start that finds the note of a stop the host never answered says,
+    once the note is older than a day, that it needs a look by hand, not
+    that the next start tries again.
+
+`--app DIR` runs it against another tree's app/.
+"""
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_telegram_dispatch_matrix as m     # noqa: E402  (--app / app on sys.path)
+
+import recovery                                # noqa: E402
+import selfupdate                              # noqa: E402
+import update_checker                          # noqa: E402
+import lifecycle                               # noqa: E402
+import notify_text                             # noqa: E402
+import auto_select                             # noqa: E402
+from i18n import get_translator                # noqa: E402
+from update_checker import UpdateChecker       # noqa: E402
+from update_engine import UpdateEngine         # noqa: E402
+
+try:
+    import endpoint_guard                      # noqa: E402
+except ImportError:                            # the old tree has none
+    endpoint_guard = None
+
+checks = {}
+BASE = tempfile.mkdtemp(prefix="b17-")
+
+R = lambda rc=0, out="", err="": types.SimpleNamespace(  # noqa: E731
+    returncode=rc, stdout=out, stderr=err)
+EOF_ = ('error during connect: Post "http://10.10.10.30:2375/v1.56/'
+        'containers/socket-proxy/stop?t=60": EOF')
+REFUSED = ('Cannot connect to the Docker daemon at tcp://10.10.10.30:2375. '
+           'Is the docker daemon running?')
+CHANGING = {"stop", "kill", "restart", "rm", "rename", "pull", "run",
+            "create", "compose"}
+
+
+class Host:
+    """A daemon reached through the container `door`."""
+
+    def __init__(self, name="srv30", endpoint="tcp://10.10.10.30:2375",
+                 door="socket-proxy", containers=None):
+        self.name = name
+        if endpoint is not None:
+            self.endpoint = endpoint
+        self.cli_binary = "docker"
+        self.door_name = door
+        self.c = containers
+        self.calls = []
+
+    @property
+    def door(self):
+        return (self.c.get(self.door_name) or {}).get("state") == "running"
+
+    def _gate(self, verb, target):
+        self.calls.append((verb, target))
+        return None if self.door else R(1, "", REFUSED)
+
+    def changed(self, name):
+        return [c for c in self.calls if c[0] in CHANGING
+                and (c[1] == name or c[1].startswith(name + "_")
+                     or c[1] == "")]
+
+    # typed calls
+    def stop(self, n, **k):
+        g = self._gate("stop", n)
+        if g:
+            return g
+        self.c[n]["state"] = "exited"
+        if n == self.door_name:
+            return R(1, "", EOF_)
+        return R()
+
+    def kill(self, n, **k):
+        return self._gate("kill", n) or R()
+
+    def start(self, n, **k):
+        g = self._gate("start", n)
+        if g:
+            return g
+        self.c[n]["state"] = "running"
+        return R()
+
+    def restart(self, n, **k):
+        g = self._gate("restart", n)
+        if g:
+            return g
+        if n == self.door_name:
+            self.c[n]["state"] = "exited"
+            return R(1, "", EOF_)
+        return R()
+
+    def rm(self, n, **k):
+        return self._gate("rm", n if isinstance(n, str) else n[0]) or R()
+
+    def rename(self, s, d, **k):
+        return self._gate("rename", s) or R()
+
+    def pull(self, ref, **k):
+        return self._gate("pull", "") or R()
+
+    def ps(self, all=False, **k):
+        return self.run(["ps"] + (["-a"] if all else [])
+                        + ["--format", "{{.Names}}"])
+
+    def inspect(self, names, fmt=None, **k):
+        names = [names] if isinstance(names, str) else list(names)
+        if fmt:
+            return self.run(["inspect", "--format", fmt] + names)
+        return self.run(["inspect"] + names)
+
+    def image_inspect(self, *a, **k):
+        return R(0, "[]")
+
+    def _doc(self, n):
+        c = self.c[n]
+        nets = {}
+        for net, ip, aliases in c.get("networks", []):
+            nets[net] = {"IPAddress": ip, "Aliases": list(aliases),
+                         "DNSNames": [n] + list(aliases)}
+        return {
+            "Id": f"id-{n}", "Name": f"/{n}",
+            "State": {"Running": c["state"] == "running",
+                      "Status": c["state"]},
+            "Config": {"Image": c.get("image", f"{n}:latest"), "Env": [],
+                       "Labels": dict(c.get("labels", {}))},
+            "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"},
+                           "NetworkMode": c.get("netmode", "bridge"),
+                           "Binds": [],
+                           "PortBindings": dict(c.get("ports", {}))},
+            "NetworkSettings": {"Ports": dict(c.get("ports", {})),
+                                "Networks": nets},
+            "Mounts": []}
+
+    def run(self, args, timeout=None, **k):
+        verb, target = args[0], args[-1]
+        g = self._gate(verb, target if len(args) > 1 else "")
+        if g:
+            return g
+        if verb == "ps":
+            return R(0, "".join(f"{n}\n" for n, c in self.c.items()
+                                if c["state"] == "running" or "-a" in args))
+        if verb == "inspect" and "--format" in args:
+            fmt = args[args.index("--format") + 1]
+            if target not in self.c:
+                return R(1, "", f"Error: No such object: {target}")
+            d = self._doc(target)
+            if fmt == "{{.State.Running}}":
+                return R(0, "true\n" if d["State"]["Running"] else "false\n")
+            if fmt == "{{.Id}}":
+                return R(0, d["Id"] + "\n")
+            if fmt == "{{.Name}}":
+                return R(0, d["Name"] + "\n")
+            if fmt == "{{.HostConfig.NetworkMode}}":
+                return R(0, d["HostConfig"]["NetworkMode"] + "\n")
+            if "Labels" in fmt:
+                if "com.docker.compose.project" in fmt:
+                    lab = d["Config"]["Labels"]
+                    return R(0, "||".join(lab.get(k, "") for k in (
+                        "com.docker.compose.project",
+                        "com.docker.compose.service",
+                        "com.docker.compose.project.config_files",
+                        "com.docker.compose.project.working_dir")) + "\n")
+                return R(0, json.dumps(d["Config"]["Labels"]))
+            return R(0, "\n")
+        if verb == "inspect":
+            names = [a for a in args[1:] if not a.startswith("-")]
+            missing = [n for n in names if n not in self.c]
+            if missing:
+                return R(1, "[]", f"Error: No such object: {missing[0]}")
+            return R(0, json.dumps([self._doc(n) for n in names]))
+        if verb == "restart":
+            return self.restart(target)
+        if verb == "stop":
+            return self.stop(target)
+        return R()
+
+
+PROXY_LABELS = {"com.docker.compose.project": "socket-proxy",
+                "com.docker.compose.service": "socket-proxy",
+                "com.docker.compose.project.working_dir": "/opt/socket-proxy"}
+
+
+def srv30():
+    return Host(containers={
+        "socket-proxy": {
+            "state": "running",
+            "image": "ghcr.io/tecnativa/docker-socket-proxy:latest",
+            "ports": {"2375/tcp": [{"HostIp": "", "HostPort": "2375"}]},
+            "networks": [("bridge", "172.17.0.2", [])],
+            "labels": PROXY_LABELS},
+        "web": {"state": "running", "image": "nginx:1.25",
+                "ports": {"80/tcp": [{"HostIp": "", "HostPort": "8080"}]},
+                "networks": [("bridge", "172.17.0.3", [])]},
+        "gluetun": {"state": "running", "image": "qmcgaw/gluetun",
+                    "networks": [("bridge", "172.17.0.4", [])]},
+    })
+
+
+def local_host():
+    """Docksentry and its proxy on one machine, `DOCKER_HOST` naming the
+    proxy by its compose service on their shared network."""
+    return Host(name="local", endpoint=None, containers={
+        "docksentry": {"state": "running", "image": "docksentry:3",
+                       "networks": [("ds_proxy", "172.20.0.3", [])]},
+        "socket-proxy": {
+            "state": "running",
+            "image": "ghcr.io/tecnativa/docker-socket-proxy:latest",
+            "networks": [("ds_proxy", "172.20.0.2", ["socket-proxy"])],
+            "labels": PROXY_LABELS},
+        "web": {"state": "running", "image": "nginx:1.25",
+                "networks": [("bridge", "172.17.0.3", [])]},
+    })
+
+
+def checker(host, lang="de"):
+    data = tempfile.mkdtemp(dir=BASE)
+    c = UpdateChecker.__new__(UpdateChecker)
+    c.config = types.SimpleNamespace(
+        docker_stop_timeout=60, container_cli="docker", debug=False,
+        language=lang, monitor_only_containers=[], exclude_containers=[],
+        inflight_file=os.path.join(data, "update_inflight.json"),
+        pending_file=os.path.join(data, "pending.json"))
+    c._backend = host
+    for n in ("_debug", "_trace", "_vdebug", "_attach_extra_networks"):
+        setattr(c, n, lambda *a, **k: None)
+    c.history = []
+    c._save_history = lambda *a, **k: c.history.append(a)
+    c._lifecycle_timeout = lambda: 30
+    c._own_id_cache = "id-docksentry"
+    c._get_image_defaults = lambda img: {}
+    c._image_config = lambda img: {}
+    c._cgroup_version = lambda b: 2
+    c._build_run_args = lambda *a, **k: ["run", "-d", "x"]
+    c._before_ref = lambda n, i: i
+    c._layer_farewell = lambda n: ""
+    c._tail_logs = lambda n, lines=10: ""
+    c._health_output = lambda n: ""
+    c._verify_running_image = lambda n, i: (True, "")
+    c._wait_healthy = lambda name, *a, **kw: ("healthy", "running", "healthy")
+    c._format_version_arrow = lambda a, b: ""
+    c._audit_inspect_coverage = lambda config: None
+    return c
+
+
+selfupdate.wait_while_watching = lambda cfg: None
+update_checker.time.sleep = lambda s: None
+quiet = lambda: contextlib.redirect_stdout(io.StringIO())   # noqa: E731
+_old_env = os.environ.pop("DOCKER_HOST", None)
+
+
+def update(c, name, image, **kw):
+    with quiet():
+        try:
+            return c.update_container(name, image, **kw)
+        except Exception as e:                       # noqa: BLE001
+            return None, f"raised {type(e).__name__}: {e}"
+
+
+HOWTO = ("cd /opt/socket-proxy && docker compose pull socket-proxy && "
+         "docker compose up -d socket-proxy")
+de = get_translator("de")
+en = get_translator("en")
+
+# ── 1. srv30: the update of the carrier never stops it ───────────────
+h = srv30()
+c = checker(h)
+ok, msg = update(c, "socket-proxy",
+                 "ghcr.io/tecnativa/docker-socket-proxy:latest",
+                 compose_project="socket-proxy",
+                 compose_service="socket-proxy")
+msg = str(msg)
+checks["srv30: the update of socket-proxy is refused"] = ok is False
+checks["srv30: no stop, pull, rename, rm or run reached the host"] = (
+    h.changed("socket-proxy") == [])
+checks["srv30: socket-proxy still runs"] = (
+    h.c["socket-proxy"]["state"] == "running")
+checks["srv30: the answer is German (language=de)"] = (
+    "trägt Docksentrys Verbindung" in msg and "Couldn't" not in msg
+    and "Refused" not in msg)
+checks["srv30: the answer says how to do it on the host"] = HOWTO in msg
+checks["srv30: the refusal is in the history"] = (
+    len(c.history) == 1 and c.history[0][2] is False)
+
+# Without compose labels there is no one-line command; it says what to do.
+h = srv30()
+h.c["socket-proxy"]["labels"] = {}
+c = checker(h, lang="en")
+ok, msg = update(c, "socket-proxy",
+                 "ghcr.io/tecnativa/docker-socket-proxy:latest")
+checks["srv30, plain container: refused, nothing changed"] = (
+    ok is False and h.changed("socket-proxy") == []
+    and h.c["socket-proxy"]["state"] == "running")
+checks["srv30, plain container: names the image to pull by hand"] = (
+    "ghcr.io/tecnativa/docker-socket-proxy:latest" in str(msg)
+    and "compose" not in str(msg))
+
+# ── 2. the control: another container on srv30 is still updated ─────
+h = srv30()
+c = checker(h)
+update(c, "web", "nginx:1.25")
+checks["control: web on srv30 is still pulled and stopped"] = (
+    ("pull", "") in h.calls and ("stop", "web") in h.calls)
+checks["control: socket-proxy untouched by web's update"] = (
+    h.c["socket-proxy"]["state"] == "running")
+
+# A proxy that publishes 2375 on another address is not the endpoint.
+h = srv30()
+h.c["socket-proxy"]["ports"] = {
+    "2375/tcp": [{"HostIp": "127.0.0.1", "HostPort": "2375"}]}
+h.endpoint = "tcp://10.10.10.30:2376"
+c = checker(h)
+update(c, "socket-proxy", "ghcr.io/tecnativa/docker-socket-proxy:latest")
+checks["control: a container on another port is not taken for the door"] = (
+    ("stop", "socket-proxy") in h.calls)
+
+# ── 3. local: DOCKER_HOST=tcp://socket-proxy:2375 ────────────────────
+os.environ["DOCKER_HOST"] = "tcp://socket-proxy:2375"
+try:
+    h = local_host()
+    c = checker(h)
+    ok, msg = update(c, "socket-proxy",
+                     "ghcr.io/tecnativa/docker-socket-proxy:latest",
+                     compose_project="socket-proxy",
+                     compose_service="socket-proxy")
+    checks["local: the update of the proxy is refused"] = ok is False
+    checks["local: nothing reached the daemon for it"] = (
+        h.changed("socket-proxy") == [])
+    checks["local: the proxy still runs"] = (
+        h.c["socket-proxy"]["state"] == "running")
+    checks["local: German, with the command"] = (
+        "Verbindung" in str(msg) and HOWTO in str(msg))
+    h = local_host()
+    c = checker(h)
+    update(c, "web", "nginx:1.25")
+    checks["local control: web is still stopped for its update"] = (
+        ("stop", "web") in h.calls)
+finally:
+    os.environ.pop("DOCKER_HOST", None)
+
+# ── 4. dependents ─────────────────────────────────────────────────────
+h = srv30()
+c = checker(h)
+with quiet():
+    try:
+        ok, msg = c.recreate_dependent("socket-proxy", "gluetun")
+    except Exception as e:                           # noqa: BLE001
+        ok, msg = None, f"raised {e}"
+checks["netns dependent: recreate_dependent refuses the carrier"] = (
+    ok is False and "Verbindung" in str(msg))
+checks["netns dependent: nothing changed on it"] = (
+    h.changed("socket-proxy") == []
+    and h.c["socket-proxy"]["state"] == "running")
+
+h = srv30()
+c = checker(h)
+eng = UpdateEngine.__new__(UpdateEngine)
+with quiet():
+    try:
+        out = eng._restart_group_dependents("gluetun", ["socket-proxy", "web"],
+                                            c, max_wait=1)
+    except Exception as e:                           # noqa: BLE001
+        out = f"raised {e}"
+checks["group dependents: socket-proxy is not restarted"] = (
+    ("restart", "socket-proxy") not in h.calls
+    and h.c["socket-proxy"]["state"] == "running")
+checks["group dependents: the report says why"] = (
+    "socket-proxy" in str(out) and "Verbindung" in str(out))
+checks["group dependents: web is restarted as before"] = (
+    ("restart", "web") in h.calls)
+
+# ── 5. /stop and /restart ─────────────────────────────────────────────
+for action in ("stop", "restart"):
+    h = srv30()
+    c = checker(h)
+    with quiet():
+        try:
+            outcome, work = lifecycle.plan(
+                action, ["srv30"], backend_for=lambda _h: h,
+                checker_for=lambda _h: c, store_for=lambda _h: None,
+                partial="socket-proxy")
+        except Exception as e:                       # noqa: BLE001
+            outcome, work = None, f"raised {e}"
+    keys = [getattr(r, "key", "") for r in getattr(outcome, "replies", ())]
+    checks[f"/{action} socket-proxy: refused before anyone is asked"] = (
+        work == [] and "endpoint_guard_action" in keys)
+    rend = [de(r.key, **r.params) for r in getattr(outcome, "replies", ())
+            if getattr(r, "key", "") == "endpoint_guard_action"]
+    checks[f"/{action} socket-proxy: says why, in German"] = (
+        bool(rend) and "Verbindung" in rend[0])
+    with quiet():
+        outcome, work = lifecycle.plan(
+            action, ["srv30"], backend_for=lambda _h: h,
+            checker_for=lambda _h: c, store_for=lambda _h: None,
+            partial="web")
+    checks[f"/{action} web: still planned"] = work == [("srv30", ["web"])]
+
+# ── 6. the scan, the unattended pass and the offers ──────────────────
+h = srv30()
+c = checker(h)
+cfg = c.config
+c.get_running_containers = lambda *a, **k: [
+    {"name": "socket-proxy",
+     "image": "ghcr.io/tecnativa/docker-socket-proxy:latest"},
+    {"name": "web", "image": "nginx:1.25"}]
+c._parse_image = lambda img: ("reg", img.split(":")[0], "latest")
+c._get_local_digests = lambda img: ["sha256:LOCAL"]
+c._container_image_id = lambda name: f"sha256:RUN-{name}"
+c._get_local_repo_digests = lambda img: [f"{img.split(':')[0]}@sha256:LOCAL"]
+c._registry_environment = lambda: ""
+c._get_remote_digest = lambda *a: "sha256:REMOTE"
+c._get_image_size = lambda img: 0
+c._get_image_created = lambda img: ""
+c._get_image_version_label = lambda img: ""
+c._parse_semver = lambda t: None
+c.get_remote_image_meta = lambda *a, **k: {}
+c._get_pinned = lambda: ()
+c._save_advisories = lambda a: None
+with quiet():
+    try:
+        found = c.check_all()
+    except Exception as e:                           # noqa: BLE001
+        found = []
+        print(f"check_all raised {e}", file=sys.stderr)
+by = {u.get("name"): u for u in found or []}
+checks["scan: socket-proxy's update is still reported"] = "socket-proxy" in by
+line = (by.get("socket-proxy") or {}).get("endpoint_guard") or ""
+checks["scan: it carries the line, in German, with the command"] = (
+    "Verbindung" in line and HOWTO in line)
+checks["scan: web carries no such line"] = (
+    "web" in by and not by["web"].get("endpoint_guard"))
+
+proxy_u = dict(by.get("socket-proxy") or {"name": "socket-proxy",
+                                           "image": "x", "host": "srv30"})
+web_u = dict(by.get("web") or {"name": "web", "image": "nginx:1.25",
+                               "host": "srv30"})
+store = types.SimpleNamespace(get_autoupdate=lambda: ["socket-proxy", "web"],
+                              get_update_windows=lambda: {})
+pick = auto_select.select([proxy_u, web_u], checker=None,
+                          store_for=lambda h_: store,
+                          host_of=lambda u: u.get("host"), all_auto=True,
+                          policy_of=lambda u: None, age_of=lambda u: None)
+checks["auto: the unattended pass never applies socket-proxy"] = (
+    proxy_u["name"] not in [u["name"] for u in pick.apply])
+checks["auto: it is reported for a person instead"] = (
+    proxy_u["name"] in [u["name"] for u in pick.manual])
+checks["auto: web is still applied"] = "web" in [u["name"] for u in pick.apply]
+
+title, body = notify_text.updates_available([proxy_u, web_u], lang="de")
+checks["other channels: the update list carries the line"] = (
+    bool(line) and line in body)
+
+from notifiers.discord import DiscordNotifier      # noqa: E402
+from notifiers.matrix import MatrixNotifier        # noqa: E402
+ncfg = types.SimpleNamespace(language="de", bot_label="")
+dn = DiscordNotifier(ncfg)
+posted = []
+dn.post = lambda payload, *a, **k: posted.append(payload)
+dn.send_updates_available([dict(proxy_u), dict(web_u)])
+fields = [f for p in posted for e in p.get("embeds", [])
+          for f in e.get("fields", [])]
+checks["Discord embed: socket-proxy's field carries the line"] = any(
+    "socket-proxy" in f["name"] and line and line in f["value"]
+    for f in fields)
+checks["Discord embed: web's field does not"] = any(
+    "web" in f["name"] and "🔌" not in f["value"] for f in fields)
+mn = MatrixNotifier(ncfg)
+sent_mx = []
+mn._send = lambda plain, html=None, **k: sent_mx.append((plain, html))
+mn.send_updates_available([dict(proxy_u), dict(web_u)])
+checks["Matrix: plain text and list both carry the line"] = (
+    bool(sent_mx) and bool(line) and line in sent_mx[0][0]
+    and "Verbindung" in (sent_mx[0][1] or ""))
+
+m._TMP_ROOT = tempfile.mkdtemp(prefix="b17-offer-", dir=BASE)
+try:
+    bot = m.build("one")[0]
+    sent = []
+    bot.send_message = (lambda text, reply_markup=None, **k:
+                        sent.append((text, reply_markup))
+                        or {"ok": True, "result": {"message_id": 1}})
+    bot.config.language = "de"
+    with quiet():
+        bot.notify_updates([dict(proxy_u), dict(web_u)])
+    text, kb = sent[0] if sent else ("", {})
+    btns = [b.get("callback_data", "") for r in (kb or {}).get(
+        "inline_keyboard", []) for b in r]
+    checks["Telegram offer: the line is under socket-proxy"] = (
+        bool(line) and line in text)
+    checks["Telegram offer: no update button for socket-proxy"] = (
+        bool(btns) and not any(b.startswith("update_one:")
+                               and "socket-proxy" in b for b in btns))
+    checks["Telegram offer: web keeps its button"] = any(
+        b.startswith("update_one:") and "web" in b for b in btns)
+finally:
+    import shutil
+    shutil.rmtree(m._TMP_ROOT, ignore_errors=True)
+
+# ── 7. the matching rules ────────────────────────────────────────────
+if endpoint_guard is not None:
+    eg = endpoint_guard
+    res = lambda h_: set()                           # noqa: E731
+    H = Host(containers={}).__class__
+
+    def doc(name, **kw):
+        hh = Host(containers={name: dict(state="running", **kw)})
+        return hh._doc(name)
+
+    checks["rules: only tcp:// endpoints"] = (
+        eg.tcp_target("ssh://root@nas") is None
+        and eg.tcp_target("unix:///var/run/docker.sock") is None
+        and eg.tcp_target("tcp://10.0.0.5:2375") == ("10.0.0.5", 2375)
+        and eg.tcp_target("tcp://box") == ("box", 2375))
+    pub_any = doc("p", ports={"2375/tcp": [{"HostIp": "0.0.0.0",
+                                            "HostPort": "2375"}]})
+    pub_lo = doc("q", ports={"2375/tcp": [{"HostIp": "127.0.0.1",
+                                           "HostPort": "2375"}]})
+    pub_v6 = doc("r", ports={"2375/tcp": [{"HostIp": "::",
+                                           "HostPort": "2375"}]})
+    checks["rules: a port published on every address matches"] = set(
+        eg.match([pub_any, pub_lo, pub_v6], "10.0.0.5", 2375, local=False,
+                 resolve=res)) == {"p", "r"}
+    checks["rules: a port on the endpoint's own address matches"] = set(
+        eg.match([pub_lo], "127.0.0.1", 2375, local=False,
+                 resolve=res)) == {"q"}
+    macv = doc("m", networks=[("lan", "10.0.0.9", [])])
+    checks["rules: a container that IS the address (macvlan) matches"] = set(
+        eg.match([macv, pub_lo], "10.0.0.9", 2375, local=False,
+                 resolve=res)) == {"m"}
+    hostmode = doc("h", netmode="host")
+    checks["rules: host networking cannot be matched"] = eg.match(
+        [hostmode], "10.0.0.5", 2375, local=False, resolve=res) == {}
+    own = doc("docksentry", networks=[("a", "172.20.0.3", [])])
+    other_net = doc("socket-proxy", networks=[("b", "172.21.0.2", [])])
+    checks["rules: locally, a name on a network we do not share is not it"] = (
+        eg.match([own, other_net], "socket-proxy", 2375, local=True,
+                 own_id="id-docksentry", resolve=res) == {})
+    same_net = doc("sp", networks=[("a", "172.20.0.2", ["socket-proxy"])])
+    checks["rules: locally, an alias on our network is it"] = set(
+        eg.match([own, same_net], "socket-proxy", 2375, local=True,
+                 own_id="id-docksentry", resolve=res)) == {"sp"}
+    checks["rules: we are never our own door"] = eg.match(
+        [own], "docksentry", 2375, local=True, own_id="id-docksentry",
+        resolve=res) == {}
+    hh = srv30()
+    hh.endpoint = "ssh://root@srv30"
+    eg.carriers(hh)
+    checks["rules: an ssh:// host costs no call at all"] = hh.calls == []
+    hh = srv30()
+    eg.carriers(hh)
+    eg.carriers(hh)
+    _ps = lambda: len([x for x in hh.calls if x[0] == "ps"])   # noqa: E731
+    checks["rules: one listing per host and minute"] = _ps() == 1
+    eg.carriers(hh, now=time.monotonic() + eg.TTL_SECONDS + 1)
+    checks["rules: …and a fresh one after that"] = _ps() == 2
+    hh = srv30()
+    hh.c["socket-proxy"]["state"] = "exited"   # the door is shut
+    checks["rules: a host that does not answer decides nothing"] = (
+        eg.carriers(hh) is None)
+else:
+    checks["rules: endpoint_guard exists"] = False
+
+# ── 8. the next start, when the host never answers again ─────────────
+data = tempfile.mkdtemp(dir=BASE)
+note = os.path.join(data, "update_inflight.kept.srv30.socket-proxy.json")
+rec = {"name": "socket-proxy", "old_name": "socket-proxy_old",
+       "image": "x", "host": "srv30", "rename_sent": False, "ran": True,
+       "ts": time.time() - 2 * 86400}
+with open(note, "w") as f:
+    json.dump(rec, f)
+dead = srv30()
+dead.c["socket-proxy"]["state"] = "exited"
+cfg8 = types.SimpleNamespace(
+    inflight_file=os.path.join(data, "update_inflight.json"))
+with quiet():
+    out = recovery.recover_interrupted_updates(
+        cfg8, [types.SimpleNamespace(name="srv30", backend=dead)], en)
+checks["old note, dead host: something is said"] = bool(out)
+checks["old note, dead host: it does not promise the next start"] = (
+    "tries again" not in out)
+checks["old note, dead host: it says a hand is needed on the host"] = (
+    "by hand" in out)
+checks["old note, dead host: the note stays"] = os.path.exists(note)
+rec["ts"] = time.time() - 60
+with open(note, "w") as f:
+    json.dump(rec, f)
+with quiet():
+    out = recovery.recover_interrupted_updates(
+        cfg8, [types.SimpleNamespace(name="srv30", backend=dead)], en)
+checks["fresh note, dead host: still the next start tries again"] = (
+    "tries again" in out)
+
+# What the old-note sentence says: a note that old starts nothing, even
+# with the host answering. `web` was running before the update and is
+# stopped now; a fresh note starts it, a day-old one does not.
+for age, want_start in ((60, True), (2 * 86400, False)):
+    os.remove(note) if os.path.exists(note) else None
+    wnote = os.path.join(data, "update_inflight.kept.srv30.web.json")
+    with open(wnote, "w") as f:
+        json.dump({"name": "web", "old_name": "web_old", "image": "x",
+                   "host": "srv30", "rename_sent": False, "ran": True,
+                   "ts": time.time() - age}, f)
+    live = srv30()
+    live.c["web"]["state"] = "exited"
+    with quiet():
+        recovery.recover_interrupted_updates(
+            cfg8, [types.SimpleNamespace(name="srv30", backend=live)], en)
+    started = ("start", "web") in live.calls
+    checks[f"a {'fresh' if want_start else 'day-old'} note on a host that "
+           f"answers: web {'is' if want_start else 'is not'} started"] = (
+        started is want_start)
+
+if _old_env is not None:
+    os.environ["DOCKER_HOST"] = _old_env
+
+import shutil                                       # noqa: E402
+shutil.rmtree(BASE, ignore_errors=True)
+
+failed = [k for k, v in checks.items() if not v]
+for k, v in checks.items():
+    print(f"  {'PASS' if v else 'FAIL'}  {k}")
+print(f"\n{len(checks) - len(failed)}/{len(checks)} passed")
+sys.exit(1 if failed else 0)

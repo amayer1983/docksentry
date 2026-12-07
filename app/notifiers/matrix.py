@@ -214,7 +214,11 @@ class MatrixNotifier(BaseNotifier):
         # a list instead of bullet characters. Built from the shared
         # per-container line so the two forms cannot say different
         # things (#63).
-        html_lines = [f"<li>{_esc(notify_text.container_line(u, self.version_str(u), bullet='').strip())}</li>"
+        html_lines = [f"<li>{_esc(notify_text.container_line(u, self.version_str(u), bullet='').strip())}"
+                      + (f"<br>{_esc(u['endpoint_guard'])}"
+                         if isinstance(u, dict) and u.get("endpoint_guard")
+                         else "")
+                      + "</li>"
                       for u in updates]
         intro = body.split("\n\n", 1)[0]
         # Both forms carry the intro. The first cut of this dropped it

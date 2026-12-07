@@ -3921,6 +3921,13 @@ class UpdateChecker:
         image = (config.get("Config") or {}).get("Image") or ""
         if not image:
             return False, "no image in config"
+        # Never the container that carries our connection to this host
+        # (`endpoint_carries`): the stop below would go through it.
+        if self.endpoint_carries(name):
+            msg = self._t("endpoint_guard_action", action="recreate",
+                          name=name)
+            self._save_history(name, image, False, msg)
+            return False, msg
 
         old_name = f"{name}_old"
         # Not the original an earlier recreate kept there for the next
@@ -4530,6 +4537,12 @@ class UpdateChecker:
         host_name = getattr(self.backend, "name", LOCAL_HOST) or LOCAL_HOST
         for u in updates:
             u["host"] = host_name
+            # The container carrying our connection to this host is only
+            # reported: the line goes with the entry into every offer and
+            # keeps it out of the unattended pass (`auto_select`).
+            words = self.endpoint_words(u.get("name", ""), u.get("image"))
+            if words:
+                u["endpoint_guard"] = words
 
         def _host_of(entry):
             return entry.get("host") or LOCAL_HOST
@@ -4640,6 +4653,44 @@ class UpdateChecker:
             return lab
         return name_matches(name, getattr(self.config, "monitor_only_containers", []))
 
+    def _endpoint_carrier(self, name):
+        """The inspect of `name` when it carries this checker's connection
+        to its host (`endpoint_guard`), else None.
+
+        A lookup that fails reads as None: the update would fail at its
+        first call to that host all the same, before anything is
+        stopped."""
+        import endpoint_guard
+        try:
+            found = endpoint_guard.carriers(self.backend,
+                                            own_id=self._own_container_id)
+        except Exception:                                   # noqa: BLE001
+            return None
+        return (found or {}).get(name)
+
+    def endpoint_carries(self, name):
+        """Whether stopping `name` would cut our own connection to its
+        host. Asked before every stop, restart and recreate a person or a
+        pass can start: an update, a dependent, /stop and /restart."""
+        return self._endpoint_carrier(name) is not None
+
+    def endpoint_words(self, name, image=None):
+        """Why `name` is only reported and how to update it on its host,
+        in the reader's language, or "" when it carries nothing.
+
+        One line: the scan puts it under the update in every offer, and
+        the update's refusal says the same."""
+        c = self._endpoint_carrier(name)
+        if c is None:
+            return ""
+        import endpoint_guard
+        cli = getattr(self.backend, "cli_binary", None) or "docker"
+        cmd = endpoint_guard.howto(c, cli)
+        if cmd:
+            return self._t("endpoint_guard_update", name=name, howto=cmd)
+        img = image or (c.get("Config") or {}).get("Image") or ""
+        return self._t("endpoint_guard_update_plain", name=name, image=img)
+
     def update_container(self, name, image, compose_project=None, compose_service=None,
                          compose_file=None, compose_dir=None, **kwargs):
         # FINAL BACKSTOP against self-kill (#16). `get_running_containers`
@@ -4681,6 +4732,19 @@ class UpdateChecker:
                 msg = "Refused: this container is monitor-only"
                 self._save_history(name, image, False, msg)
                 return False, msg
+
+        # Third backstop: the container that carries our own connection to
+        # this host — a socket proxy publishing the endpoint's port. Its
+        # stop goes through itself, and nothing from here reaches the host
+        # again (srv30, 06.12.2026). Not a setting: no label can make
+        # cutting the line we talk through a good idea. It is reported
+        # with the command that updates it on the host instead.
+        words = self.endpoint_words(name, image)
+        if words:
+            self._debug(f"  REFUSED: {name} carries the connection to "
+                        f"{getattr(self.backend, 'name', 'local')}")
+            self._save_history(name, image, False, words)
+            return False, words
 
         # Not while a self-update helper still watches the version that
         # runs here: rolled back, it is killed mid-recreate (pre-tag audit

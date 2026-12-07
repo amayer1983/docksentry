@@ -3062,6 +3062,10 @@ class TelegramBot:
             # No 🐳 for a Compose container: it sat where the 🔖 version
             # goes and told nobody anything they act on.
             names.append(f"• {shown}{head_badge} ({u['image']}){self._version_badge(u)}\n  📦 {size} | 🗓️ {self.t('update_image_from', date=created)}")
+            # The container carrying our connection to its host: its line
+            # says why it is only reported and how to do it there.
+            if u.get("endpoint_guard"):
+                names[-1] += f"\n  {u['endpoint_guard']}"
         text = head + "\n\n" + "\n".join(names)
 
         # Snapshot this notification's exact container set, keyed by a
@@ -3082,6 +3086,10 @@ class TelegramBot:
         # bottom. No size on the button: the line above already says it.
         buttons = []
         for u in updates:
+            # No button for an update this would refuse: the line above
+            # says how to do it on the host.
+            if u.get("endpoint_guard"):
+                continue
             buttons.append(
                 {"text": f"🔄 {u['name']}"
                          f"{'' if one_host else self._entry_host_tag(u)}",

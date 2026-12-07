@@ -112,6 +112,9 @@ class DiscordNotifier(BaseNotifier):
                 link_line = f"\n[Source ↗]({u['source_url']})"
             ver = self.version_str(u)
             ver_line = f"\n🔖 {ver}" if ver else ""
+            # Only reported: it carries Docksentry's connection to its host.
+            guard_line = (f"\n{u['endpoint_guard']}"
+                          if u.get("endpoint_guard") else "")
             # The host belongs in the name: `plex` on the NAS and `plex`
             # at home are two containers, and this embed used to leave
             # the difference out while other channels showed it (#63).
@@ -119,7 +122,7 @@ class DiscordNotifier(BaseNotifier):
             _where = f" @{_host}" if _host and _host != "local" else ""
             fields.append({
                 "name": f"📦 {u['name']}{_where}{compose_tag}",
-                "value": f"`{u['image']}`{ver_line}\n📦 {u.get('size', '?')} · 🗓️ {u.get('created', '?')}{link_line}",
+                "value": f"`{u['image']}`{ver_line}\n📦 {u.get('size', '?')} · 🗓️ {u.get('created', '?')}{link_line}{guard_line}",
                 "inline": True,
             })
 
