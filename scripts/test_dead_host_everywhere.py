@@ -377,22 +377,25 @@ NAS20 = [{"name": f"svc{i}", "image": f"img{i}:1", "host": "nas"}
          for i in range(20)]
 lc, nc = Ck("local"), Ck("nas", dead=True)
 sends, edits, enriched, removed, cards = update_all(NAS20, lc, nc)
-# The opening goes out once too since F6 (A40); the alerts are the
-# one-try sends after it.
+# The opening goes out once too since F6 (A40). The host's one line is
+# the batch's last step, so it is not a message of its own: the closing
+# message carries it (06.12.2026), the alerts are the one-try sends
+# between the two.
 alerts = [t for t, k in sends[1:] if k.get("once")]
 everything = "\n".join([t for t, _k in sends] + edits)
 check("Telegram Update all, 20 entries on a dead host: one netns read, "
       "not 20", nc.netns_asked == ["svc0"], f"asked {nc.netns_asked!r}")
 check("…the dead host's entries are not handed to the link resolver",
       [n for h, n in enriched if h == "nas"] == [], f"enriched {enriched!r}")
-check("…three messages that notify: the opening, one alert, the result",
-      len(sends) == 3 and len(alerts) == 1,
+check("…two messages that notify: the opening and the result, which "
+      "carries the host's line",
+      len(sends) == 2 and len(alerts) == 0,
       f"{len(sends)} sends, {len(alerts)} alerts: "
       f"{[t[:60] for t, _k in sends]!r}")
 _all = ", ".join(f"`svc{i}`" for i in range(20))
 _nas_line = en("update_host_dead", line=dead("nas", "timeout"), names=_all)
-check("…the alert is the host's one line, naming all 20",
-      alerts == [_nas_line], f"alerts {alerts!r}")
+check("…the result carries the host's one line, naming all 20",
+      sends[-1][0].endswith("\n" + _nas_line), f"last {sends[-1][0]!r}")
 check("…the closing count says 20 failed",
       en("sum_failed", n=20) in sends[-1][0] if sends else False,
       f"last {sends[-1][0] if sends else None!r}")
@@ -433,10 +436,10 @@ sends, edits, enriched, removed, cards = update_all(LOCAL3, lc, None,
 # The opening goes out once too since F6 (A40); the alerts are the
 # one-try sends after it.
 alerts = [t for t, k in sends[1:] if k.get("once")]
-check("a single-host install whose daemon hangs: asked once, one alert "
-      "naming the three",
-      lc.netns_asked == ["app0"] and len(alerts) == 1
-      and "`app0`, `app1`, `app2`" in alerts[0] and len(sends) == 3,
+check("a single-host install whose daemon hangs: asked once, the result "
+      "carries one line naming the three",
+      lc.netns_asked == ["app0"] and len(alerts) == 0
+      and "`app0`, `app1`, `app2`" in sends[-1][0] and len(sends) == 2,
       f"asked {lc.netns_asked!r}, sends {[t[:60] for t, _k in sends]!r}")
 
 MIXED = ([{"name": "web", "image": "nginx:1", "host": "local"}]

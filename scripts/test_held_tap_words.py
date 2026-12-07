@@ -499,7 +499,8 @@ checks["held only by labels, 'Update all' opens its status and holds "
         "⏳ Updating · 0/1\n\n· `web`"])
 
 # A pin question that raises up front is no reason to be quiet: the
-# batch opens as before and its own question fails the entry.
+# batch opens as before and its own question fails the entry; the
+# closing message carries the failure (it is the last step).
 x = build([("local", "web")])
 
 
@@ -512,7 +513,9 @@ ok = update_all(x, [("local", "web")])
 checks["a pin question that raises before the batch: the status opens "
        "and the batch says the failure"] = (
     ok and x.tg.sends()[:1] == ["⏳ Updating · 0/1\n\n· `web`"]
-    and "❌ `web`: pin question exploded" in x.tg.sends())
+    and any(t.startswith("*Update Result:* 1 failed")
+            and "❌ `web`: pin question exploded" in t
+            for t in x.tg.sends()))
 
 checks["no thread died on the way"] = THREAD_ERRORS == []
 

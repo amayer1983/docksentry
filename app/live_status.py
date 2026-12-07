@@ -8,7 +8,8 @@ one message (it notifies), edits that message as it goes (an edit
 makes no sound), and closes with a short message of its own (it
 notifies). While the status message is live, a failure is said at once
 in a message of its own, so a broken update is not left waiting for the
-end of the batch. A status that never got a message id, or was given
+end of the batch, unless it is the batch's last step: the closing
+message follows at once and carries the line. A status that never got a message id, or was given
 up because Telegram limits or is gone, says no failure on its own: the
 closing message then is the whole result, as before UX1, and lists it.
 
@@ -268,6 +269,10 @@ class BatchStatus:
         #: The one host this status is about, named in its running
         #: headline (UX6); None for several or for a single-host install.
         self.host = host
+        #: Failure lines of a last step, not said on their own: the next
+        #: step says them if one comes, the closing message carries them
+        #: (`carried`) if none does.
+        self.unsaid = []
 
     def opened(self, text, result):
         """The caller sent the opening `text` itself; `result` is what
@@ -289,10 +294,30 @@ class BatchStatus:
                 self.opened(text, self.open_say(text))
             else:
                 self.live.show(text)
-            for line in self.live.new_failures(raw):
-                self.alert(line)
+            # A failure on the batch's last step (nothing running, nobody
+            # waiting) is not said in a message of its own: the closing
+            # message that notifies follows at once and carries it, so
+            # the push preview names the container. If another step
+            # comes after all (the queue drain goes on in this message,
+            # the next host), the line is said before that step runs.
+            fresh = self.unsaid + self.live.new_failures(raw)
+            self.unsaid = []
+            if running is None and not waiting:
+                self.unsaid = fresh
+            else:
+                for line in fresh:
+                    self.alert(line)
         except Exception as e:                              # noqa: BLE001
             self.log(f"Update status could not be shown: {e}")
+
+    def carried(self):
+        """The failure lines a last step did not say on their own, as
+        text to put after the closing message ("\n" and the lines), or
+        "". Taken once. Only for a closing message that the status
+        message just settled to: when it could not, the closing message
+        is the whole result and lists them (`close`)."""
+        lines, self.unsaid = self.unsaid, []
+        return "\n" + "\n".join(lines) if lines else ""
 
     def alert(self, line):
         """A failure, said at once in a message that notifies, while the
@@ -332,8 +357,9 @@ class BatchStatus:
         When the status message cannot hold the result, the result itself
         is the closing message, as the batch said it before UX1."""
         if self.settle(head, lines):
-            self.say(summary)
+            self.say(summary + self.carried())
         else:
+            self.unsaid = []
             self.say(head + "\n\n" + "\n".join(shape(lines)[0]))
 
 

@@ -831,6 +831,38 @@ checks["…a single-host pass reads as before"] = (
     ok and x.tg.loud()[-1:] == ["⚡ Auto-update complete: 3 updated"]
     and len(x.tg.loud()) == 2)
 
+# The last container of a pass fails: its line is not a message of its
+# own, the closing line carries it (06.12.2026).
+x = build(SIX[:3], hosts=["local"], multi=False)
+x.cfg.cron_schedule = "* * * * *"
+x.cfg.auto_update_all = True
+x.cfg.auto_selfupdate = False
+x.cfg.auto_cleanup = False
+x.cfg.monitor_enabled = False
+x.w.found = {"local": entries(SIX[:3])}
+x.w.fail["cache"] = "pull failed"
+ok = run_pass(x)
+checks["a single-host pass whose last container fails notifies twice, "
+       "the closing line carrying the failure"] = (
+    ok and len(x.tg.loud()) == 2
+    and x.tg.loud()[-1].startswith("⚡ Auto-update complete: 2 updated · 1 failed")
+    and "❌ `cache`: pull failed" in x.tg.loud()[-1])
+
+x = build(NINE)
+x.cfg.cron_schedule = "* * * * *"
+x.cfg.auto_update_all = True
+x.cfg.auto_selfupdate = False
+x.cfg.auto_cleanup = False
+x.cfg.monitor_enabled = False
+x.w.found = {"local": entries(SIX), "nas": entries(NINE[6:])}
+x.w.fail["photos"] = "pull failed"
+ok = run_pass(x)
+checks["a pass over two hosts whose last container fails: two messages "
+       "that notify, the closing line carries the failure"] = (
+    ok and len(x.tg.loud()) == 2
+    and "1 failed" in x.tg.loud()[-1]
+    and "❌ `photos` @nas: pull failed" in x.tg.loud()[-1])
+
 # The deferred check after a self-update restart walks the hosts too.
 x = build(NINE)
 x.cfg.auto_update_all = True

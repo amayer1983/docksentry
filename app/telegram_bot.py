@@ -2076,7 +2076,7 @@ class TelegramBot:
         # The count in the heading, as each host's batch has it (#56).
         _head = _UE.summarize(self.t, _head, raw)
         if status.settle(_head, p.sections):
-            self.announce(_head, others=False)
+            self.announce(_head, detail=status.carried(), others=False)
         else:
             self.announce(_head, detail="\n\n" + "\n".join(
                 shape(p.sections)[0]), others=False)
@@ -2854,12 +2854,13 @@ class TelegramBot:
                         self.t, self.t("autoupdate_done_on", host=_one),
                         results)
                     if status.settle(_tg, _shown(results)):
-                        self.announce(_tg, others=_head)
+                        self.announce(_tg, detail=status.carried(),
+                                      others=_head)
                     else:
                         self.announce(_tg, detail="\n\n" + "\n".join(
                             shape(_shown(results))[0]), others=_head)
                 elif status.settle(_head, results):
-                    self.announce(_head)
+                    self.announce(_head, detail=status.carried())
                 else:
                     self.announce(_head, detail="\n\n" + "\n".join(results))
 

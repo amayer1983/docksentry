@@ -8987,20 +8987,20 @@ GUARDED = [
     # line all along, so only a check on the alert itself sees the delay.
     ("a failed container is said at once, in a message that notifies",
      "app/live_status.py",
-     "            for line in self.live.new_failures(raw):\n",
-     "            for line in (self.live.new_failures(raw) if done == total else ()):\n",
+     "                for line in fresh:\n",
+     "                for line in (fresh if done == total else ()):\n",
      "test_live_status.py"),
     ("…and said at all",
      "app/live_status.py",
-     "            for line in self.live.new_failures(raw):\n",
-     "            for line in ():\n",
+     "                for line in fresh:\n",
+     "                for line in ():\n",
      "test_live_status.py"),
     ("a batch closes with a short line when the status holds the result",
      "app/live_status.py",
      "        if self.settle(head, lines):\n"
-     "            self.say(summary)\n",
+     "            self.say(summary + self.carried())\n",
      "        if False:\n"
-     "            self.say(summary)\n",
+     "            self.say(summary + self.carried())\n",
      "test_live_status.py"),
     ("…a result too long for the status still ends it, not at 'running'",
      "app/live_status.py",
@@ -9033,12 +9033,10 @@ GUARDED = [
      "test_live_status.py"),
     ("…nor one that cannot be shown while it runs",
      "app/live_status.py",
-     "            for line in self.live.new_failures(raw):\n"
-     "                self.alert(line)\n"
-     "        except Exception as e:                              # noqa: BLE001\n",
-     "            for line in self.live.new_failures(raw):\n"
-     "                self.alert(line)\n"
-     "        except ZeroDivisionError as e:                      # MUTATION\n",
+     "        except Exception as e:                              # noqa: BLE001\n"
+     "            self.log(f\"Update status could not be shown: {e}\")\n",
+     "        except ZeroDivisionError as e:                      # MUTATION\n"
+     "            self.log(f\"Update status could not be shown: {e}\")\n",
      "test_live_status.py"),
     ("a long status is kept under Telegram's limit, newest lines kept",
      "app/live_status.py",
@@ -9147,9 +9145,9 @@ GUARDED = [
     ("…and closes with the count alone when the status holds the list",
      "app/telegram_bot.py",
      "                elif status.settle(_head, results):\n"
-     "                    self.announce(_head)\n",
+     "                    self.announce(_head, detail=status.carried())\n",
      "                elif False:\n"
-     "                    self.announce(_head)\n",
+     "                    self.announce(_head, detail=status.carried())\n",
      "test_queue_progress.py"),
     ("…one host of several the same, under its host's heading (UX6)",
      "app/telegram_bot.py",
@@ -10103,8 +10101,8 @@ GUARDED = [
      'test_queue_progress.py'),
     ('…a failure said at once keeps its @host',
      'app/live_status.py',
-     '            for line in self.live.new_failures(raw):\n                self.alert(line)\n',
-     '            for line in self.live.new_failures(shown):\n                self.alert(line)\n',
+     '            fresh = self.unsaid + self.live.new_failures(raw)\n',
+     '            fresh = self.unsaid + self.live.new_failures(shown)\n',
      'test_queue_progress.py'),
     ('…and the result sent whole when it cannot settle is grouped too',
      'app/live_status.py',
@@ -10198,8 +10196,8 @@ GUARDED = [
      'test_queue_progress.py'),
     ("…and the pass's closing line to Telegram alone",
      'app/telegram_bot.py',
-     '            self.announce(_head, others=False)\n',
-     '            self.announce(_head)\n',
+     '            self.announce(_head, detail=status.carried(), others=False)\n',
+     '            self.announce(_head, detail=status.carried())\n',
      'test_queue_progress.py'),
     ('…counted on over the hosts',
      'app/telegram_bot.py',
@@ -18634,6 +18632,39 @@ GUARDED = [
      '    r"^Flag --\\S+ has been deprecated\\b.*$\\n?", __import__("re").M)\n',
      '    r"^Flag --\\S+ was deprecated\\b.*$\\n?", __import__("re").M)\n',
      'test_update_detail_language.py'),
+    # B19: the last or only step's failure line rides on the closing
+    # message instead of a message of its own (test_live_status.py).
+    ("B19: a failure on the batch's last step is not said in a message of its own",
+     'app/live_status.py',
+     '            if running is None and not waiting:\n',
+     '            if False:\n',
+     'test_live_status.py'),
+    ("B19: …the closing message carries it, so the push preview names the container",
+     'app/live_status.py',
+     '            self.say(summary + self.carried())\n',
+     '            self.say(summary)\n',
+     'test_live_status.py'),
+    ("B19: …and a step that does come after it says it first, before its container runs",
+     'app/live_status.py',
+     '            fresh = self.unsaid + self.live.new_failures(raw)\n',
+     '            fresh = self.live.new_failures(raw)\n',
+     'test_live_status.py'),
+    ("B19: …on the scheduled batch's closing line too",
+     'app/telegram_bot.py',
+     '                    self.announce(_head, detail=status.carried())\n',
+     '                    self.announce(_head)\n',
+     'test_queue_progress.py'),
+    ("B19: …on one host of several, under its heading",
+     'app/telegram_bot.py',
+     '                        self.announce(_tg, detail=status.carried(),\n'
+     '                                      others=_head)\n',
+     '                        self.announce(_tg, others=_head)\n',
+     'test_result_lines.py'),
+    ("B19: …and on the pass over several hosts",
+     'app/telegram_bot.py',
+     '            self.announce(_head, detail=status.carried(), others=False)\n',
+     '            self.announce(_head, others=False)\n',
+     'test_queue_progress.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

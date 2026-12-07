@@ -432,6 +432,70 @@ _fsend = [kw for d, kw in tg.sends() if d.get("text") == _fail]
 checks["…in one attempt, never held for redelivery"] = (
     len(_fsend) == 1 and _fsend[0].get("once") is True)
 
+# ═════ 2b. a failure on the last step rides on the closing message ════
+# Decision 06.12.2026 (a socket proxy that failed as the only container
+# gave three messages that notify: the opening, the failure on its own
+# and the result right behind it). Last or only step: two.
+bot, eng, w, tg, pl, reg, cfg = build([("nas", "proxy")])
+w.fail["proxy"] = "stop got no answer"
+ok, err = run_all(bot, reg)
+loud = tg.loud()
+_pl = "❌ `proxy` @nas: stop got no answer"
+checks["a batch whose only container fails notifies twice: the opening "
+       "and the closing message"] = ok and len(loud) == 2
+checks["…the closing message carries the failure line, so the push "
+       "preview names the container"] = (
+    len(loud) == 2 and loud[-1].startswith("*Update Result* · `nas`: 1 failed")
+    and "❌ `proxy`" in loud[-1] and "stop got no answer" in loud[-1])
+checks["…and no message of its own says the line"] = not any(
+    d.get("text") == _pl or (d.get("text") or "").startswith("❌")
+    for d, _kw in tg.sends())
+checks["…the status message shows the failure"] = any(
+    "❌ `proxy`" in (d.get("text") or "") for d, _kw in tg.edit_calls())
+
+# The last container of several fails: same, the line is not said twice.
+bot, eng, w, tg, pl, reg, cfg = build([("local", "web"), ("local", "proxy")])
+w.fail["proxy"] = "stop got no answer"
+ok, err = run_all(bot, reg)
+loud = tg.loud()
+checks["the last of two containers failing notifies twice as well"] = (
+    ok and len(loud) == 2 and "❌ `proxy`" in loud[-1]
+    and "1 updated · 1 failed" in loud[-1])
+
+# A failure in the middle is still said before the next one starts.
+bot, eng, w, tg, pl, reg, cfg = build([("local", "proxy"), ("local", "web")])
+w.fail["proxy"] = "stop got no answer"
+ok, err = run_all(bot, reg)
+checks["a failure that is not the last step is said before the next "
+       "container runs"] = (
+    ok and any("❌ `proxy`" in x
+               for x in w.loud_at.get(("local", "web"), []))
+    and len(tg.loud()) == 3)
+
+# The last step fails and a tap is queued behind it: the drain goes on
+# in this status message, and the line is said before the tap's update.
+bot, eng, w, tg, pl, reg, cfg = build([("nas", "proxy"), ("nas", "web")])
+w.fail["proxy"] = "stop got no answer"
+_ck = reg.get("nas").checker
+_orig_update = _ck.update_container
+def _update_and_tap(name, image, **kw):
+    if name == "proxy":
+        eng.claim_or_queue("nas/web")
+    return _orig_update(name, image, **kw)
+_ck.update_container = _update_and_tap
+with open(cfg.pending_file) as _fh:
+    _first = json.load(_fh)[0]
+ok, err = attempt(quiet, bot.run_updates, reg.local.checker,
+                  updates=[_first])
+join_drainers(eng)
+checks["a tap queued behind a failing last step: the failure is said "
+       "before the tap's update runs"] = (
+    ok and any("❌ `proxy`" in x
+               for x in w.loud_at.get(("nas", "web"), [])))
+checks["…and nothing is said twice"] = sum(
+    "❌ `proxy`" in (d.get("text") or "")
+    for d, _kw in tg.sends()) <= 2
+
 # ═════ 3. an edit that does not land ═══════════════════════════════════
 bot, eng, w, tg, pl, reg, cfg = build(
     NINE, edit_answer=lambda n: "gone" if n == 3 else "ok")

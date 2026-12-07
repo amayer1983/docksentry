@@ -2142,15 +2142,15 @@ EXPECTED = {
                         '(stand-in)\n'
                         '❌ `web` dependents: 1 FAILED\n'
                         '   • `media`: Error: No such container: media',
-                        '❌ `web` dependents: 1 FAILED\n'
-                        '   • `media`: Error: No such container: media',
                         '<edit> *Update Result:*\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)\n'
                         '❌ `web` dependents: 1 FAILED\n'
                         '   • `media`: Error: No such container: media',
-                        '*Update Result:* 1 updated · 1 failed'],
+                        '*Update Result:* 1 updated · 1 failed\n'
+                        '❌ `web` dependents: 1 FAILED\n'
+                        '   • `media`: Error: No such container: media'],
                 'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
                                    '--format t=5, inspect --format t=10 ×4, restart t=30'},
                 'events': ['update_container@local:web', 'wait_healthy@local:web max=30'],
@@ -2232,8 +2232,6 @@ EXPECTED = {
                         '🖥 `dead`\n'
                         '⚠️ `dead` unreachable (Docker is not answering) — not tried: '
                         '`web`',
-                        '⚠️ `dead` unreachable (Docker is not answering) — not tried: '
-                        '`web`',
                         '<edit> *Update Result:*\n'
                         '\n'
                         '🖥 `local`\n'
@@ -2245,7 +2243,9 @@ EXPECTED = {
                         '🖥 `dead`\n'
                         '⚠️ `dead` unreachable (Docker is not answering) — not tried: '
                         '`web`',
-                        '*Update Result:* 2 updated · 1 failed'],
+                        '*Update Result:* 2 updated · 1 failed\n'
+                        '⚠️ `dead` unreachable (Docker is not answering) — not tried: '
+                        '`web`'],
                 'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
                                    '--format t=5, inspect --format t=10',
                           'nas': 'inspect --format, inspect --format t=10, inspect '
@@ -2302,9 +2302,6 @@ EXPECTED = {
                         '❌ [web](https://github.com/example/web/releases/latest) @dead: '
                         'host `dead` is not managed any more — skipped rather than acting '
                         'on the wrong machine',
-                        '❌ [web](https://github.com/example/web/releases/latest) @dead: '
-                        'host `dead` is not managed any more — skipped rather than acting '
-                        'on the wrong machine',
                         '<edit> *Update Result:*\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
@@ -2312,7 +2309,10 @@ EXPECTED = {
                         '❌ [web](https://github.com/example/web/releases/latest) @dead: '
                         'host `dead` is not managed any more — skipped rather than acting '
                         'on the wrong machine',
-                        '*Update Result:* 1 updated · 1 failed'],
+                        '*Update Result:* 1 updated · 1 failed\n'
+                        '❌ [web](https://github.com/example/web/releases/latest) @dead: '
+                        'host `dead` is not managed any more — skipped rather than acting '
+                        'on the wrong machine'],
                 'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
                                    '--format t=5, inspect --format t=10, inspect --format, '
                                    'inspect --format t=10, inspect --format t=5'},
@@ -2396,9 +2396,6 @@ EXPECTED = {
                         '❌ [web](https://github.com/example/web/releases/latest): host '
                         '`gone` is not managed any more — skipped rather than acting on '
                         'the wrong machine',
-                        '❌ [web](https://github.com/example/web/releases/latest) @gone: '
-                        'host `gone` is not managed any more — skipped rather than acting '
-                        'on the wrong machine',
                         '<edit> *Update Result:*\n'
                         '\n'
                         '🖥 `local`\n'
@@ -2411,7 +2408,10 @@ EXPECTED = {
                         '❌ [web](https://github.com/example/web/releases/latest): host '
                         '`gone` is not managed any more — skipped rather than acting on '
                         'the wrong machine',
-                        '*Update Result:* 2 updated · 1 failed'],
+                        '*Update Result:* 2 updated · 1 failed\n'
+                        '❌ [web](https://github.com/example/web/releases/latest) @gone: '
+                        'host `gone` is not managed any more — skipped rather than acting '
+                        'on the wrong machine'],
                 'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
                                    '--format t=5, inspect --format t=10, inspect --format, '
                                    'inspect --format t=10, inspect --format t=5',
@@ -2468,9 +2468,6 @@ EXPECTED = {
                         '❌ [web](https://github.com/example/web/releases/latest) @gone: '
                         'host `gone` is not managed any more — skipped rather than acting '
                         'on the wrong machine',
-                        '❌ [web](https://github.com/example/web/releases/latest) @gone: '
-                        'host `gone` is not managed any more — skipped rather than acting '
-                        'on the wrong machine',
                         '<edit> *Update Result:*\n'
                         '\n'
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
@@ -2478,7 +2475,10 @@ EXPECTED = {
                         '❌ [web](https://github.com/example/web/releases/latest) @gone: '
                         'host `gone` is not managed any more — skipped rather than acting '
                         'on the wrong machine',
-                        '*Update Result:* 1 updated · 1 failed'],
+                        '*Update Result:* 1 updated · 1 failed\n'
+                        '❌ [web](https://github.com/example/web/releases/latest) @gone: '
+                        'host `gone` is not managed any more — skipped rather than acting '
+                        'on the wrong machine'],
                 'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
                                    '--format t=5, inspect --format t=10, inspect --format, '
                                    'inspect --format t=10, inspect --format t=5'},
@@ -4593,8 +4593,8 @@ EXPECTED = {
                'locked': False}},
     ('multi', 'lifecycle:restart:web'): {'steps': [{'do': 'tap lifecycle:restart:web',
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '-t t=120'},
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -4605,8 +4605,8 @@ EXPECTED = {
                'locked': False}},
     ('single', 'lifecycle:restart:web'): {'steps': [{'do': 'tap lifecycle:restart:web',
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '-t t=120'},
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local'],

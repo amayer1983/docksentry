@@ -627,8 +627,6 @@ GOLDEN = {
                  'Reclaimed 1.2 GB\n'
                  '🔁 head rollback — dependents kicked: 🔁 `db` dependents '
                  'restarted: `app`, `side`',
-                 '❌ [db](https://hub.docker.com/_/postgres): Health check '
-                 'failed (state=running, health=unhealthy) — rolled back',
                  '<edit> *Update Result* · `local`:\n'
                  '\n'
                  '❌ [db](https://hub.docker.com/_/postgres): Health check '
@@ -637,7 +635,9 @@ GOLDEN = {
                  'Reclaimed 1.2 GB\n'
                  '🔁 head rollback — dependents kicked: 🔁 `db` dependents '
                  'restarted: `app`, `side`',
-                 '*Update Result* · `local`: 1 failed'],
+                 '*Update Result* · `local`: 1 failed\n'
+                 '❌ [db](https://hub.docker.com/_/postgres): Health check '
+                 'failed (state=running, health=unhealthy) — rolled back'],
          'raised': None},
     ('telegram', 'typed /update h*'):
         {'events': ["check_all@local only=['h2', 'h3']",
@@ -681,7 +681,6 @@ GOLDEN = {
                  '❌ `h3` dependents: 1 FAILED\n'
                  '   • `d3`: exit 1\n'
                  '🔁 0 ok (—)',
-                 '❌ `h3` dependents: 1 FAILED\n   • `d3`: exit 1\n🔁 0 ok (—)',
                  '<edit> *Update Result* · `local`:\n'
                  '\n'
                  '✅ [h2](https://hub.docker.com/r/example/h2): OK (🗓️ new '
@@ -694,7 +693,10 @@ GOLDEN = {
                  '❌ `h3` dependents: 1 FAILED\n'
                  '   • `d3`: exit 1\n'
                  '🔁 0 ok (—)',
-                 '*Update Result* · `local`: 2 updated · 1 failed'],
+                 '*Update Result* · `local`: 2 updated · 1 failed\n'
+                 '❌ `h3` dependents: 1 FAILED\n'
+                 '   • `d3`: exit 1\n'
+                 '🔁 0 ok (—)'],
          'raised': None},
     ('telegram', 'typed /update full'):
         {'events': ["check_all@local only=['full']",
@@ -715,9 +717,6 @@ GOLDEN = {
                  'left on device\n'
                  '🧹 local: emergency cleanup after running out of disk — '
                  'Reclaimed 1.2 GB',
-                 '❌ [full](https://hub.docker.com/r/example/full): Error: '
-                 'failed to register layer: write /var/lib/docker/x: no space '
-                 'left on device',
                  '<edit> *Update Result* · `local`:\n'
                  '\n'
                  '❌ [full](https://hub.docker.com/r/example/full): Error: '
@@ -725,7 +724,10 @@ GOLDEN = {
                  'left on device\n'
                  '🧹 local: emergency cleanup after running out of disk — '
                  'Reclaimed 1.2 GB',
-                 '*Update Result* · `local`: 1 failed'],
+                 '*Update Result* · `local`: 1 failed\n'
+                 '❌ [full](https://hub.docker.com/r/example/full): Error: '
+                 'failed to register layer: write /var/lib/docker/x: no space '
+                 'left on device'],
          'raised': None},
     ('telegram', 'typed /update boom'):
         {'events': ["check_all@local only=['boom']",
@@ -742,13 +744,13 @@ GOLDEN = {
                  '\n'
                  '❌ [boom](https://hub.docker.com/r/example/boom): daemon went '
                  'away: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx the end',
-                 '❌ [boom](https://hub.docker.com/r/example/boom): daemon went '
-                 'away: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx the end',
                  '<edit> *Update Result* · `local`:\n'
                  '\n'
                  '❌ [boom](https://hub.docker.com/r/example/boom): daemon went '
                  'away: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx the end',
-                 '*Update Result* · `local`: 1 failed'],
+                 '*Update Result* · `local`: 1 failed\n'
+                 '❌ [boom](https://hub.docker.com/r/example/boom): daemon went '
+                 'away: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx the end'],
          'raised': None},
     ('telegram', 'typed /update web @all'):
         {'events': ["check_all@local only=['web']",
@@ -821,13 +823,13 @@ GOLDEN = {
                  '\n'
                  '❌ [media](https://hub.docker.com/r/jellyfin/jellyfin): ssh: '
                  'connection reset by peer',
-                 '❌ [media](https://hub.docker.com/r/jellyfin/jellyfin) @nas: '
-                 'ssh: connection reset by peer',
                  '<edit> *Update Result* · `nas`:\n'
                  '\n'
                  '❌ [media](https://hub.docker.com/r/jellyfin/jellyfin): ssh: '
                  'connection reset by peer',
-                 '*Update Result* · `nas`: 1 failed'],
+                 '*Update Result* · `nas`: 1 failed\n'
+                 '❌ [media](https://hub.docker.com/r/jellyfin/jellyfin) @nas: '
+                 'ssh: connection reset by peer'],
          'raised': None},
     ('telegram', 'typed /update full2 @nas'):
         {'events': ["check_all@nas only=['full2']",
@@ -844,14 +846,14 @@ GOLDEN = {
                  '❌ [full2](https://hub.docker.com/r/example/full): Error: no '
                  'space left on device\n'
                  '🧹 Cleanup attempt failed: prune refused by the daemon',
-                 '❌ [full2](https://hub.docker.com/r/example/full) @nas: '
-                 'Error: no space left on device',
                  '<edit> *Update Result* · `nas`:\n'
                  '\n'
                  '❌ [full2](https://hub.docker.com/r/example/full): Error: no '
                  'space left on device\n'
                  '🧹 Cleanup attempt failed: prune refused by the daemon',
-                 '*Update Result* · `nas`: 1 failed'],
+                 '*Update Result* · `nas`: 1 failed\n'
+                 '❌ [full2](https://hub.docker.com/r/example/full) @nas: '
+                 'Error: no space left on device'],
          'raised': None},
     ('telegram', 'typed /update lab1'):
         {'events': ["check_all@local only=['lab1']"],
@@ -1370,9 +1372,6 @@ GOLDEN = {
                  '❌ [full](https://hub.docker.com/r/example/full): Error: '
                  'failed to register layer: write /var/lib/docker/x: no space '
                  'left on device',
-                 '❌ [full](https://hub.docker.com/r/example/full): Error: '
-                 'failed to register layer: write /var/lib/docker/x: no space '
-                 'left on device',
                  '<edit> ⏳ Updating · 2/2 · `local`\n'
                  '\n'
                  '✅ [h3](https://hub.docker.com/r/example/h3): OK (🗓️ '
@@ -1397,7 +1396,10 @@ GOLDEN = {
                  'left on device\n'
                  '🧹 local: emergency cleanup after running out of disk — '
                  'Reclaimed 1.2 GB',
-                 '*Update Result* · `local`: 1 updated · 2 failed',
+                 '*Update Result* · `local`: 1 updated · 2 failed\n'
+                 '❌ [full](https://hub.docker.com/r/example/full): Error: '
+                 'failed to register layer: write /var/lib/docker/x: no space '
+                 'left on device',
                  '⏳ Updating · 0/1 · `nas`\n\n⏳ `web`',
                  '<edit> ⏳ Updating · 1/1 · `nas`\n'
                  '\n'
@@ -1448,13 +1450,13 @@ GOLDEN = {
                  '\n'
                  '❌ [boom](https://hub.docker.com/r/example/boom): daemon went '
                  'away: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx the end',
-                 '❌ [boom](https://hub.docker.com/r/example/boom): daemon went '
-                 'away: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx the end',
                  '<edit> *Update Result* · `local`:\n'
                  '\n'
                  '❌ [boom](https://hub.docker.com/r/example/boom): daemon went '
                  'away: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx the end',
-                 '*Update Result* · `local`: 1 failed'],
+                 '*Update Result* · `local`: 1 failed\n'
+                 '❌ [boom](https://hub.docker.com/r/example/boom): daemon went '
+                 'away: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx the end'],
          'raised': None},
     ('telegram', 'scheduled local'):
         {'events': ['update_container@local:db',
@@ -1666,8 +1668,6 @@ GOLDEN = {
                  '❌ [full2](https://hub.docker.com/r/example/full): Error: no '
                  'space left on device\n'
                  '🧹 Cleanup attempt failed: prune refused by the daemon',
-                 '❌ [full2](https://hub.docker.com/r/example/full) @nas: '
-                 'Error: no space left on device',
                  '<edit> ⚡ Auto-update complete · `nas`: 1 updated · 2 failed\n'
                  '\n'
                  '✅ [web](https://github.com/example/web/releases/latest): ⚠ '
@@ -1680,7 +1680,9 @@ GOLDEN = {
                  '❌ [full2](https://hub.docker.com/r/example/full): Error: no '
                  'space left on device\n'
                  '🧹 Cleanup attempt failed: prune refused by the daemon',
-                 '⚡ Auto-update complete · `nas`: 1 updated · 2 failed'],
+                 '⚡ Auto-update complete · `nas`: 1 updated · 2 failed\n'
+                 '❌ [full2](https://hub.docker.com/r/example/full) @nas: '
+                 'Error: no space left on device'],
          'raised': None,
          'returned': 1},
     ('discord', '/update container:db'):
