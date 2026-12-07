@@ -715,7 +715,7 @@
   "update_raised_full_here": "⚠️ Das Update von `{name}` ist abgebrochen: {path} ist voll. Schaffe in {path} Platz, sieh dann nach `{name}` und aktualisiere es noch einmal.",
   "dependent_rename_noanswer": "der Host hat beim Umbenennen in `{old}` nicht mehr geantwortet: {state}; {after}",
   "dependent_rename_noanswer_stopped": "`{name}` ist gestoppt, als `{name}` oder als `{old}`",
-  "dependent_rename_noanswer_kept": "ein Neustart von Docksentry innerhalb eines Tages schaut noch einmal nach, danach braucht es einen Blick von Hand",
+  "dependent_rename_noanswer_kept": "ein Neustart von Docksentry innerhalb eines Tages schaut noch einmal nach, wenn der Host bis dahin antwortet, danach braucht es einen Blick von Hand",
   "dependent_rename_noanswer_nonote": "es ließ sich keine Notiz für den nächsten Start schreiben, deshalb braucht es einen Blick von Hand",
   "dependent_stop_failed": "Container konnte nicht gestoppt werden: {detail}",
   "dependent_stop_noanswer": "Container konnte nicht gestoppt werden: {detail} — der Host hat nicht mehr geantwortet, `{name}` ist also vielleicht gestoppt, vielleicht läuft es noch; {after}",

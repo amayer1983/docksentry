@@ -81,6 +81,9 @@ class Host:
         self.door_name = door
         self.c = containers
         self.calls = []
+        #: Names `ps` still lists that are gone by the `inspect` after it:
+        #: a `--rm` job, or a container another tool removes.
+        self.ghosts = []
 
     @property
     def door(self):
@@ -173,7 +176,8 @@ class Host:
             return g
         if verb == "ps":
             return R(0, "".join(f"{n}\n" for n, c in self.c.items()
-                                if c["state"] == "running" or "-a" in args))
+                                if c["state"] == "running" or "-a" in args)
+                     + "".join(f"{n}\n" for n in self.ghosts))
         if verb == "inspect" and "--format" in args:
             fmt = args[args.index("--format") + 1]
             if target not in self.c:
@@ -199,10 +203,15 @@ class Host:
             return R(0, "\n")
         if verb == "inspect":
             names = [a for a in args[1:] if not a.startswith("-")]
+            # As docker 29.5.3 and podman answer (measured): a name that
+            # is gone makes the exit non-zero, and the JSON still holds
+            # every container that was found.
             missing = [n for n in names if n not in self.c]
+            found = json.dumps([self._doc(n) for n in names if n in self.c])
             if missing:
-                return R(1, "[]", f"Error: No such object: {missing[0]}")
-            return R(0, json.dumps([self._doc(n) for n in names]))
+                return R(1, found, "".join(f"error: no such object: {n}\n"
+                                           for n in missing))
+            return R(0, found)
         if verb == "restart":
             return self.restart(target)
         if verb == "stop":
@@ -210,8 +219,10 @@ class Host:
         return R()
 
 
-PROXY_LABELS = {"com.docker.compose.project": "socket-proxy",
+PROXY_LABELS = {"com.docker.compose.project": "sp",
                 "com.docker.compose.service": "socket-proxy",
+                "com.docker.compose.project.config_files":
+                    "/opt/socket-proxy/proxy.yml",
                 "com.docker.compose.project.working_dir": "/opt/socket-proxy"}
 
 
@@ -291,8 +302,13 @@ def update(c, name, image, **kw):
             return None, f"raised {type(e).__name__}: {e}"
 
 
-HOWTO = ("cd /opt/socket-proxy && docker compose pull socket-proxy && "
-         "docker compose up -d socket-proxy")
+# The file and the project as compose recorded them: proxy.yml is no
+# name compose finds by itself, and `sp` is not the directory's name.
+HOWTO = ("cd /opt/socket-proxy && "
+         "docker compose -f /opt/socket-proxy/proxy.yml -p sp "
+         "pull socket-proxy && "
+         "docker compose -f /opt/socket-proxy/proxy.yml -p sp "
+         "up -d socket-proxy")
 de = get_translator("de")
 en = get_translator("en")
 
@@ -328,6 +344,24 @@ checks["srv30, plain container: refused, nothing changed"] = (
 checks["srv30, plain container: names the image to pull by hand"] = (
     "ghcr.io/tecnativa/docker-socket-proxy:latest" in str(msg)
     and "compose" not in str(msg))
+
+# A `--rm` job that `ps` still lists and that is gone by the `inspect`:
+# the host answers every call, the inspect exits 1 and still holds the
+# proxy. Read as "the host did not answer", the guard let the update
+# through and it was srv30 again (measured on b14842c: stop sent, proxy
+# exited).
+h = srv30()
+h.ghosts = ["job-1234"]
+c = checker(h, lang="en")
+ok, msg = update(c, "socket-proxy",
+                 "ghcr.io/tecnativa/docker-socket-proxy:latest",
+                 compose_project="sp", compose_service="socket-proxy")
+checks["srv30, a job gone between ps and inspect: the update is still "
+       "refused"] = ok is False and "carries" in str(msg)
+checks["srv30, a job gone between ps and inspect: socket-proxy is not "
+       "stopped and still runs"] = (
+    h.changed("socket-proxy") == []
+    and h.c["socket-proxy"]["state"] == "running")
 
 # ── 2. the control: another container on srv30 is still updated ─────
 h = srv30()
@@ -591,6 +625,41 @@ if endpoint_guard is not None:
     hh.c["socket-proxy"]["state"] = "exited"   # the door is shut
     checks["rules: a host that does not answer decides nothing"] = (
         eg.carriers(hh) is None)
+    # The host answers the `ps` and is gone by the `inspect`: docker says
+    # `[]` and exit 1 then (measured with an unreachable tcp://).
+    hh = srv30()
+    _run = hh.run
+    hh.run = (lambda args, timeout=None, **k:              # noqa: E731
+              R(1, "[]\n", REFUSED) if args[0] == "inspect"
+              else _run(args, timeout, **k))
+    checks["rules: …nor one that is gone by the inspect"] = (
+        eg.carriers(hh) is None)
+    hh = srv30()
+    hh.ghosts = ["job-1234"]
+    checks["rules: a container gone by the inspect does not hide the rest"] = (
+        set(eg.carriers(hh) or {}) == {"socket-proxy"})
+
+    # Override files, a project named apart from its directory, a space in
+    # the path: what `_update_compose` passes, quoted for a shell.
+    _c = {"Config": {"Labels": {
+        "com.docker.compose.project": "sp",
+        "com.docker.compose.service": "socket-proxy",
+        "com.docker.compose.project.config_files":
+            "/srv/socket proxy/compose.yml,/srv/socket proxy/override.yml",
+        "com.docker.compose.project.working_dir": "/srv/socket proxy"}}}
+    _f = ("-f '/srv/socket proxy/compose.yml' "
+          "-f '/srv/socket proxy/override.yml' -p sp")
+    checks["rules: the command keeps every compose file, the project and a "
+           "path with a space"] = eg.howto(_c) == (
+        f"cd '/srv/socket proxy' && docker compose {_f} pull socket-proxy "
+        f"&& docker compose {_f} up -d socket-proxy")
+    checks["rules: …with podman compose on podman"] = eg.howto(
+        _c, "podman").startswith("cd '/srv/socket proxy' && podman compose -f")
+    _c["Config"]["Labels"].pop("com.docker.compose.project.config_files")
+    _c["Config"]["Labels"].pop("com.docker.compose.project.working_dir")
+    checks["rules: …and without a file or directory, only the project"] = (
+        eg.howto(_c) == "docker compose -p sp pull socket-proxy && "
+                        "docker compose -p sp up -d socket-proxy")
 else:
     checks["rules: endpoint_guard exists"] = False
 
@@ -623,6 +692,16 @@ with quiet():
         cfg8, [types.SimpleNamespace(name="srv30", backend=dead)], en)
 checks["fresh note, dead host: still the next start tries again"] = (
     "tries again" in out)
+
+# So an update that keeps a note promises the restart's look only if the
+# host answers by then (B17: no "within a day" for a host it can't reach).
+# The English texts in update_checker are pinned by PROMISE in
+# test_rollback_flap/test_dead_host_everywhere; this is the translated one.
+checks["the kept note's sentence makes the restart's look conditional "
+       "(en, de)"] = (
+    "if the host answers by then" in en("dependent_rename_noanswer_kept")
+    and "wenn der Host bis dahin antwortet"
+        in de("dependent_rename_noanswer_kept"))
 
 # What the old-note sentence says: a note that old starts nothing, even
 # with the host answering. `web` was running before the update and is

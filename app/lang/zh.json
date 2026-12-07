@@ -715,7 +715,7 @@
   "update_raised_full_here": "⚠️ `{name}` 的更新已中止：{path} 已满。请在 {path} 中腾出空间，然后检查 `{name}` 并重新更新。",
   "dependent_rename_noanswer": "重命名为 `{old}` 时主机停止了响应：{state}；{after}",
   "dependent_rename_noanswer_stopped": "`{name}` 已停止，名称为 `{name}` 或 `{old}`",
-  "dependent_rename_noanswer_kept": "一天内重启 Docksentry 会再检查一次，之后需要手动查看",
+  "dependent_rename_noanswer_kept": "一天内重启 Docksentry 会再检查一次（前提是主机届时有响应），之后需要手动查看",
   "dependent_rename_noanswer_nonote": "无法为下次启动写入记录，因此需要手动查看",
   "dependent_stop_failed": "无法停止容器：{detail}",
   "dependent_stop_noanswer": "无法停止容器：{detail}——主机停止了响应，所以 `{name}` 可能已停止，也可能仍在运行；{after}",

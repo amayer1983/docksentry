@@ -335,7 +335,10 @@ def start_on(d, data):
             cfg, [types.SimpleNamespace(name="nas", backend=d)], en)
 
 
-PROMISE = "a restart of Docksentry within a day looks again"
+# Only if the host answers by then: a start that finds it still deaf
+# keeps the note, and after a day the note starts nothing (B17).
+PROMISE = ("a restart of Docksentry within a day looks again if the host "
+           "answers by then")
 
 
 def claim(msg):
@@ -768,6 +771,9 @@ for label, c in _rows:
               and ("rename", "web_old") not in _after,
               f"calls after the inspect {_after}")
     promised = PROMISE in c["msg"]
+    check(f"{label}: a restart's look is promised only if the host answers "
+          f"by then",
+          "looks again" not in c["msg"] or promised, f"msg {c['msg']!r}")
     _key, _fits = told(c)
     check(f"{label}: the next start keeps what the message promised",
           (not promised or (c["kept"] and (c["said"]
@@ -1445,6 +1451,9 @@ try:
           _ok is False and "`web_old`" in _msg and "`web`" in _msg
           and "needs a hand" in _msg and d.where(ORIG) == ["web_old"],
           f"ok {_ok}, msg {_msg!r}, names {d.state}")
+    check("…and promises the restart's look only if the host answers by "
+          "then",
+          PROMISE in _msg, f"msg {_msg!r}")
     check("…and a note is kept, with the Id of the original",
           (_note or {}).get("id") == ORIG and _note.get("failed") is True,
           f"note {_note}")
@@ -2001,7 +2010,7 @@ for _kept in (True, False):
             check("F12 review: …the note not written — no promise of a "
                   "restart that finds nothing: it needs a look by hand, "
                   "and a history row says it",
-                  _ok is False and PROMISE not in str(_msg)
+                  _ok is False and "looks again" not in str(_msg)
                   and "stopped answering" in str(_msg)
                   and "by hand" in str(_msg) and _note is None
                   and [h[2:] for h in d.history] == [(False, str(_msg))],

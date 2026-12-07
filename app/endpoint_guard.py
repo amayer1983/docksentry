@@ -33,12 +33,18 @@ and an image is no proof. `docs/security.md` says to label such a proxy
 `docksentry.monitor-only=true`.
 
 A lookup that fails decides nothing: the update would fail the same way
-at its first call, before anything is stopped.
+at its first call, before anything is stopped. A container that is gone
+between the `ps` and the `inspect` (a `--rm` job, one another tool
+removes) is no failed lookup: the host answered, and docker and podman
+both exit non-zero there and still print every container they found
+(measured, docker 29.5.3 and podman). That answer is used. Thrown away,
+it let the update stop the proxy of a host that answered every call.
 """
 
 import ipaddress
 import json
 import os
+import shlex
 import socket
 import time
 from urllib.parse import urlsplit
@@ -209,11 +215,16 @@ def carriers(backend, *, own_id="", now=None):
     if not names:
         return {}
     r = backend.run(["inspect"] + names, timeout=30)
-    if getattr(r, "returncode", 1) != 0:
-        return None
     try:
-        data = [c for c in json.loads(r.stdout or "[]") if isinstance(c, dict)]
+        data = json.loads(r.stdout or "[]")
     except ValueError:
+        return None
+    data = [c for c in data if isinstance(c, dict)] if isinstance(
+        data, list) else []
+    # Non-zero with containers in the answer: some listed names were gone
+    # by now, the rest is the host's word. Non-zero with none: no answer
+    # (an unreachable tcp:// prints `[]`, measured).
+    if getattr(r, "returncode", 1) != 0 and not data:
         return None
     if callable(own_id):
         own_id = (own_id() if local else "") or ""
@@ -227,11 +238,25 @@ def carriers(backend, *, own_id="", now=None):
 
 def howto(c, cli="docker"):
     """The command that updates the carrier by hand on its host, or ""
-    when it is not a compose container."""
+    when it is not a compose container.
+
+    With the files and the project compose recorded, as `_update_compose`
+    passes them: a file compose doesn't find by itself (`proxy.yml`, an
+    override) or a project named apart from its directory would make a
+    bare `docker compose pull` fail or `up -d` start a second project.
+    Quoted for a shell. A comma in `config_files` is read as the
+    separator; whether the pieces exist can only be seen on that host."""
     labels = (c.get("Config") or {}).get("Labels") or {}
     svc = labels.get("com.docker.compose.service") or ""
-    if not svc or not labels.get("com.docker.compose.project"):
+    project = labels.get("com.docker.compose.project") or ""
+    if not svc or not project:
         return ""
+    q = shlex.quote
     wd = labels.get("com.docker.compose.project.working_dir") or ""
-    cd = f"cd {wd} && " if wd else ""
-    return f"{cd}{cli} compose pull {svc} && {cli} compose up -d {svc}"
+    files = [f.strip() for f in (labels.get(
+        "com.docker.compose.project.config_files") or "").split(",")
+        if f.strip()]
+    base = " ".join([f"{cli} compose"] + [f"-f {q(f)}" for f in files]
+                    + [f"-p {q(project)}"])
+    cd = f"cd {q(wd)} && " if wd else ""
+    return f"{cd}{base} pull {q(svc)} && {base} up -d {q(svc)}"

@@ -3236,8 +3236,8 @@ class UpdateChecker:
         the rename did not happen; the journal goes, and `name` is
         started again where it ran. No answer, or not that container →
         the note is kept for the next start, which looks again."""
-        later = ("a restart of Docksentry within a day looks again, "
-                 "after that it needs a look by hand")
+        later = ("a restart of Docksentry within a day looks again if the "
+                 "host answers by then, after that it needs a look by hand")
         got = self._probe_id(name)
         if not (orig_id and got == orig_id):
             self._keep_inflight(name)
@@ -3286,8 +3286,8 @@ class UpdateChecker:
 
         `src`: where the note to keep is (`_keep_inflight`)."""
         end = getattr(self, "_rollback_end", None)
-        later = ("a restart of Docksentry within a day looks again, "
-                 "after that it needs a look by hand")
+        later = ("a restart of Docksentry within a day looks again if the "
+                 "host answers by then, after that it needs a look by hand")
         if back:
             return " — rolled back"
         if end == "not_started":
@@ -4082,7 +4082,8 @@ class UpdateChecker:
                     f"or renamed. `{old_name}` should be the original, "
                     f"stopped, and `{name}` the new one if the run created "
                     f"it, not started; it needs a hand, and a restart of "
-                    f"Docksentry within a day looks again")
+                    f"Docksentry within a day looks again if the host "
+                    f"answers by then")
             words = self._rollback_words(name, old_name, back, failed=True,
                                          src=note)
             self._clear_inflight(note)
@@ -6419,8 +6420,9 @@ class UpdateChecker:
                         f"Couldn't stop container: {stop_detail} — the "
                         f"host stopped answering, so `{name}` may be "
                         f"stopped or still running; a restart of "
-                        f"Docksentry within a day looks again, after that "
-                        f"it needs a look by hand")
+                        f"Docksentry within a day looks again if the host "
+                        f"answers by then, after that it needs a look by "
+                        f"hand")
                 return False, f"Couldn't stop container: {stop_detail}"
             stopped = True
 
@@ -6689,8 +6691,9 @@ class UpdateChecker:
                 self._keep_inflight(name)
                 msg = (f"Error: {clip(e)} — `{name}` is stopped — the host "
                        f"stopped answering right after the stop; a restart "
-                       f"of Docksentry within a day looks again, after that "
-                       f"it needs a look by hand")
+                       f"of Docksentry within a day looks again if the host "
+                       f"answers by then, after that it needs a look by "
+                       f"hand")
                 self._save_history(name, image, False, msg)
                 return False, msg
             if journaled and left and host_lost(e):
@@ -6713,14 +6716,15 @@ class UpdateChecker:
                     where = (f"the host stopped answering after `{name}` was "
                              f"renamed to `{left}`, so it may be stopped "
                              f"under that name; a restart of Docksentry "
-                             f"within a day looks again, after that it "
-                             f"needs renaming back by hand")
+                             f"within a day looks again if the host answers "
+                             f"by then, after that it needs renaming back "
+                             f"by hand")
                 else:
                     where = (f"`{name}` is stopped, as `{name}` or as "
                              f"`{left}` — the host did not answer to say "
                              f"which; a restart of Docksentry within a day "
-                             f"looks again, after that it needs a look by "
-                             f"hand")
+                             f"looks again if the host answers by then, "
+                             f"after that it needs a look by hand")
                 msg = f"Error: {clip(e)} — {where}"
                 self._keep_inflight(name)
                 self._save_history(name, image, False, msg)
@@ -6753,8 +6757,8 @@ class UpdateChecker:
                 msg = (f"Error: {clip(e)} — `{name}` is stopped under its "
                        f"name: the rename to `{name}_old` did not go "
                        f"through{older}; a restart of Docksentry within a "
-                       f"day looks again, after that it needs a look by "
-                       f"hand")
+                       f"day looks again if the host answers by then, "
+                       f"after that it needs a look by hand")
                 self._save_history(name, image, False, msg)
                 return False, msg
             if journaled and end not in (None, "none"):

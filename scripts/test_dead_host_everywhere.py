@@ -631,6 +631,7 @@ try:
     check("…and says the next start helps only within a day, after that "
           "it is a hand's job",
           "within a day" in msg and "by hand" in msg
+          and "if the host answers by then" in msg
           and "tries to bring it back" not in msg, f"msg {msg!r}")
     _data2 = tempfile.mkdtemp(prefix="f1-a17-", dir=_data)
     import recovery                                          # noqa: E402
@@ -1015,7 +1016,10 @@ def cell(cut, dead_at_start, ran=True, refuse_start=False, age=0,
         shutil.rmtree(data, ignore_errors=True)
 
 
-PROMISE = "a restart of Docksentry within a day looks again"
+# Only if the host answers by then: a start that finds it still deaf
+# keeps the note, and after a day the note starts nothing (B17).
+PROMISE = ("a restart of Docksentry within a day looks again if the host "
+           "answers by then")
 ABORTS = [
     # (label, cut, the message says, at the next start with the host
     #  back: said, running)
