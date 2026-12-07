@@ -104,10 +104,10 @@ def main():
             "pull":
                 (argv(lambda: b.pull("nginx:latest")),
                  ["docker", "pull", "nginx:latest"]),
-            "stop --time":
+            "stop -t":
                 (argv(lambda: b.stop("web", time=90)),
-                 ["docker", "stop", "--time", "90", "web"]),
-            "stop without --time":
+                 ["docker", "stop", "-t", "90", "web"]),
+            "stop without -t":
                 (argv(lambda: b.stop("web")), ["docker", "stop", "web"]),
             "kill":
                 (argv(lambda: b.kill("web")), ["docker", "kill", "web"]),
@@ -213,7 +213,7 @@ def main():
             "podman pull": (argv(lambda: pb.pull("nginx")),
                             ["podman", "pull", "nginx"]),
             "podman stop": (argv(lambda: pb.stop("web", time=30)),
-                            ["podman", "stop", "--time", "30", "web"]),
+                            ["podman", "stop", "-t", "30", "web"]),
             "podman compose (generic run)":
                 (argv(lambda: pb.run(["compose", "-f", "x.yml", "up", "-d"])),
                  ["podman", "compose", "-f", "x.yml", "up", "-d"]),

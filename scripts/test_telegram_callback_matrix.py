@@ -1201,7 +1201,7 @@ EXPECTED = {
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'},
                 'events': [],
                 'raised': None},
@@ -1229,7 +1229,7 @@ EXPECTED = {
                {'do': 'tap stop_go:<tok>',
                 'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'},
                 'events': [],
                 'raised': None},
@@ -1258,7 +1258,7 @@ EXPECTED = {
                {'do': 'tap stop_go:<tok>',
                 'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped. @nas'],
                 'hosts': {'nas': 'ps -a --format, inspect --format t=5, inspect --format '
-                                 't=10, inspect --format t=5, stop --time t=90, inspect '
+                                 't=10, inspect --format t=5, stop -t t=90, inspect '
                                  '--format t=5'},
                 'events': [],
                 'raised': None}],
@@ -1309,7 +1309,7 @@ EXPECTED = {
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'},
                 'events': [],
                 'raised': None}],
@@ -1335,7 +1335,7 @@ EXPECTED = {
                {'do': 'tap stop_go:<tok>',
                 'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'},
                 'events': [],
                 'raised': None}],
@@ -4568,7 +4568,7 @@ EXPECTED = {
     ('multi', 'lifecycle:stop:web'): {'steps': [{'do': 'tap lifecycle:stop:web',
                 'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10, inspect --format t=5, stop --time t=90, '
+                                   '--format t=10, inspect --format t=5, stop -t t=90, '
                                    'inspect --format t=5'},
                 'events': [],
                 'raised': None}],
@@ -4581,7 +4581,7 @@ EXPECTED = {
     ('single', 'lifecycle:stop:web'): {'steps': [{'do': 'tap lifecycle:stop:web',
                 'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10, inspect --format t=5, stop --time t=90, '
+                                   '--format t=10, inspect --format t=5, stop -t t=90, '
                                    'inspect --format t=5'},
                 'events': [],
                 'raised': None}],
@@ -4594,7 +4594,7 @@ EXPECTED = {
     ('multi', 'lifecycle:restart:web'): {'steps': [{'do': 'tap lifecycle:restart:web',
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120'},
+                                   '-t t=120'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -4606,7 +4606,7 @@ EXPECTED = {
     ('single', 'lifecycle:restart:web'): {'steps': [{'do': 'tap lifecycle:restart:web',
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120'},
+                                   '-t t=120'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local'],

@@ -19,6 +19,23 @@ from datetime import datetime, timedelta
 _ROLLED_BACK = re.compile(r" — rolled back(?!,)", re.IGNORECASE)
 
 
+def _rolled_back():
+    """" — rolled back" in every language, as the update writes it
+    (`upd_rb_done`). The history keeps the line in the language the
+    instance had when it ran, and `/lang` can change in between, so a
+    row counts in any of them. English as it always was, comma and all
+    ("— rolled back, but …" is not one); the others only where the
+    phrase ends the line or a space follows, since "but" does not start
+    with a comma everywhere."""
+    from i18n import available_languages, get_translator
+    said = {get_translator(c)("upd_rb_done") for c in available_languages()}
+    said.discard(get_translator("en")("upd_rb_done"))
+    said.discard("upd_rb_done")
+    other = "|".join(re.escape(w) + r"(?!\S)" for w in sorted(said))
+    return re.compile(_ROLLED_BACK.pattern + (f"|{other}" if other else ""),
+                      re.IGNORECASE)
+
+
 def _load_history(history_file):
     from container_store import read_history
     return read_history(history_file)
@@ -49,8 +66,9 @@ def collect_stats(config):
     # container is back under its name and started. "— not rolled back:
     # …" and "— rolled back, but …" say it is not, or not known; a plain
     # "rolled back" in the text counted those too.
+    said = _rolled_back()
     rolled_back = [h for h in failures
-                   if _ROLLED_BACK.search(h.get("detail", "") or "")]
+                   if said.search(h.get("detail", "") or "")]
     by_container = {}
     for h in successes:
         n = h.get("container", "?")

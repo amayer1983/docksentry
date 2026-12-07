@@ -5891,30 +5891,30 @@ EXPECTED = {
                          '"source": "discord"}']}},
     ('multi', '/restart container:web'): {'steps': [{'do': "cmd /restart container:'web'",
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web"}, "source": "discord"}']}},
     ('one', '/restart container:web'): {'steps': [{'do': "cmd /restart container:'web'",
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web"}, "source": "discord"}']}},
     ('multi', '/restart container:web host:nas'): {'steps': [{'do': "cmd /restart container:'web' host:'nas'",
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted. @nas  []'],
                 'hosts': {'local': 'inspect --format t=5',
-                          'nas': 'ps -a --format, inspect --format t=5, restart --time '
+                          'nas': 'ps -a --format, inspect --format t=5, restart -t '
                                  't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web", "host": "nas"}, "source": "discord"}']}},
     ('one', '/restart container:web host:nas'): {'steps': [{'do': "cmd /restart container:'web' host:'nas'",
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web", "host": "nas"}, "source": "discord"}']}},
@@ -5923,21 +5923,20 @@ EXPECTED = {
                         '<edit> 🔁 `web` restarted.\n'
                         '🔁 `web` restarted. @nas\n'
                         '🔁 `web` restarted. @flaky  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120, inspect --format t=5 ×2',
-                          'nas': 'ps -a --format, inspect --format t=5, restart --time '
-                                 't=120',
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120, inspect --format t=5 ×2',
+                          'nas': 'ps -a --format, inspect --format t=5, restart -t t=120',
                           'dead': 'ps -a --format',
                           'refused': 'ps -a --format',
-                          'flaky': 'ps -a --format, inspect --format t=5, restart --time '
+                          'flaky': 'ps -a --format, inspect --format t=5, restart -t '
                                    't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web", "host": "all"}, "source": "discord"}']}},
     ('one', '/restart container:web host:all'): {'steps': [{'do': "cmd /restart container:'web' host:'all'",
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web", "host": "all"}, "source": "discord"}']}},
@@ -5950,8 +5949,8 @@ EXPECTED = {
                          '"web", "host": "zzz"}, "source": "discord"}']}},
     ('one', '/restart container:web host:zzz'): {'steps': [{'do': "cmd /restart container:'web' host:'zzz'",
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web", "host": "zzz"}, "source": "discord"}']}},
@@ -5960,9 +5959,8 @@ EXPECTED = {
                         '<edit> **restart — 2 match(es) for** `web*`**:**\n'
                         '🔁 `web` restarted.\n'
                         '🔁 `webdav` restarted.  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120, inspect --format t=5, restart --time '
-                                   't=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120, inspect --format t=5, restart -t t=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web*"}, "source": "discord"}']}},
@@ -5971,9 +5969,8 @@ EXPECTED = {
                         '<edit> **restart — 2 match(es) for** `web*`**:**\n'
                         '🔁 `web` restarted.\n'
                         '🔁 `webdav` restarted.  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120, inspect --format t=5, restart --time '
-                                   't=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120, inspect --format t=5, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web*"}, "source": "discord"}']}},
@@ -5982,7 +5979,7 @@ EXPECTED = {
                         '<edit> **restart — 1 match(es) for** `web*`**:** @nas\n'
                         '🔁 `web` restarted.  []'],
                 'hosts': {'local': 'inspect --format t=5',
-                          'nas': 'ps -a --format, inspect --format t=5, restart --time '
+                          'nas': 'ps -a --format, inspect --format t=5, restart -t '
                                  't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
@@ -5992,9 +5989,8 @@ EXPECTED = {
                         '<edit> **restart — 2 match(es) for** `web*`**:**\n'
                         '🔁 `web` restarted.\n'
                         '🔁 `webdav` restarted.  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120, inspect --format t=5, restart --time '
-                                   't=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120, inspect --format t=5, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web*", "host": "nas"}, "source": "discord"}']}},
@@ -6007,14 +6003,13 @@ EXPECTED = {
                         '🔁 `web` restarted.\n'
                         '**restart — 1 match(es) for** `web*`**:** @flaky\n'
                         '🔁 `web` restarted.  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120, inspect --format t=5, restart --time '
-                                   't=120, inspect --format t=5 ×2',
-                          'nas': 'ps -a --format, inspect --format t=5, restart --time '
-                                 't=120',
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120, inspect --format t=5, restart -t t=120, inspect '
+                                   '--format t=5 ×2',
+                          'nas': 'ps -a --format, inspect --format t=5, restart -t t=120',
                           'dead': 'ps -a --format',
                           'refused': 'ps -a --format',
-                          'flaky': 'ps -a --format, inspect --format t=5, restart --time '
+                          'flaky': 'ps -a --format, inspect --format t=5, restart -t '
                                    't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
@@ -6024,9 +6019,8 @@ EXPECTED = {
                         '<edit> **restart — 2 match(es) for** `web*`**:**\n'
                         '🔁 `web` restarted.\n'
                         '🔁 `webdav` restarted.  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120, inspect --format t=5, restart --time '
-                                   't=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120, inspect --format t=5, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web*", "host": "all"}, "source": "discord"}']}},
@@ -6042,9 +6036,8 @@ EXPECTED = {
                         '<edit> **restart — 2 match(es) for** `web*`**:**\n'
                         '🔁 `web` restarted.\n'
                         '🔁 `webdav` restarted.  []'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120, inspect --format t=5, restart --time '
-                                   't=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120, inspect --format t=5, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web*", "host": "zzz"}, "source": "discord"}']}},
@@ -8252,7 +8245,7 @@ EXPECTED = {
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
                         '<edit> 🟥 `web` stopped.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'}},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
@@ -8272,7 +8265,7 @@ EXPECTED = {
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
                         '<edit> 🟥 `web` stopped.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'}},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
@@ -8293,7 +8286,7 @@ EXPECTED = {
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
                         '<edit> 🟥 `web` stopped. @nas  []'],
                 'hosts': {'nas': 'ps -a --format, inspect --format t=5, inspect --format '
-                                 't=10, inspect --format t=5, stop --time t=90, inspect '
+                                 't=10, inspect --format t=5, stop -t t=90, inspect '
                                  '--format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -8309,7 +8302,7 @@ EXPECTED = {
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
                         '<edit> 🟥 `web` stopped.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -8335,15 +8328,15 @@ EXPECTED = {
                         '🟥 `web` stopped. @nas\n'
                         '🟥 `web` stopped. @flaky  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5',
                           'nas': 'ps -a --format, inspect --format t=5, inspect --format '
-                                 't=10, inspect --format t=5, stop --time t=90, inspect '
+                                 't=10, inspect --format t=5, stop -t t=90, inspect '
                                  '--format t=5',
                           'dead': 'ps -a --format',
                           'refused': 'ps -a --format',
                           'flaky': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -8359,7 +8352,7 @@ EXPECTED = {
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
                         '<edit> 🟥 `web` stopped.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -8380,10 +8373,9 @@ EXPECTED = {
                         '🟥 `web` stopped.\n'
                         '🟥 `webdav` stopped.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5 ×2, inspect --format t=10, inspect '
-                                   '--format t=5, stop --time t=90, inspect --format '
-                                   't=5'}}],
+                                   '--format t=5, stop -t t=90, inspect --format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
                          '"web*"}, "source": "discord"}']}},
@@ -8403,10 +8395,9 @@ EXPECTED = {
                         '🟥 `web` stopped.\n'
                         '🟥 `webdav` stopped.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5 ×2, inspect --format t=10, inspect '
-                                   '--format t=5, stop --time t=90, inspect --format '
-                                   't=5'}}],
+                                   '--format t=5, stop -t t=90, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
                          '"web*"}, "source": "discord"}']}},
@@ -8424,7 +8415,7 @@ EXPECTED = {
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
                         '<edit> 🟥 `web` stopped.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -8443,7 +8434,7 @@ EXPECTED = {
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
                         '<edit> 🟥 `web` stopped.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -8581,7 +8572,7 @@ EXPECTED = {
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
                         '<edit> 🟥 `web` stopped.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'confirmations': ['stop'],
@@ -8606,7 +8597,7 @@ EXPECTED = {
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
                         '<edit> 🟥 `web` stopped.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10, inspect --format t=5, stop --time t=90, inspect '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'}}],
      'state': {'pending': ['web@local'],
                'confirmations': ['stop'],

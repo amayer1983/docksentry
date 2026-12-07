@@ -133,7 +133,10 @@ src = open(os.path.join(os.path.dirname(__file__), "..", "app",
 checks["a pull whose inspect failed is not a success"] = (
     'return True, "Image pulled. Container inspect failed."' not in src)
 checks["…it says the container was NOT updated"] = (
-    "container NOT updated" in src)
+    'self._t(\n                    "upd_inspect_failed"' in src
+    and "container NOT updated" in open(os.path.join(
+        os.path.dirname(__file__), "..", "app", "lang", "en.json"),
+        encoding="utf-8").read())
 
 # /cleanup walks every host, like /check. Stated as the intent, not as
 # one spelling of it: the walk moved into `container_flags.cleanup`, and
@@ -250,7 +253,10 @@ def run_update_all(updates, lc, rc, remote_groups=None, local_cooldowns=None,
     eng.config = types.SimpleNamespace(
         pending_file="/nonexistent", auto_update_all=False,
         disk_warn_auto_cleanup=disk_cleanup, disk_warn_percent=85)
-    eng._t = lambda key, **kw: key
+    # The key and what it was handed: the rollback note's names reach
+    # the summary as a parameter since B18.
+    eng._t = lambda key, **kw: " ".join(
+        [key] + [f"{k}={v}" for k, v in sorted(kw.items())])
     waits = []
     eng._sleep = waits.append
     batches, sent, removed = [], [], []
@@ -390,7 +396,7 @@ checks["a remote head that rolls back has its dependents kicked there"] = (
 checks["…and nothing of it is restarted or awaited locally"] = (
     lc.restarted == [] and lc.healthy == [])
 checks["…and the summary says the dependents were kicked"] = (
-    len(sent) == 2 and "head rollback — dependents kicked" in sent[-1]
+    len(sent) == 2 and "🔁 res_head_rollback names=" in sent[-1]
     and "`sidecar`" in sent[-1])
 
 # The proactive prune of a full local disk ran once per "Update all"

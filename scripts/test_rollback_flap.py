@@ -2545,6 +2545,10 @@ for _how, _make, _lost in (
                              ("kill", "web"): "lost"}), True)):
     _ok, _en_msg, _ = _dep(_make())
     _detail = str(_en_msg)[len(_P15):].split(" — the host stopped")[0]
+    # Since B18 the stop's own words are German too ("kill failed: …",
+    # "stop+kill both failed: …"); what the CLI said stays as it was.
+    _detail = _de15("upd_kill_failed" if _lost else "upd_stop_kill_failed",
+                    detail=_detail.split(": ", 1)[-1])
     d = _make()
     _ok, _msg, _kept = _dep(d, lang="de")
     _want = (_de15("dependent_stop_noanswer", detail=_detail, name="web",

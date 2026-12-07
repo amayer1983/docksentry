@@ -45,7 +45,7 @@ def telegram(r, t, display=None):
                      "cleanup_attempt_failed"):
             return t(r.why, **dict(r.params))
         if r.why == "rollback":
-            return "🔁 head rollback — dependents kicked: " + r.text
+            return "🔁 " + t("res_head_rollback", names=r.text)
         return r.text
     if r.why == "host_dead":
         # One line for a host that did not answer (F1): UX5's sentence
@@ -62,15 +62,15 @@ def telegram(r, t, display=None):
     name = _named(r, display)
     if r.kind == R.KEPT:
         return t(f"update_held_{r.why}", name=name)
+    # The glyph stays out of the sentence: it is what the closing line
+    # counts by (`update_result.outcome`), in every language.
     if r.kind == R.SKIPPED:
-        return (f"⏭ {name}: skipped (group `{r.param('group')}` "
-                f"aborted earlier)")
+        return "⏭ " + t("res_skipped", name=name, group=r.param("group"))
     if r.kind == R.HELD:
-        return (f"⏸ {name}: major bump {r.param('old')} → "
-                f"{r.param('new')} — confirmation required")
+        return "⏸ " + t("res_major_held", name=name, old=r.param("old"),
+                        new=r.param("new"))
     if r.why == "host_gone":
-        return (f"❌ {name}: host `{r.param('host')}` is not managed any "
-                f"more — skipped rather than acting on the wrong machine")
+        return "❌ " + t("res_host_gone", name=name, host=r.param("host"))
     return f"{'✅' if r.kind == R.UPDATED else '❌'} {name}: {r.detail}"
 
 

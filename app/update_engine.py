@@ -276,9 +276,17 @@ def _result_line(engine, r):
     asked only when the line needs them. A module function for the
     stand-in `self`s the tests drive the batch with, as `_report_result`
     is."""
+    def t(key, **kw):
+        # A stand-in `engine` without `_t` of its own words them as the
+        # engine does: in `engine.config`'s language, English without
+        # one. Since B18 a skipped, held or host-gone line asks too.
+        own = getattr(engine, "_t", None)
+        if own is None:
+            return UpdateEngine._t(engine, key, **kw)
+        return own(key, **kw)
+
     return result_render.telegram(
-        r, lambda key, **kw: engine._t(key, **kw),
-        lambda entry: engine._display_name(entry))
+        r, t, lambda entry: engine._display_name(entry))
 
 
 def _report_result(engine, name, image, success, detail, source_url=""):
@@ -2878,7 +2886,8 @@ class UpdateEngine:
                     if ok:
                         recreated.append(dep)
                     else:
-                        failed.append((dep, detail or "no reason given"))
+                        failed.append((dep, detail or UpdateEngine._t(
+                            self, "eng_deps_no_reason")))
                         print(f"Failed to recreate netns dependent {dep}: {detail}")
                 else:
                     # Not the container that carries our connection to
@@ -2909,20 +2918,26 @@ class UpdateEngine:
 
         done = recreated + restarted
         ok_str = ", ".join(f"`{d}`" for d in done) if done else "—"
+        # `UpdateEngine._t(self, …)`, not `self._t`: a live procedure
+        # calls this with a bare namespace for `self`, and `_t` reads no
+        # more than `self.config` (English without one).
+        t = lambda key, **kw: UpdateEngine._t(self, key, **kw)  # noqa: E731
+        head = f"`{head_name}`"
         if failed:
             # The failure gets its own lines, above the successes and with
             # the reason attached. It used to be a suffix on the success
             # line — "9 ok (…), failed 1 (…)" — which reads as good news at
             # a glance and was missed for ten days by the person it
             # happened to.
-            lines = [f"❌ `{head_name}` dependents: {len(failed)} FAILED"]
+            lines = ["❌ " + t("eng_deps_failed", head=head, n=len(failed))]
             for name, why in failed:
                 lines.append(f"   • `{name}`: {why}")
             if done:
-                lines.append(f"🔁 {len(done)} ok ({ok_str})")
+                lines.append("🔁 " + t("eng_deps_ok", n=len(done),
+                                      names=ok_str))
             return "\n".join(lines)
-        verb = "recreated/restarted" if recreated else "restarted"
-        return f"🔁 `{head_name}` dependents {verb}: {ok_str}"
+        return "🔁 " + t("eng_deps_recreated" if recreated
+                         else "eng_deps_restarted", head=head, names=ok_str)
 
     @property
     def _batch_cleaned(self):

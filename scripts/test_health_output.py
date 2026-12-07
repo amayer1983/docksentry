@@ -128,8 +128,14 @@ rollback_at = [i for i, l in enumerate(lines)
 after = [r for r in rollback_at if r > probe_at[-1]]
 checks["…and the rollback path reads it first"] = bool(after) and (
     probe_at[-1] < after[0])
+# The label is a translation since B18; both sites ask for it, and in
+# English it reads as it always did.
+import json  # noqa: E402
+_en = json.load(open(os.path.join(os.path.dirname(__file__), "..", "app",
+                                  "lang", "en.json"), encoding="utf-8"))
 checks["the message labels it as the health check"] = (
-    src.count('Health check said:') == 2)
+    src.count("self._t('upd_health_said')") == 2
+    and _en.get("upd_health_said") == "Health check said:")
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

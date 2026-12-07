@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 # helpers (which have no self) can reach the shared backend too.
 import container_backend as _cb
 from update_result import Change as _Change, Detail as _Detail
-from errfmt import clip
+from errfmt import clip, cli_said
 
 
 #: The names Docker Hub answers to. `docker login` writes the legacy v1
@@ -2734,16 +2734,8 @@ class UpdateChecker:
             if not cid and rec.get("rename_sent") is False:
                 return ""
         if cid and got == cid:
-            return (f"`{old_name}` is the container an earlier update of "
-                    f"`{name}` started from, kept for the next start of "
-                    f"Docksentry, so this one stopped before touching "
-                    f"anything. A restart of Docksentry looks at it, or it "
-                    f"needs a hand")
-        return (f"an earlier update of `{name}` kept a note for the next "
-                f"start of Docksentry, and whether `{old_name}` is the "
-                f"container it started from is not known, so this one "
-                f"stopped before touching anything. A restart of Docksentry "
-                f"looks at it, or it needs a hand")
+            return self._t("upd_kept_backup_known", old=old_name, name=name)
+        return self._t("upd_kept_backup_unknown", old=old_name, name=name)
 
     def _drop_kept(self, name, old_name=None):
         """Remove the note an earlier, cut-off update kept for `name` on
@@ -3236,17 +3228,15 @@ class UpdateChecker:
         the rename did not happen; the journal goes, and `name` is
         started again where it ran. No answer, or not that container →
         the note is kept for the next start, which looks again."""
-        later = ("a restart of Docksentry within a day looks again if the "
-                 "host answers by then, after that it needs a look by hand")
+        later = self._t("dependent_rename_noanswer_kept")
         got = self._probe_id(name)
         if not (orig_id and got == orig_id):
             self._keep_inflight(name)
-            return (f" — `{name}` is stopped, as `{name}` or as "
-                    f"`{old_name}`; {later}")
+            return self._t("upd_unrenamed_unknown", name=name, old=old_name,
+                           later=later)
         self._clear_inflight()
         if not ran:
-            return (f" — `{name}` was not renamed and is stopped under its "
-                    f"name, as it was before the update")
+            return self._t("upd_unrenamed_stopped", name=name)
         runs = self._start_and_look(name)
         if runs is None:
             # The start may have reached the daemon. A note for the next
@@ -3254,14 +3244,12 @@ class UpdateChecker:
             self._mark_inflight(name, old_name, image, ran=ran,
                                 rename_sent=False, cid=orig_id)
             self._keep_inflight(name)
-            return (f" — `{name}` was not renamed, but the host did not "
-                    f"answer its start, so whether it runs is not known; "
-                    f"{later}")
+            return self._t("upd_unrenamed_start_unknown", name=name,
+                           later=later)
         if runs is False:
-            return (f" — `{name}` was not renamed, is stopped under its "
-                    f"name and did not start again; it needs a hand")
+            return self._t("upd_unrenamed_not_started", name=name)
         self._drop_kept(name, old_name=old_name)
-        return f" — `{name}` was not renamed and runs again"
+        return self._t("upd_unrenamed_runs", name=name)
 
     def _rollback_words(self, name, old_name, back, failed=False, src=None):
         """How the rollback just run ended — `back`, what it returned, and
@@ -3286,33 +3274,24 @@ class UpdateChecker:
 
         `src`: where the note to keep is (`_keep_inflight`)."""
         end = getattr(self, "_rollback_end", None)
-        later = ("a restart of Docksentry within a day looks again if the "
-                 "host answers by then, after that it needs a look by hand")
+        words = dict(name=name, old=old_name,
+                     later=self._t("dependent_rename_noanswer_kept"))
         if back:
-            return " — rolled back"
+            return self._t("upd_rb_done")
         if end == "not_started":
-            return (f" — rolled back, but `{name}` did not start again; "
-                    f"it needs a hand")
+            return self._t("upd_rb_not_started", **words)
         if end == "none":
-            return f" — not rolled back: there is no `{old_name}` to go back to"
+            return self._t("upd_rb_none", **words)
         self._keep_inflight(name, failed=failed, src=src)
         if end == "start_unanswered":
-            return (f" — rolled back, but the host did not answer its "
-                    f"start, so whether `{name}` runs is not known; {later}")
+            return self._t("upd_rb_start_unanswered", **words)
         if end == "left":
-            return (f" — not rolled back: `{old_name}` could not be put "
-                    f"back as `{name}` and is left stopped; {later}")
+            return self._t("upd_rb_left", **words)
         if end == "rename_unanswered":
-            return (f" — not rolled back: the host did not say whether "
-                    f"`{old_name}` was put back as `{name}`, so it is "
-                    f"stopped, as `{name}` or as `{old_name}`; {later}")
+            return self._t("upd_rb_rename_unanswered", **words)
         if end == "other":
-            return (f" — not rolled back: `{old_name}` is not the container "
-                    f"this update renamed, so nothing was removed or "
-                    f"renamed; {later}")
-        return (f" — not rolled back: the host did not say whether "
-                f"`{old_name}` is there, so nothing was removed or renamed; "
-                f"{later}")
+            return self._t("upd_rb_other", **words)
+        return self._t("upd_rb_unknown", **words)
 
     def _rename_container(self, src, dst, unknown=False):
         """Rename `src` to `dst`. Returns True if it ended up renamed.
@@ -3439,10 +3418,8 @@ class UpdateChecker:
                     raw.lstrip("-").isdigit():
                 b = int(raw)
                 if b >= self.LAYER_WARN_BYTES:
-                    return (f"\n⚠ {b / 1e9:.1f} GB had been written "
-                            f"inside the old container (not in a volume) "
-                            f"— discarded with it. If that was data, it "
-                            f"belongs in a volume.")
+                    return "\n" + self._t("upd_layer_farewell",
+                                           gb=f"{b / 1e9:.1f}")
         except Exception:
             pass
         return ""
@@ -3471,7 +3448,7 @@ class UpdateChecker:
 
         Reads StopTimeout from the inspect data (already-fetched config
         dict if available, otherwise via a fresh inspect call), passes
-        `--time` to `docker stop` so Docker's grace aligns with what we
+        `-t` to `docker stop` so Docker's grace aligns with what we
         expect, and bounds our subprocess wait at `stop_timeout + 30s`
         (or `DOCKER_STOP_TIMEOUT` from config, whichever is larger).
 
@@ -3500,6 +3477,7 @@ class UpdateChecker:
         after a stop.
         """
         self._stop_lost = None
+        self._stop_forced = False
         # Per-container stop timeout in seconds. Default to Docker's own
         # default (10s) when the field is missing.
         stop_timeout = 10
@@ -3538,7 +3516,7 @@ class UpdateChecker:
                 return True, self._stopped_how(name, effective_stop)
             err = clip(r.stderr or "")
             self._debug(f"  Stop failed (rc={r.returncode}): {err}")
-            said = f"{r.stderr or ''}\n{getattr(r, 'stdout', '') or ''}"
+            said = cli_said(r.stderr, getattr(r, "stdout", ""))
             if link_lost(said):
                 # The link refused the stop or dropped it: it may never
                 # have reached the daemon. Straight into the kill, `name`
@@ -3549,18 +3527,17 @@ class UpdateChecker:
                 # → no kill, and the caller keeps a note.
                 runs = self._runs(name)
                 if runs is False:
-                    return True, "stopped"
+                    return True, self._t("upd_stop_stopped")
                 if runs is True:
                     r = self.backend.stop(name, time=effective_stop,
                                           timeout=subprocess_timeout)
                     if r.returncode == 0:
                         return True, self._stopped_how(name, effective_stop)
-                    said = (f"{r.stderr or ''}\n"
-                            f"{getattr(r, 'stdout', '') or ''}")
+                    said = cli_said(r.stderr, getattr(r, "stdout", ""))
                 if runs is None or link_lost(said):
                     self._stop_lost = LinkDropped(clip(said)[:200])
-                    return False, (f"the stop got no answer: "
-                                   f"{clip(said)[:200]}")
+                    return False, self._t("upd_stop_noanswer",
+                                          detail=clip(said)[:200])
             # The daemon's own refusal: the kill below.
         except subprocess.TimeoutExpired:
             self._debug(f"  Stop timed out after {subprocess_timeout}s — escalating to kill")
@@ -3570,8 +3547,8 @@ class UpdateChecker:
         try:
             kill = self.backend.kill(name, timeout=self._lifecycle_timeout())
             if kill.returncode == 0:
-                return True, "killed after stop timeout"
-            full = f"{kill.stderr or ''}\n{getattr(kill, 'stdout', '') or ''}"
+                return True, self._t("upd_stop_killed")
+            full = cli_said(kill.stderr, getattr(kill, "stdout", ""))
             said = (kill.stderr or '').strip()[:120]
             if _not_running(full):
                 # The daemon's own answer: there is nothing to kill. The
@@ -3579,14 +3556,15 @@ class UpdateChecker:
                 # back, so `name` is stopped.
                 self._debug(f"  Kill: {name} is not running — the stop "
                             f"went through")
-                return True, "stopped"
+                return True, self._t("upd_stop_stopped")
             if link_lost(full):
                 self._stop_lost = LinkDropped(clip(full)[:200])
-                return False, f"the kill got no answer: {clip(full)[:200]}"
-            return False, f"stop+kill both failed: {said}"
+                return False, self._t("upd_kill_noanswer",
+                                      detail=clip(full)[:200])
+            return False, self._t("upd_stop_kill_failed", detail=said)
         except subprocess.SubprocessError as e:
             self._stop_lost = e
-            return False, f"kill failed: {e}"
+            return False, self._t("upd_kill_failed", detail=e)
 
     def _stopped_how(self, name, effective_stop):
         """What a stop that answered 0 did. `docker stop` returns success
@@ -3595,9 +3573,11 @@ class UpdateChecker:
         apart. Inspect the real exit code so the recreate can report a
         force-kill instead of a plain ✅ (#62, @NotRetarded)."""
         if self._container_exit_code(name) == 137:
-            return (f"force-killed after {effective_stop}s "
-                    f"(exit 137 — did not stop on SIGTERM)")
-        return "stopped"
+            # Said by this flag, not by a word in the detail: the detail
+            # is in the instance's language now.
+            self._stop_forced = True
+            return self._t("upd_stop_forcekilled", secs=effective_stop)
+        return self._t("upd_stop_stopped")
 
     def _container_exit_code(self, name):
         """The container's last exit code as an int, or None if unreadable.
@@ -3913,14 +3893,14 @@ class UpdateChecker:
         # which vanishes on stop — can still be rebuilt.
         insp = self.backend.run(["inspect", name])
         if insp.returncode != 0:
-            return False, "inspect failed"
+            return False, self._t("upd_dep_inspect_failed")
         try:
             config = json.loads(insp.stdout)[0]
         except (ValueError, IndexError):
-            return False, "inspect parse failed"
+            return False, self._t("upd_dep_inspect_unreadable")
         image = (config.get("Config") or {}).get("Image") or ""
         if not image:
-            return False, "no image in config"
+            return False, self._t("upd_dep_no_image")
         # Never the container that carries our connection to this host
         # (`endpoint_carries`): the stop below would go through it.
         if self.endpoint_carries(name):
@@ -3938,7 +3918,7 @@ class UpdateChecker:
         # Web-only install (delta audit of 3.0).
         held = self._kept_backup(name, old_name)
         if held:
-            msg = f"Not recreated: {held}"
+            msg = self._t("upd_not_recreated", held=held)
             self._save_history(name, image, False, msg)
             return False, msg
         # Nor where its note could not be written (pre-tag audit of 3.0,
@@ -4031,8 +4011,7 @@ class UpdateChecker:
                 self._save_history(name, image, False, msg)
                 return False, msg
             if not got:
-                return False, ("could not rename to " + old_name +
-                               " — container left untouched")
+                return False, self._t("upd_dep_not_renamed", old=old_name)
             renamed = True
 
         cmd = self._build_run_args(config, image, name,
@@ -4076,14 +4055,8 @@ class UpdateChecker:
                 path=note)
             if getattr(self, "_rollback_end", None) == "unknown":
                 self._keep_inflight(name, failed=True, src=note)
-                return False, (
-                    f"{err} — not rolled back: the host did not say "
-                    f"whether `{old_name}` is there, so nothing was removed "
-                    f"or renamed. `{old_name}` should be the original, "
-                    f"stopped, and `{name}` the new one if the run created "
-                    f"it, not started; it needs a hand, and a restart of "
-                    f"Docksentry within a day looks again if the host "
-                    f"answers by then")
+                return False, self._t("upd_dep_rb_unknown", err=err,
+                                      old=old_name, name=name)
             words = self._rollback_words(name, old_name, back, failed=True,
                                          src=note)
             self._clear_inflight(note)
@@ -4704,7 +4677,7 @@ class UpdateChecker:
         # `_do_selfupdate()` helper-container path instead.
         if self._would_kill_self(name):
             self._debug(f"  REFUSED: {name} is this Docksentry container — use /selfupdate")
-            msg = "Refused: this is the running Docksentry container — use /selfupdate (or set AUTO_SELFUPDATE=true)"
+            msg = self._t("upd_refused_self")
             self._save_history(name, image, False, msg)
             return False, msg
 
@@ -4717,9 +4690,7 @@ class UpdateChecker:
         # (#55, @LeeNX).
         try:
             if self.is_monitor_only(name, self.get_container_labels(name)):
-                msg = ("Refused: this container is monitor-only "
-                       "(MONITOR_ONLY_CONTAINERS or docksentry.monitor-only) "
-                       "— Docksentry watches it but never updates it")
+                msg = self._t("upd_refused_monitor")
                 self._debug(f"  REFUSED: {name} is monitor-only")
                 self._save_history(name, image, False, msg)
                 return False, msg
@@ -4730,7 +4701,7 @@ class UpdateChecker:
             # pattern list alone, which needs no daemon call.
             self._debug(f"  monitor-only label check failed ({e}); using patterns only")
             if self.is_monitor_only(name):
-                msg = "Refused: this container is monitor-only"
+                msg = self._t("upd_refused_monitor_short")
                 self._save_history(name, image, False, msg)
                 return False, msg
 
@@ -4963,7 +4934,7 @@ class UpdateChecker:
         pull_grace = int(getattr(self.config, "pull_timeout", 1800) or 1800)
         result = self.backend.run(pull_cmd[1:], timeout=pull_grace)
         if result.returncode != 0:
-            msg = f"Compose pull failed: {clip(result.stderr)}"
+            msg = self._t("upd_compose_pull_failed", err=clip(result.stderr))
             self._save_history(name, image, False, msg)
             return False, msg
 
@@ -5004,7 +4975,7 @@ class UpdateChecker:
         # this reason. Granting more grace must never cost working time.
         result = self.backend.run(up_cmd[1:], timeout=stop_grace + 120)
         if result.returncode != 0:
-            msg = f"Compose up failed: {clip(result.stderr)}"
+            msg = self._t("upd_compose_up_failed", err=clip(result.stderr))
             self._save_history(name, image, False, msg)
             return False, msg
 
@@ -5013,8 +4984,8 @@ class UpdateChecker:
         # previous image (#35) — report that honestly instead of a phantom OK.
         ok, mismatch = self._verify_running_image(name, image)
         if not ok:
-            msg = (f"{mismatch}. "
-                   f"Try `docker compose -p {project} up -d --force-recreate {service}` manually.")
+            msg = self._t("upd_compose_try", mismatch=mismatch,
+                          project=project, service=service)
             self._save_history(name, image, False, msg)
             return False, msg
 
@@ -5033,17 +5004,15 @@ class UpdateChecker:
             tail = self._tail_logs(name, lines=10)
             probe = self._health_output(name)
             if outcome == "crashloop":
-                msg = (f"Update produced a crash-restart loop "
-                       f"({self._state_note(state, health)}) "
-                       f"— left in place (compose)")
+                msg = self._t("upd_crashloop_compose",
+                              state=self._state_note(state, health))
             else:
-                msg = (f"Health check failed "
-                       f"({self._state_note(state, health)}) "
-                       f"— container left in place (compose)")
+                msg = self._t("upd_health_compose",
+                              state=self._state_note(state, health))
             if probe:
-                msg += f"\nHealth check said:\n```\n{probe}\n```"
+                msg += f"\n{self._t('upd_health_said')}\n```\n{probe}\n```"
             if tail:
-                msg += f"\nLast logs:\n```\n{tail}\n```"
+                msg += f"\n{self._t('upd_last_logs')}\n```\n{tail}\n```"
             self._save_history(name, image, False, msg)
             return False, msg
 
@@ -5055,11 +5024,11 @@ class UpdateChecker:
             # logic doesn't skip the rest of the group.
             tail = self._tail_logs(name, lines=10)
             detail = f"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
-            msg = (f"⚠ Updated but still 'starting' after our wait — left in place, "
-                   f"Docker will keep checking. ({detail})")
+            msg = self._t("upd_slow_compose", detail=detail)
             if tail:
-                msg += f"\nLast logs:\n```\n{tail}\n```"
-            self._save_history(name, image, True, f"compose: {detail} (slow start)")
+                msg += f"\n{self._t('upd_last_logs')}\n```\n{tail}\n```"
+            self._save_history(name, image, True, "compose: " + self._t(
+                "upd_slow_start_hist", detail=detail))
             return True, _Detail(msg, self._change(old_created, new_created,
                                                    new_size))
 
@@ -5877,8 +5846,9 @@ class UpdateChecker:
         running_id = self._container_image_id(name)
         if pulled_id and running_id and pulled_id != running_id:
             self._debug(f"  Image mismatch: running {running_id[:19]} != pulled {pulled_id[:19]}")
-            return False, (f"Pulled the new image but {name} is still running the old one "
-                           f"(running {running_id[:19]} != pulled {pulled_id[:19]})")
+            return False, self._t("upd_mismatch", name=name,
+                                  running=running_id[:19],
+                                  pulled=pulled_id[:19])
         return True, ""
 
     @staticmethod
@@ -6208,7 +6178,7 @@ class UpdateChecker:
                 msg = self._t("rate_limit")
                 self._save_history(name, image, False, msg)
                 return False, msg
-            msg = f"Pull failed: {clip(result.stderr)}"
+            msg = self._t("upd_pull_failed", err=clip(result.stderr))
             self._save_history(name, image, False, msg)
             return False, msg
 
@@ -6272,9 +6242,10 @@ class UpdateChecker:
                 # "updated" while dockmox pulled images for containers
                 # that live on another machine entirely (#2). The pull
                 # is reported as what it is: half the job, stopped.
-                return False, (f"Image pulled, but `{name}` could not be "
-                               f"inspected — container NOT updated: "
-                               f"{clip(getattr(inspect_raw, 'stderr', '') or 'no details')}")
+                return False, self._t(
+                    "upd_inspect_failed", name=name,
+                    err=clip(getattr(inspect_raw, "stderr", "")
+                             or self._t("upd_no_details")))
 
             config = json.loads(inspect_raw.stdout)[0]
             ran = bool((config.get("State") or {}).get("Running"))
@@ -6312,7 +6283,7 @@ class UpdateChecker:
             if held:
                 # Written like every other end: a Web-only install has
                 # nothing else to show it with (pre-tag audit of 3.0, P08).
-                msg = f"Not updated: {held}"
+                msg = self._t("upd_not_updated", held=held)
                 self._save_history(name, image, False, msg)
                 # Nothing was rebuilt, so nothing was lost: the compose
                 # fallbacks append the losses note to whatever this
@@ -6331,6 +6302,7 @@ class UpdateChecker:
             # Stop container, respecting its own Config.StopTimeout —
             # see _stop_container() and #11 for the slow-shutdown rationale.
             stop_ok, stop_detail = self._stop_container(name, inspect_config=config)
+            stop_forced = getattr(self, "_stop_forced", False)
             self._debug(f"  Stop {name}: {stop_detail}")
 
             # After stopping, check whether the container still exists.
@@ -6355,8 +6327,8 @@ class UpdateChecker:
                 built = True
                 run = self.backend.run(cmd[1:], timeout=120)
                 if run.returncode != 0:
-                    msg = (f"Container was auto-removed when stopped and the "
-                           f"recreate failed: {clip(run.stderr)}")
+                    msg = self._t("upd_autoremove_failed",
+                                  err=clip(run.stderr))
                     self._save_history(name, image, False, msg)
                     return False, msg
                 self._attach_extra_networks(name, config)
@@ -6369,14 +6341,16 @@ class UpdateChecker:
                 # container in place and report honestly.
                 if outcome in ("unhealthy", "crashloop"):
                     tail = self._tail_logs(name, lines=10)
-                    problem = ("is crash-looping" if outcome == "crashloop"
-                               else "health check failed "
-                                    f"({self._state_note(state, health)})")
-                    msg = (f"⚠ Recreated after auto-remove, but {problem}. No "
-                           f"rollback target exists for a --rm container — "
-                           f"left running. ({detail})")
+                    state_note = self._state_note(state, health)
+                    problem = (self._t("upd_autoremove_loop")
+                               if outcome == "crashloop"
+                               else self._t("upd_autoremove_unhealthy",
+                                            state=state_note))
+                    msg = self._t("upd_autoremove_bad", problem=problem,
+                                  detail=detail)
                     if tail:
-                        msg += f"\nLast logs:\n```\n{tail}\n```"
+                        msg += (f"\n{self._t('upd_last_logs')}"
+                                f"\n```\n{tail}\n```")
                     self._save_history(name, image, False, msg)
                     return False, _Detail(msg, self._change(
                         old_created, new_created, new_size))
@@ -6384,7 +6358,7 @@ class UpdateChecker:
                 if not ok_img:
                     self._save_history(name, image, False, mismatch)
                     return False, mismatch
-                suffix = " (recreated after auto-remove)"
+                suffix = self._t("upd_autoremove_suffix")
                 self._save_history(name, image, True, detail + suffix)
                 self._drop_kept(name)
                 return True, _Detail(f"OK ({detail}){suffix}{layer_note}",
@@ -6416,14 +6390,12 @@ class UpdateChecker:
                     self._mark_inflight(name, f"{name}_old", image, ran=ran,
                                         rename_sent=False, cid=orig_id)
                     self._keep_inflight(name)
-                    return False, (
-                        f"Couldn't stop container: {stop_detail} — the "
-                        f"host stopped answering, so `{name}` may be "
-                        f"stopped or still running; a restart of "
-                        f"Docksentry within a day looks again if the host "
-                        f"answers by then, after that it needs a look by "
-                        f"hand")
-                return False, f"Couldn't stop container: {stop_detail}"
+                    return False, self._t(
+                        "dependent_stop_noanswer", detail=stop_detail,
+                        name=name,
+                        after=self._t("dependent_rename_noanswer_kept"))
+                return False, self._t("dependent_stop_failed",
+                                      detail=stop_detail)
             stopped = True
 
             # Rename old container
@@ -6484,8 +6456,9 @@ class UpdateChecker:
                 # run's backup. Stopping here leaves the container stopped
                 # but intact and recoverable, which beats both.
                 err = clip(getattr(rename, "stderr", "") or "")
-                msg = (f"Couldn't back up the container before recreating: "
-                       f"{err}{self._unrenamed_words(name, old_name, image, ran, orig_id)}")
+                msg = self._t("upd_backup_failed", err=err,
+                              words=self._unrenamed_words(
+                                  name, old_name, image, ran, orig_id))
                 self._save_history(name, image, False, msg)
                 self._rebuild_losses = []
                 return False, msg
@@ -6514,7 +6487,7 @@ class UpdateChecker:
                 self._debug(f"  Run failed: {result.stderr[:300]}")
                 # Rollback: restore old container (safe — see _rollback_to_old)
                 back = self._rollback_to_old(name, old_name)
-                msg = f"Recreate failed: {clip(result.stderr)}"
+                msg = self._t("upd_recreate_failed", err=clip(result.stderr))
                 if not back:
                     msg += self._rollback_words(name, old_name, back,
                                                 failed=True)
@@ -6565,17 +6538,18 @@ class UpdateChecker:
                 # is the common case for the crash-loop path (#63, my
                 # own tika rollback).
                 if outcome == "crashloop":
-                    msg = (f"Update produced a crash-restart loop "
-                           f"({self._state_note(state, health)})"
-                           f"{undo}")
+                    msg = self._t("upd_crashloop",
+                                  state=self._state_note(state, health),
+                                  undo=undo)
                 else:
-                    msg = (f"Health check failed "
-                           f"({self._state_note(state, health)})"
-                           f"{undo}")
+                    msg = self._t("upd_health_failed",
+                                  state=self._state_note(state, health),
+                                  undo=undo)
                 if probe:
-                    msg += f"\nHealth check said:\n```\n{probe}\n```"
+                    msg += (f"\n{self._t('upd_health_said')}"
+                            f"\n```\n{probe}\n```")
                 if tail:
-                    msg += f"\nLast logs:\n```\n{tail}\n```"
+                    msg += f"\n{self._t('upd_last_logs')}\n```\n{tail}\n```"
                 self._save_history(name, image, False, msg)
                 return False, msg
 
@@ -6601,11 +6575,11 @@ class UpdateChecker:
                 # containers pile up (#56, @LeeNX).
                 self.backend.rm(old_name, force=True, timeout=30)
                 detail = f"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
-                msg = (f"⚠ Updated but still 'starting' after our wait — left running. "
-                       f"Docker's own healthcheck will keep checking. ({detail})")
+                msg = self._t("upd_slow", detail=detail)
                 if tail:
-                    msg += f"\nLast logs:\n```\n{tail}\n```"
-                self._save_history(name, image, True, f"{detail} (slow start)")
+                    msg += f"\n{self._t('upd_last_logs')}\n```\n{tail}\n```"
+                self._save_history(name, image, True, self._t(
+                    "upd_slow_start_hist", detail=detail))
                 self._drop_kept(name)
                 return True, _Detail(msg, self._change(old_created,
                                                        new_created, new_size))
@@ -6635,12 +6609,12 @@ class UpdateChecker:
             self._debug(f"  Recreated successfully: {name} (health: {health or 'ok'})")
 
             detail = f"{self._date_detail(old_created, new_created)}, 📦 {new_size}{getattr(self, '_version_arrow', '')}"
-            if "force-killed" in (stop_detail or ""):
+            if stop_forced:
                 # The old container ignored SIGTERM and had to be SIGKILLed
                 # (exit 137). Say so, rather than a bare ✅ that leaves the
                 # user cross-checking an external monitor to find out (#62,
                 # @NotRetarded).
-                detail += " · ⚠️ old container force-killed (ignored SIGTERM)"
+                detail += self._t("upd_forcekilled_note")
             self._save_history(name, image, True, detail)
             self._clear_inflight()
             self._drop_kept(name)
@@ -6689,11 +6663,8 @@ class UpdateChecker:
                 self._mark_inflight(name, f"{name}_old", image, ran=ran,
                                     rename_sent=False, cid=orig_id)
                 self._keep_inflight(name)
-                msg = (f"Error: {clip(e)} — `{name}` is stopped — the host "
-                       f"stopped answering right after the stop; a restart "
-                       f"of Docksentry within a day looks again if the host "
-                       f"answers by then, after that it needs a look by "
-                       f"hand")
+                msg = self._t("upd_err_after_stop", err=clip(e), name=name,
+                              later=self._t("dependent_rename_noanswer_kept"))
                 self._save_history(name, image, False, msg)
                 return False, msg
             if journaled and left and host_lost(e):
@@ -6713,19 +6684,13 @@ class UpdateChecker:
                 # drops the link). And the next start only acts on a note
                 # younger than a day (`recovery.INFLIGHT_TRUST_SECONDS`).
                 if renamed:
-                    where = (f"the host stopped answering after `{name}` was "
-                             f"renamed to `{left}`, so it may be stopped "
-                             f"under that name; a restart of Docksentry "
-                             f"within a day looks again if the host answers "
-                             f"by then, after that it needs renaming back "
-                             f"by hand")
+                    where = self._t("upd_err_left_renamed", name=name,
+                                    left=left)
                 else:
-                    where = (f"`{name}` is stopped, as `{name}` or as "
-                             f"`{left}` — the host did not answer to say "
-                             f"which; a restart of Docksentry within a day "
-                             f"looks again if the host answers by then, "
-                             f"after that it needs a look by hand")
-                msg = f"Error: {clip(e)} — {where}"
+                    where = self._t(
+                        "upd_err_left_unknown", name=name, left=left,
+                        later=self._t("dependent_rename_noanswer_kept"))
+                msg = self._t("upd_err_where", err=clip(e), where=where)
                 self._keep_inflight(name)
                 self._save_history(name, image, False, msg)
                 return False, msg
@@ -6751,21 +6716,18 @@ class UpdateChecker:
                 self._mark_inflight(name, f"{name}_old", image, ran=ran,
                                     rename_sent=False, cid=orig_id)
                 self._keep_inflight(name)
-                older = (f", and the `{name}_old` there is an older "
-                         f"container, left as it is" if end == "other"
-                         else "")
-                msg = (f"Error: {clip(e)} — `{name}` is stopped under its "
-                       f"name: the rename to `{name}_old` did not go "
-                       f"through{older}; a restart of Docksentry within a "
-                       f"day looks again if the host answers by then, "
-                       f"after that it needs a look by hand")
+                older = (self._t("upd_err_older", name=name)
+                         if end == "other" else "")
+                msg = self._t("upd_err_not_renamed", err=clip(e), name=name,
+                              older=older,
+                              later=self._t("dependent_rename_noanswer_kept"))
                 self._save_history(name, image, False, msg)
                 return False, msg
             if journaled and end not in (None, "none"):
                 # Rolled back, or not, or only half: said as it ended,
                 # with the note kept where the next start must look.
-                msg = (f"Error: {clip(e)}"
-                       f"{self._rollback_words(name, f'{name}_old', back)}")
+                msg = (self._t("upd_error", err=clip(e))
+                       + self._rollback_words(name, f"{name}_old", back))
                 self._save_history(name, image, False, msg)
                 if end in ("restored", "not_started"):
                     # Nothing left for the next start to look at.
@@ -6773,4 +6735,4 @@ class UpdateChecker:
                 return False, msg
             self._save_history(name, image, False, clip(e))
             self._clear_inflight()
-            return False, f"Error: {clip(e)}"
+            return False, self._t("upd_error", err=clip(e))

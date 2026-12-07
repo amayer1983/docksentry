@@ -735,7 +735,7 @@ def _stop_old(config, run, mine, old):
     had_marker, put_back = _keep_exit_marker(config)
     stopped = False
     try:
-        r = run(["stop", "--time", str(wait), old], timeout=wait + 30)
+        r = run(["stop", "-t", str(wait), old], timeout=wait + 30)
         stopped = getattr(r, "returncode", 1) == 0
         if not stopped:
             print(f"Single-instance check: the daemon would not stop {old}: "

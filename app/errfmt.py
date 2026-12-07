@@ -68,3 +68,21 @@ def human(err, t=None):
             return t("error_timed_out", seconds=secs)
         return f"no answer within {secs} seconds"
     return clip(err)
+
+
+#: The CLI's own note about a flag it has renamed. Docker 29.5.3 prints
+#: "Flag --time has been deprecated, use --timeout instead" on stdout
+#: for `stop --time` (measured 06.12.2026, stdout and stderr apart), and
+#: a failed stop's detail is stderr and stdout together — so the note
+#: ended up in the message, after the real error. pflag writes it as a
+#: line of its own starting with "Flag --"; nothing else is dropped.
+_DEPRECATED_FLAG = __import__("re").compile(
+    r"^Flag --\S+ has been deprecated\b.*$\n?", __import__("re").M)
+
+
+def cli_said(stderr, stdout=""):
+    """What a CLI call said, stderr then stdout, as the failure details
+    have always joined them — without the CLI's lines about a deprecated
+    flag, which say nothing about why the call failed."""
+    text = f"{stderr or ''}\n{stdout or ''}"
+    return _DEPRECATED_FLAG.sub("", text)

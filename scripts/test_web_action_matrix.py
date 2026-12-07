@@ -5643,7 +5643,7 @@ EXPECTED = {
                 'out': ['<log>   Stop web: effective_stop=60s, subprocess=90s',
                         '<log> Lifecycle stop web: 🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10, inspect --format t=5, stop --time t=90, '
+                                   '--format t=10, inspect --format t=5, stop -t t=90, '
                                    'inspect --format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
@@ -5655,7 +5655,7 @@ EXPECTED = {
                 'out': ['<log>   Stop web: effective_stop=60s, subprocess=90s',
                         '<log> Lifecycle stop web: 🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10, inspect --format t=5, stop --time t=90, '
+                                   '--format t=10, inspect --format t=5, stop -t t=90, '
                                    'inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
@@ -5667,7 +5667,7 @@ EXPECTED = {
                 'out': ['<log>   Stop web: effective_stop=60s, subprocess=90s',
                         '<log> Lifecycle stop web: 🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10, inspect --format t=5, stop --time t=90, '
+                                   '--format t=10, inspect --format t=5, stop -t t=90, '
                                    'inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
@@ -5679,7 +5679,7 @@ EXPECTED = {
                 'http': '303 | Location: /container/web',
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120'}}],
+                                   '-t t=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "web"}, "source": "web", "target": '
@@ -5690,7 +5690,7 @@ EXPECTED = {
                 'http': '303 | Location: /container/web',
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120'}}],
+                                   '-t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "web"}, "source": "web", "target": '
@@ -5701,7 +5701,7 @@ EXPECTED = {
                 'http': '303 | Location: /container/web',
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '--time t=120'}}],
+                                   '-t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "web"}, "source": "web", "target": '
@@ -5771,7 +5771,7 @@ EXPECTED = {
                 'http': '303 | Location: /',
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
                 'hosts': {'local': 'inspect --format t=5',
-                          'nas': 'ps -a --format, inspect --format t=5, restart --time '
+                          'nas': 'ps -a --format, inspect --format t=5, restart -t '
                                  't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '

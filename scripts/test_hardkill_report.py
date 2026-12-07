@@ -75,8 +75,13 @@ checks["standalone stop uses max(StopTimeout, floor) = 60s"] = u.backend.stop_ti
 
 # ── source guards: the result note and the compose --timeout ──────────────
 src = open(os.path.join(APP, "update_checker.py"), encoding="utf-8").read()
+# The note is a translation since B18 (test_update_detail_language
+# drives it in all 16); English reads as it always did.
+_en = open(os.path.join(APP, "lang", "en.json"), encoding="utf-8").read()
 checks["recreate result appends the force-kill note"] = (
-    'force-killed' in src and 'old container force-killed' in src)
+    'detail += self._t("upd_forcekilled_note")' in src
+    and '"upd_forcekilled_note": " · ⚠️ old container force-killed '
+        '(ignored SIGTERM)"' in _en)
 checks["compose recreate passes --timeout with the stop grace"] = (
     '"--timeout", str(stop_grace)' in src)
 checks["compose stop_grace comes from docker_stop_timeout"] = (

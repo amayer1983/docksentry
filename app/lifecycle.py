@@ -167,7 +167,7 @@ def _run(action, name, checker, backend):
     elif action == "restart":
         # Graceful stop + start, with a generous timeout: gitlab and
         # gluetun both take their time coming down.
-        argv, timeout, k_ok, k_bad = (["restart", "--time", "30", name], 120,
+        argv, timeout, k_ok, k_bad = (["restart", "-t", "30", name], 120,
                                       "lifecycle_restarted",
                                       "lifecycle_restart_failed")
     else:

@@ -518,11 +518,11 @@ def restarts(be):
 m3 = build(tempfile.mkdtemp())
 post(m3.h, "/api/lifecycle", "name=nas%2Fplex&action=restart")
 checks["lifecycle on a remote row uses that host's backend"] = (
-    restarts(m3.nb) == [("restart", "--time", "30", "plex")])
+    restarts(m3.nb) == [("restart", "-t", "30", "plex")])
 checks["…and leaves the local host alone"] = restarts(m3.lb) == []
 post(m3.h, "/api/lifecycle", "name=db&action=restart")
 checks["lifecycle with no host given stays local"] = (
-    restarts(m3.lb) == [("restart", "--time", "30", "db")]
+    restarts(m3.lb) == [("restart", "-t", "30", "db")]
     and len(restarts(m3.nb)) == 1)
 post(m3.h, "/api/lifecycle", "name=typo%2Fdb&action=restart")
 checks["lifecycle naming an unmanaged host does nothing"] = (
@@ -550,7 +550,7 @@ checks["a stop-protected container is refused in the Web UI too"] = (
     m5b.lc.stopped == [])
 post(m5b.h, "/api/lifecycle", "name=db&action=restart")
 checks["…and restart is still allowed on it"] = (
-    restarts(m5b.lb) == [("restart", "--time", "30", "db")])
+    restarts(m5b.lb) == [("restart", "-t", "30", "db")])
 
 m5c = build(tempfile.mkdtemp())
 m5c.bot.engine._update_lock.acquire()

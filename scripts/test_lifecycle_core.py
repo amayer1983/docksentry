@@ -108,7 +108,7 @@ checks["…and says started"] = o.replies[0].key == "lifecycle_started"
 
 o, be, _ = run("restart", "plex")
 checks["restart is graceful, with a generous timeout"] = (
-    ["restart", "--time", "30", "plex"] in be.calls)
+    ["restart", "-t", "30", "plex"] in be.calls)
 checks["…and says restarted"] = o.replies[0].key == "lifecycle_restarted"
 
 o, _, _ = run("stop", "pl")

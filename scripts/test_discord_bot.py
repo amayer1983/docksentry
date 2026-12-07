@@ -1175,7 +1175,7 @@ lbackend = sreg.get("local").backend
 lbackend.calls.clear()
 out = call("restart", container="web")
 checks["/restart restarts"] = _EN["lifecycle_restarted"].format(name="web") in out
-checks["…with a graceful timeout"] = ["restart", "--time", "30", "web"] in \
+checks["…with a graceful timeout"] = ["restart", "-t", "30", "web"] in \
     lbackend.calls
 out = call("start", container="db")
 checks["/start starts"] = _EN["lifecycle_started"].format(name="db") in out and ["start", "db"] in \

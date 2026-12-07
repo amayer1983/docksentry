@@ -135,7 +135,7 @@ body = srcslice.section(src, "def recreate_dependent", "\n    def ",
 checks["recreate_dependent renames through the safe helper"] = (
     body is not None and "self._rename_container(name, old_name" in body)
 checks["…and returns a reason instead of throwing"] = (
-    body is not None and "could not rename to" in body)
+    body is not None and 'self._t("upd_dep_not_renamed"' in body)
 
 # ── a dependent left as <name>_old heals itself ─────────────────────
 d = Daemon(present={"gluetun-nzbhydra2_old"})

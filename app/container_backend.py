@@ -249,10 +249,15 @@ class ContainerBackend:
     # them byte-faithful. The argv is identical either way.
 
     def stop(self, name, *, time=None, timeout=None):
-        """`docker stop [--time N] NAME`. Text mode — callers read stderr."""
+        """`docker stop [-t N] NAME`. Text mode — callers read stderr.
+
+        `-t`, the one spelling every CLI measured takes for stop and
+        restart: docker 29.5.3 prints "Flag --time has been deprecated"
+        for `--time`, and `--timeout` is an unknown flag to docker 17.03,
+        20.10 and 23.0 and to `podman restart` (measured 06.12.2026)."""
         args = ["stop"]
         if time is not None:
-            args += ["--time", str(time)]
+            args += ["-t", str(time)]
         args.append(name)
         return self.run(args, timeout=timeout)
 
@@ -269,10 +274,11 @@ class ContainerBackend:
         return self.run(["start", name], timeout=timeout, text=text)
 
     def restart(self, name, *, time=None, timeout=None):
-        """`docker restart [--time N] NAME`. Text mode — callers read stderr."""
+        """`docker restart [-t N] NAME`, `-t` as for `stop`. Text mode —
+        callers read stderr."""
         args = ["restart"]
         if time is not None:
-            args += ["--time", str(time)]
+            args += ["-t", str(time)]
         args.append(name)
         return self.run(args, timeout=timeout)
 

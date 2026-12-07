@@ -3564,28 +3564,28 @@ EXPECTED = {
         raised=None),
     ('multi', '/restart web'): dict(
         out=['🔁 `web` restarted.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart --time t=120'},
+        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web'): dict(
         out=['🔁 `web` restarted.'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart --time t=120'},
+        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120'},
         events=[],
         raised=None),
     ('multi', '/restart web*'): dict(
         out=['*restart — 2 match(es) for* `web*`*:*\n🔁 `web` restarted.\n🔁 `webdav` restarted.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart --time t=120, inspect --format t=5, restart --time t=120'},
+        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web*'): dict(
         out=['*restart — 2 match(es) for* `web*`*:*\n🔁 `web` restarted.\n🔁 `webdav` restarted.'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart --time t=120, inspect --format t=5, restart --time t=120'},
+        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('multi', '/restart web @nas'): dict(
         out=['🔁 `web` restarted. @nas'],
         hosts={'local': 'inspect --format t=5',
-               'nas': 'ps -a --format, inspect --format t=5, restart --time t=120'},
+               'nas': 'ps -a --format, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web @nas'): dict(
@@ -3597,11 +3597,11 @@ EXPECTED = {
         out=['🔁 `web` restarted.',
              '🔁 `web` restarted. @nas',
              '🔁 `web` restarted. @flaky'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart --time t=120, inspect --format t=5 ×2',
-               'nas': 'ps -a --format, inspect --format t=5, restart --time t=120',
+        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120, inspect --format t=5 ×2',
+               'nas': 'ps -a --format, inspect --format t=5, restart -t t=120',
                'dead': 'ps -a --format',
                'refused': 'ps -a --format',
-               'flaky': 'ps -a --format, inspect --format t=5, restart --time t=120'},
+               'flaky': 'ps -a --format, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web @all'): dict(
@@ -3662,7 +3662,7 @@ EXPECTED = {
     ('multi', '/restart @NAS web'): dict(
         out=['🔁 `web` restarted. @nas'],
         hosts={'local': 'inspect --format t=5',
-               'nas': 'ps -a --format, inspect --format t=5, restart --time t=120'},
+               'nas': 'ps -a --format, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart @NAS web'): dict(
@@ -3672,7 +3672,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/restart web\t @local  '): dict(
         out=['🔁 `web` restarted.'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart --time t=120'},
+        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web\t @local  '): dict(

@@ -2397,12 +2397,13 @@ def core_checks():
     want = {
         "updated": "✅ [web](https://example.org/web) @nas: OK (x)",
         "failed": "❌ `db`: boom",
-        "skipped": "⏭ [web](https://example.org/web) @nas: skipped "
-                   "(group `g1` aborted earlier)",
-        "held": "⏸ [web](https://example.org/web) @nas: major bump 16 → "
-                "17 — confirmation required",
-        "host_gone": "❌ `db`: host `gone` is not managed any more — "
-                     "skipped rather than acting on the wrong machine",
+        # B18: these three and the rollback note are translated; the
+        # glyph stays in front, outside the sentence.
+        "skipped": "⏭ <res_skipped group=g1 name=[web](https://example."
+                   "org/web) @nas>",
+        "held": "⏸ <res_major_held name=[web](https://example.org/web) "
+                "@nas new=17 old=16>",
+        "host_gone": "❌ <res_host_gone host=gone name=`db`>",
         "kept": "<update_held_pinned_label name=[web](https://example.org/"
                 "web) @nas>",
         "enospc": "<cleanup_enospc host=nas message=freed>",
@@ -2410,7 +2411,7 @@ def core_checks():
                    "threshold=85>",
         "attempt": "<cleanup_attempt_failed error=e>",
         "dependents": "🔁 `h` dependents restarted: `d`",
-        "rollback": "🔁 head rollback — dependents kicked: ❌ x",
+        "rollback": "🔁 <res_head_rollback names=❌ x>",
     }
     got = {
         "updated": tg(R.of_update(web, True, R.Detail("OK (x)", ch))),
@@ -2430,6 +2431,24 @@ def core_checks():
     for k in want:
         add(f"Telegram words: {k}", got[k] == want[k],
             f"got {got[k]!r}")
+    # …and in English they read as they always did.
+    from i18n import get_translator
+    en = get_translator("en")
+    for k, res, line in (
+            ("skipped", R.about(web, R.SKIPPED, "group_aborted", group="g1"),
+             "⏭ [web](https://example.org/web) @nas: skipped (group `g1` "
+             "aborted earlier)"),
+            ("held", R.about(web, R.HELD, "major", old="16", new="17"),
+             "⏸ [web](https://example.org/web) @nas: major bump 16 → 17 — "
+             "confirmation required"),
+            ("host_gone", R.about(old, R.FAILED, "host_gone", host="gone"),
+             "❌ `db`: host `gone` is not managed any more — skipped rather "
+             "than acting on the wrong machine"),
+            ("rollback", R.note("rollback", name="h", text="❌ x"),
+             "🔁 head rollback — dependents kicked: ❌ x")):
+        got_en = _try(render.telegram, res, en)
+        add(f"Telegram words in English: {k}", got_en == line,
+            f"got {got_en!r}")
     seen = []
     named = tg(R.of_update(web, True, "OK"),
                display=lambda e: (seen.append(dict(e)), "NAME")[1])
