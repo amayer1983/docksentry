@@ -3457,8 +3457,44 @@ GUARDED = [
 
     ("Telegram's update_skip button runs its own method, not update_all's",
      "app/telegram_bot.py",
-     '        (lambda self, data: data == "update_skip", "_cb_update_skip"),\n',
-     '        (lambda self, data: data == "update_skip", "_cb_update_all"),\n',
+     '         "_cb_update_skip"),\n',
+     '         "_cb_update_all"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("the Manual button under an update message carries that message's token",
+     "app/telegram_bot.py",
+     '             "callback_data": f"update_skip:{token}"}\n',
+     '             "callback_data": "update_skip"}\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Manual with a token is routed to the skip method",
+     "app/telegram_bot.py",
+     '                       or data.startswith("update_skip:"),\n',
+     '                       or data.startswith("update_skipX:"),\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("Manual removes exactly the entries of the message it sits under",
+     "app/telegram_bot.py",
+     '                self._remove_from_pending([pending_key(u) for u in snap])\n',
+     '                self._remove_from_pending([])\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("the Stop button under /status asks before it stops",
+     "app/telegram_bot.py",
+     '        if action == "stop":\n            # A stop asks first, exactly as the typed /stop does (B6):\n',
+     '        if action == "stopX":\n            # A stop asks first, exactly as the typed /stop does (B6):\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("the Stop button under /status says why it refuses before it asks",
+     "app/telegram_bot.py",
+     '            self._emit(outcome)\n            if outcome.fatal is None and work:\n                self._offer_stop(target, target,\n',
+     '            if outcome.fatal is None and work:\n                self._offer_stop(target, target,\n',
+     "test_telegram_callback_matrix.py"),
+
+    ("the question under the Stop button is the asker's own",
+     "app/telegram_bot.py",
+     '                                     "stop", work, partial=target),\n                                 asker=user_id)\n',
+     '                                     "stop", work, partial=target),\n                                 asker=None)\n',
      "test_telegram_callback_matrix.py"),
 
     ("Telegram's update_one button runs its own method, not update_all's",

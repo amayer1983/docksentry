@@ -138,8 +138,8 @@ try:
         and [u["name"] for u in bot._update_snapshots.get(tok) or []]
         == names[:3]
         and last[0]["text"] == t("update_all_btn"))
-    checks["…and Manual still says update_skip"] = (
-        len(last) == 2 and last[1].get("callback_data") == "update_skip"
+    checks["…and Manual carries the same snapshot as Update all"] = (
+        len(last) == 2 and last[1].get("callback_data") == f"update_skip:{tok}"
         and last[1]["text"] == t("manual_btn"))
 
     # ── a tap marks the button in its row, the partner stays beside it ─

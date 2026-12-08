@@ -153,6 +153,26 @@ SCENARIOS = [
      [("notify", None), ("lock",), ("mark_updating", "web"),
       ("tap", "update_all:<tok>"), ("unlock",)]),
     ("update_skip", [("notify", None), ("tap", "update_skip")]),
+    # B3: the button carries the token of the message it sits under, and
+    # the tap removes exactly that message's entries. The bare form above
+    # is a message from before the token and keeps its old reading.
+    # The reading before the token, measured on the old code: a tap under a
+    # nas-only message removed the local entries and left nas's.
+    ("update_skip bare, nas message", [("notify", ["nas"]),
+                                       ("tap", "update_skip")]),
+    ("update_skip token, whole queue", [("notify", None),
+                                        ("tap", "update_skip:1")]),
+    ("update_skip token, nas message", [("notify", ["nas"]),
+                                        ("tap", "update_skip:1")]),
+    ("update_skip token, local message", [("notify", ["local"]),
+                                          ("tap", "update_skip:1")]),
+    ("update_skip token, newer entry stays",
+     [("notify", ["local"]), ("add_pending", "db", "postgres:16", "local"),
+      ("tap", "update_skip:1")]),
+    ("update_skip token, unknown", [("tap", "update_skip:7")]),
+    ("update_skip token, unreadable file",
+     [("notify", None), ("raw_pending", m.Q6_FILES[_CUT]),
+      ("tap", "update_skip:1")]),
     # ── update one ──────────────────────────────────────────────────
     ("update_one:web", [("notify", None), ("tap", "update_one:web")]),
     ("update_one:nas/web", [("notify", None), ("tap", "update_one:nas/web")]),
@@ -240,6 +260,18 @@ SCENARIOS = [
                                 ("tap", "reject_major:gone/web")]),
     # ── lifecycle / groups / leftovers ──────────────────────────────
     ("lifecycle:stop:web", [("tap", "lifecycle:stop:web")]),
+    # B6: the button under /status asks like a typed /stop.
+    ("lifecycle:stop:web confirmed", [("tap", "lifecycle:stop:web"),
+                                      ("tap", "stop_go:<tok>")]),
+    ("lifecycle:stop:web cancelled", [("tap", "lifecycle:stop:web"),
+                                      ("tap", "stop_cancel"),
+                                      ("tap", "stop_go:<tok>")]),
+    ("lifecycle:stop:web foreign", [("tap", "lifecycle:stop:web"),
+                                    ("tap", "stop_go:<tok>", OTHER),
+                                    ("tap", "stop_go:<tok>")]),
+    ("lifecycle:stop:web protected", [("type", "/protect web"),
+                                      ("tap", "lifecycle:stop:web")]),
+    ("lifecycle:stop:nosuch", [("tap", "lifecycle:stop:nosuch")]),
     ("lifecycle:restart:web", [("tap", "lifecycle:restart:web")]),
     ("lifecycle:bad:web", [("tap", "lifecycle:bad:web")]),
     ("lifecycle:stop", [("tap", "lifecycle:stop")]),
@@ -798,7 +830,7 @@ _Q16_GLOB_NOTE = ("Only containers already known to have an update were "
 #: to a row, no size).
 _Q16_MULTI_KB = ("[🔄 web→update_one:web | 🔄 web @nas→"
                  "update_one:nas/web] [🚀 Update all→update_all:1 | ✋ "
-                 "Manual→update_skip]")
+                 "Manual→update_skip:1]")
 
 
 def _q16_spec():
@@ -992,12 +1024,98 @@ def q16_checks():
     return results
 
 
+#: B3 and B6, written by hand before the change. "I'll do it myself"
+#: removes exactly the entries of the message it sits under (the token in
+#: the button is that message's snapshot); the button under /status asks
+#: like a typed /stop, refusals first, and only the answer stops.
+def b3_checks():
+    results = []
+    want = {  # row → the pending file afterwards, on a multi host
+        "update_skip token, whole queue": None,
+        "update_skip token, nas message": ["web@local"],
+        "update_skip token, local message": ["web@nas"],
+        "update_skip token, newer entry stays": ["web@nas", "db@local"],
+        "update_skip token, unknown": ["web@local", "web@nas"],
+    }
+    for name, pend in want.items():
+        rec, esc = run_scenario("multi", _STEPS[name])
+        results.append((
+            f"B3 [multi] {name}: pending afterwards {pend!r}",
+            rec["state"]["pending"] == pend and not esc
+            and rec["steps"][-1]["raised"] is None,
+            f"state {rec['state']['pending']!r}"))
+    rec, esc = run_scenario("multi", _STEPS["update_skip token, nas message"])
+    notice = rec["steps"][0]["out"][0]
+    results.append((
+        "B3 [multi] the button carries the message's token",
+        "Manual→update_skip:1]" in notice, notice[-60:]))
+    rec, esc = run_scenario("multi", _STEPS["update_skip token, unreadable file"])
+    results.append((
+        "B3 [multi] an unreadable pending file is left as it was",
+        rec["state"]["pending"] == "unreadable: " + repr(m.Q6_FILES[_CUT]),
+        f"state {rec['state']['pending']!r}"))
+    rec, esc = run_scenario("multi", _STEPS["update_skip bare, nas message"])
+    results.append((
+        "B3 [multi] the bare button from an older message reads as before "
+        "(local entries go)",
+        rec["state"]["pending"] == ["web@nas"], f"{rec['state']['pending']!r}"))
+    return results
+
+
+def b6_checks():
+    results = []
+    for setup in m.SETUPS:
+        rec, esc = run_scenario(setup, _STEPS["lifecycle:stop:web"])
+        st = rec["steps"][0]
+        results.append((
+            f"B6 [{setup}] the Stop button asks and stops nothing",
+            rec["state"]["stops"] == 1
+            and "stop -t" not in str(st["hosts"]),
+            f"hosts {st['hosts']!r}, stops {rec['state']['stops']}"))
+        results.append((
+            f"B6 [{setup}] the question has the typed /stop's buttons",
+            "stop_go:<tok>" in " ".join(st["out"])
+            and "stop_cancel" in " ".join(st["out"]), f"{st['out']!r}"))
+        for name in ("lifecycle:stop:web protected",
+                     "lifecycle:stop:nosuch"):
+            rec, esc = run_scenario(setup, _STEPS[name])
+            results.append((
+                f"B6 [{setup}] {name}: refused before any question",
+                rec["state"]["stops"] == 0
+                and "stop_go" not in " ".join(rec["steps"][-1]["out"]),
+                f"{rec['steps'][-1]['out']!r}"))
+        rec, esc = run_scenario(setup, _STEPS["lifecycle:stop:web confirmed"])
+        results.append((
+            f"B6 [{setup}] the answer stops it, once",
+            "stop -t" in str(rec["steps"][1]["hosts"].get("local"))
+            and "stop -t" not in str(rec["steps"][0]["hosts"]),
+            f"{rec['steps'][1]['hosts']!r}"))
+        rec, esc = run_scenario(setup, _STEPS["lifecycle:stop:web cancelled"])
+        results.append((
+            f"B6 [{setup}] Cancel stops nothing",
+            all("stop -t" not in str(s["hosts"]) for s in rec["steps"]),
+            f"{[s['hosts'] for s in rec['steps']]!r}"))
+        rec, esc = run_scenario(setup, _STEPS["lifecycle:stop:web foreign"])
+        results.append((
+            f"B6 [{setup}] somebody else's answer stops nothing; the asker's does",
+            "stop -t" not in str(rec["steps"][1]["hosts"])
+            and "stop -t" in str(rec["steps"][2]["hosts"].get("local")),
+            f"{[s['hosts'] for s in rec['steps']]!r}"))
+        rec, esc = run_scenario(setup, _STEPS["lifecycle:restart:web"])
+        results.append((
+            f"B6 [{setup}] restart still goes at once",
+            "restart -t" in str(rec["steps"][0]["hosts"].get("local")),
+            f"{rec['steps'][0]['hosts']!r}"))
+    return results
+
+
 def check():
     failed = 0
     for label, ok in trap_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
-    for label, ok, detail in q6_checks() + q16_checks():
+    for label, ok, detail in q6_checks() + q16_checks() + b3_checks() \
+            + b6_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         if not ok:
             print(f"      → {detail}")
@@ -1859,7 +1977,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -1897,7 +2015,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -1939,7 +2057,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2002,7 +2120,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -2049,7 +2167,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web @nas→update_one:nas/web | 🔄 '
                         'web→update_one:web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2123,7 +2241,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) 👑 '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -2179,7 +2297,7 @@ EXPECTED = {
                         'v1.0.0 → v1.1.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🔄 web @dead→update_one:dead/web] [🚀 '
-                        'Update all→update_all:1 | ✋ Manual→update_skip]'],
+                        'Update all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5',
                           'dead': 'inspect --format t=10, inspect --format t=5 ×2'},
@@ -2274,7 +2392,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.0.0 → v1.1.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@dead→update_one:dead/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
                                    '--format t=10, inspect --format t=5'},
                 'events': [],
@@ -2342,7 +2460,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.0.0 → v1.1.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🔄 web @gone→update_one:gone/web] [🚀 '
-                        'Update all→update_all:1 | ✋ Manual→update_skip]'],
+                        'Update all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
                                    '--format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
@@ -2440,7 +2558,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.0.0 → v1.1.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@gone→update_one:gone/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
                                    '--format t=10, inspect --format t=5'},
                 'events': [],
@@ -2530,7 +2648,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2559,7 +2677,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -2588,7 +2706,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2644,7 +2762,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -2721,7 +2839,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2755,7 +2873,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -2793,7 +2911,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2817,7 +2935,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -2829,6 +2947,328 @@ EXPECTED = {
                 'events': [],
                 'raised': None}],
      'state': {'pending': None,
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'update_skip bare, nas message'): {'steps': [{'do': "notify ['nas']",
+                'out': ['🔄 *1 update* · `nas`\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:nas/web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'nas': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'update_skip bare, nas message'): {'steps': [{'do': "notify ['nas']",
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': None,
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'update_skip token, whole queue'): {'steps': [{'do': 'notify None',
+                'out': ['🔄 *2 updates*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
+                        '• [web](https://github.com/example/web/releases/latest) @nas '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
+                          'nas': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': None,
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'update_skip token, whole queue'): {'steps': [{'do': 'notify None',
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': None,
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'update_skip token, nas message'): {'steps': [{'do': "notify ['nas']",
+                'out': ['🔄 *1 update* · `nas`\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:nas/web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'nas': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'update_skip token, nas message'): {'steps': [{'do': "notify ['nas']",
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'update_skip token, local message'): {'steps': [{'do': "notify ['local']",
+                'out': ['🔄 *1 update* · `local`\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'update_skip token, local message'): {'steps': [{'do': "notify ['local']",
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': None,
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'update_skip token, newer entry stays'): {'steps': [{'do': "notify ['local']",
+                'out': ['🔄 *1 update* · `local`\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@nas', 'db@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'update_skip token, newer entry stays'): {'steps': [{'do': "notify ['local']",
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['db@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'update_skip token, unknown'): {'steps': [{'do': 'tap update_skip:7',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'update_skip token, unknown'): {'steps': [{'do': 'tap update_skip:7',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'update_skip token, unreadable file'): {'steps': [{'do': 'notify None',
+                'out': ['🔄 *2 updates*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
+                        '• [web](https://github.com/example/web/releases/latest) @nas '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
+                          'nas': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'raw_pending b\'[{"name": "web", "image": "nginx:1.25", "ho\'',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': 'unreadable: b\'[{"name": "web", "image": "nginx:1.25", "ho\'',
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'update_skip token, unreadable file'): {'steps': [{'do': 'notify None',
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'raw_pending b\'[{"name": "web", "image": "nginx:1.25", "ho\'',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': 'unreadable: b\'[{"name": "web", "image": "nginx:1.25", "ho\'',
                'queue': [],
                'stops': 0,
                'restores': 0,
@@ -2861,7 +3301,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2870,7 +3310,7 @@ EXPECTED = {
                 'out': ['<toast> Update web...',
                         '<api> editMessageReplyMarkup  [✅ web→noop | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]',
+                        'Manual→update_skip:1]',
                         '⏳ Updating `web`...',
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
@@ -2890,7 +3330,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -2921,7 +3361,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -2929,7 +3369,7 @@ EXPECTED = {
                {'do': 'tap update_one:nas/web',
                 'out': ['<toast> Update web...',
                         '<api> editMessageReplyMarkup  [🔄 web→update_one:web | ✅ web '
-                        '@nas→noop] [🚀 Update all→update_all:1 | ✋ Manual→update_skip]',
+                        '@nas→noop] [🚀 Update all→update_all:1 | ✋ Manual→update_skip:1]',
                         '⏳ Updating `web @nas`...',
                         '✅ [web](https://github.com/example/web/releases/latest) @nas: '
                         'updated (stand-in)'],
@@ -2949,7 +3389,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -3067,7 +3507,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -3076,7 +3516,7 @@ EXPECTED = {
                 'out': ['<toast> Update web...',
                         '<api> editMessageReplyMarkup  [✅ web→noop | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]',
+                        'Manual→update_skip:1]',
                         '⏳ Updating `web`...',
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
@@ -3088,7 +3528,7 @@ EXPECTED = {
                 'out': ['<toast> Update web...',
                         '<api> editMessageReplyMarkup  [✅ web→noop | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]',
+                        'Manual→update_skip:1]',
                         '⚠️ Container `web` not in update list.'],
                 'hosts': {'local': 'inspect --format t=10'},
                 'events': [],
@@ -3105,7 +3545,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -3215,7 +3655,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -3283,7 +3723,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -3330,7 +3770,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -3359,7 +3799,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -3591,8 +4031,6 @@ EXPECTED = {
                'restores': 0,
                'majors': {},
                'locked': False}},
-    # Q11c, written by hand from the rows before it: the tap runs through
-    # the batch (netns snapshot, cascade, the carried cooldown and group pause).
     ('multi', 'queue drain after a cooldown container'): {'steps': [{'do': 'cooldown local web 60',
                 'out': [],
                 'hosts': {},
@@ -3701,7 +4139,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -3710,7 +4148,7 @@ EXPECTED = {
                 'out': ['<toast> Update web...',
                         '<api> editMessageReplyMarkup  [✅ web→noop | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]',
+                        'Manual→update_skip:1]',
                         '⏳ Updating `web`...',
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
@@ -3735,7 +4173,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},
@@ -4566,10 +5004,50 @@ EXPECTED = {
     # ── lifecycle ───────────────────────────────────────────────────
     # `_cb_lifecycle`: local only; a bad split or action is a toast.
     ('multi', 'lifecycle:stop:web'): {'steps': [{'do': 'tap lifecycle:stop:web',
-                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
+                'out': ['<toast>',
+                        '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10, inspect --format t=5, stop -t t=90, '
-                                   'inspect --format t=5'},
+                                   '--format t=10'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 1,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'lifecycle:stop:web'): {'steps': [{'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 1,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'lifecycle:stop:web confirmed'): {'steps': [{'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Running stop…',
+                        '🟥 `web` stopped.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -4578,11 +5056,195 @@ EXPECTED = {
                'restores': 0,
                'majors': {},
                'locked': False}},
-    ('single', 'lifecycle:stop:web'): {'steps': [{'do': 'tap lifecycle:stop:web',
-                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
+    ('single', 'lifecycle:stop:web confirmed'): {'steps': [{'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10, inspect --format t=5, stop -t t=90, '
-                                   'inspect --format t=5'},
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'lifecycle:stop:web cancelled'): {'steps': [{'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_cancel',
+                'out': ['<toast> Cancelled — nothing was changed.', '<unbutton>'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> ⏳',
+                        'That confirmation has expired or was already used — run the '
+                        'command again if you still want it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'lifecycle:stop:web cancelled'): {'steps': [{'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_cancel',
+                'out': ['<toast> Cancelled — nothing was changed.', '<unbutton>'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> ⏳',
+                        'That confirmation has expired or was already used — run the '
+                        'command again if you still want it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'lifecycle:stop:web foreign'): {'steps': [{'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok> 8',
+                'out': ['<unbutton>',
+                        '<toast> Only the person who ran the command can confirm it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Running stop…',
+                        '🟥 `web` stopped.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'lifecycle:stop:web foreign'): {'steps': [{'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok> 8',
+                'out': ['<unbutton>',
+                        '<toast> Only the person who ran the command can confirm it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'lifecycle:stop:web protected'): {'steps': [{'do': 'type /protect web',
+                'out': ['🛡 `web` is now protected from Stop. Restart still works.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+                'hosts': {'local': 'ps -a --format'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        '🛡 `web` is protected from Stop. Remove the protection first '
+                        '(container detail page in the Web UI, or `/protect web`). Restart '
+                        'still works.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'lifecycle:stop:web protected'): {'steps': [{'do': 'type /protect web',
+                'out': ['🛡 `web` is now protected from Stop. Restart still works.'],
+                'hosts': {'local': 'ps -a --format'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        '🛡 `web` is protected from Stop. Remove the protection first '
+                        '(container detail page in the Web UI, or `/protect web`). Restart '
+                        'still works.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'lifecycle:stop:nosuch'): {'steps': [{'do': 'tap lifecycle:stop:nosuch',
+                'out': ['<toast>', 'Container `nosuch` not found.'],
+                'hosts': {'local': 'ps -a --format'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'lifecycle:stop:nosuch'): {'steps': [{'do': 'tap lifecycle:stop:nosuch',
+                'out': ['<toast>', 'Container `nosuch` not found.'],
+                'hosts': {'local': 'ps -a --format'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local'],
@@ -4765,7 +5427,7 @@ EXPECTED = {
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]'],
+                        'Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
                           'nas': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
@@ -4774,7 +5436,7 @@ EXPECTED = {
                 'out': ['<toast> Update web...',
                         '<api> editMessageReplyMarkup  [✅ web→noop | 🔄 web '
                         '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
-                        'Manual→update_skip]',
+                        'Manual→update_skip:1]',
                         '⏳ Updating `web`...',
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)'],
@@ -4799,7 +5461,7 @@ EXPECTED = {
                         '• [web](https://github.com/example/web/releases/latest) '
                         '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
                         '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
-                        'all→update_all:1 | ✋ Manual→update_skip]'],
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
                 'events': [],
                 'raised': None},

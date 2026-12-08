@@ -3098,7 +3098,8 @@ class TelegramBot:
         keyboard = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
         keyboard.append([
             {"text": self.t("update_all_btn"), "callback_data": f"update_all:{token}"},
-            {"text": self.t("manual_btn"), "callback_data": "update_skip"}
+            {"text": self.t("manual_btn"),
+             "callback_data": f"update_skip:{token}"}
         ])
 
         reply_markup = {"inline_keyboard": keyboard}
@@ -4232,6 +4233,21 @@ class TelegramBot:
         # (The alias is from the one long `_handle_callback`, where
         # `_pending` was the live stop offers.)
         import pending as pending_store
+        # The button carries the token of the message it sits under: it
+        # dismisses exactly that message's entries, whichever host they
+        # belong to. Under a message for nas the bare form removed the
+        # local entries and left nas's (measured, B3). A token that is no
+        # longer known (evicted, or lost to a restart) removes nothing:
+        # which entries it stood for cannot be told any more.
+        if data.startswith("update_skip:"):
+            snap = self._update_snapshots.get(data.split(":", 1)[1])
+            if snap:
+                # `remove` takes the list's lock itself, and leaves a
+                # file it cannot read as it is (Q6).
+                self._remove_from_pending([pending_key(u) for u in snap])
+            return
+        # Bare `update_skip`: a message from before the token still sits
+        # in the chat. It reads as it always did.
         # Read and written under the pending list's lock, as every other
         # writer that merges (F4, A92): measured on a5b226e, a single
         # update's removal that landed between this read and this write
@@ -4312,8 +4328,29 @@ class TelegramBot:
         if action not in ("start", "stop", "restart"):
             self.answer_callback(callback["id"], "Unknown action")
             return
+        import lifecycle
+        core = dict(backend_for=self._backend_for,
+                    checker_for=lambda h: self._checker_for(h, checker),
+                    store_for=self._store_for,
+                    update_running=self.update_running)
+        if action == "stop":
+            # A stop asks first, exactly as the typed /stop does (B6):
+            # the refusals run before the question, and the press of the
+            # answer re-derives everything (`stop_go:`). The button under
+            # /status stopped on the first tap until now.
+            self.answer_callback(callback["id"], "")
+            outcome, work = lifecycle.plan("stop", [None], partial=target,
+                                           **core)
+            self._emit(outcome)
+            if outcome.fatal is None and work:
+                self._offer_stop(target, target,
+                                 lifecycle.confirm_question(
+                                     "stop", work, partial=target),
+                                 asker=user_id)
+            return
         # Drop the buttons so the user can't double-fire while the
-        # action runs.
+        # action runs. (A stop only asks here: its buttons stay, so a
+        # cancelled question leaves Restart and Stop where they were.)
         if msg_id and chat_id:
             self.remove_buttons(chat_id, msg_id)
         self.answer_callback(callback["id"], self.t("lifecycle_running", action=action))
@@ -4321,12 +4358,7 @@ class TelegramBot:
         # bare container name, so a button under a remote container
         # would act on the wrong box. `_build_status_detail` offers
         # no buttons there for the same reason.
-        import lifecycle
-        self._emit(lifecycle.act(
-            action, [None], backend_for=self._backend_for,
-            checker_for=lambda h: self._checker_for(h, checker),
-            store_for=self._store_for, partial=target,
-            update_running=self.update_running))
+        self._emit(lifecycle.act(action, [None], partial=target, **core))
 
     def _cb_restart_deps(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
         # Manual restart-dependents cascade from /groups <name>.
@@ -4368,7 +4400,9 @@ class TelegramBot:
         (lambda self, data: data.startswith("restore_go:"), "_cb_restore_go"),
         (lambda self, data: data == "restart_self", "_cb_restart_self"),
         (lambda self, data: data == "update_all" or data.startswith("update_all:"), "_cb_update_all"),
-        (lambda self, data: data == "update_skip", "_cb_update_skip"),
+        (lambda self, data: data == "update_skip"
+                       or data.startswith("update_skip:"),
+         "_cb_update_skip"),
         (lambda self, data: data.startswith("update_one:"), "_cb_update_one"),
         (lambda self, data: data.startswith("confirm_major:"), "_cb_confirm_major"),
         (lambda self, data: data.startswith("reject_major:"), "_cb_reject_major"),
