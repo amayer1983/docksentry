@@ -1209,15 +1209,19 @@ class ContainerMonitor:
                 # none_on_error tells a failed fetch (None) from a silent
                 # container ("") — reporting a container that simply logged
                 # nothing as "host unreachable" is a false alarm (#63).
-                tail = self.checker._tail_logs(name, lines=40, none_on_error=True)
+                tail, bounded = self.checker._tail_logs_before_death(
+                    name, lines=40, none_on_error=True)
             except Exception:
-                tail = None
+                tail, bounded = None, True
             if tail is None:
                 out.append("(logs unavailable — host unreachable, or the "
                            "container is gone)")
             elif not tail.strip():
                 out.append("(container ran but produced no log output)")
             else:
+                if kind == "crash_restart" and not bounded:
+                    out.append("(could not be cut at the death, so these "
+                               "may be from after the restart)")
                 out.append(tail.strip())
             out.append("")
         return "\n".join(out)
@@ -1310,12 +1314,26 @@ class ContainerMonitor:
                     name, {}).get("health_output", "")
             if probe:
                 msg += f"\nHealthcheck:\n```\n{probe}\n```"
+            # A death alert is built after the restart policy brought the
+            # container back, so the tail is cut at the time it died —
+            # otherwise it shows the fresh start (#66). Where that cannot
+            # be done the label says so rather than passing the lines off
+            # as the ones before the death.
+            bounded = True
             try:
-                tail = self.checker._tail_logs(name, lines=10)
+                if kind == "unhealthy":
+                    tail = self.checker._tail_logs(name, lines=10)
+                else:
+                    tail, bounded = self.checker._tail_logs_before_death(
+                        name, lines=10)
             except Exception:
                 tail = ""
             if tail:
-                msg += f"\nLast logs:\n```\n{tail}\n```"
+                label = ("Last logs (could not be cut at the death, so these "
+                         "may be from after the restart)"
+                         if kind == "crash_restart" and not bounded
+                         else "Last logs")
+                msg += f"\n{label}:\n```\n{tail}\n```"
         self._send(self._deliver, kind, shown, msg)
 
     def _deliver(self, kind, shown, msg):

@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""A crash/restart alert shows the lines before the death (#66).
+
+The alert is built after the restart policy has brought the container
+back, and `docker logs --tail 10` has no notion of time: on a container
+that prints a start-up block, the "Last logs" were the new run's
+start-up (reported by @NotRetarded on 06.12.2026, measured on a
+throwaway container the same way). The tail is now cut at
+`State.FinishedAt`; where that cannot be done, the label says so.
+
+This file is the part that needs no daemon: the alert text, the cut, the
+fallbacks and the argv. `test_death_logs_live.py` runs it against a real
+Docker and a real Podman.
+"""
+import os
+import subprocess
+import sys
+import types
+
+_APP = (os.path.abspath(sys.argv[sys.argv.index("--app") + 1])
+        if "--app" in sys.argv
+        else os.path.join(os.path.dirname(__file__), "..", "app"))
+sys.path.insert(0, _APP)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from container_backend import ContainerBackend              # noqa: E402
+from monitor import ContainerMonitor                         # noqa: E402
+from update_checker import UpdateChecker                     # noqa: E402
+
+checks = {}
+R = types.SimpleNamespace
+
+
+def res(rc=0, out="", err=""):
+    return R(returncode=rc, stdout=out, stderr=err)
+
+
+# ── the death time, in the two formats the runtimes print ────────────────
+S = getattr(UpdateChecker, "_death_stamp", lambda raw: "missing")
+checks["docker FinishedAt: +50 ms, UTC, microseconds"] = (
+    S("2026-12-08T15:36:33.286581889Z") == "2026-12-08T15:36:33.336581Z")
+checks["podman FinishedAt (+0100 CET) is converted to UTC"] = (
+    S("2026-12-08 16:37:21.060577822 +0100 CET")
+    == "2026-12-08T15:37:21.110577Z")
+checks["podman's monotonic suffix does not matter"] = (
+    S("2026-12-08 16:37:21.060577822 +0100 CET m=+12.3")
+    == "2026-12-08T15:37:21.110577Z")
+checks["a container that never died has no cut"] = (
+    S("0001-01-01T00:00:00Z") is None)
+checks["empty and unreadable give no cut"] = (
+    S("") is None and S(None) is None and S("later") is None)
+
+# ── the argv ─────────────────────────────────────────────────────────────
+seen = []
+
+
+class Echo(ContainerBackend):
+    cli_binary = "echo"
+
+    def run(self, args, **kw):
+        seen.append(list(args))
+        return res()
+
+
+try:
+    Echo().logs("web", tail=10, until="2026-12-08T15:36:33.336581Z")
+except TypeError:
+    seen.append(["no until"])
+Echo().logs("web", tail=10)
+checks["logs() passes --until before the name"] = (
+    seen[0] == ["logs", "--tail", "10", "--until",
+                "2026-12-08T15:36:33.336581Z", "web"])
+checks["logs() without until is the old argv"] = (
+    seen[1] == ["logs", "--tail", "10", "web"])
+
+
+# ── _tail_logs_before_death ──────────────────────────────────────────────
+def checker(finished="2026-12-08T15:36:33.286581889Z", inspect_rc=0,
+            until_rc=0, raise_inspect=False):
+    log = []
+
+    def inspect(name, *, fmt=None, timeout=None):
+        log.append(("inspect", name, fmt))
+        if raise_inspect:
+            raise subprocess.SubprocessError("boom")
+        return res(inspect_rc, finished + "\n")
+
+    def logs(name, *, tail=None, timeout=None, until=None):
+        log.append(("logs", name, until))
+        if until is not None and until_rc != 0:
+            return res(until_rc, "", "Error: parsing --until")
+        if until is not None:
+            return res(0, "BEFORE-DEATH\n")
+        return res(0, "BEFORE-DEATH\nNEW-RUN\n")
+
+    u = UpdateChecker.__new__(UpdateChecker)
+    u._backend = R(inspect=inspect, logs=logs)
+    u._collapse_repeats = lambda s: s
+    return u, log
+
+
+u, log = checker()
+text, bounded = u._tail_logs_before_death("web", lines=10)
+checks["cut at the death: text and bounded"] = (
+    text == "BEFORE-DEATH" and bounded is True)
+checks["the cut is asked of the same container, as FinishedAt"] = (
+    log[0] == ("inspect", "web", "{{.State.FinishedAt}}")
+    and log[1] == ("logs", "web", "2026-12-08T15:36:33.336581Z"))
+
+u, log = checker(finished="0001-01-01T00:00:00Z")
+text, bounded = u._tail_logs_before_death("web")
+checks["never died: unbounded tail, reported as not bounded"] = (
+    text == "BEFORE-DEATH\nNEW-RUN" and bounded is False
+    and [x[0] for x in log] == ["inspect", "logs"])
+
+u, log = checker(inspect_rc=1)
+text, bounded = u._tail_logs_before_death("web")
+checks["inspect refused: unbounded fallback"] = (
+    bounded is False and "NEW-RUN" in text)
+
+u, log = checker(raise_inspect=True)
+text, bounded = u._tail_logs_before_death("web")
+checks["inspect raising: unbounded fallback, no exception"] = (
+    bounded is False and "NEW-RUN" in text)
+
+u, log = checker(until_rc=125)
+text, bounded = u._tail_logs_before_death("web")
+checks["--until refused: unbounded fallback, error text not shown"] = (
+    bounded is False and "NEW-RUN" in text and "parsing" not in text)
+
+u, log = checker(until_rc=125)
+checks["--until refused with none_on_error: still the tail"] = (
+    u._tail_logs_before_death("web", none_on_error=True)[0] is not None)
+
+# ── the alert text ───────────────────────────────────────────────────────
+
+
+def monitor(before):
+    m = ContainerMonitor.__new__(ContainerMonitor)
+    m.config = R(monitor_enabled=True, exclude_containers=[])
+    calls = []
+    m.checker = R(
+        label_bool=UpdateChecker.label_bool,
+        _own_container_name=lambda: "docksentry",
+        _tail_logs=lambda name, lines=10: calls.append("plain") or "PLAIN-TAIL",
+        _tail_logs_before_death=lambda name, lines=10, none_on_error=False:
+            calls.append("death") or before,
+    )
+    m._memory_snapshot = lambda top=3: ""
+    m._resources_for = lambda kind, name: {}
+    m.bot = R(update_running=False, t=lambda key, **kw: key,
+              send_message=lambda msg, **kw: m.sent.append(msg),
+              notifier=None)
+    m.sent = []
+    m._calls = calls
+    return m
+
+
+def alert(kind, before):
+    m = monitor(before)
+    m._notify(kind, "web", {"code": 137, "count": 3, "when": "10:00:00"},
+              resources={})
+    return m.sent[-1], m._calls
+
+
+msg, calls = alert("crash_restart", ("OLD-LINES", True))
+checks["crash_restart: tail from before the death, plain label"] = (
+    "\nLast logs:\n```\nOLD-LINES\n```" in msg and calls == ["death"])
+
+msg, calls = alert("crash_restart", ("MIXED", False))
+checks["crash_restart that could not be cut says so"] = (
+    "could not be cut at the death" in msg and "after the restart" in msg
+    and "MIXED" in msg)
+checks["the plain label does not appear when it could not be cut"] = (
+    "\nLast logs:\n" not in msg)
+
+for kind in ("exited", "oom"):
+    msg, calls = alert(kind, ("OLD-LINES", True))
+    checks[f"{kind}: cut at the death too"] = (
+        calls == ["death"] and "OLD-LINES" in msg)
+    msg, calls = alert(kind, ("OLD-LINES", False))
+    checks[f"{kind}: uncut tail keeps the plain label (still stopped)"] = (
+        "\nLast logs:\n" in msg and "could not be cut" not in msg)
+
+msg, calls = alert("unhealthy", ("OLD-LINES", True))
+checks["unhealthy is no death: the tail stays as it was"] = (
+    calls == ["plain"] and "PLAIN-TAIL" in msg)
+
+# ── the mass-death file ──────────────────────────────────────────────────
+m = monitor(("OLD-LINES", True))
+body = m._mass_log_file([("crash_restart", "web", {"code": 137})])
+checks["mass file: cut tail, no warning"] = (
+    "OLD-LINES" in body and "could not be cut" not in body)
+m = monitor(("MIXED", False))
+body = m._mass_log_file([("crash_restart", "web", {"code": 137})])
+checks["mass file: uncut crash_restart carries the warning"] = (
+    "could not be cut" in body and "MIXED" in body)
+m = monitor((None, True))
+body = m._mass_log_file([("exited", "web", {"code": 1})])
+checks["mass file: failed fetch still reads as unreachable"] = (
+    "host unreachable" in body)
+
+failed = [k for k, v in checks.items() if not v]
+for k, v in checks.items():
+    print(f"  {'PASS' if v else 'FAIL'} {k}")
+print("FAIL" if failed else "PASS")
+sys.exit(1 if failed else 0)

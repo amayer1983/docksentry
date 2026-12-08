@@ -41,6 +41,11 @@ def make_monitor(update_running=False, exclude=None):
         _own_container_name=lambda: "docksentry",
         _tail_logs=lambda name, lines=10: "",
     )
+    # The death alerts read the tail through this; the stand-in hands back
+    # whatever `_tail_logs` is currently set to, as an uncut-free tail.
+    m.checker._tail_logs_before_death = (
+        lambda name, lines=10, none_on_error=False:
+        (m.checker._tail_logs(name, lines=lines), True))
     m._memory_snapshot = lambda top=3: ""
     m.bot = types.SimpleNamespace(
         update_running=update_running,
@@ -698,7 +703,9 @@ def main():
     _m = ContainerMonitor.__new__(ContainerMonitor)
     _m.bot = _bot
     _m.config = types.SimpleNamespace(debug=False)
-    _m.checker = types.SimpleNamespace(_tail_logs=lambda n, lines=10: "")
+    _m.checker = types.SimpleNamespace(
+        _tail_logs=lambda n, lines=10: "",
+        _tail_logs_before_death=lambda n, lines=10: ("", True))
     _m.host_name = ""
     _m._label = lambda n: n
     _m._resources_for = lambda kind, name: {}

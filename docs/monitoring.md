@@ -63,6 +63,8 @@ Last logs:
 …
 ```
 
+**The log lines end at the death.** The alert is built after the restart, so the tail is cut at the time the container died (`logs --until`, from `State.FinishedAt`) and shows what led up to it, not the new start-up. Where that cannot be done, the label says the lines may be from after the restart.
+
 **Two moments, and the alert says which is which.** The top lists come from
 the runtime's event stream, so they are the instant of death, while the
 culprit still held the memory. The line about the container itself is read

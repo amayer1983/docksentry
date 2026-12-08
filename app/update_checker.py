@@ -3663,7 +3663,67 @@ class UpdateChecker:
                 return "\n".join(out)
         return ""
 
-    def _tail_logs(self, name, lines=10, *, none_on_error=False):
+    @staticmethod
+    def _death_stamp(raw):
+        """`State.FinishedAt` as an RFC3339 UTC time for `logs --until`.
+
+        Docker writes `2026-12-08T15:36:33.286581889Z`, Podman
+        `2026-12-08 16:37:21.060577822 +0100 CET` (measured; Podman
+        refuses its own string as --until). 50 ms are added: Podman stamps
+        the last line a fraction of a millisecond after FinishedAt
+        (measured 0.6 to 1.2 ms over six runs), and a restart takes longer
+        than that to print anything. None for a container that never died
+        (year 1) or a string I cannot read.
+        """
+        from datetime import timezone
+        raw = (raw or "").strip()
+        m = re.match(r"^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d):(\d\d)"
+                     r"(?:\.(\d+))?\s*(Z|[+-]\d\d:?\d\d)?", raw)
+        if not m or int(m.group(1)) < 1971:
+            return None
+        y, mo, d, h, mi, se = (int(m.group(i)) for i in range(1, 7))
+        us = int((m.group(7) or "0")[:6].ljust(6, "0"))
+        zone = m.group(8) or "Z"
+        try:
+            when = datetime(y, mo, d, h, mi, se, us)
+            if zone != "Z":
+                sign = 1 if zone[0] == "+" else -1
+                digits = zone[1:].replace(":", "")
+                when -= sign * timedelta(hours=int(digits[:2]),
+                                         minutes=int(digits[2:]))
+        except (ValueError, OverflowError):
+            return None
+        when = (when + timedelta(milliseconds=50)).replace(tzinfo=timezone.utc)
+        return when.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+    def _tail_logs_before_death(self, name, lines=10, *, none_on_error=False):
+        """`(text, bounded)`: the log tail up to the container's last death.
+
+        A crash-restart alert is built after the restart, so an unbounded
+        `docker logs --tail` shows the fresh start instead of what led to
+        the death (#66, measured on a throwaway container). `bounded` is
+        False when the death time could not be read or the backend refused
+        `--until` — the caller then says the lines may be from after the
+        restart. The text is what `_tail_logs` returns for the same
+        arguments (None on a failed fetch with none_on_error).
+        """
+        until = None
+        try:
+            r = self.backend.inspect(name, fmt="{{.State.FinishedAt}}",
+                                     timeout=10)
+            if getattr(r, "returncode", 0) == 0:
+                until = self._death_stamp(r.stdout)
+        except (subprocess.SubprocessError, OSError):
+            until = None
+        if until:
+            text = self._tail_logs(name, lines=lines, none_on_error=True,
+                                   until=until)
+            if text is not None:
+                return text, True
+        return self._tail_logs(name, lines=lines,
+                               none_on_error=none_on_error), False
+
+    def _tail_logs(self, name, lines=10, *, none_on_error=False, until=None):
         """Return the last N log lines as a single string, trimmed for
         Telegram. Best-effort — failures return empty string. Used to
         attach diagnostic context to health-check warnings so the user
@@ -3687,7 +3747,11 @@ class UpdateChecker:
             # context reordered out of the sequence it happened in —
             # exactly the wrong thing for a crash report. `backend.logs()`
             # merges them at the pipe, in the order the container wrote.
-            r = self.backend.logs(name, tail=lines, timeout=10)
+            if until is None:
+                r = self.backend.logs(name, tail=lines, timeout=10)
+            else:
+                r = self.backend.logs(name, tail=lines, timeout=10,
+                                      until=until)
             if none_on_error and getattr(r, "returncode", 0) != 0:
                 # A failed fetch (unreachable host, no such container) — not
                 # a silent one. Only surfaced when the caller asked to tell

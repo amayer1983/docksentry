@@ -175,7 +175,7 @@ class ContainerBackend:
         args += self._as_list(images)
         return self.run(args, timeout=timeout)
 
-    def logs(self, name, *, tail=None, timeout=None):
+    def logs(self, name, *, tail=None, timeout=None, until=None):
         """`docker logs [--tail N] NAME`, both streams merged.
 
         A container's output is split across stdout and stderr, and every
@@ -194,6 +194,8 @@ class ContainerBackend:
         args = ["logs"]
         if tail is not None:
             args += ["--tail", str(tail)]
+        if until is not None:
+            args += ["--until", str(until)]
         args.append(name)
         return self.run(args, timeout=timeout, merge_stderr=True)
 

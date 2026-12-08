@@ -90,7 +90,9 @@ def _render(en, kind, name, resources):
         t=lambda key, **kw: en[key].format(**kw),
         send_message=lambda msg, **kw: m.sent.append(msg),
         notifier=None)
-    m.checker = types.SimpleNamespace(_tail_logs=lambda n, lines=10: "")
+    m.checker = types.SimpleNamespace(
+        _tail_logs=lambda n, lines=10: "",
+        _tail_logs_before_death=lambda n, lines=10: ("", True))
     m._latest = {}
     m._notify(kind, name, {"code": 137, "count": 1, "when": "16:14:47"},
               resources)

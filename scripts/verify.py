@@ -20,8 +20,8 @@ noticing. It compares *scope* — which procedures exist and what each one
 asserts — not the pass/skip column, because status is environment-dependent
 and a byte comparison would be permanently red for the wrong reason.
 
-Ten procedures drive a real container runtime: dependents_recreate,
-glob, image_inherit, multihost_live, netns_recreate, podman_live,
+Eleven procedures drive a real container runtime: dependents_recreate,
+death_logs_live, glob, image_inherit, multihost_live, netns_recreate, podman_live,
 protect_stop, reaper, remote_transports, trust_running — the files that
 call `lf.start(`, `lf.daemon_available(` or `lf.require_daemon(`,
 listed 18.11.2026, plus `test_live_fixtures.py`, which drives two of

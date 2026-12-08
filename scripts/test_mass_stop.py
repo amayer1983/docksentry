@@ -55,6 +55,8 @@ def make_monitor(*, mass=True, host_name="dock8520", logs="log tail here"):
         label_bool=UpdateChecker.label_bool,
         _own_container_name=lambda: "docksentry",
         _tail_logs=lambda name, lines=10, none_on_error=False: logs,
+        _tail_logs_before_death=lambda name, lines=10, none_on_error=False:
+            (logs, True),
     )
     m._memory_snapshot = lambda top=3: ""
     m._cpu_snapshot = lambda top=3: ""
