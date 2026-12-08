@@ -86,7 +86,7 @@ def checker(finished="2026-12-08T15:36:33.286581889Z", inspect_rc=0,
         return res(inspect_rc, finished + "\n")
 
     def logs(name, *, tail=None, timeout=None, until=None):
-        log.append(("logs", name, until))
+        log.append(("logs", name, until, tail))
         if until is not None and until_rc != 0:
             return res(until_rc, "", "Error: parsing --until")
         if until is not None:
@@ -105,7 +105,7 @@ checks["cut at the death: text and bounded"] = (
     text == "BEFORE-DEATH" and bounded is True)
 checks["the cut is asked of the same container, as FinishedAt"] = (
     log[0] == ("inspect", "web", "{{.State.FinishedAt}}")
-    and log[1] == ("logs", "web", "2026-12-08T15:36:33.336581Z"))
+    and log[1][:3] == ("logs", "web", "2026-12-08T15:36:33.336581Z"))
 
 u, log = checker(finished="0001-01-01T00:00:00Z")
 text, bounded = u._tail_logs_before_death("web")
@@ -199,6 +199,34 @@ m = monitor((None, True))
 body = m._mass_log_file([("exited", "web", {"code": 1})])
 checks["mass file: failed fetch still reads as unreachable"] = (
     "host unreachable" in body)
+
+# Docker applies --tail before --until: a long new run empties the tail.
+# The stand-in models that; the cut must not ask for a tail.
+def docker_like(old_lines, new_lines):
+    def logs(name, *, tail=None, timeout=None, until=None):
+        allv = ["old%d" % i for i in range(old_lines)] + \
+               ["new%d" % i for i in range(new_lines)]
+        if tail is not None:
+            allv = allv[-tail:]
+        if until is not None:
+            allv = [x for x in allv if x.startswith("old")]
+        return res(0, "".join(x + "\n" for x in allv))
+    u = UpdateChecker.__new__(UpdateChecker)
+    u._backend = R(inspect=lambda name, *, fmt=None, timeout=None:
+                   res(0, "2026-12-08T15:36:33.286581889Z\n"), logs=logs)
+    u._collapse_repeats = lambda s: s
+    return u
+
+
+text, bounded = docker_like(30, 50)._tail_logs_before_death("web", lines=10)
+checks["new run longer than the tail: the old lines are still there"] = (
+    bounded is True and text.splitlines() == ["old%d" % i
+                                              for i in range(20, 30)])
+text, _ = docker_like(3, 50)._tail_logs_before_death("web", lines=10)
+checks["fewer old lines than the tail: all of them"] = (
+    text.splitlines() == ["old0", "old1", "old2"])
+text, _ = docker_like(0, 50)._tail_logs_before_death("web", lines=10)
+checks["the old run printed nothing: empty, not new lines"] = (text == "")
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

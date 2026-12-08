@@ -35,7 +35,11 @@ checks = {}
 if not (lf.daemon_available("docker") or lf.daemon_available("podman")):
     lf.skip("neither docker nor podman is usable here", checks)
 
-SCRIPT = ("if [ -f /tmp/seen ]; then echo NEW-RUN-START; echo NEW-RUN-READY; "
+# The new run prints 30 lines, more than the tail of 10: Docker applies
+# --tail before --until, so a short new run would hide that.
+SCRIPT = ("if [ -f /tmp/seen ]; then echo NEW-RUN-START; "
+          "for i in $(seq 1 30); do echo NEW-RUN-$i; done; "
+          "echo NEW-RUN-READY; "
           "sleep 300; else touch /tmp/seen; echo OLD-LINE-ONE; "
           "echo OLD-LINE-TWO; echo OLD-ERR >&2; sleep 1; echo OLD-LAST; "
           "kill -9 $$; fi")

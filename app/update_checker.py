@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import time
+import types
 import urllib.request
 import urllib.parse
 import re
@@ -3750,8 +3751,16 @@ class UpdateChecker:
             if until is None:
                 r = self.backend.logs(name, tail=lines, timeout=10)
             else:
-                r = self.backend.logs(name, tail=lines, timeout=10,
-                                      until=until)
+                # Docker applies --tail before --until, so a tail here
+                # would return nothing once the restarted run has
+                # printed that many lines (measured, Docker 29.5.3).
+                # Ask for everything up to the death, keep the end here.
+                r = self.backend.logs(name, timeout=10, until=until)
+                if getattr(r, "returncode", 0) == 0:
+                    kept = (r.stdout or "").splitlines(True)[-lines:]
+                    r = types.SimpleNamespace(
+                        returncode=0, stdout="".join(kept),
+                        stderr=r.stderr or "")
             if none_on_error and getattr(r, "returncode", 0) != 0:
                 # A failed fetch (unreachable host, no such container) — not
                 # a silent one. Only surfaced when the caller asked to tell
