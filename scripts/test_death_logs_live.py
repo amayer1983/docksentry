@@ -40,7 +40,8 @@ if not (lf.daemon_available("docker") or lf.daemon_available("podman")):
 SCRIPT = ("if [ -f /tmp/seen ]; then echo NEW-RUN-START; "
           "for i in $(seq 1 30); do echo NEW-RUN-$i; done; "
           "echo NEW-RUN-READY; "
-          "sleep 300; else touch /tmp/seen; echo OLD-LINE-ONE; "
+          "sleep 300; else touch /tmp/seen; "
+          "printf 'weeks ago \\377 byte\\n'; echo OLD-LINE-ONE; "
           "echo OLD-LINE-TWO; echo OLD-ERR >&2; sleep 1; echo OLD-LAST; "
           "kill -9 $$; fi")
 
@@ -70,13 +71,18 @@ def alert_for(cli, backend, name):
     return m.sent[-1]
 
 
-def run_one(cli, backend, label, restart_policy):
+def run_one(cli, backend, label, restart_policy, log_driver=None):
     name = lf.name(f"ds-deathlogs-{cli}")
     lf.rm(name, cli=cli)
     try:
         args = ["run", "-d", "--name", name]
         if restart_policy:
             args.append("--restart=always")
+        if log_driver:
+            # `local` and Podman's journald keep a byte that is not UTF-8
+            # as it is; json-file replaces it. One such byte used to cost
+            # the whole "Last logs" section.
+            args += ["--log-driver", log_driver]
         args += ["docker.io/library/alpine", "sh", "-c", SCRIPT]
         lf.start(args, cli=cli, checks=checks)
         deadline = time.time() + 40
@@ -93,7 +99,7 @@ def run_one(cli, backend, label, restart_policy):
             subprocess.run([cli, "start", name], capture_output=True)
         time.sleep(1.5)       # the new run has printed by now
         raw = subprocess.run([cli, "logs", name], capture_output=True,
-                             text=True)
+                             text=True, errors="replace")
         mixed = (raw.stdout or "") + (raw.stderr or "")
         checks[f"{label}: setup — the plain log holds both runs"] = (
             "NEW-RUN-READY" in mixed and "OLD-LAST" in mixed)
@@ -112,6 +118,8 @@ def run_one(cli, backend, label, restart_policy):
 
 if lf.daemon_available("docker"):
     run_one("docker", DockerBackend(), "docker", True)
+    run_one("docker", DockerBackend(), "docker local driver", True,
+            log_driver="local")
 if lf.daemon_available("podman"):
     run_one("podman", PodmanBackend(), "podman", False)
 

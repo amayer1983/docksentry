@@ -81,7 +81,7 @@ class ContainerBackend:
         return [self.cli_binary] + list(self.global_args) + list(args)
 
     def run(self, args, *, timeout=None, text=True, input=None,
-            capture_output=True, merge_stderr=False):
+            capture_output=True, merge_stderr=False, errors=None):
         """The one and only call into `subprocess` for this backend.
 
         Prepends `cli_binary` to `args` and runs it. The keyword handling
@@ -106,6 +106,7 @@ class ContainerBackend:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=text,
+                errors=errors,
                 timeout=timeout,
                 input=input,
             )
@@ -132,6 +133,7 @@ class ContainerBackend:
             argv,
             capture_output=capture_output,
             text=text,
+            errors=errors,
             timeout=timeout,
             input=input,
         )
@@ -197,7 +199,11 @@ class ContainerBackend:
         if until is not None:
             args += ["--until", str(until)]
         args.append(name)
-        return self.run(args, timeout=timeout, merge_stderr=True)
+        # A log line need not be UTF-8: Docker's `local` driver and Podman
+        # keep the raw bytes, and one bad byte anywhere in the history
+        # raised UnicodeDecodeError for the whole read. Replaced instead.
+        return self.run(args, timeout=timeout, merge_stderr=True,
+                        errors="replace")
 
     def info(self, *, fmt=None, timeout=None):
         """`docker info [--format FMT]`."""

@@ -298,7 +298,7 @@ class MatrixBackend(ContainerBackend):
         return None
 
     def run(self, args, *, timeout=None, text=True, input=None,
-            capture_output=True, merge_stderr=False):
+            capture_output=True, merge_stderr=False, errors=None):
         a = [str(x) for x in args]
         self.calls.append((a, timeout))
         if self.mode == "dead":

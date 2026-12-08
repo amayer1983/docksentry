@@ -228,6 +228,83 @@ checks["fewer old lines than the tail: all of them"] = (
 text, _ = docker_like(0, 50)._tail_logs_before_death("web", lines=10)
 checks["the old run printed nothing: empty, not new lines"] = (text == "")
 
+# The cut must not read the whole log: a json-file log has no size limit
+# by default, and reading 3 million lines up to the death took 10 s and
+# 490 MB (measured). The stand-in records every tail it is asked for.
+def docker_sized(old_lines, new_lines):
+    asked = []
+    inner = docker_like(old_lines, new_lines)
+    real = inner._backend.logs
+
+    def logs(name, *, tail=None, timeout=None, until=None):
+        asked.append((tail, until is not None))
+        return real(name, tail=tail, timeout=timeout, until=until)
+    inner._backend.logs = logs
+    return inner, asked
+
+
+u, asked = docker_sized(30, 5000)
+text, bounded = u._tail_logs_before_death("web", lines=10)
+checks["a long new run: the window grows until the old lines show"] = (
+    bounded is True and text.splitlines() == ["old%d" % i
+                                              for i in range(20, 30)])
+checks["the cut never asks for the whole log"] = (
+    all(t is not None for t, _ in asked) and max(t for t, _ in asked)
+    <= 100000)
+u, asked = docker_sized(30, 3)
+u._tail_logs_before_death("web", lines=10)
+checks["a short new run: one small window is enough"] = (
+    [t for t, cut in asked if cut] == [200])
+u, asked = docker_sized(30, 150000)
+text, bounded = u._tail_logs_before_death("web", lines=10)
+checks["a new run beyond the window: unbounded tail, labelled as such"] = (
+    bounded is False and "new149999" in text)
+
+# A log line that is not UTF-8 (Docker's `local` driver and Podman keep
+# the raw bytes) must not cost the whole section.
+import tempfile
+with tempfile.TemporaryDirectory() as d:
+    fake = os.path.join(d, "fakecli")
+    with open(fake, "w") as f:
+        f.write("#!/bin/sh\nprintf 'before \\377 byte\\nlast line\\n'\n")
+    os.chmod(fake, 0o755)
+
+    class Raw(ContainerBackend):
+        cli_binary = fake
+    try:
+        r = Raw().logs("web", tail=10)
+        out = r.stdout
+    except ValueError as e:
+        out = "raised: %s" % e
+checks["a byte that is not UTF-8 is replaced, not raised"] = (
+    out == "before \ufffd byte\nlast line\n")
+
+# ── an oom that is already running again ─────────────────────────────────
+m = monitor(("MIXED", False))
+m._notify("oom", "web", {"code": 137, "restarted": True}, resources={})
+checks["oom after a restart that could not be cut says so"] = (
+    "could not be cut at the death" in m.sent[-1])
+m = monitor(("MIXED", False))
+m._notify("oom", "web", {"code": 137}, resources={})
+checks["oom of a container that stays down keeps the plain label"] = (
+    "\nLast logs:\n" in m.sent[-1])
+m = monitor(("MIXED", False))
+body = m._mass_log_file([("oom", "web", {"code": 137, "restarted": True})])
+checks["mass file: an oom after a restart carries the warning"] = (
+    "could not be cut" in body)
+
+_prev = {"status": "running", "restarts": 1, "oom": False,
+         "exit_code": 0, "health": ""}
+_up = ContainerMonitor.diff(
+    {"a": _prev}, {"a": dict(_prev, restarts=2, oom=True, exit_code=137)})
+_down = ContainerMonitor.diff(
+    {"a": _prev}, {"a": dict(_prev, status="exited", oom=True,
+                             exit_code=137)})
+checks["the detector marks an oom that came with a restart"] = (
+    _up and _up[0][2].get("restarted") is True)
+checks["...and not one where the container stayed down"] = (
+    _down and not _down[0][2].get("restarted"))
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}")

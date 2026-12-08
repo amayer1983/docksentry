@@ -332,7 +332,9 @@ class ContainerMonitor:
             # increase fires. (OOM keeps precedence over crash_restart.)
             if now["restarts"] > before["restarts"]:
                 if now["oom"]:
-                    events.append(("oom", name, {"code": now["exit_code"]}))
+                    # Running again: a log tail cannot be cut cleanly.
+                    events.append(("oom", name, {"code": now["exit_code"],
+                                                 "restarted": True}))
                 else:
                     # The exit code and the restart time are what let the
                     # reader tell "this was me" from "this happened on its
@@ -1219,7 +1221,8 @@ class ContainerMonitor:
             elif not tail.strip():
                 out.append("(container ran but produced no log output)")
             else:
-                if kind == "crash_restart" and not bounded:
+                if (kind == "crash_restart"
+                        or detail.get("restarted")) and not bounded:
                     out.append("(could not be cut at the death, so these "
                                "may be from after the restart)")
                 out.append(tail.strip())
@@ -1331,7 +1334,8 @@ class ContainerMonitor:
             if tail:
                 label = ("Last logs (could not be cut at the death, so these "
                          "may be from after the restart)"
-                         if kind == "crash_restart" and not bounded
+                         if (kind == "crash_restart"
+                             or detail.get("restarted")) and not bounded
                          else "Last logs")
                 msg += f"\n{label}:\n```\n{tail}\n```"
         self._send(self._deliver, kind, shown, msg)

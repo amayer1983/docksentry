@@ -3724,6 +3724,39 @@ class UpdateChecker:
         return self._tail_logs(name, lines=lines,
                                none_on_error=none_on_error), False
 
+    _CUT_WINDOW_CAP = 100000
+
+    def _logs_up_to(self, name, lines, until):
+        """The last `lines` log lines before `until`, from a growing window.
+
+        Returns the backend result with stdout cut to those lines, a failed
+        result as it came, or None when the death is not inside the biggest
+        window (the restarted run is longer than the cap) — the caller then
+        falls back to the plain tail and says so.
+        """
+        k = max(lines * 20, 200)
+        while True:
+            r = self.backend.logs(name, tail=k, timeout=10, until=until)
+            if getattr(r, "returncode", 0) != 0:
+                return r
+            have = (r.stdout or "").splitlines(True)
+            if len(have) >= lines:
+                break
+            # Fewer than asked for: either the old run really printed
+            # that little, or the window is still inside the new run.
+            whole = self.backend.logs(name, tail=k, timeout=10)
+            if getattr(whole, "returncode", 0) == 0 and \
+                    len((whole.stdout or "").splitlines()) < k:
+                break                     # the window held the whole log
+            if k >= self._CUT_WINDOW_CAP:
+                if have:
+                    break                 # the death is in it, just short
+                return None
+            k = min(k * 10, self._CUT_WINDOW_CAP)
+        return types.SimpleNamespace(
+            returncode=0, stdout="".join(have[-lines:]),
+            stderr=r.stderr or "")
+
     def _tail_logs(self, name, lines=10, *, none_on_error=False, until=None):
         """Return the last N log lines as a single string, trimmed for
         Telegram. Best-effort — failures return empty string. Used to
@@ -3751,16 +3784,16 @@ class UpdateChecker:
             if until is None:
                 r = self.backend.logs(name, tail=lines, timeout=10)
             else:
-                # Docker applies --tail before --until, so a tail here
-                # would return nothing once the restarted run has
-                # printed that many lines (measured, Docker 29.5.3).
-                # Ask for everything up to the death, keep the end here.
-                r = self.backend.logs(name, timeout=10, until=until)
-                if getattr(r, "returncode", 0) == 0:
-                    kept = (r.stdout or "").splitlines(True)[-lines:]
-                    r = types.SimpleNamespace(
-                        returncode=0, stdout="".join(kept),
-                        stderr=r.stderr or "")
+                # Docker applies --tail before --until, so one fixed tail
+                # returns nothing once the restarted run has printed that
+                # many lines (measured, Docker 29.5.3) — and no tail reads
+                # the whole history, which for a big json-file log took
+                # 10 s and 490 MB (measured). So the window grows tenfold
+                # until the old lines show up, up to a cap; the last
+                # lines are kept here.
+                r = self._logs_up_to(name, lines, until)
+                if r is None:
+                    return None if none_on_error else ""
             if none_on_error and getattr(r, "returncode", 0) != 0:
                 # A failed fetch (unreachable host, no such container) — not
                 # a silent one. Only surfaced when the caller asked to tell
