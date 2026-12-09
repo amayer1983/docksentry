@@ -17,7 +17,12 @@ import webauth
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import parse_qs, quote, urlparse
 
-from config import INT_RANGES, PERSISTENT_KEYS
+from config import INT_RANGES, PERSISTENT_KEYS, allow_list_entries
+
+
+def _keep_list(value):
+    """A copy of an allow list; a saved value that is no list as it is."""
+    return list(value) if isinstance(value, list) else value
 from i18n import safe_language
 from link_resolver import LinkResolver
 import readouts
@@ -3270,7 +3275,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 _discord_before = (config.discord_bot_token,
                                    config.discord_app_id,
                                    config.discord_guild_id,
-                                   list(config.discord_allowed_users or []))
+                                   _keep_list(config.discord_allowed_users))
                 # The token behaves like web_password: empty means "leave
                 # it as it is", never "clear it", because the field is
                 # rendered blank on every page load. Clearing is an
@@ -3282,13 +3287,17 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         _token = new_token
                 if "discord_bot_token_clear" in params:
                     _token = ""
-                _users = list(config.discord_allowed_users or [])
+                _users = _keep_list(config.discord_allowed_users)
                 if "discord_allowed_users" in params:
                     raw = params["discord_allowed_users"][0]
-                    _users = [
-                        u.strip() for u in raw.replace(";", ",").split(",")
-                        if u.strip()
-                    ]
+                    # A saved value that is no list lets nobody in and
+                    # shows as an empty field: a blank field must not
+                    # turn that into "everyone".
+                    if raw.strip() or isinstance(_users, list):
+                        _users = [
+                            u.strip() for u in raw.replace(";", ",").split(",")
+                            if u.strip()
+                        ]
                 _discord_after = (
                     _token,
                     (params["discord_app_id"][0].strip()
@@ -3315,9 +3324,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # configured chat").
                 if "telegram_allowed_users" in params:
                     raw = params["telegram_allowed_users"][0]
-                    config.telegram_allowed_users = [
-                        u.strip() for u in raw.split(",") if u.strip()
-                    ]
+                    # As for Discord above: a blank field leaves a saved
+                    # value that is no list (nobody) as it is.
+                    if raw.strip() or isinstance(
+                            config.telegram_allowed_users, list):
+                        config.telegram_allowed_users = [
+                            u.strip() for u in raw.split(",") if u.strip()
+                        ]
                 if "bot_label" in params:
                     # Cap at 32 chars — Telegram message length isn't a
                     # concern at that size but a runaway label would be
@@ -7992,7 +8005,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 
   <div class="adv-only">
     <label>{t("web_discord_allowed_users")} {help_(t("web_discord_allowed_users_help"))}{env_("discord_allowed_users")}</label>
-    <input type="text" name="discord_allowed_users" value="{_e(', '.join(str(u) for u in (config.discord_allowed_users or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
+    <input type="text" name="discord_allowed_users" value="{_e(', '.join(str(u) for u in allow_list_entries(config.discord_allowed_users)))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
   </div>
 <h3 style="font-size:14px;color:var(--accent);margin:22px 0 4px">{t("web_conn_discordbot")}</h3>
 <p class="card-intro" style="margin-top:0">{t("web_conn_discordbot_intro")}</p>
@@ -8220,7 +8233,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
     <input type="text" name="telegram_topic_id" value="{_e(config.telegram_topic_id)}" placeholder="{_e(t('web_topic_id_placeholder'))}" form="conn-form">
 
     <label>{t("web_allowed_users")} {help_(t("web_allowed_users_help"))}{env_("telegram_allowed_users")}</label>
-    <input type="text" name="telegram_allowed_users" value="{_e(', '.join(str(u) for u in (config.telegram_allowed_users or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
+    <input type="text" name="telegram_allowed_users" value="{_e(', '.join(str(u) for u in allow_list_entries(config.telegram_allowed_users)))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
 
   </div>
 </div>

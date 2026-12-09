@@ -217,7 +217,8 @@ def open_group_warning(config):
         return ""
     if not str(config.chat_id).strip().startswith("-"):
         return ""
-    if getattr(config, "telegram_allowed_users", None):
+    from config import allow_list
+    if allow_list(getattr(config, "telegram_allowed_users", []))[0] is not None:
         return ""
     return ("Telegram: CHAT_ID is a group and TELEGRAM_ALLOWED_USERS is "
             "empty, so every member of that group can send the bot "
@@ -775,9 +776,15 @@ def main():
     _tg_switch = getattr(config, "channel_telegram_enabled", True)
     print(f"Telegram: {'ON' if telegram_on and _tg_switch else 'OFF'}"
           + ("" if _tg_switch else " (switched off on the Connections page)"))
-    if telegram_on and config.telegram_allowed_users:
+    if telegram_on:
         # Print count, not the IDs themselves — those are personal data.
-        print(f"Telegram allowed-users whitelist: {len(config.telegram_allowed_users)} user(s)")
+        from config import allow_list
+        _names, _why = allow_list(config.telegram_allowed_users)
+        if _why:
+            print(f"Telegram: TELEGRAM_ALLOWED_USERS {_why}, so nobody is "
+                  f"let in")
+        elif _names:
+            print(f"Telegram allowed-users whitelist: {len(_names)} user(s)")
     _tg_open = open_group_warning(config)
     if _tg_open:
         print(_tg_open)

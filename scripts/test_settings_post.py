@@ -142,6 +142,21 @@ def main():
         cfg.telegram_allowed_users == [])
     checks["and the save was actually written"] = cfg.saves == 2
 
+    # A saved allow list that is no list lets nobody in and shows as an
+    # empty field; saving the page with that field blank must not turn
+    # it into "everyone". Typing names does replace it.
+    cfg = FakeConfig(telegram_allowed_users=12345)
+    post(cfg, "telegram_allowed_users=&bot_label=x")
+    checks["a blank field leaves an allow list that is no list as it is"] = (
+        cfg.telegram_allowed_users == 12345)
+    post(cfg, "telegram_allowed_users=7%2C8&bot_label=x")
+    checks["…and names typed in replace it"] = (
+        cfg.telegram_allowed_users == ["7", "8"])
+    cfg = FakeConfig(discord_allowed_users=True)
+    post(cfg, "discord_allowed_users=&bot_label=x")
+    checks["…the same for the Discord list"] = (
+        cfg.discord_allowed_users is True)
+
     # A field that is not in the submission at all is still untouched —
     # keep_blank_values must not turn "absent" into "empty".
     cfg = FakeConfig(bot_label="prod")

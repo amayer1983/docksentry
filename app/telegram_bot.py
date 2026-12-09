@@ -25,6 +25,7 @@ import selfupdate
 import commands
 import confirm
 import readouts
+from config import allow_list
 from broadcast import Broadcast
 
 
@@ -675,10 +676,21 @@ class TelegramBot:
                 f"you meant. (Said once; further ones are silent.)")
             return False
 
-        allowed = self.config.telegram_allowed_users or []
         # Normalize: env may give us a list, persistent storage may also
         # give us a list of strings or numbers depending on JSON-roundtrip.
-        allowed_strs = [str(u).strip() for u in allowed if str(u).strip()]
+        # A value without a usable entry lets nobody in (config.allow_list).
+        allowed_strs, _why = allow_list(self.config.telegram_allowed_users)
+        if _why:
+            if self.config.debug:
+                print(f"Auth fail ({kind}): user {user_id}: "
+                      f"TELEGRAM_ALLOWED_USERS {_why}")
+            self._warn_rejected_once(
+                "allowlist",
+                f"Ignoring every command: TELEGRAM_ALLOWED_USERS {_why}, "
+                f"so nobody is let in. Set it to the user IDs that may, "
+                f"or clear it to allow everyone in the chat. (Said once; "
+                f"further ones are silent.)")
+            return False
         if allowed_strs and user_id not in allowed_strs:
             if self.config.debug:
                 print(f"Auth fail ({kind}): user {user_id} not in TELEGRAM_ALLOWED_USERS={allowed_strs}")

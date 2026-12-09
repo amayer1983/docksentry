@@ -21,8 +21,8 @@ False, 12345, true, "x"}:
 - a real list is checked: names come in; a list of no names comes in as
   it is only where the current value lets everyone in (the gate itself
   is asked) and it holds an entry that is not blank, otherwise it is
-  left out like the rest. A blank entry is no name: Telegram skips it,
-  so `[""]` would let everyone in there and nobody in on Discord;
+  left out like the rest. A blank entry is no name; both gates now
+  let nobody in on a list of nothing else (B4), so it is left out;
 - whatever the answer says, the Telegram and the Discord gate, asked
   with a listed and an unlisted user, do exactly that afterwards: "taken
   as it is" lets nobody in, "left out" changes nothing, a restored list

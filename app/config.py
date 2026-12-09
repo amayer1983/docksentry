@@ -541,19 +541,43 @@ UNUSABLE = object()
 
 
 def _lets_everyone_in(current, key="telegram_allowed_users"):
-    """True for an allow list `key`'s gate reads as "everyone": a value
-    that is not a list and is empty (None, {}, 0, False), or a list with
-    nothing in it. The two gates differ on a list of blank entries
-    (`[""]`): Telegram skips blanks and lets everyone in, Discord counts
-    the entry and lets nobody in (both measured in
-    test_allow_list_restore_matrix). A load lets more than lists through
-    (see ACCESS_KEYS), so anything else is only looked at, never
-    iterated: a number or true does not let everyone in."""
-    if not isinstance(current, list):
-        return not current
-    if key == "discord_allowed_users":
-        return not current
-    return not [u for u in current if str(u).strip()]
+    """True for an allow list the gates read as "everyone": an empty
+    list, nothing else (`allow_list`). A value that is not a list or a
+    list of no names lets nobody in, in both bots. A load lets more than
+    lists through (see ACCESS_KEYS), so anything else is only looked at,
+    never iterated."""
+    return allow_list(current)[0] is None
+
+
+def allow_list(value):
+    """`(names, why)` for an allow list as a gate reads it.
+
+    `names` is None when the list lets everyone in, which is only an
+    empty list: the setting that was not configured. Otherwise it is
+    the list of ids that may (text or whole numbers; blank entries and
+    anything else are no name). `why` is "" unless nobody gets in: a
+    value that is not a list (None, {}, 0, False, 12345, true, "") or a
+    list with no usable entry (`[""]`) lets NOBODY in, in both bots
+    alike, with that sentence for the log. A load leaves such a saved
+    value as it is (ACCESS_KEYS), so the gates must not read it as
+    "unconfigured"."""
+    if not isinstance(value, list):
+        return [], f"is a {type(value).__name__}, not a list"
+    if not value:
+        return None, ""
+    names = [str(u).strip() for u in value
+             if isinstance(u, (str, int)) and not isinstance(u, bool)
+             and str(u).strip()]
+    if not names:
+        return [], "has no usable entry"
+    return names, ""
+
+
+def allow_list_entries(value):
+    """The entries of an allow list for showing or editing: the list
+    itself, or nothing for a value that is not a list (which the gates
+    read as nobody, `allow_list`)."""
+    return list(value) if isinstance(value, list) else []
 
 
 def _blank(entry):

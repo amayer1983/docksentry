@@ -36,6 +36,7 @@ import collections
 import threading
 import time
 
+from config import allow_list
 from discord_gateway import DiscordGateway
 from discord_rest import DiscordREST, DiscordRESTError
 from errfmt import clip
@@ -638,8 +639,19 @@ class DiscordBot:
                          f"{data.get('guild_id')} != {want_guild}")
             return False
 
-        allowed = getattr(self.config, "discord_allowed_users", None) or []
-        if not allowed:
+        # A value without a usable entry lets nobody in
+        # (config.allow_list); an empty list is "not configured".
+        allowed, _why = allow_list(getattr(self.config,
+                                           "discord_allowed_users", []))
+        if _why:
+            if not getattr(self, "_allowlist_said", False):
+                self._allowlist_said = True
+                self.log(f"Discord: refusing every interaction: "
+                         f"DISCORD_ALLOWED_USERS {_why}, so nobody is let "
+                         f"in. Set it to the user IDs that may, or clear "
+                         f"it to allow everyone on the server.")
+            return False
+        if allowed is None:
             return True
         # In a guild the invoker is `member.user`; the `user` key only
         # appears in DMs, which we refuse anyway. Read both so a future
@@ -647,7 +659,7 @@ class DiscordBot:
         member = data.get("member") or {}
         user = member.get("user") or data.get("user") or {}
         uid = str(user.get("id") or "")
-        if uid and uid in [str(a) for a in allowed]:
+        if uid and uid in allowed:
             return True
         if getattr(self.config, "debug", False):
             self.log(f"Discord: interaction refused — user {uid or '?'} not in "
