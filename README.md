@@ -152,6 +152,8 @@ New features land on `amayer1983/docksentry:beta` first and move to
 `:latest` once they have settled — usually a day later, sooner when
 testers confirm. `:latest` is never moved by a pre-release, so an
 instance with `AUTO_SELFUPDATE` on only ever pulls settled versions.
+A final release moves `:beta` along with `:latest`, so `:beta` is never
+older than `:latest`.
 Neither tag moves backwards: a fix for an older line that ships after a
 newer release gets its own version tag only, and the automatic
 self-update never swaps onto an image whose version is older than the

@@ -1,0 +1,17 @@
+# Dependabot proposes updates for what the build takes in from outside:
+# the pinned actions (commit SHA plus the version comment) and the base
+# image digest in the Dockerfile. It only opens pull requests; I read and
+# merge each one. There is no pip entry because the project has no Python
+# dependency file: the app uses the standard library only.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5

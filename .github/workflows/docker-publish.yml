@@ -48,9 +48,13 @@ jobs:
     # 46-64 s with the cache on the last three tags; a cold cache builds
     # both platforms from scratch.
     timeout-minutes: 30
+    # id-token: write is what keyless signing signs with (the workflow's
+    # own identity, no key stored anywhere); it is asked for here and
+    # nowhere else.
     permissions:
       contents: read
       packages: write
+      id-token: write
 
     steps:
       - name: Checkout
@@ -161,17 +165,20 @@ jobs:
             # seperate developmental chain (beta) that is opt in for
             # future large changes. We could have ran them in parallel
             # with seperate containers/directories."
-            # $ROLLING is `latest` for a release, `beta` for a pre-release,
-            # empty when a newer tag of that channel exists.
+            # $ROLLING is `beta` for a pre-release, `latest` for a release
+            # that is the newest one, `latest beta` when that release also
+            # ranks above every pre-release (3.0.0 after its betas: `:beta`
+            # follows the final), empty when a newer tag of that channel
+            # exists.
             if [[ "$DOCKERHUB_ENABLED" == "true" ]]; then
-              if [[ -n "$ROLLING" ]]; then
-                echo "${{ env.DOCKERHUB_IMAGE }}:$ROLLING" >> $GITHUB_OUTPUT
-              fi
+              for R in $ROLLING; do
+                echo "${{ env.DOCKERHUB_IMAGE }}:$R" >> $GITHUB_OUTPUT
+              done
               echo "${{ env.DOCKERHUB_IMAGE }}:$VERSION" >> $GITHUB_OUTPUT
             fi
-            if [[ -n "$ROLLING" ]]; then
-              echo "${{ env.GHCR_IMAGE }}:$ROLLING" >> $GITHUB_OUTPUT
-            fi
+            for R in $ROLLING; do
+              echo "${{ env.GHCR_IMAGE }}:$R" >> $GITHUB_OUTPUT
+            done
             echo "${{ env.GHCR_IMAGE }}:$VERSION" >> $GITHUB_OUTPUT
             echo "EOF" >> $GITHUB_OUTPUT
           else
@@ -193,6 +200,7 @@ jobs:
       # next to it in the registry, and the commit it was built from as
       # a label.
       - name: Build and push
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -206,3 +214,26 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Keyless signature on the digest that was just pushed, one per
+      # repository (the tags are only names for that digest). The identity
+      # is this workflow on this tag, recorded in the public Rekor log;
+      # `cosign verify` with the workflow's identity and GitHub's OIDC
+      # issuer checks it. Only a tag run gets here with something to sign.
+      - name: Install cosign
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the image
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          if [[ -z "$DIGEST" ]]; then
+            echo "::error::The build gave no digest, so there is nothing to sign."
+            exit 1
+          fi
+          for IMG in $(printf '%s\n' "$IMAGE_TAGS" | sed 's/:[^:/]*$//' | sort -u); do
+            cosign sign --yes "${IMG}@${DIGEST}"
+          done

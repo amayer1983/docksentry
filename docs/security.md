@@ -4,7 +4,7 @@
 
 - Only the configured `CHAT_ID` can interact with the Telegram bot. If that is a group, every member of it can, unless `TELEGRAM_ALLOWED_USERS` lists who may (the start says so when it is empty)
 - `no-new-privileges` security option recommended
-- No third-party Python packages — the standard library and the Docker CLI only. The image and its build have dependencies of their own: the base image is pinned by digest and every GitHub Action by commit, both updated by hand, and each published image carries an SBOM, build provenance and the commit it was built from
+- No third-party Python packages — the standard library and the Docker CLI only. The image and its build have dependencies of their own: the base image is pinned by digest and every GitHub Action by commit, Dependabot proposes the updates and I merge them, and each published image carries an SBOM, build provenance, the commit it was built from and a keyless cosign signature (`cosign verify --certificate-identity-regexp "^https://github.com/amayer1983/docksentry/.github/workflows/docker-publish.yml@refs/tags/v" --certificate-oidc-issuer https://token.actions.githubusercontent.com amayer1983/docksentry:<version>`)
 - Docker credentials mounted read-only
 - Web UI password set in the interface is hashed with **scrypt** (n=16384, r=8, p=1, per-password salt) before it reaches `settings.json`
 - A password supplied as `WEB_PASSWORD` is **not** hashed — an environment variable is plain text by nature, and it is compared as such. Set it in the interface if you would rather it were not

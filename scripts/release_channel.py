@@ -3,11 +3,17 @@
 
 Called by the publish workflow with the version being published and,
 on stdin, the repository's tags (`git ls-remote --tags --refs origin`
-output or one tag per line). Prints `latest`, `beta` or an empty line.
+output or one tag per line). Prints the tags to move, separated by a
+space: `latest`, `beta`, `latest beta` or an empty line.
 
 A release moves its channel's tag only when it ranks at or above every
 tag of that channel: `latest` for releases, `beta` for anything with a
-hyphen (the workflow's own pre-release rule). Without this, a 2.19.x
+hyphen (the workflow's own pre-release rule). A release also moves
+`beta` when it ranks at or above every pre-release: after 3.0.0 final,
+`:beta` follows the final instead of staying on 3.0.0-beta.N, so someone
+who runs `:beta` is not left on a build older than `:latest`. A hotfix
+for an older line (2.19.x) ranks below the 3.0 betas and moves neither
+tag. Without this, a 2.19.x
 hotfix tagged after 3.0.0 moved `latest` back to 2.19, and every
 `:latest` install with AUTO_SELFUPDATE would have followed it. The
 order is the changelog's (`changelog.version_key`), so the app and the
@@ -51,6 +57,24 @@ def channel(version, tags):
     return "", newest
 
 
+def channels(version, tags):
+    """Every rolling tag `version` moves, in the order latest, beta.
+
+    A pre-release moves `beta` only. A release that moves `latest` moves
+    `beta` as well when it ranks at or above every pre-release tag.
+    """
+    names = []
+    name = channel(version, tags)[0]
+    if name:
+        names.append(name)
+    if "-" not in version and names:
+        pre = [t for t in tags if "-" in t]
+        key = changelog.version_key
+        if not pre or key(version) >= max(key(t) for t in pre):
+            names.append("beta")
+    return names
+
+
 def main(argv):
     if len(argv) != 2:
         print("usage: release_channel.py VERSION < tags", file=sys.stderr)
@@ -69,7 +93,11 @@ def main(argv):
     else:
         print(f"v{version} is older than v{newest}; `{want}` stays on "
               f"v{newest}.", file=sys.stderr)
-    print(name)
+    names = channels(version, tags)
+    if "-" not in version and "beta" in names:
+        print(f"v{version} ranks above every pre-release; `beta` follows "
+              f"it.", file=sys.stderr)
+    print(" ".join(names))
     return 0
 
 

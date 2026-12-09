@@ -388,15 +388,21 @@ def _publish(ref, tags, origin=True):
 
 def _images(version_tag, rolling):
     out = [f"hub/ds:{version_tag}", f"ghcr/ds:{version_tag}"]
-    if rolling:
-        out += [f"hub/ds:{rolling}", f"ghcr/ds:{rolling}"]
+    for r in (rolling.split() if rolling else []):
+        out += [f"hub/ds:{r}", f"ghcr/ds:{r}"]
     return sorted(out)
 
 
 PUBLISH = [
     # (what, tag pushed, tags on the remote, rolling tag it may move)
-    ("3.0.0 moves latest", "v3.0.0",
-     ["v2.19.3", "v3.0.0-beta.2", "v3.0.0"], "latest"),
+    ("3.0.0 moves latest, and beta follows the final", "v3.0.0",
+     ["v2.19.3", "v3.0.0-beta.2", "v3.0.0"], "latest beta"),
+    ("3.0.1 after 3.0.0 moves both again", "v3.0.1",
+     ["v3.0.0-beta.2", "v3.0.0", "v3.0.1"], "latest beta"),
+    ("a re-run of 3.0.0 after 3.0.1 moves neither", "v3.0.0",
+     ["v3.0.0-beta.2", "v3.0.0", "v3.0.1"], None),
+    ("a 2.20 final next to the 3.0 betas leaves beta on them", "v2.20.0",
+     ["v2.19.3", "v3.0.0-beta.2", "v2.20.0"], "latest"),
     ("a 2.19 hotfix after 3.0.0 leaves latest alone", "v2.19.4",
      ["v2.19.3", "v3.0.0", "v2.19.4"], None),
     ("a 2.19 hotfix before 3.0.0 is final still moves latest", "v2.19.4",

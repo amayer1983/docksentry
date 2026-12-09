@@ -10,8 +10,8 @@ What this holds, read from the files themselves:
 * every `uses:` names a full commit SHA, with the version it was taken
   from in a comment next to it (that is what a person updates by);
 * every workflow has a top-level `permissions:` that grants nothing to
-  write; the only write anywhere is `packages: write` on the job that
-  pushes to ghcr.io;
+  write; the only writes anywhere are `packages: write` and
+  `id-token: write` (keyless signing) on the job that pushes to ghcr.io;
 * every job has a `timeout-minutes:`, every workflow a `concurrency:`
   group, the publishing one never cancels a run in progress, and CI on
   main groups by commit so no push loses its run;
@@ -175,8 +175,9 @@ def workflow_faults(text, publishing=False):
         p = job_key(body, "permissions")
         if p is not None:
             for scope, level in grants(p[1], p[0]).items():
-                if level == "write" and (scope, name) != (
-                        "packages", "build-and-push"):
+                if level == "write" and (scope, name) not in (
+                        ("packages", "build-and-push"),
+                        ("id-token", "build-and-push")):
                     faults.append(f"job {name}: {scope}: write")
                 elif level not in ("read", "write", "none"):
                     faults.append(f"job {name}: {scope}: {level}")
@@ -253,10 +254,11 @@ checks["ci.yml: on main every commit gets its own run"] = any(
 _pub = _read(os.path.join(WORKFLOWS, "docker-publish.yml")) or ""
 _bp = jobs_of(_pub).get("build-and-push", [])
 _bp_perm = job_key(_bp, "permissions")
-checks["the image push job asks for packages: write and contents: read"] = (
+checks["the image push job asks for packages: write, id-token: write and contents: read"] = (
     _bp_perm is not None
     and grants(_bp_perm[1], _bp_perm[0]) == {"contents": "read",
-                                             "packages": "write"})
+                                             "packages": "write",
+                                             "id-token": "write"})
 
 # What the image says about where it came from.
 _push_with = re.search(r"uses: docker/build-push-action@\S+.*?\n"
@@ -268,6 +270,34 @@ checks["…and for full provenance"] = bool(
     re.search(r"^\s+provenance:\s*mode=max\s*$", _with, re.M))
 checks["…and hands the commit to the Dockerfile"] = bool(
     re.search(r"^\s+REVISION=\$\{\{ github\.sha \}\}\s*$", _with, re.M))
+
+# Keyless signing: the digest that was pushed, once per repository, by the
+# workflow's own identity, on tag runs only.
+_job_text = "\n".join(_bp)
+_sign = _job_text.split("- name: Sign the image", 1)[-1] if (
+    "- name: Sign the image" in _job_text) else ""
+checks["the publish job installs a pinned cosign"] = bool(re.search(
+    r"uses: sigstore/cosign-installer@[0-9a-f]{40} # v\d", _job_text))
+checks["…and signs the pushed digest, not a tag"] = bool(re.search(
+    r'cosign sign --yes "\$\{IMG\}@\$\{DIGEST\}"', _sign)) and bool(
+    re.search(r"DIGEST: \$\{\{ steps\.build\.outputs\.digest \}\}", _sign))
+checks["…on a tag run only"] = len(re.findall(
+    r"if: startsWith\(github\.ref, 'refs/tags/v'\)",
+    _job_text.split("- name: Install cosign", 1)[-1])) == 2
+checks["…and stops when the build gave no digest"] = (
+    'if [[ -z "$DIGEST" ]]' in _sign and "exit 1" in _sign)
+checks["id-token: write is on no other job"] = all(
+    "id-token" not in "\n".join(b)
+    for n, b in jobs_of(_pub).items() if n != "build-and-push")
+
+# Dependabot watches the two things the build takes in from outside.
+_dep = _read(os.path.join(ROOT, ".github", "dependabot.yml")) or ""
+for _eco in ("github-actions", "docker"):
+    checks[f"dependabot.yml watches {_eco}"] = bool(re.search(
+        r'^\s*-\s*package-ecosystem:\s*"?%s"?\s*$' % _eco, _dep, re.M))
+checks["…from the repository root, on a schedule"] = (
+    len(re.findall(r'^\s+directory:\s*"/"\s*$', _dep, re.M)) == 2
+    and len(re.findall(r'^\s+interval:\s*"?weekly"?\s*$', _dep, re.M)) == 2)
 
 
 # ── the Dockerfile ────────────────────────────────────────────────────
@@ -406,6 +436,8 @@ checks["…and the checklist does not call WEB_PASSWORD hashed"] = (
     len(_row) == 1 and "hashed internally" not in _row[0])
 checks["…and says what CHAT_ID means in a group"] = (
     "TELEGRAM_ALLOWED_USERS" in _sec)
+checks["…and says the images are signed and Dependabot proposes updates"] = (
+    "cosign verify" in _sec and "Dependabot" in _sec)
 checks["…and that ssh connections stay open for five minutes"] = (
     "ControlPersist" in _sec)
 
