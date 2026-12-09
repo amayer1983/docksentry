@@ -470,6 +470,7 @@
   "web_allowed_users_placeholder": "bijv. 123456789, 987654321",
   "web_allow_nobody": "De opgeslagen lijst heeft geen geldige invoer, dus niemand komt erin. Voer gebruikers-ID's in of maak de lijst leeg om iedereen toe te laten.",
   "web_allow_clear": "Lijst leegmaken (iedereen toestaan)",
+  "web_allow_env_in_force": "Van kracht: de lijst uit de omgeving ({var}). Een opgeslagen lege lijst vervangt die niet; verwijder de variabele om iedereen toe te laten.",
   "web_groups_restart_dependents": "Afhankelijke containers herstarten wanneer de kopcontainer wordt bijgewerkt",
   "web_groups_restart_dependents_hint": "Wanneer de EERSTE container in de lijst (de \"kop\", bijv. Gluetun) wordt bijgewerkt, worden alle andere leden van de groep herstart zodra de kop healthy meldt. Voor opstellingen met een VPN-sidecar of een gedeelde netwerk-namespace, waar de afhankelijke containers hun verbinding verliezen als de eigenaar van de namespace herstart.",
   "web_groups_restart_dependents_badge": "afhankelijke herstarten",

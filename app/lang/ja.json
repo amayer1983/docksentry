@@ -470,6 +470,7 @@
   "web_allowed_users_placeholder": "例: 123456789, 987654321",
   "web_allow_nobody": "保存されているリストに有効な項目がないため、誰も入れません。ユーザーIDを入力するか、リストを空にして全員を許可してください。",
   "web_allow_clear": "リストを空にする(全員を許可)",
+  "web_allow_env_in_force": "有効なのは環境変数のリストです({var})。保存された空のリストはこれを置き換えません。全員を許可するには、この変数を削除してください。",
   "web_groups_restart_dependents": "先頭コンテナの更新時に依存コンテナを再起動する",
   "web_groups_restart_dependents_hint": "リストの最初のコンテナ（「先頭」、例: Gluetun）が更新されると、先頭が healthy を報告したあとに他のメンバーがすべて再起動されます。名前空間の持ち主が再起動すると依存側の通信が切れる、VPN サイドカーやネットワーク名前空間を共有する構成で使ってください。",
   "web_groups_restart_dependents_badge": "依存を再起動",

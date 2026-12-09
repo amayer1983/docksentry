@@ -470,6 +470,7 @@
   "web_allowed_users_placeholder": "예: 123456789, 987654321",
   "web_allow_nobody": "저장된 목록에 유효한 항목이 없어서 아무도 들어올 수 없습니다. 사용자 ID를 입력하거나 목록을 비워 모두 허용하세요.",
   "web_allow_clear": "목록 비우기 (모두 허용)",
+  "web_allow_env_in_force": "환경 변수의 목록이 적용됩니다({var}). 저장된 빈 목록은 이를 대체하지 않습니다. 모두 허용하려면 변수를 제거하세요.",
   "web_groups_restart_dependents": "HEAD 컨테이너가 업데이트되면 의존 컨테이너 다시 시작",
   "web_groups_restart_dependents_hint": "목록의 첫 번째 컨테이너(\"HEAD\", 예: Gluetun)가 업데이트되면, HEAD가 정상이라고 보고한 뒤 나머지 그룹 구성원을 모두 다시 시작합니다. 네임스페이스 소유자가 다시 시작할 때 의존 컨테이너의 연결이 끊기는 VPN 사이드카 / 네트워크 네임스페이스 공유 구성에 사용하세요.",
   "web_groups_restart_dependents_badge": "의존 컨테이너 재시작",

@@ -573,6 +573,22 @@ def allow_list(value):
     return names, ""
 
 
+def env_allow_kept(key, value, env_value):
+    """`value` for an allow list, except that a saved empty list does not
+    override a non-empty one from the environment (TELEGRAM_ALLOWED_USERS /
+    DISCORD_ALLOWED_USERS): then the environment's names apply. Every
+    other value, and every other key, comes back as it is. A saved list
+    with names still wins over the environment, as for every setting.
+
+    Versions up to 2.3.0 wrote every key on every save, so an empty list
+    can sit in a settings.json that nobody set on purpose, and it must not
+    open a gate the environment closed."""
+    if (key in OPEN_WHEN_EMPTY and isinstance(value, list) and not value
+            and allow_list(env_value)[0]):
+        return list(env_value)
+    return value
+
+
 def _blank(entry):
     """An entry that is text with nothing in it: no name, and no entry
     either. Telegram skips it, so it cannot be what restricts a list."""
@@ -1647,6 +1663,13 @@ class Config:
             print(f"WARNING: {where}: {_named(key, value)}"
                   f"{' ' if note.startswith('is ') else ': '}{note}.",
                   flush=True)
+        # What the attribute holds here is still the environment's value.
+        kept = env_allow_kept(key, got, getattr(self, key, None))
+        if kept is not got:
+            print(f"{where}: {key} is saved as an empty list; "
+                  f"{PERSISTENT_ENV_VARS[key]} from the environment stays "
+                  f"in force.", flush=True)
+            got = kept
         setattr(self, key, got)
 
     def _load_open_choice(self, saved):
@@ -1934,6 +1957,7 @@ class Config:
                 print(f"WARNING: backup: {_named(key, value)} "
                       f"{_note} — not restored.", flush=True)
                 continue
+            got = env_allow_kept(key, got, getattr(self, key, None))
             setattr(self, key, got)
             applied.append(key)
         if not applied:

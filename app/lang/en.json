@@ -347,6 +347,7 @@
   "web_allowed_users_placeholder": "e.g. 123456789, 987654321",
   "web_allow_nobody": "This saved list has no valid entry, so nobody gets in. Enter user IDs, or clear it to let everyone in.",
   "web_allow_clear": "Clear list (allow everyone)",
+  "web_allow_env_in_force": "In force: the list from the environment ({var}). A saved empty list does not replace it; to let everyone in, remove the variable.",
   "web_bot_label": "Bot label",
   "web_bot_label_help": "Optional prefix prepended to every notification — useful when multiple Docksentry instances post into the same Telegram group, Discord channel, or webhook so you can tell which host a message is from. Max 32 chars.",
   "web_bot_label_placeholder": "e.g. 🖥 pve1",

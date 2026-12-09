@@ -475,7 +475,7 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
         # ── plan ────────────────────────────────────────────────────
         settings_plan = None   # (values to set, signin_kept, open_choice)
         if isinstance(bundle.get("settings"), dict):
-            from config import check_restored, UNUSABLE
+            from config import check_restored, env_allow_kept, UNUSABLE
             # While a password is set, the sign-in stays as it is on all
             # three doors: changing it takes the current password, under
             # Settings, and a file is not that. Without one, the bundle's
@@ -499,7 +499,11 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
                     elif got is UNUSABLE:
                         unusable.append(key)
                         continue
-                    values[key] = got
+                    # A saved empty allow list does not override the
+                    # environment's names (config.env_allow_kept).
+                    values[key] = env_allow_kept(
+                        key, got,
+                        (getattr(config, "_env_seeded", None) or {}).get(key))
             if unusable:
                 errors.append(_say("restore_settings_unusable",
                                    keys=", ".join(sorted(unusable))))

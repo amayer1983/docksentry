@@ -17,7 +17,7 @@ import webauth
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import parse_qs, quote, urlparse
 
-from config import INT_RANGES, PERSISTENT_KEYS, allow_list
+from config import INT_RANGES, PERSISTENT_KEYS, allow_list, env_allow_kept
 
 
 def _keep_list(value):
@@ -3302,6 +3302,11 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # explicit way to empty it (= everyone).
                 if "discord_allowed_users_clear" in params:
                     _users = []
+                # An empty list does not override the environment's names.
+                _users = env_allow_kept(
+                    "discord_allowed_users", _users,
+                    (getattr(config, "_env_seeded", None) or {}).get(
+                        "discord_allowed_users"))
                 _discord_after = (
                     _token,
                     (params["discord_app_id"][0].strip()
@@ -3337,6 +3342,11 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         ]
                 if "telegram_allowed_users_clear" in params:
                     config.telegram_allowed_users = []
+                # An empty list does not override the environment's names.
+                config.telegram_allowed_users = env_allow_kept(
+                    "telegram_allowed_users", config.telegram_allowed_users,
+                    (getattr(config, "_env_seeded", None) or {}).get(
+                        "telegram_allowed_users"))
                 if "bot_label" in params:
                     # Cap at 32 chars — Telegram message length isn't a
                     # concern at that size but a runaway label would be
@@ -7947,6 +7957,22 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'style="margin-top:8px">{t("web_allow_clear")}</button>'
                     f'</div>')
 
+            def allow_env_row(key):
+                """Says which list is in force when it is the one from the
+                environment: a saved empty list does not replace it
+                (`env_allow_kept`). Nothing otherwise."""
+                env_value = (getattr(config, "_env_seeded", None)
+                             or {}).get(key)
+                names = allow_list(env_value)[0]
+                if not names or allow_list(getattr(config, key))[0] != names:
+                    return ""
+                from config import PERSISTENT_ENV_VARS
+                return (
+                    f'<div data-allow-env="{key}" style="margin:8px 0 0;'
+                    f'color:var(--muted);font-size:13px">'
+                    f'{_e(t("web_allow_env_in_force", var=PERSISTENT_ENV_VARS[key]))}'
+                    f'</div>')
+
             discord_clear_row = ""
             if config.discord_bot_token:
                 discord_clear_row = (
@@ -8040,6 +8066,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
     <label>{t("web_discord_allowed_users")} {allow_help("discord_allowed_users", "web_discord_allowed_users_help")}{env_("discord_allowed_users")}</label>
     <input type="text" name="discord_allowed_users" value="{_e(', '.join(str(u) for u in (allow_list(config.discord_allowed_users)[0] or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
   </div>
+  {allow_env_row("discord_allowed_users")}
   {allow_nobody_row("discord_allowed_users")}
 <h3 style="font-size:14px;color:var(--accent);margin:22px 0 4px">{t("web_conn_discordbot")}</h3>
 <p class="card-intro" style="margin-top:0">{t("web_conn_discordbot_intro")}</p>
@@ -8273,6 +8300,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
     <label>{t("web_allowed_users")} {allow_help("telegram_allowed_users", "web_allowed_users_help")}{env_("telegram_allowed_users")}</label>
     <input type="text" name="telegram_allowed_users" value="{_e(', '.join(str(u) for u in (allow_list(config.telegram_allowed_users)[0] or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
   </div>
+  {allow_env_row("telegram_allowed_users")}
   {allow_nobody_row("telegram_allowed_users")}
 </div>
 
