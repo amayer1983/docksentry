@@ -910,6 +910,7 @@
   "web_password_current_label": "Obecne hasło",
   "web_password_current_help": "Potrzebne tylko do zmiany hasła lub nazwy użytkownika.",
   "web_password_current_wrong": "Nie zapisano: do zmiany hasła lub nazwy użytkownika potrzebne jest obecne hasło.",
+  "web_url_credential_moved": "Nie zapisano: adres dla {field} wskazuje inny host, a zapisane hasło lub token nie przechodzi razem z nim. Wpisz cały adres jeszcze raz, razem z hasłem lub tokenem.",
   "web_setup_pw_title": "Zabezpiecz interfejs webowy",
   "web_setup_pw_intro": "Ustaw hasło, aby tylko Ty miał dostęp do panelu. Jest przechowywane jako hash, nigdy jawnie, i można je później zmienić w Ustawieniach.",
   "web_setup_pw_username": "Nazwa użytkownika (opcjonalnie)",

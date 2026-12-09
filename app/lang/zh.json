@@ -910,6 +910,7 @@
   "web_password_current_label": "当前密码",
   "web_password_current_help": "仅在更改密码或用户名时需要。",
   "web_password_current_wrong": "未保存：更改密码或用户名需要当前密码。",
+  "web_url_credential_moved": "未保存：{field} 的地址指向了另一个主机，已保存的密码或令牌不会随之转移。请连同密码或令牌重新输入完整地址。",
   "web_setup_pw_title": "保护 Web 界面",
   "web_setup_pw_intro": "设置一个密码，让只有你能进入仪表板。它以哈希形式保存，绝不明文存储，之后可在设置中修改。",
   "web_setup_pw_username": "用户名（可选）",

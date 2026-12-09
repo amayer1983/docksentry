@@ -424,6 +424,45 @@ def main():
         cfg.ntfy_token == "" and cfg.apprise_urls == ""
         and cfg.matrix_token == "KEEP")
 
+    # A masked address sent back for another host: the credential does
+    # not travel, nothing on the form is saved, and the answer says what
+    # to do, in the instance's language.
+    import secret_settings as _ss
+    _gurl = "https://gotify.example/?token=GT"
+    cfg = FakeConfig(gotify_url=_gurl, ntfy_topic="old", language="en")
+    _moved = quote(_ss.mask_url(_gurl).replace("gotify.example", "g2.example"))
+    _loc = post(cfg, f"conn_page=1&gotify_url={_moved}&ntfy_topic=new")
+    checks["a masked address sent for another host is turned down"] = (
+        _loc.startswith("/connections?error=")
+        and "Gotify" in _loc and "token=GT" not in _loc)
+    checks["…and nothing of that form is saved"] = (
+        cfg.gotify_url == _gurl and cfg.ntfy_topic == "old"
+        and cfg.saves == 0)
+    cfg.language = "de"
+    _loc_de = post(cfg, f"conn_page=1&gotify_url={_moved}")
+    checks["…the answer is in the instance's language"] = (
+        _loc_de.startswith("/connections?error=") and _loc_de != _loc)
+    _loc = post(cfg, "conn_page=1&gotify_url=" + quote(
+        "https://g2.example/?token=NEW"))
+    checks["…a whole new address with its own credential is taken"] = (
+        cfg.gotify_url == "https://g2.example/?token=NEW"
+        and _loc == "/connections?saved=1")
+    cfg = FakeConfig(gotify_url=_gurl)
+    post(cfg, "conn_page=1&gotify_url=" + quote(
+        _ss.mask_url(_gurl).replace("example/", "example/push")))
+    checks["…the same host with another path keeps the credential"] = (
+        cfg.gotify_url == "https://gotify.example/push?token=GT")
+    cfg = FakeConfig(ntfy_url="https://u:pw@ntfy.example/t",
+                     matrix_homeserver="https://m.example/?access_token=MT")
+    _loc = post(cfg, "conn_page=1&ntfy_url=" + quote(
+        _ss.mask_url(cfg.ntfy_url).replace("ntfy.example", "evil.example"))
+        + "&matrix_homeserver=" + quote(_ss.mask_url(
+            cfg.matrix_homeserver).replace("m.example", "evil.example")))
+    checks["…every masked address is checked, and each is named"] = (
+        _loc.startswith("/connections?error=")
+        and "ntfy" in _loc.lower() and "Matrix" in _loc
+        and cfg.ntfy_url == "https://u:pw@ntfy.example/t")
+
     # An emptied plain field still clears, exactly like the others.
     post(cfg, "conn_page=1&ntfy_topic=&matrix_room=")
     checks["an emptied plain plugin field is cleared"] = (

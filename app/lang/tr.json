@@ -910,6 +910,7 @@
   "web_password_current_label": "Mevcut parola",
   "web_password_current_help": "Yalnızca parolayı veya kullanıcı adını değiştirmek için gerekir.",
   "web_password_current_wrong": "Kaydedilmedi: parolayı veya kullanıcı adını değiştirmek için mevcut parola gerekir.",
+  "web_url_credential_moved": "Kaydedilmedi: {field} adresi başka bir ana makineyi gösteriyor ve kayıtlı parola veya belirteç onunla birlikte taşınmaz. Adresin tamamını parola veya belirteçle birlikte yeniden girin.",
   "web_setup_pw_title": "Web arayüzünü güvene al",
   "web_setup_pw_intro": "Panoya yalnızca sen erişesin diye bir parola belirle. Karma olarak saklanır, asla düz metin değil, ve sonra Ayarlar'dan değiştirebilirsin.",
   "web_setup_pw_username": "Kullanıcı adı (isteğe bağlı)",

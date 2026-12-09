@@ -26,7 +26,8 @@ def _keep_list(value):
 from i18n import safe_language
 from link_resolver import LinkResolver
 import readouts
-from secret_settings import SECRET_URL_KEYS, mask_url, unmask_url
+from secret_settings import (SECRET_URL_KEYS, credential_lost, mask_url,
+                             unmask_url)
 
 
 # Static frontend assets live as real files under app/static/ (extracted
@@ -3268,6 +3269,19 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         params["webhook_url"][0].strip(), kind="generic")
                     if not ok:
                         errors.append(f"Webhook URL: {err}")
+                # A masked address sent back for another scheme, host or
+                # port: its credential does not go along. Turned down
+                # whole, before anything is applied, with the field named.
+                for _plain, _field in (("ntfy_url", "ntfy"),
+                                       ("ntfy_server", "ntfy"),
+                                       ("gotify_url", "Gotify"),
+                                       ("matrix_homeserver", "Matrix"),
+                                       ("apprise_url", "Apprise")):
+                    if _plain in params and credential_lost(
+                            params[_plain][0].strip(),
+                            getattr(config, _plain)):
+                        errors.append(_web_translator(config.language)(
+                            "web_url_credential_moved", field=_field))
                 # `_discord_changed` decides afterwards whether the bot
                 # has to be restarted, so saving anything else on this
                 # page never bounces a working bot. Worked out here,

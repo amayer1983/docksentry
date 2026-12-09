@@ -138,19 +138,58 @@ def mask_url(value):
     return out
 
 
+_DEFAULT_PORTS = {"http": "80", "https": "443"}
+
+
+def _origin(parts):
+    """(scheme, host, port) of a split address, compared the way a
+    browser would: scheme and host without case, and the port the
+    scheme implies for http and https when none is written."""
+    scheme, _user, hostpath, _query = parts
+    hostport = hostpath.partition("/")[0]
+    if hostport.startswith("["):
+        host, _b, rest = hostport[1:].partition("]")
+        port = rest[1:] if rest.startswith(":") else ""
+    else:
+        host, _c, port = hostport.partition(":")
+    scheme = scheme.lower()
+    return scheme, host.lower(), port or _DEFAULT_PORTS.get(scheme, "")
+
+
+def credential_lost(sent, current):
+    """True when `sent` is the masked form of `current`, sent back for a
+    different scheme, host or port.
+
+    A credential belongs to the address it was saved for; it does not
+    move to another host. `unmask_url` leaves such an address as it is
+    (mask included) and the caller turns it down, so the credential has
+    to be typed again together with the new address."""
+    if not isinstance(sent, str) or MASK not in sent:
+        return False
+    if sent == mask_url(current) or not url_has_secret(current):
+        return False
+    new, old = _split(sent), _split(current)
+    if new is None or old is None:
+        return False
+    return _origin(new) != _origin(old)
+
+
 def unmask_url(sent, current):
     """What to store when a form sends back `sent` for an address that
     is `current` now.
 
     The page showed `mask_url(current)`. Sending exactly that back keeps
     the address as it is. Sending it back with something else changed —
-    the host, the topic — keeps the masked credential and takes the
-    change. Anything without the mask in it is a new address and is
-    taken as typed."""
+    the topic, the path — keeps the masked credential and takes the
+    change. A different scheme, host or port keeps nothing: the mask
+    stays in the result (see `credential_lost`). Anything without the
+    mask in it is a new address and is taken as typed."""
     if not isinstance(sent, str) or MASK not in sent:
         return sent
     if sent == mask_url(current):
         return current
+    if credential_lost(sent, current):
+        return sent
     new, old = _split(sent), _split(current)
     if new is None or old is None:
         return sent

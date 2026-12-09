@@ -520,8 +520,15 @@ checks["saving the page as shown keeps the webhooks and the address"] = (
     and inst.cfg.ntfy_url == _ntfy)
 r = post(inst, "/connections", [("ntfy_url", _shown.replace(
     "ntfy.example", "ntfy2.example"))])
-checks["…a changed host keeps the masked password"] = (
-    inst.cfg.ntfy_url == "https://alice:NTFYURLSECRET@ntfy2.example/topic")
+checks["…a changed host does not take the masked password along"] = (
+    r.status == 303 and "error" in r.headers.get("location", "")
+    and inst.cfg.ntfy_url == _ntfy
+    and "NTFYURLSECRET" not in r.headers.get("location", ""))
+r = post(inst, "/connections", [("ntfy_url", _shown.replace(
+    "/topic", "/topic2"))])
+checks["…a changed topic keeps the masked password"] = (
+    inst.cfg.ntfy_url == "https://alice:NTFYURLSECRET@ntfy.example/topic2")
+inst.cfg.ntfy_url = _ntfy
 r = post(inst, "/connections", [("ntfy_url", "https://ntfy.sh/new")])
 checks["…a new address is taken as typed"] = (
     inst.cfg.ntfy_url == "https://ntfy.sh/new")
@@ -578,13 +585,41 @@ if ss is not None:
     checks["sending an address back as shown keeps it to the letter"] = (
         ss.unmask_url(ss.mask_url(_u), _u) == _u)
     _g = "https://gotify.example/?token=GT&x=1"
-    checks["…a changed host keeps a masked query value"] = ss.unmask_url(
-        ss.mask_url(_g).replace("gotify.example", "g2.example"), _g) == (
-        "https://g2.example/?token=GT&x=1")
+    checks["…a changed path keeps a masked query value"] = ss.unmask_url(
+        ss.mask_url(_g).replace("example/", "example/push"), _g) == (
+        "https://gotify.example/push?token=GT&x=1")
+    # A credential belongs to the address it was saved for: another
+    # scheme, host or port keeps nothing of it.
+    _moved = {
+        "host": ss.mask_url(_g).replace("gotify.example", "g2.example"),
+        "port": ss.mask_url(_g).replace("gotify.example", "gotify.example:8443"),
+        "scheme": ss.mask_url(_g).replace("https://", "http://"),
+        "host in another case, same host": ss.mask_url(_g).replace(
+            "gotify.example", "GOTIFY.example"),
+        "explicit default port, same host": ss.mask_url(_g).replace(
+            "gotify.example", "gotify.example:443"),
+    }
+    checks["…a changed host does not take the credential along"] = (
+        ss.credential_lost(_moved["host"], _g)
+        and ss.unmask_url(_moved["host"], _g) == _moved["host"]
+        and ss.MASK in ss.unmask_url(_moved["host"], _g))
+    checks["…nor a changed port"] = ss.credential_lost(_moved["port"], _g)
+    checks["…nor a changed scheme"] = ss.credential_lost(
+        _moved["scheme"], _g)
+    checks["…but the same host written another way is the same host"] = (
+        not ss.credential_lost(
+            _moved["host in another case, same host"], _g)
+        and not ss.credential_lost(
+            _moved["explicit default port, same host"], _g))
+    checks["…and an address as shown, or typed whole, loses nothing"] = (
+        not ss.credential_lost(ss.mask_url(_g), _g)
+        and not ss.credential_lost("https://g2.example/?token=NEW", _g)
+        and not ss.credential_lost(ss.mask_url(_g).replace(
+            "gotify.example", "g2.example"), "https://gotify.example/"))
     _a = "http://TOKEN@apprise:8000/notify"
     checks["…and a masked lone token"] = ss.unmask_url(
-        ss.mask_url(_a).replace("8000", "8001"), _a) == (
-        "http://TOKEN@apprise:8001/notify")
+        ss.mask_url(_a).replace("notify", "alert"), _a) == (
+        "http://TOKEN@apprise:8000/alert")
 
 # The browser's import shows what the bundle could not bring along.
 _js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
@@ -696,10 +731,10 @@ checks["…and Connections shows their credential as a mask"] = (
 _srv, _mx = inst.cfg.ntfy_server, inst.cfg.matrix_homeserver
 r = post(inst, "/connections", [
     ("ntfy_server", f"https://alice:{_mask}@ntfy.example"),
-    ("matrix_homeserver", f"https://bob:{_mask}@matrix2.example")])
+    ("matrix_homeserver", f"https://bob:{_mask}@matrix.example/m")])
 checks["…sent back with the mask, they keep it"] = (
     inst.cfg.ntfy_server == _srv
-    and inst.cfg.matrix_homeserver == "https://bob:MXSECRET@matrix2.example")
+    and inst.cfg.matrix_homeserver == "https://bob:MXSECRET@matrix.example/m")
 
 # ── the restore's own sentences ──────────────────────────────────────
 # They are part of a reply in the instance's language, not English
@@ -755,15 +790,15 @@ checks["…and Discord's reply too"] = (
 if ss is not None:
     _r = "https://g.example/?a=1&a=2"
     checks["a repeated query name keeps each of its values"] = ss.unmask_url(
-        ss.mask_url(_r).replace("g.example", "h.example"), _r) == (
-        "https://h.example/?a=1&a=2")
+        ss.mask_url(_r).replace("example/?", "example/h?"), _r) == (
+        "https://g.example/h?a=1&a=2")
     _bare = "https://g.example/?abc123"
     checks["a bare query token is masked"] = (
         "abc123" not in ss.mask_url(_bare) and _mask in ss.mask_url(_bare))
     checks["…and sent back, it stays"] = (
         ss.unmask_url(ss.mask_url(_bare), _bare) == _bare
-        and ss.unmask_url(ss.mask_url(_bare).replace("g.", "h."), _bare)
-        == "https://h.example/?abc123")
+        and ss.unmask_url(ss.mask_url(_bare).replace("example/?", "example/p?"),
+                          _bare) == "https://g.example/p?abc123")
 
 # ── the words ────────────────────────────────────────────────────────
 NEW = ("web_backup_export_secrets", "web_backup_secrets_confirm",

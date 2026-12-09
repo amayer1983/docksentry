@@ -910,6 +910,7 @@
   "web_password_current_label": "Mot de passe actuel",
   "web_password_current_help": "Nécessaire uniquement pour changer le mot de passe ou le nom d'utilisateur.",
   "web_password_current_wrong": "Non enregistré : pour changer le mot de passe ou le nom d'utilisateur, il faut le mot de passe actuel.",
+  "web_url_credential_moved": "Non enregistré : l'adresse de {field} pointe vers un autre hôte, et le mot de passe ou jeton enregistré ne la suit pas. Saisissez à nouveau l'adresse complète, avec le mot de passe ou le jeton.",
   "web_setup_pw_title": "Sécuriser l'interface web",
   "web_setup_pw_intro": "Définissez un mot de passe pour que vous seul accédiez au tableau de bord. Il est stocké sous forme de hachage, jamais en clair, et modifiable ensuite dans les Réglages.",
   "web_setup_pw_username": "Nom d'utilisateur (facultatif)",

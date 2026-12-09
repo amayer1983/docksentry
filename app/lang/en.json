@@ -910,6 +910,7 @@
   "web_password_current_label": "Current password",
   "web_password_current_help": "Needed only to change the password or the username.",
   "web_password_current_wrong": "Not saved: changing the password or the username needs the current password.",
+  "web_url_credential_moved": "Not saved: the address for {field} points to a different host, and its saved password or token does not move with it. Enter the whole address again, with the password or token.",
   "web_setup_pw_title": "Secure the Web UI",
   "web_setup_pw_intro": "Set a password so only you can reach the dashboard. It is stored as a hash, never in plain text, and you can change it later under Settings.",
   "web_setup_pw_username": "Username (optional)",
