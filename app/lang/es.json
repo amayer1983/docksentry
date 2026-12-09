@@ -910,7 +910,7 @@
   "web_password_current_label": "Contraseña actual",
   "web_password_current_help": "Solo es necesaria para cambiar la contraseña o el nombre de usuario.",
   "web_password_current_wrong": "No se ha guardado: para cambiar la contraseña o el nombre de usuario hace falta la contraseña actual.",
-  "web_url_credential_moved": "No guardado: la dirección de {field} apunta a otro host y la contraseña o el token guardado no se traslada con ella. Introduce de nuevo la dirección completa, con la contraseña o el token.",
+  "web_url_credential_moved": "No guardado: la dirección de {field} apunta a otro esquema, host o puerto y la contraseña o el token guardado no se traslada con ella. Introduce de nuevo la dirección completa, con la contraseña o el token.",
   "web_setup_pw_title": "Proteger la interfaz web",
   "web_setup_pw_intro": "Establece una contraseña para que solo tú accedas al panel. Se guarda como hash, nunca en texto plano, y puedes cambiarla después en Ajustes.",
   "web_setup_pw_username": "Usuario (opcional)",

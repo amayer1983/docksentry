@@ -16,7 +16,10 @@ restored backup) and names whose address changes after they were saved.
 
 What it does not do: the address is looked up here and again by the
 connection itself, so a name that answers differently each time can
-still slip through between the two. I did not pin the connection to the
+still slip through between the two. A name that does not exist is not
+asked again for 60 seconds; if it comes into being within that time it
+is sent to unchecked. A name whose lookup failed for a temporary reason
+is asked again each time. I did not pin the connection to the
 looked-up address; the cost is a transport of our own for a case that
 needs control of a DNS server the user pointed us at.
 """
@@ -25,7 +28,7 @@ import ipaddress
 import socket
 import time
 import urllib.request
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 #: Cloud metadata endpoints — credential theft targets.
 CLOUD_METADATA_HOSTS = {
@@ -36,10 +39,13 @@ CLOUD_METADATA_HOSTS = {
     "metadata",                 # Some cloud providers' short hostname
 }
 
-#: How long a name that did not resolve is not asked again. The send
-#: that follows fails on that name by itself; asking DNS again for each
-#: message in a burst only adds waiting.
+#: How long a name that does not exist is not asked again; asking DNS
+#: again for each message in a burst only adds waiting. Only "no such
+#: name" is remembered. A temporary failure is not: the name may resolve
+#: a moment later, and then it has to be checked.
 _NEGATIVE_SECONDS = 60
+_NO_SUCH_NAME = {getattr(socket, n) for n in ("EAI_NONAME", "EAI_NODATA")
+                 if hasattr(socket, n)}
 _unresolvable = {}
 
 
@@ -93,7 +99,9 @@ def reason(url, schemes=("http", "https"), resolve=True):
     not wait for DNS."""
     try:
         parsed = urlparse((url or "").strip())
-        host = (parsed.hostname or "").lower().rstrip(".")
+        # urllib decodes percent escapes in the host before it connects
+        # (`Request` unquotes it), so the rule reads the host the same way.
+        host = unquote(parsed.hostname or "").lower().rstrip(".")
         port = parsed.port
     except ValueError as exc:
         return f"Invalid URL ({exc})"
@@ -115,8 +123,9 @@ def reason(url, schemes=("http", "https"), resolve=True):
     try:
         infos = _resolve(host, port or (443 if parsed.scheme.lower() == "https"
                                         else 80))
-    except (OSError, UnicodeError):
-        _unresolvable[host] = time.monotonic()
+    except (OSError, UnicodeError) as exc:
+        if isinstance(exc, socket.gaierror) and exc.errno in _NO_SUCH_NAME:
+            _unresolvable[host] = time.monotonic()
         return None
     for info in infos:
         try:

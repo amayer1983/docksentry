@@ -22,6 +22,7 @@ the retry queue. Nothing here touches the network; the resolver and
 import http.server
 import io
 import os
+import socket
 import sys
 import threading
 import types
@@ -48,13 +49,20 @@ TABLE = {
     "mapped.example": "::ffff:169.254.169.254",
 }
 asked = []
+asked_flaky = []
 
 
 def fake_resolve(host, port):
     asked.append(host)
     if host in TABLE:
         return [(0, 0, 0, "", (TABLE[host], port))]
-    raise OSError("Name or service not known")
+    if host == "flaky.example":
+        # A temporary failure first, the metadata address afterwards.
+        asked_flaky.append(host)
+        if len(asked_flaky) == 1:
+            raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure")
+        return [(0, 0, 0, "", ("169.254.169.254", port))]
+    raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
 
 
 link_guard._resolve = fake_resolve
@@ -79,6 +87,11 @@ for label, url in (
         ("the GCP name", "http://metadata.google.internal/computeMetadata"),
         ("the GCP name with a trailing dot", "http://metadata.google.internal./x"),
         ("the short name", "http://metadata/"),
+        ("the address with its dots written as percent escapes",
+         "http://169%2e254%2e169%2e254/latest/meta-data/"),
+        ("the GCP name with percent escapes",
+         "http://metadata%2egoogle%2einternal/x"),
+        ("the short name with a percent escape", "http://metad%61ta/"),
         ("a name that resolves to the metadata address",
          "https://meta.evil.example/hook"),
         ("a name that resolves to a link-local IPv6 address",
@@ -110,6 +123,13 @@ R("http://nowhere2.example/")
 R("http://nowhere2.example/")
 checks["a name that did not resolve is not asked again at once"] = (
     asked == ["nowhere2.example"])
+# A failure that may pass (a temporary one) is not remembered: the
+# name could resolve to the metadata address a moment later.
+link_guard._unresolvable.clear()
+checks["a temporary lookup failure lets the first send through"] = (
+    R("http://flaky.example/x") is None)
+checks["…and the next one looks the name up again and refuses it"] = bool(
+    R("http://flaky.example/x")) and len(asked_flaky) == 2
 try:
     link_guard.check("http://169.254.169.254/")
     raised = None

@@ -910,7 +910,7 @@
   "web_password_current_label": "Aktuelles Passwort",
   "web_password_current_help": "Nur nötig, um Passwort oder Benutzername zu ändern.",
   "web_password_current_wrong": "Nicht gespeichert: Um Passwort oder Benutzername zu ändern, wird das aktuelle Passwort gebraucht.",
-  "web_url_credential_moved": "Nicht gespeichert: Die Adresse für {field} zeigt auf einen anderen Host, und das gespeicherte Passwort bzw. der Token wandert nicht mit. Die ganze Adresse bitte neu eingeben, mit Passwort bzw. Token.",
+  "web_url_credential_moved": "Nicht gespeichert: Die Adresse für {field} zeigt auf ein anderes Protokoll, einen anderen Host oder Port, und das gespeicherte Passwort bzw. der Token wandert nicht mit. Die ganze Adresse bitte neu eingeben, mit Passwort bzw. Token.",
   "web_setup_pw_title": "Weboberfläche absichern",
   "web_setup_pw_intro": "Vergib ein Passwort, damit nur du das Dashboard erreichst. Es wird als Hash gespeichert, nie im Klartext, und lässt sich später in den Einstellungen ändern.",
   "web_setup_pw_username": "Benutzername (optional)",

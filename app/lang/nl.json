@@ -910,7 +910,7 @@
   "web_password_current_label": "Huidig wachtwoord",
   "web_password_current_help": "Alleen nodig om het wachtwoord of de gebruikersnaam te wijzigen.",
   "web_password_current_wrong": "Niet opgeslagen: om het wachtwoord of de gebruikersnaam te wijzigen is het huidige wachtwoord nodig.",
-  "web_url_credential_moved": "Niet opgeslagen: het adres voor {field} wijst naar een andere host en het opgeslagen wachtwoord of de token gaat niet mee. Voer het hele adres opnieuw in, met wachtwoord of token.",
+  "web_url_credential_moved": "Niet opgeslagen: het adres voor {field} wijst naar een ander schema, een andere host of poort en het opgeslagen wachtwoord of de token gaat niet mee. Voer het hele adres opnieuw in, met wachtwoord of token.",
   "web_setup_pw_title": "De webinterface beveiligen",
   "web_setup_pw_intro": "Stel een wachtwoord in zodat alleen jij bij het dashboard kunt. Het wordt als hash opgeslagen, nooit als platte tekst, en je kunt het later wijzigen bij Instellingen.",
   "web_setup_pw_username": "Gebruikersnaam (optioneel)",

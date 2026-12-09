@@ -910,7 +910,7 @@
   "web_password_current_label": "Palavra-passe atual",
   "web_password_current_help": "Só é necessária para alterar a palavra-passe ou o nome de utilizador.",
   "web_password_current_wrong": "Não guardado: para alterar a palavra-passe ou o nome de utilizador é preciso a palavra-passe atual.",
-  "web_url_credential_moved": "Não guardado: o endereço de {field} aponta para outro host e a palavra-passe ou o token guardado não o acompanha. Introduza de novo o endereço completo, com a palavra-passe ou o token.",
+  "web_url_credential_moved": "Não guardado: o endereço de {field} aponta para outro esquema, host ou porta e a palavra-passe ou o token guardado não o acompanha. Introduza de novo o endereço completo, com a palavra-passe ou o token.",
   "web_setup_pw_title": "Proteger a interface web",
   "web_setup_pw_intro": "Define uma palavra-passe para que só tu acedas ao painel. É guardada como hash, nunca em texto simples, e podes alterá-la depois nas Definições.",
   "web_setup_pw_username": "Utilizador (opcional)",

@@ -15,7 +15,7 @@ import time
 
 import webauth
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from config import INT_RANGES, PERSISTENT_KEYS, allow_list, env_allow_kept
 
@@ -454,7 +454,8 @@ def _validate_webhook_url(url, kind="generic"):
     if not parsed.hostname:
         return False, "URL has no hostname"
 
-    host_lower = parsed.hostname.lower()
+    # urllib decodes percent escapes in the host before it connects.
+    host_lower = unquote(parsed.hostname).lower()
 
     # Cloud metadata: block hostname form
     if host_lower in _CLOUD_METADATA_HOSTS:

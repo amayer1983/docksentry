@@ -483,6 +483,17 @@ def main():
         post(cfg, f"conn_page=1&{_f}=" + quote(_ok))
         checks[f"{_f}: …and a LAN or public one is saved"] = (
             getattr(cfg, _f) == _ok)
+    # A host written with percent escapes is what urllib connects to once
+    # it has decoded it, so it gets the same answer as the plain form.
+    for _f, _bad in (
+            ("webhook_url", "http://169%2e254%2e169%2e254/latest/meta-data/"),
+            ("webhook_url", "http://metadata%2egoogle%2einternal/x"),
+            ("ntfy_url", "http://169%2e254%2e169%2e254/t"),
+            ("gotify_url", "http://metadata%2egoogle%2einternal")):
+        cfg = FakeConfig()
+        _loc = post(cfg, f"conn_page=1&{_f}=" + quote(_bad))
+        checks[f"{_f}: {_bad.split('/')[2]} written with escapes is turned down"] = (
+            _loc.startswith("/connections?error=") and getattr(cfg, _f) == "")
     cfg = FakeConfig()
     post(cfg, "conn_page=1&apprise_url=" + quote("pover://user@token/x"))
     checks["apprise_url: its own scheme is no reason to turn it down"] = (

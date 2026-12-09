@@ -910,7 +910,7 @@
   "web_password_current_label": "Password attuale",
   "web_password_current_help": "Serve solo per cambiare la password o il nome utente.",
   "web_password_current_wrong": "Non salvato: per cambiare la password o il nome utente serve la password attuale.",
-  "web_url_credential_moved": "Non salvato: l'indirizzo di {field} punta a un altro host e la password o il token salvato non lo segue. Inserisci di nuovo l'indirizzo completo, con la password o il token.",
+  "web_url_credential_moved": "Non salvato: l'indirizzo di {field} punta a un altro schema, host o porta e la password o il token salvato non lo segue. Inserisci di nuovo l'indirizzo completo, con la password o il token.",
   "web_setup_pw_title": "Proteggi l'interfaccia web",
   "web_setup_pw_intro": "Imposta una password così solo tu raggiungi la dashboard. È salvata come hash, mai in chiaro, e la puoi cambiare dopo nelle Impostazioni.",
   "web_setup_pw_username": "Nome utente (opzionale)",
