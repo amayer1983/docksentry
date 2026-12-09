@@ -269,6 +269,48 @@ def main():
         'name="telegram_allowed_users_clear"' in page
         and 'name="discord_allowed_users_clear"' not in page
         and _has(page, en("web_discord_allowed_users_help")))
+    # Enter in any text field presses the form's FIRST submit button in
+    # tree order. That must be the unnamed save one, never a "Clear list".
+    # And the warning sits outside every adv-only block, so simple mode
+    # shows it (the bots' log lines point to that button).
+    from html.parser import HTMLParser
+    class _Scan(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.subs = []      # (name) of conn-form submit buttons in order
+            self.stack = []     # True when a open tag is adv-only
+            self.warn_in_adv = {}
+        def handle_starttag(self, tag, at):
+            at = dict(at)
+            if tag not in ("input", "br", "img", "meta", "link", "hr"):
+                self.stack.append("adv-only" in (at.get("class") or "").split())
+            if tag == "form":
+                self._in_conn = at.get("id") == "conn-form"
+            if tag == "button" and at.get("type", "submit") == "submit" \
+                    and (at.get("form") == "conn-form" or at.get("form") is None
+                         and getattr(self, "_in_conn", False)):
+                self.subs.append(at.get("name") or "")
+            if tag == "div" and "data-allow-nobody" in at:
+                self.warn_in_adv[at["data-allow-nobody"]] = any(self.stack)
+        def handle_endtag(self, tag):
+            if tag == "form":
+                self._in_conn = False
+            if self.stack and tag not in ("input", "br", "img"):
+                self.stack.pop()
+    page = _rendered_page(FakeConfig(telegram_allowed_users=[""],
+                                     discord_allowed_users=[""]))
+    scan = _Scan()
+    scan.feed(page)
+    checks["the first conn-form submit button has no name (Enter saves)"] = (
+        len(scan.subs) >= 3 and scan.subs[0] == "")
+    checks["the nobody-list warnings are not inside an adv-only block"] = (
+        set(scan.warn_in_adv) == {"telegram_allowed_users",
+                                  "discord_allowed_users"}
+        and not any(scan.warn_in_adv.values()))
+    js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "..", "app", "static", "app.js")).read()
+    checks["the confirm dialog's submit keeps the pressed button's name"] = (
+        "ev.submitter" in js and "h.name = sub.name" in js)
     # The button empties exactly its own list, with a blank field next to
     # it; a plain save with the blank field keeps the list (above).
     for saved in (None, 12345, True, [""], ["", " "], [{"id": 1}]):

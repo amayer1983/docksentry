@@ -8039,8 +8039,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
   <div class="adv-only">
     <label>{t("web_discord_allowed_users")} {allow_help("discord_allowed_users", "web_discord_allowed_users_help")}{env_("discord_allowed_users")}</label>
     <input type="text" name="discord_allowed_users" value="{_e(', '.join(str(u) for u in (allow_list(config.discord_allowed_users)[0] or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
-    {allow_nobody_row("discord_allowed_users")}
   </div>
+  {allow_nobody_row("discord_allowed_users")}
 <h3 style="font-size:14px;color:var(--accent);margin:22px 0 4px">{t("web_conn_discordbot")}</h3>
 <p class="card-intro" style="margin-top:0">{t("web_conn_discordbot_intro")}</p>
 {channel_head("discordbot")}
@@ -8246,6 +8246,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
       data-chan-none-title="{_e(t("web_chan_none_title"))}"
       data-chan-none-body="{_e(t("web_chan_none_body"))}"
       data-chan-none-ok="{_e(t("web_chan_none_ok"))}"></form>
+<!-- First submit button of the form, so Enter in a text field saves
+     like the Save button and never presses a "Clear list" button. -->
+<button type="submit" form="conn-form" tabindex="-1" aria-hidden="true" data-default-save
+        style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden"></button>
 <!-- Proof that a POST came from this whole form. An unchecked box
      submits nothing, so `"x" in params` reads absence as "off" —
      which is right for a page that always renders the box, and
@@ -8268,8 +8272,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 
     <label>{t("web_allowed_users")} {allow_help("telegram_allowed_users", "web_allowed_users_help")}{env_("telegram_allowed_users")}</label>
     <input type="text" name="telegram_allowed_users" value="{_e(', '.join(str(u) for u in (allow_list(config.telegram_allowed_users)[0] or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
-    {allow_nobody_row("telegram_allowed_users")}
   </div>
+  {allow_nobody_row("telegram_allowed_users")}
 </div>
 
 <!-- BOT_LABEL is not a Telegram setting. Seven of the nine channels

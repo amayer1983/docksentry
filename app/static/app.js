@@ -264,7 +264,18 @@ document.addEventListener('DOMContentLoaded', function() {
             form.dataset.chanNoneBody ||
                 'Docksentry will keep checking and updating, but it will ' +
                 'have no way to tell you about it — only this Web UI.',
-            function() { form.dataset.confirmedEmpty = '1'; form.submit(); },
+            function() {
+                form.dataset.confirmedEmpty = '1';
+                // form.submit() sends no submitter; keep the button's own
+                // name and value (e.g. a "Clear list" button).
+                var sub = ev.submitter;
+                if (sub && sub.name) {
+                    var h = document.createElement('input');
+                    h.type = 'hidden'; h.name = sub.name; h.value = sub.value;
+                    form.appendChild(h);
+                }
+                form.submit();
+            },
             {title: form.dataset.chanNoneTitle || 'No channel left on',
              confirmLabel: form.dataset.chanNoneOk || 'Save anyway'});
     });
