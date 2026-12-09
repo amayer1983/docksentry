@@ -653,7 +653,7 @@ m9b.bot.engine._update_lock.release()
 m10 = build(tempfile.mkdtemp(), pending=PENDING)
 post(m10.h, "/api/bulk", "action=pin&names=web%2Cnas%2Fplex")
 for _ in range(500):
-    if m10.store.get_pinned():
+    if sorted(m10.store.get_pinned()) == ["nas/plex", "web"]:
         break
     import time
     time.sleep(0.02)

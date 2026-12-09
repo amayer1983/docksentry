@@ -170,6 +170,11 @@ SCENARIOS = [
      [("notify", ["local"]), ("add_pending", "db", "postgres:16", "local"),
       ("tap", "update_skip:1")]),
     ("update_skip token, unknown", [("tap", "update_skip:7")]),
+    # A message from before a restart: its token must not name the new
+    # run's first message (the counter starts at 1 again).
+    ("update_skip token, from before a restart",
+     [("notify", ["nas"]), ("restart",), ("notify", ["local"]),
+      ("tap", "update_skip:1")]),
     ("update_skip token, unreadable file",
      [("notify", None), ("raw_pending", m.Q6_FILES[_CUT]),
       ("tap", "update_skip:1")]),
@@ -422,6 +427,9 @@ class Row:
         self.setup = setup
         (self.bot, self.checker, self.backends, self.log,
          self.data) = m.build(setup)
+        # Tokens read `1`, `2`, … in the rows below; the real run prefix is
+        # random per start (see the `restart` step).
+        self.bot._snapshot_boot = ""
         self.markups = []           # every reply_markup sent, in order
         self.tokens = {}            # real token → "<tok>"
         bot, log = self.bot, self.log
@@ -532,6 +540,13 @@ class Row:
             bot._handle_callback({"id": f"cb{self.n}", "data": data,
                                   "from": {"id": int(user)},
                                   "message": msg}, self.checker)
+        elif kind == "restart":
+            # What a start does to the snapshot store: empty, counting from
+            # 1 again. The run prefix is new each time.
+            bot._update_snapshots = {}
+            bot._snapshot_seq = 0
+            if hasattr(bot, "_snapshot_boot"):
+                bot._snapshot_boot = "r"
         elif kind == "lock":
             bot._update_lock.acquire()
         elif kind == "unlock":
@@ -1036,6 +1051,7 @@ def b3_checks():
         "update_skip token, local message": ["web@nas"],
         "update_skip token, newer entry stays": ["web@nas", "db@local"],
         "update_skip token, unknown": ["web@local", "web@nas"],
+        "update_skip token, from before a restart": ["web@local", "web@nas"],
     }
     for name, pend in want.items():
         rec, esc = run_scenario("multi", _STEPS[name])
@@ -1090,6 +1106,12 @@ def b6_checks():
             "stop -t" in str(rec["steps"][1]["hosts"].get("local"))
             and "stop -t" not in str(rec["steps"][0]["hosts"]),
             f"{rec['steps'][1]['hosts']!r}"))
+        rec, esc = run_scenario(setup, _STEPS["lifecycle:stop:web confirmed"])
+        results.append((
+            f"B6 [{setup}] the button's answer carries no typed-command hint",
+            "Local host only" not in " ".join(rec["steps"][1]["out"])
+            and "stopped" in " ".join(rec["steps"][1]["out"]),
+            f"{rec['steps'][1]['out']!r}"))
         rec, esc = run_scenario(setup, _STEPS["lifecycle:stop:web cancelled"])
         results.append((
             f"B6 [{setup}] Cancel stops nothing",
@@ -3213,6 +3235,69 @@ EXPECTED = {
                'restores': 0,
                'majors': {},
                'locked': False}},
+    ('multi', 'update_skip token, from before a restart'): {'steps': [{'do': "notify ['nas']",
+                'out': ['🔄 *1 update* · `nas`\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:nas/web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'nas': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'restart', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': "notify ['local']",
+                'out': ['🔄 *1 update* · `local`\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:r1 | ✋ Manual→update_skip:r1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'update_skip token, from before a restart'): {'steps': [{'do': "notify ['nas']",
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'restart', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': "notify ['local']",
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:r1 | ✋ Manual→update_skip:r1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
     ('multi', 'update_skip token, unreadable file'): {'steps': [{'do': 'notify None',
                 'out': ['🔄 *2 updates*\n'
                         '\n'
@@ -5040,11 +5125,7 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok>',
-                'out': ['<unbutton>',
-                        '<toast> Running stop…',
-                        '🟥 `web` stopped.\n'
-                        '\n'
-                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
                                    't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'},
@@ -5146,11 +5227,7 @@ EXPECTED = {
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok>',
-                'out': ['<unbutton>',
-                        '<toast> Running stop…',
-                        '🟥 `web` stopped.\n'
-                        '\n'
-                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
                                    't=10, inspect --format t=5, stop -t t=90, inspect '
                                    '--format t=5'},

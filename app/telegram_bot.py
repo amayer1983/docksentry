@@ -5,6 +5,7 @@ import collections
 import errno
 import json
 import re
+import secrets
 import shlex
 import socket
 import subprocess
@@ -409,8 +410,7 @@ class TelegramBot:
         # one container) updated whatever the latest check had since
         # written to pending (e.g. five containers). Reported by
         # @famewolf in #2. Capped FIFO so the dict can't grow unbounded.
-        self._update_snapshots = {}
-        self._snapshot_seq = 0
+        self._reset_snapshots()
         self.notifier = None  # Set by main.py after init
         #: The all-channel seam (`broadcast.Broadcast`), set by
         #: main.py so both front ends share one. `announce()` builds
@@ -952,6 +952,15 @@ class TelegramBot:
         parts = text.split(maxsplit=1)
         return self._aim(spec.targeting,
                          parts[1].strip() if len(parts) > 1 else "")
+
+    def _reset_snapshots(self):
+        """Empty snapshot store with a fresh run prefix. The counter
+        starts at 1 on every start, so the prefix is what keeps a token
+        from a message sent before a restart from naming a different
+        message after it."""
+        self._update_snapshots = {}
+        self._snapshot_seq = 0
+        self._snapshot_boot = secrets.token_hex(2)
 
     def _local_hint(self, aim):
         """The local-only hint (`_host_hint`) for an `Aim`: said when the
@@ -1821,7 +1830,8 @@ class TelegramBot:
                  "callback_data": f"restore_cancel:{token}"},
             ]]})
 
-    def _offer_stop(self, arg, raw_arg, question, hint="", asker=None):
+    def _offer_stop(self, arg, raw_arg, question, hint="", asker=None,
+                    button=False):
         """Ask before stopping, then let the button be the decision.
 
         The same shape as `_offer_restore`: the token goes in the
@@ -1840,7 +1850,7 @@ class TelegramBot:
         # button and a question left unanswered on Monday was still live
         # on Friday when someone scrolled up and tapped.
         token = confirm.offer(
-            pending, {"arg": arg, "raw": raw_arg},
+            pending, {"arg": arg, "raw": raw_arg, "button": button},
             str(asker) if asker is not None else "", self._now(),
             single=True, nbytes=6)
         self.send_message(
@@ -3076,12 +3086,11 @@ class TelegramBot:
         # We store a shallow copy of the dicts so a later pending-file
         # rewrite can't mutate the snapshot.
         self._snapshot_seq += 1
-        token = str(self._snapshot_seq)
+        token = f"{self._snapshot_boot}{self._snapshot_seq}"
         self._update_snapshots[token] = [dict(u) for u in updates]
         # Cap the snapshot store (FIFO) so it can't grow without bound.
         if len(self._update_snapshots) > 20:
-            oldest = sorted(self._update_snapshots, key=lambda k: int(k))[0]
-            self._update_snapshots.pop(oldest, None)
+            self._update_snapshots.pop(next(iter(self._update_snapshots)), None)
 
         # One button per container, two to a row (UX3), all/skip at the
         # bottom. No size on the button: the line above already says it.
@@ -4079,7 +4088,9 @@ class TelegramBot:
             checker_for=lambda h: self._checker_for(h, checker),
             store_for=self._store_for, partial=rec["arg"],
             update_running=self.update_running),
-            hint=self._host_hint(rec["raw"]))
+            # A button under /status names its container, local only by
+            # construction: the "add @host" advice is for typed commands.
+            hint="" if rec.get("button") else self._host_hint(rec["raw"]))
 
     def _cb_restore_cancel(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
         # Only its owner cancels an offer, as Discord's Cancel since A38
@@ -4346,7 +4357,7 @@ class TelegramBot:
                 self._offer_stop(target, target,
                                  lifecycle.confirm_question(
                                      "stop", work, partial=target),
-                                 asker=user_id)
+                                 asker=user_id, button=True)
             return
         # Drop the buttons so the user can't double-fire while the
         # action runs. (A stop only asks here: its buttons stay, so a
