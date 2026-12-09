@@ -54,7 +54,11 @@ class _Updater:
 def _run(how):
     """One batch through the real engine loop; who got updated?"""
     up = _Updater(how)
-    bot = types.SimpleNamespace()
+    # The batch's `self` is the engine, so this is a real UpdateEngine made
+    # without __init__ (as test_group_rules does): a method the batch starts
+    # calling on itself exists, instead of ending this procedure in an
+    # AttributeError.
+    bot = UpdateEngine.__new__(UpdateEngine)
     # The lock lives on a real UpdateEngine, made without __init__ and
     # given the three lock fields its constructor sets, and `_update_lock`
     # points at the engine's, as TelegramBot's property does. Without an

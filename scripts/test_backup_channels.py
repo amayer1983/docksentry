@@ -168,9 +168,26 @@ checks["…dispatched like the rest"] = (
     and getattr(_backup, "args", None) == ("data",))
 checks["…and it says it already answered"] = (
     "return ANSWERED" in dsrc and "if text is ANSWERED:" in dsrc)
-# Returning "" instead would post "(no output)" under the file.
+# Returning "" instead would post "(no output)" under the file. Driven:
+# the real `_deliver` is handed the marker and then an empty answer.
+def _delivered(text):
+    b = _dbot.DiscordBot.__new__(_dbot.DiscordBot)
+    edits, posts = [], []
+    b.application_id = "app"
+    b._now = lambda: 0
+    b.log = lambda *a, **k: None
+    b.rest = types.SimpleNamespace(
+        edit_original_response=lambda app, tok, body, components=None:
+        edits.append(body))
+    b._post_to_channel = lambda data, body: posts.append(body)
+    b._deliver({"token": "t"}, 0, text)
+    return edits, posts
+
+
+checks["…and the marker is delivered as nothing at all"] = (
+    _delivered(_dbot.ANSWERED) == ([], []))
 checks["…because an empty answer would post a second message"] = (
-    '"(no output)"' in dsrc)
+    _delivered("") == (["(no output)"], []))
 
 
 # ═══ Telegram: a file dropped into the chat ══════════════════════════

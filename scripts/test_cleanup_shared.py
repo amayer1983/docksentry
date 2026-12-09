@@ -218,8 +218,13 @@ for key, needed in PLACEHOLDERS.items():
 import ast  # noqa: E402
 
 uc_src = open(os.path.join(APP, "update_checker.py"), encoding="utf-8").read()
-fn = next(n for n in ast.walk(ast.parse(uc_src))
-          if isinstance(n, ast.FunctionDef) and n.name == "cleanup_images")
+fn = next((n for n in ast.walk(ast.parse(uc_src))
+           if isinstance(n, ast.FunctionDef) and n.name == "cleanup_images"),
+          None)
+if fn is None:
+    print("  FAIL cleanup_images is not in update_checker.py")
+    print("FAIL")
+    sys.exit(1)
 doc = ast.get_docstring(fn, clean=False)
 # A debug line is for the log, not for the reader — subtract anything
 # sitting inside a `_debug(...)` / `print(...)` call.

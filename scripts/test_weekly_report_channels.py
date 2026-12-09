@@ -143,8 +143,8 @@ checks["…and names no channel of its own"] = not any(
                        "config.discord_webhook", "config.webhook_url"))
 # Telegram stays outside the facade: it is the bot, not a notifier channel.
 checks["Telegram is still sent to separately"] = "bot.send_message(text" in src
-checks["a report that reached nobody is not marked as sent"] = (
-    "if sent_any:" in src and "mark_sent" in src)
+# That a report nobody received is not marked as sent is driven below
+# (run_report), not read off the source, where a comment satisfies it.
 
 # ── the Telegram gate, driven for real (the mark_sent fix) ───────────
 # `bot.enabled` means a token exists, NOT that the channel is on. Sending

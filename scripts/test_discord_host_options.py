@@ -204,18 +204,20 @@ for name in sorted(_TABLE):
 LISTS = ["pin", "autoupdate", "protect", "trustrunning", "askmajor",
          "cooldown"]
 for cmd in LISTS:
-    required = {o["name"] for o in
-                next(c for c in D.COMMANDS if c["name"] == cmd)
-                .get("options", ()) if o.get("required")}
+    _spec = next((c for c in D.COMMANDS if c["name"] == cmd), None)
+    checks[f"/{cmd} is a Discord command"] = _spec is not None
+    required = {o["name"] for o in (_spec or {}).get("options", ())
+                if o.get("required")}
     checks[f"/{cmd} can be asked with no container"] = (
-        "container" not in required)
+        _spec is not None and "container" not in required)
 
 # `/unpin` is the exception, and on purpose: its spec carries no list
 # keys, so the core would answer with an empty message — and the list it
 # would show is the one `/pin` already shows.
-unpin_req = {o["name"] for o in
-             next(c for c in D.COMMANDS if c["name"] == "unpin")
-             .get("options", ()) if o.get("required")}
+_unpin = next((c for c in D.COMMANDS if c["name"] == "unpin"), None)
+checks["/unpin is a Discord command"] = _unpin is not None
+unpin_req = {o["name"] for o in (_unpin or {}).get("options", ())
+             if o.get("required")}
 checks["/unpin still needs a container"] = "container" in unpin_req
 import container_flags as _cf  # noqa: E402
 checks["…because its spec has no list keys"] = (

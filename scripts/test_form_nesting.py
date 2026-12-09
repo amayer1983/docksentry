@@ -160,13 +160,18 @@ def main():
         # `wanted` set — which every symmetry check then passes,
         # vacuously.
         lines = src.split("\n")
-        post_at = next(i for i, l in enumerate(lines)
-                       if l.strip().startswith("def do_POST"))
-        start = next(i for i in range(post_at, len(lines))
-                     if lines[i].strip() in (f'if path == "{post_path}":',
-                                             f'elif path == "{post_path}":'))
-        end = next(i for i in range(start + 5, len(lines))
-                   if re.match(r"            elif path ==", lines[i]))
+        post_at = next((i for i, l in enumerate(lines)
+                        if l.strip().startswith("def do_POST")), None)
+        start = None if post_at is None else next(
+            (i for i in range(post_at, len(lines))
+             if lines[i].strip() in (f'if path == "{post_path}":',
+                                     f'elif path == "{post_path}":')), None)
+        end = None if start is None else next(
+            (i for i in range(start + 5, len(lines))
+             if re.match(r"            elif path ==", lines[i])), None)
+        if end is None:
+            checks[f"{page}: the handler in do_POST can be found"] = False
+            continue
         handler = "\n".join(lines[start:end])
         wanted = (set(re.findall(r'["\'](\w+)["\']\s*(?:in|not in)\s+params', handler))
                   | set(re.findall(r'params\[["\'](\w+)["\']\]', handler))

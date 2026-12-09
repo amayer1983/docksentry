@@ -111,7 +111,11 @@ class _IntChecker:
 
 
 def _int_bot(update_policy):
-    bot = types.SimpleNamespace()
+    # The batch's `self` is the engine, so this is a real UpdateEngine made
+    # without __init__ (as test_group_rules does): a method the batch starts
+    # calling on itself exists, instead of ending this procedure in an
+    # AttributeError.
+    bot = UpdateEngine.__new__(UpdateEngine)
     bot.config = types.SimpleNamespace(
         update_policy=update_policy, auto_update_all=True,
         pending_file=os.path.join(tempfile.mkdtemp(), "p.json"))

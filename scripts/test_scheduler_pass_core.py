@@ -1314,8 +1314,12 @@ def no_copies():
               "get_autoupdate", "_policy_decision(u, checker)\n")),
           "")
     src = open(os.path.join(APP, "scheduler.py"), encoding="utf-8").read()
-    cls = next(n for n in ast.parse(src).body
-               if isinstance(n, ast.ClassDef) and n.name == "Scheduler")
+    cls = next((n for n in ast.parse(src).body
+                if isinstance(n, ast.ClassDef) and n.name == "Scheduler"),
+               None)
+    check("scheduler.py defines the Scheduler class", cls is not None)
+    if cls is None:
+        return
     fns = {n.name: n for n in cls.body if isinstance(n, ast.FunctionDef)}
 
     def calls(name):

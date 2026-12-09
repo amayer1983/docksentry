@@ -483,8 +483,12 @@ checks["…its header has no toggle or self-update button until the setup, "
 # A form that carries the code as the header (a script with -H) is
 # answered as a fetch is, with the reason as JSON — not sent to the
 # wizard page.
-_route = next(r for r in ROUTES if r not in (
-    "/settings", "/connections", "/api/wizard", "/api/backup_import"))
+_route = next((r for r in ROUTES if r not in (
+    "/settings", "/connections", "/api/wizard", "/api/backup_import")), None)
+if _route is None:
+    print("  ❌ no plain form route is left to ask the code of")
+    print("FAIL")
+    sys.exit(1)
 inst = unclaimed()
 r = inst.request("POST", _route, headers={"X-Setup-Code": "WRNG-CODE"},
                  body=urlencode(GENERIC).encode())

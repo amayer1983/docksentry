@@ -180,7 +180,9 @@ def _checker(old, new, *, outcome="healthy", vanished=False):
     c._build_run_args = lambda *a, **kw: ["docker", "run", "-d", "web"]
     c._attach_extra_networks = lambda *a, **kw: None
     _dates = iter((old, new))
-    c._get_image_created = lambda img: next(_dates)
+    # A third lookup is a fault in what is measured, not a reason to end
+    # the procedure in a StopIteration: it gets a date no check expects.
+    c._get_image_created = lambda img: next(_dates, "1999-01-01")
     c._get_image_size = lambda img: "20 MB"
     c._get_image_version_label = lambda img: ""
     c._layer_farewell = lambda n: ""

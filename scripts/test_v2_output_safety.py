@@ -148,8 +148,13 @@ checks["…and so does a missing one"] = web_v2._link(None) == ""
 # behind three green checks.
 _tree = ast.parse(open(os.path.join(os.path.dirname(__file__), "..", "app",
                                     "web_v2.py")).read())
-_view = next(n for n in ast.walk(_tree)
-             if isinstance(n, ast.FunctionDef) and n.name == "container_rows")
+_view = next((n for n in ast.walk(_tree)
+              if isinstance(n, ast.FunctionDef) and n.name == "container_rows"),
+             None)
+if _view is None:
+    print("  ❌ container_rows is not in web_v2.py")
+    print("FAIL")
+    sys.exit(1)
 _link_keys = [
     kv for node in ast.walk(_view) if isinstance(node, ast.Dict)
     for k, kv in zip(node.keys, node.values)

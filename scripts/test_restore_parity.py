@@ -287,7 +287,11 @@ def _press(asker="4711", presser="4711", age=0.0, cancel=False,
     bot._download_file = lambda fid: GOOD.encode()
     bot._offer_restore({"file_name": "backup.json", "file_size": 900,
                         "file_id": "f1"}, asker=asker)
-    token = next(iter(bot._pending_restores))
+    token = next(iter(bot._pending_restores), None)
+    if token is None:
+        print("  ❌ the restore offer was not registered")
+        print("FAIL")
+        sys.exit(1)
     if second_offer:
         # A newer file arrives; the older message keeps its buttons.
         bot._offer_restore({"file_name": "tuesday.json", "file_size": 900,

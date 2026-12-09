@@ -778,7 +778,11 @@ def a52():
             del said[:]
             q = types.SimpleNamespace(key="confirm_stop", params={"name": "db"})
             b._offer_stop("db", "db", q, asker="7")
-            tok = next(iter(b._pending_stops))
+            tok = next(iter(b._pending_stops), None)
+            if tok is None:
+                check("A52 the /stop question was offered", False,
+                      repr(b._pending_stops))
+                return list(said)
             mono[0] += real_s
             wall[0] += wall_s
             del said[:]

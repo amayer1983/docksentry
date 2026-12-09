@@ -934,7 +934,12 @@ _done(row)
 # one card; without it (the scheduler) the raise it has always been.
 row, rec = _world()
 row.backends["nas"].mode = "dead"
-_nas_ck = next(h.checker for h in row.bot.engine.hosts if h.name == "nas")
+_nas_ck = next((h.checker for h in row.bot.engine.hosts if h.name == "nas"),
+               None)
+if _nas_ck is None:
+    print("  ❌ the engine has no host called nas")
+    print("FAIL")
+    sys.exit(1)
 
 
 def _dead_batch(**kw):

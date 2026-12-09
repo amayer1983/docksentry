@@ -104,11 +104,10 @@ checks["code: agrees — renames to <name>_old and rolls back"] = (
 
 # ── AutoRemove containers ────────────────────────────────────────────
 checks["doc: mentions --rm containers are handled"] = "--rm" in sec
-# `"Capture config up front"` dropped — comment text, and the thing it
-# stood for is driven in `test_netns_dependent_recreate.py`, which is
-# also where the ratchet mutates it. `AutoRemove` is a real identifier
-# the code reads, so that half stays.
-checks["code: agrees — AutoRemove is handled"] = "AutoRemove" in checker
+# The code half is driven: `test_netns_dependent_recreate.py` rebuilds
+# an AutoRemove sidecar after its head moved ("an AutoRemove sidecar is
+# rebuilt after its head moved"), which is where the ratchet mutates it.
+# A word in the checker's source would be satisfied by a comment.
 
 # ── unhealthy head does not block the repair ─────────────────────────
 checks["doc: says an unhealthy head does not stop the repair"] = (
