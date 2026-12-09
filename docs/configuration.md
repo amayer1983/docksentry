@@ -3,7 +3,7 @@
 Every environment variable Docksentry reads, in one place.
 
 This lives here rather than in the README because it is a *reference*, not
-a *guide*. There are 86 of these, three of the descriptions run to a
+a *guide*. There are 87 of these, three of the descriptions run to a
 paragraph, and a newcomer scrolling past all of them on the way to "how do
 I start it" was the wrong first impression. The README keeps the handful
 you need on day one; this is the rest.
@@ -36,6 +36,7 @@ The handful that decide whether Docksentry runs at all.
 | `TZ` | `Europe/Berlin` | Timezone |
 | `WEB_PASSWORD` ⚙ | | Web UI password. The browser gets a login form and a session cookie; Basic Auth still works for scripts. Set here it is stored hashed |
 | `WEB_PORT` | `8080` | Web UI port (1–65535) |
+| `WEB_FRAME_ANCESTORS` | | Who may show the Web UI in a frame, for a dashboard like Homarr or Organizr. Empty: nobody (`frame-ancestors 'none'`, `X-Frame-Options: DENY`). Set: a space- or comma-separated list of `'self'` and origins, e.g. `https://dash.lan http://192.168.1.5:7575`; the policy then names exactly those and `X-Frame-Options` is no longer sent. Anything else in the value (a `;`, a path, `none`, a bare `*`) and the whole value is refused, with a line in the log, and the pages stay closed. The session cookie is `SameSite=Lax`, so the sign-in inside the frame works when the dashboard and Docksentry are on the same site (same host or domain, any port). |
 | `WEB_SESSION_HOURS` ⚙ | `8` | How long a browser session survives without being used. Signing in again is all it takes. Sessions live in memory, so a restart signs everyone out — writing them to disk would mean a file of live credentials, which is most of what the login rework was getting away from. |
 | `WEB_SESSION_MAX_DAYS` ⚙ | `7` | A session ends after this long whatever happens. The idle timeout above catches a machine somebody walked away from; this catches a session a background tab has been keeping alive, which no idle timeout ever would. |
 | `WEB_UI` | `false` | Enable web dashboard |

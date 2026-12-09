@@ -66,6 +66,24 @@ SECURITY_HEADERS = (
     ("Referrer-Policy", "same-origin"),
 )
 
+def security_headers(frame_ancestors=""):
+    """`SECURITY_HEADERS`, or — with `WEB_FRAME_ANCESTORS` set — the same
+    with `frame-ancestors` naming those sources and no X-Frame-Options
+    (which cannot name more than the page's own origin)."""
+    if not frame_ancestors:
+        return SECURITY_HEADERS
+    out = []
+    for name, value in SECURITY_HEADERS:
+        if name == "X-Frame-Options":
+            continue
+        if name == "Content-Security-Policy":
+            assert "frame-ancestors 'none'" in value
+            value = value.replace("frame-ancestors 'none'",
+                                  "frame-ancestors " + frame_ancestors)
+        out.append((name, value))
+    return tuple(out)
+
+
 # Serialises every update check triggered from the Web UI — the global
 # "Check Updates" button and the per-container one alike. Both write
 # config.pending_file, so two overlapping runs raced each other and the
@@ -873,7 +891,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             # Every answer passes through here, `send_error` included,
             # so the headers are on all of them without each sender
             # having to remember.
-            for name, value in SECURITY_HEADERS:
+            for name, value in security_headers(
+                    getattr(config, "web_frame_ancestors", "")):
                 self.send_header(name, value)
             super().end_headers()
 

@@ -89,6 +89,50 @@ def _env(key, default=""):
     return _strip_quotes(os.environ.get(key, default))
 
 
+_FRAME_SOURCE = re.compile(
+    r"^(?:https?://)?(?:\*\.)?"
+    r"(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:]+\])"
+    r"(?::(?:\d{1,5}|\*))?$")
+
+
+def parse_frame_ancestors(raw):
+    """The sources of `WEB_FRAME_ANCESTORS` as one string for the CSP
+    `frame-ancestors` directive, or "" when the value is empty or not
+    usable. Returns `(value, problem)`; `problem` is the first token
+    that was refused ("" when none).
+
+    Only `'self'` and origins are taken (`https://dash.lan`,
+    `http://192.168.1.5:7575`, `*.example.com`, a bare host). Anything
+    else — a `;`, a quote other than in `'self'`, a path, `'none'`, a
+    bare `*` — refuses the whole value, so the pages stay closed
+    rather than half-open and no other directive can be smuggled in.
+    """
+    tokens = [t for t in re.split(r"[\s,]+", str(raw or "").strip()) if t]
+    out = []
+    for tok in tokens:
+        # `_env` strips one outer pair of quotes, which is all of
+        # "'self'" when it stands alone; so plain `self` means 'self'.
+        if tok == "self":
+            tok = "'self'"
+        if tok == "none":
+            return "", tok
+        if tok != "'self'" and not _FRAME_SOURCE.match(tok):
+            return "", tok
+        if tok not in out:
+            out.append(tok)
+    return " ".join(out), ""
+
+
+def _frame_ancestors_from_env():
+    value, bad = parse_frame_ancestors(_env("WEB_FRAME_ANCESTORS"))
+    if bad:
+        print(f"WEB_FRAME_ANCESTORS: {bad[:60]!r} is not a frame source "
+              f"(use 'self' or origins like https://dash.lan); ignoring "
+              f"the whole value, the Web UI stays closed to frames.",
+              flush=True)
+    return value
+
+
 class _DamagedSettings(Exception):
     """settings.json parsed, but is not something we can read.
 
@@ -896,7 +940,7 @@ class Config:
                  discord_public_replies=False,
                  web_username="", web_session_hours=8,
                  web_session_max_days=7,
-                 status_view="table"):
+                 status_view="table", web_frame_ancestors=""):
         self.bot_token = bot_token
         self.chat_id = chat_id
         self.cron_schedule = cron_schedule
@@ -1180,6 +1224,10 @@ class Config:
         self.language = language
         self.web_ui = web_ui
         self.web_port = web_port
+        # Who may hold the Web UI in a frame. Empty: nobody (the
+        # headers say 'none' / DENY). Env only; `parse_frame_ancestors`
+        # has the rules.
+        self.web_frame_ancestors = web_frame_ancestors or ""
         # How the status page draws its containers.
         #
         #   table — every action on every row, wide layout (the original)
@@ -2116,6 +2164,7 @@ class Config:
             status_view=_env("STATUS_VIEW", "table").strip().lower(),
             web_password=_env("WEB_PASSWORD"),
             web_username=_env("WEB_USERNAME", ""),
+            web_frame_ancestors=_frame_ancestors_from_env(),
             web_session_hours=_env("WEB_SESSION_HOURS", "8"),
             web_session_max_days=_env("WEB_SESSION_MAX_DAYS", "7"),
             discord_webhook=_env("DISCORD_WEBHOOK"),

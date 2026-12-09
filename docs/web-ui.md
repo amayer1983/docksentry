@@ -120,7 +120,7 @@ page does not try to list them. The rule is easier than the list:
 | | |
 |---|---|
 | **Editable in the Web UI** | Everything marked ⚙ in [configuration.md](configuration.md) — language, schedule, exclusions, the whole update and cleanup behaviour, quiet hours, monitoring, the weekly report, session limits, and every notification channel on the Connections page. `WEB_PASSWORD` included: set it here and it is stored hashed. |
-| **Environment only** | `BOT_TOKEN` and `CHAT_ID` (shown masked), `WEB_PORT`, `DATA_DIR`, `DOCKER_HOSTS`, `API_TOKENS`, `TZ` — the things that decide how the process starts or who may reach it at all. |
+| **Environment only** | `BOT_TOKEN` and `CHAT_ID` (shown masked), `WEB_PORT`, `WEB_FRAME_ANCESTORS`, `DATA_DIR`, `DOCKER_HOSTS`, `API_TOKENS`, `TZ` — the things that decide how the process starts or who may reach it at all. |
 
 A setting given in the environment wins over the stored one and the field is
 shown disabled, so the page never claims to have saved something the
@@ -160,7 +160,7 @@ the same values, so they cannot disagree about a container's state.
 - A password set here is hashed with **scrypt** before it is stored; one supplied as `WEB_PASSWORD` stays plain text, because an environment variable is
 - Sensitive values (Bot Token, Chat ID) are masked in the UI, and so are the webhooks and a password or token inside a channel address (ntfy, Gotify, Apprise): an empty webhook field keeps the saved one, its box removes it, and an address sent back with the mask in it keeps its credential
 - The backup export leaves out passwords, tokens and webhook addresses, and so does `/backup` in Telegram and Discord; restoring such a file keeps the ones already set. The export with them needs a ticked box and, with a password set, the current password. Restoring a backup never changes the Web UI password or username while one is set
-- Every answer carries headers that keep the pages out of other sites' frames and let them load scripts, styles and images only from the Web UI itself. That also means the Web UI can't be shown inside another page, such as an iframe widget on a dashboard
+- Every answer carries headers that keep the pages out of other sites' frames and let them load scripts, styles and images only from the Web UI itself. That also means the Web UI can't be shown inside another page, such as an iframe widget on a dashboard, unless you name that page in `WEB_FRAME_ANCESTORS` ([configuration.md](configuration.md))
 - Whatever changes something — checking for updates, signing out, finishing the setup — is a POST, refused when its Origin or Referer names another host than the address it is sent to; opening such an address directly changes nothing. A script that started a check with `GET /api/check` needs a `POST` with an `Origin` header matching the address it calls
 - For HTTPS, use a reverse proxy — see [Security](security.md)
 

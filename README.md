@@ -369,7 +369,7 @@ Booleans accept `true`/`1`/`yes`/`on` (case-insensitive). Precedence everywhere:
 
 At least one of `BOT_TOKEN`+`CHAT_ID`, `WEB_UI=true`, `DISCORD_WEBHOOK`, `WEBHOOK_URL`, or e-mail (`SMTP_HOST`+`SMTP_FROM`+`SMTP_TO`) must be configured — otherwise Docksentry has no way to notify or be controlled.
 
-These are the ones worth knowing on the first day. **[Every variable, with its default and the full explanation, is in `docs/configuration.md`](docs/configuration.md)** — 86 of them, and you will not need most.
+These are the ones worth knowing on the first day. **[Every variable, with its default and the full explanation, is in `docs/configuration.md`](docs/configuration.md)** — 87 of them, and you will not need most.
 
 | Variable | Default | What it is for |
 |----------|---------|----------------|
