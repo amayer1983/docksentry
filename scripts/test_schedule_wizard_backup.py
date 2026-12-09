@@ -239,7 +239,7 @@ class FixedClock(datetime):
         return TICK
 
 
-def run_loop(cron, passes=4):
+def run_loop(cron, passes=4, throwing_checkers=False):
     """Drive the real `Scheduler._run` on a thread of its own, `passes`
     rounds. Returns what happened, the log and what ended the thread."""
     done = {"rounds": 0, "check_all": 0, "disk": 0, "monitor": 0,
@@ -247,7 +247,7 @@ def run_loop(cron, passes=4):
     tmp = tempfile.mkdtemp(dir=_ROOT)
     cfg = types.SimpleNamespace(
         cron_schedule=cron, auto_selfupdate=False, auto_cleanup=False,
-        monitor_enabled=True, monitor_interval_seconds=30,
+        monitor_enabled=not throwing_checkers, monitor_interval_seconds=30,
         disk_check_interval_seconds=30,
         maintenance_file=os.path.join(tmp, "maintenance.json"),
         deferred_check_file=os.path.join(tmp, "deferred.json"),
@@ -281,8 +281,22 @@ def run_loop(cron, passes=4):
 
     s = scheduler.Scheduler(cfg, Checker(), Bot())
     s._check_disk_space = lambda: done.__setitem__("disk", done["disk"] + 1)
-    s._tick = lambda minute: done.__setitem__(
-        "check_all", done["check_all"] + 1) or scheduler.TICK_RAN
+    done["after_tick"] = 0
+    _real_after = s._after_tick
+
+    def _count_after():
+        done["after_tick"] += 1
+        return _real_after()
+    s._after_tick = _count_after
+    if throwing_checkers:
+        # The real `_tick`, with the host list throwing: it lies outside
+        # every try of the pass.
+        def _boom():
+            raise RuntimeError("host list gone")
+        s._checkers = _boom
+    else:
+        s._tick = lambda minute: done.__setitem__(
+            "check_all", done["check_all"] + 1) or scheduler.TICK_RAN
     clk = {"t": 1000.0}
 
     def fake_sleep(sec):
@@ -339,6 +353,51 @@ for expr in ("*/0 18 * * *", "0 18 * * */0"):
 good = run_loop("0 18 * * *")
 checks["…while a schedule it can use still runs its pass"] = (
     not good["died"] and good["check_all"] == 1)
+
+# ── B11: a pass that throws ends the pass, not the thread ──────────────
+thr = run_loop("0 18 * * *", throwing_checkers=True)
+checks["a pass whose host list throws does not end the scheduler thread"] = (
+    not thr["died"] and thr["rounds"] == 4 and not thr["alive_after"])
+checks["…the round still ends in `_after_tick`, every round"] = (
+    thr["after_tick"] == 4)
+_failed = [ln for ln in thr["log"].splitlines()
+           if "failed" in ln and "host list gone" in ln]
+checks["…and the log says which pass failed and why"] = (
+    len(_failed) == 1 and "2026-11-18 18:00" in _failed[0])
+if thr["died"] or thr["after_tick"] != 4:
+    print(f"      → died {thr['died']}, rounds {thr['rounds']}, "
+          f"after_tick {thr['after_tick']}")
+
+# ── B11: a value outside its field's range is no schedule ──────────────
+OUT_OF_RANGE = ("61 * * * *", "0 25 * * *", "0 0 0 * *", "0 0 32 * *",
+                "0 0 * 0 *", "0 0 * 13 *", "0 0 * * 8", "60 * * * *",
+                "0 24 * * *", "1,2,60 * * * *", "0-60 * * * *",
+                "0 9-25 * * *", "5-1 * * * *", "1-70/2 * * * *")
+for expr in OUT_OF_RANGE:
+    ok, why = scheduler.validate_cron(expr)
+    checks[f"validate_cron turns away {expr!r}"] = (
+        ok is False and isinstance(why, str) and bool(why))
+for expr in ("59 23 31 12 *", "0 0 1 1 0", "0 0 * * 7", "0 0 * * 1-7",
+             "0,30 8-18 * * 1-5", "*/15 * * * *", "0 0 1,15 * *",
+             "0-59/5 0-23 1-31 1-12 0-7"):
+    checks[f"…and takes {expr!r}, the edges of every field"] = (
+        scheduler.validate_cron(expr) == (True, None))
+r_dir = _data_dir()
+rc = _boot(r_dir, password="pw")
+r_st, r_hd, _t = _post(rc, "/settings", [("cron_schedule", "61 * * * *")],
+                       _basic("", "pw"))
+checks["Settings refuses minute 61 with its error and keeps the schedule"] = (
+    r_st in (302, 303) and "/settings?error=" in r_hd.get("location", "")
+    and rc.cron_schedule == "0 18 * * *")
+n_dir = _data_dir()
+with open(os.path.join(n_dir, "settings.json"), "w", encoding="utf-8") as f:
+    json.dump({"cron_schedule": "0 25 * * *"}, f)
+n_log = []
+nc = _boot(n_dir, log=n_log)
+checks["hour 25 in settings.json is not applied at the start, the start "
+       "log says so"] = (
+    nc.cron_schedule == "0 18 * * *" and "cron_schedule" in n_log[0]
+    and "0 25 * * *" in n_log[0])
 
 # ── A21: the wizard checks the schedule like Settings ─────────────────
 CRON_BAD = EN.get("web_setup_cron_invalid", "\0missing")

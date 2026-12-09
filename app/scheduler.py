@@ -126,8 +126,11 @@ def validate_cron(expr):
     loading settings.json. Empty / blank expressions are rejected (cron
     is required).
 
-    A value out of a field's range (`99` as the minute) still passes and
-    never fires; that is not what this checks.
+    A value outside its field's range (minute 61, hour 25, month 13) and
+    a range written backwards (`5-1`) are turned away as well: such a
+    schedule never fires, and until now it was saved without a word
+    (measured: `61 * * * *` and `0 25 * * *` both answered (True, None)).
+    Day-of-week takes 0-7, as `cron_matches` does (0 and 7 are Sunday).
     """
     if not expr or not expr.strip():
         return False, "empty"
@@ -136,14 +139,23 @@ def validate_cron(expr):
         return False, f"need 5 space-separated fields, got {len(parts)}"
 
     field_names = ("minute", "hour", "day-of-month", "month", "day-of-week")
-    for name, pattern in zip(field_names, parts, strict=True):
+    bounds = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
+    for name, pattern, (lo, hi) in zip(field_names, parts, bounds,
+                                       strict=True):
         if pattern == "*":
             continue
+
+        def _in_range(v):
+            if not lo <= int(v) <= hi:
+                raise ValueError("out of range")
+
         try:
             if "/" in pattern and "-" in pattern.split("/")[0]:
                 range_part, step_part = pattern.split("/", 1)
                 start_s, end_s = range_part.split("-")
-                int(start_s); int(end_s)
+                _in_range(start_s); _in_range(end_s)
+                if int(start_s) > int(end_s):
+                    raise ValueError("backwards")
                 if int(step_part) == 0:
                     raise ValueError("step 0")
             elif pattern.startswith("*/"):
@@ -151,12 +163,14 @@ def validate_cron(expr):
                     raise ValueError("step 0")
             elif "," in pattern:
                 for v in pattern.split(","):
-                    int(v)
+                    _in_range(v)
             elif "-" in pattern:
                 start_s, end_s = pattern.split("-")
-                int(start_s); int(end_s)
+                _in_range(start_s); _in_range(end_s)
+                if int(start_s) > int(end_s):
+                    raise ValueError("backwards")
             else:
-                int(pattern)
+                _in_range(pattern)
         except (ValueError, IndexError):
             return False, f"invalid {name} field: {pattern!r}"
 
@@ -636,7 +650,17 @@ class Scheduler:
 
                 if current_minute != last_check and self._matches_cron(now):
                     last_check = current_minute
-                    ran = self._tick(current_minute)
+                    try:
+                        ran = self._tick(current_minute)
+                    except Exception as e:                  # noqa: BLE001
+                        # Whatever throws outside the guarded parts of a
+                        # pass (maintenance check, queue hold, host list)
+                        # ends this pass, not the thread: the next cron
+                        # minute runs again. The hold it took is let go
+                        # in `_after_tick` below.
+                        print(f"Scheduled check at {current_minute} "
+                              f"failed: {e}", flush=True)
+                        ran = TICK_RAN
                     if ran == TICK_MAINTENANCE:
                         # The rest of the round is skipped with it: disk
                         # check, monitor and `_after_tick`.

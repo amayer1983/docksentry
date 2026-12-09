@@ -1220,9 +1220,6 @@ _mark(KNOWN_DEFECTS, ["check_one: name=nas/web", "check_one: name=dead/web",
       ("one", "headless"))
 _mark(KNOWN_DEFECTS, ["check_one: name=nosuch"],
       "no slice yet: a container that does not exist reads as up to date")
-_mark(KNOWN_DEFECTS, ["settings: cron minute 61"],
-      "no slice yet: the cron check parses fields but not their range, "
-      "so a schedule that never fires is saved")
 _mark(KNOWN_DEFECTS, ["lifecycle: stop docksentry",
                       "lifecycle: restart docksentry",
                       "lifecycle: stop web, protected",
@@ -2117,28 +2114,25 @@ EXPECTED = {
                          '"web"}'],
                'backups': 1}},
     ('multi', 'settings: cron minute 61'): {'steps': [{'do': 'POST /settings cron_schedule=61 * * * *',
-                'http': '303 | Location: /settings?saved=1'}],
+                'http': '303 | Location: '
+                        '/settings?error=Cron%20schedule%3A%20invalid%20minute%20field%3A%20%2761%27'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/settings", "actor": "admin", "detail": '
                          '{"cron_schedule": "61 * * * *"}, "source": "web"}'],
-               'files': {'settings.json': '{"cron_schedule": "61 * * * *", '
-                                          '"monitor_enabled": false}'},
                'backups': 1}},
     ('one', 'settings: cron minute 61'): {'steps': [{'do': 'POST /settings cron_schedule=61 * * * *',
-                'http': '303 | Location: /settings?saved=1'}],
+                'http': '303 | Location: '
+                        '/settings?error=Cron%20schedule%3A%20invalid%20minute%20field%3A%20%2761%27'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/settings", "actor": "admin", "detail": '
                          '{"cron_schedule": "61 * * * *"}, "source": "web"}'],
-               'files': {'settings.json': '{"cron_schedule": "61 * * * *", '
-                                          '"monitor_enabled": false}'},
                'backups': 1}},
     ('headless', 'settings: cron minute 61'): {'steps': [{'do': 'POST /settings cron_schedule=61 * * * *',
-                'http': '303 | Location: /settings?saved=1'}],
+                'http': '303 | Location: '
+                        '/settings?error=Cron%20schedule%3A%20invalid%20minute%20field%3A%20%2761%27'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/settings", "actor": "admin", "detail": '
                          '{"cron_schedule": "61 * * * *"}, "source": "web"}'],
-               'files': {'settings.json': '{"cron_schedule": "61 * * * *", '
-                                          '"monitor_enabled": false}'},
                'backups': 1}},
     ('multi', 'settings: typical'): {'steps': [{'do': 'POST /settings language=de&debug=on&cron_schedule=0 4 * * '
                       '*&cleanup_grace_hours=48&disk_warn_percent=150&quiet_hours_start=25:00&quiet_hours_end=7:30&exclude_containers= '

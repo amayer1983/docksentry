@@ -15214,6 +15214,38 @@ GUARDED = [
      '                      f"runs until it is changed.", flush=True)\n'
      '            return True\n',
      'test_schedule_wizard_backup.py'),
+    ('validate_cron turns away a value outside its field (minute 61)',
+     'app/scheduler.py',
+     '            if not lo <= int(v) <= hi:\n',
+     '            if int(v) < 0:\n',
+     'test_schedule_wizard_backup.py'),
+    ('…day-of-week takes 7 as Sunday',
+     'app/scheduler.py',
+     '    bounds = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))\n',
+     '    bounds = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))\n',
+     'test_schedule_wizard_backup.py'),
+    ('…a range written backwards (5-1) is turned away',
+     'app/scheduler.py',
+     '                _in_range(start_s); _in_range(end_s)\n'
+     '                if int(start_s) > int(end_s):\n'
+     '                    raise ValueError("backwards")\n'
+     '            else:\n',
+     '                _in_range(start_s); _in_range(end_s)\n'
+     '            else:\n',
+     'test_schedule_wizard_backup.py'),
+    ('a pass that throws ends the pass, the scheduler thread goes on',
+     'app/scheduler.py',
+     '                    except Exception as e:                  # noqa: BLE001\n'
+     '                        # Whatever throws outside',
+     '                    except KeyboardInterrupt as e:          # noqa: BLE001\n'
+     '                        # Whatever throws outside',
+     'test_schedule_wizard_backup.py'),
+    ('…the failed pass is logged with its minute and the reason',
+     'app/scheduler.py',
+     '                        print(f"Scheduled check at {current_minute} "\n'
+     '                              f"failed: {e}", flush=True)\n',
+     '                        pass\n',
+     'test_schedule_wizard_backup.py'),
     ('…and says so once per schedule, not every round',
      'app/scheduler.py',
      '            if getattr(self, "_cron_unusable", None) != expr:\n',
