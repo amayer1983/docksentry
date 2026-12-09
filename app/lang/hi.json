@@ -309,6 +309,7 @@
   "web_info_credentials_hint": "Bot Token और Chat ID केवल एनवायरनमेंट वेरिएबल से सेट हो सकते हैं। WEB_PORT और WEB_PASSWORD भी केवल env से — जिस UI का आप अभी उपयोग कर रहे हैं उसी में इन्हें बदलना आपको ही बाहर कर देता।",
   "web_badge_update": "update",
   "web_badge_update_tt": "अपडेट उपलब्ध है — पंक्ति का अपडेट बटन खोलें या बल्क अपडेट उपयोग करें।",
+  "web_badge_update_to": "{version} पर update",
   "web_badge_pinned_tt": "पिन किया — अपडेट जाँच से बाहर।",
   "web_badge_auto_tt": "ऑटो-अपडेट चालू — अगले शेड्यूल टिक पर चलेगा।",
   "web_label_authoritative": "compose फ़ाइल के docksentry.* लेबल से नियंत्रित — बदलने के लिए वहाँ से लेबल हटाएँ।",

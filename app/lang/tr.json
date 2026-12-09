@@ -309,6 +309,7 @@
   "web_info_credentials_hint": "Bot Token ve Chat ID yalnızca ortam değişkenleriyle ayarlanabilir. WEB_PORT ve WEB_PASSWORD da yalnızca ortamdan gelir — şu anda kullandığınız arayüzden değiştirmek sizi dışarıda bırakırdı.",
   "web_badge_update": "güncelleme",
   "web_badge_update_tt": "Güncelleme mevcut — satırdaki güncelleme düğmesini kullanın ya da toplu güncelleme yapın.",
+  "web_badge_update_to": "{version} güncellemesi",
   "web_badge_pinned_tt": "Sabitlenmiş — güncelleme kontrollerinde atlanır.",
   "web_badge_auto_tt": "Otomatik güncelleme etkin — bir sonraki zamanlanmış adımda çalışır.",
   "web_label_authoritative": "Compose dosyasındaki bir docksentry.* etiketi tarafından belirlenir — değiştirmek için etiketi oradan kaldırın.",

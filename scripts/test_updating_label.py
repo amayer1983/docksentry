@@ -189,8 +189,10 @@ unknown = render_status({"nginx": ""}, PENDING)
 t_en = i18n.get_translator("en")
 AVAILABLE = t_en("web_badge_update")
 
+# Since F-01 the waiting badge names the version the entry carries
+# (test_web_update_badge.py); here it only has to say "update".
 checks["waiting: the row says an update is available"] = (
-    f">{AVAILABLE}</span>" in waiting)
+    f">{web_ui._update_label(t_en, '1.26')}</span>" in waiting)
 checks["running: it stops saying that"] = (
     f">{AVAILABLE}</span>" not in running)
 checks["running: it names the version instead"] = "1.26" in running

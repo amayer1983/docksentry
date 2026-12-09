@@ -309,6 +309,7 @@
   "web_info_credentials_hint": "Bottoken en chat-ID zijn alleen via omgevingsvariabelen te zetten. WEB_PORT en WEB_PASSWORD ook — die wijzigen in een interface die je op dit moment gebruikt zou je buitensluiten.",
   "web_badge_update": "update",
   "web_badge_update_tt": "Er is een update beschikbaar — gebruik de updateknop op de rij of de verzamelupdate.",
+  "web_badge_update_to": "update naar {version}",
   "web_badge_pinned_tt": "Vastgezet — uitgesloten van updatecontroles.",
   "web_badge_auto_tt": "Automatische update aan — loopt mee met de volgende geplande tik.",
   "web_label_authoritative": "Wordt bepaald door een docksentry.*-label in het compose-bestand — verwijder het label daar om dit te wijzigen.",

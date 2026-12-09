@@ -277,6 +277,20 @@ def _updating_label(t, version):
             else t("web_badge_updating_now"))
 
 
+def _update_label(t, version):
+    """Text of the yellow badge while an update is waiting: "update to
+    1.26" when the pending entry knows the target version, plain "update"
+    when it does not (the version comes from the remote image's OCI label,
+    and many images carry none). Shortened so a long label cannot stretch
+    the row."""
+    version = str(version or "").strip()
+    if not version:
+        return t("web_badge_update")
+    if len(version) > 24:
+        version = version[:23] + "…"
+    return t("web_badge_update_to", version=version)
+
+
 def _icon_label(icon_key, label):
     """Return an inline SVG icon followed by a label, both inside a span."""
     return (f'<span class="icon-label">'
@@ -2655,7 +2669,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     # The V2 client has its own hardcoded label table, so
                     # the one new string is worded here — where `t` reads
                     # app/lang/ like every other translation.
-                    updating_label=lambda v: _updating_label(t, v))
+                    updating_label=lambda v: _updating_label(t, v),
+                    update_label=lambda v: _update_label(t, v))
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -4861,6 +4876,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 "own_name": own_name,
                 "pending": pending,
                 "pending_names": [u["name"] for u in pending],
+                # `{name: target version}` for the badge; "" when the
+                # image does not say.
+                "pending_versions": {u["name"]: u.get("new_version") or ""
+                                     for u in pending},
                 # What is being updated on this host at this very second,
                 # `{name: target version}`. Read once per view like every
                 # other lookup here, so the table, the cards and the V2
@@ -4900,6 +4919,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             hstore = view["store"]
             own_name = view["own_name"]
             pending_names = view["pending_names"]
+            pending_versions = view.get("pending_versions") or {}
             updating = view.get("updating") or {}
             pinned = view["pinned"]
             auto_list = view["auto_list"]
@@ -4992,7 +5012,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                            f'title="{_e(t("web_badge_updating_tt"))}">'
                            f'{_e(_updating_label(t, updating[c["name"]]))}</span>')
             elif c["name"] in pending_names:
-                badges += f' <span class="badge badge-yellow" title="{_e(t("web_badge_update_tt"))}">{t("web_badge_update")}</span>'
+                badges += f' <span class="badge badge-yellow" title="{_e(t("web_badge_update_tt"))}">{_e(_update_label(t, pending_versions.get(c["name"])))}</span>'
             if is_pinned_c:
                 badges += f' <span class="badge badge-red" title="{_e(t("web_badge_pinned_tt"))}">{t("web_pinned_badge")}</span>'
                 if _lab_pin is not None:
@@ -6221,7 +6241,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'title="{_e(t("web_badge_updating_tt"))}">'
                     f'{_e(_updating_label(t, _updating_here[name]))}</span>')
             elif pending_for_self:
-                badges.append(f'<span class="badge badge-yellow">{t("web_badge_update")}</span>')
+                badges.append(f'<span class="badge badge-yellow">{_e(_update_label(t, pending_for_self.get("new_version")))}</span>')
             badges_html = " ".join(badges)
 
             compose_row = ""

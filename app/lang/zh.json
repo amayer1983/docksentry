@@ -309,6 +309,7 @@
   "web_info_credentials_hint": "机器人令牌和聊天 ID 只能通过环境变量设置。WEB_PORT 和 WEB_PASSWORD 同样只能用环境变量 —— 在你此刻正用着的界面里改它们，会把你自己锁在外面。",
   "web_badge_update": "update",
   "web_badge_update_tt": "有可用更新 — 点击该行的更新按钮，或使用批量更新。",
+  "web_badge_update_to": "更新到 {version}",
   "web_badge_pinned_tt": "已固定 — 不参与更新检查。",
   "web_badge_auto_tt": "已启用自动更新 — 将在下一次定时检查时执行。",
   "web_label_authoritative": "由 compose 文件中的 docksentry.* 标签控制 —— 要改就先在那里删掉该标签。",

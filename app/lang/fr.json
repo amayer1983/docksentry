@@ -309,6 +309,7 @@
   "web_info_credentials_hint": "Le jeton du bot et l'ID de chat ne peuvent être définis que par variables d'environnement. WEB_PORT et WEB_PASSWORD le sont aussi — les modifier depuis l'interface que vous êtes en train d'utiliser vous en ferait sortir.",
   "web_badge_update": "update",
   "web_badge_update_tt": "Une mise à jour est disponible — utilisez le bouton de mise à jour de la ligne ou la mise à jour groupée.",
+  "web_badge_update_to": "update vers {version}",
   "web_badge_pinned_tt": "Épinglé — exclu des vérifications de mise à jour.",
   "web_badge_auto_tt": "Mise à jour auto activée — s'exécute au prochain passage planifié.",
   "web_label_authoritative": "Contrôlé par un label docksentry.* dans le fichier compose — retirez le label là-bas pour changer ceci.",

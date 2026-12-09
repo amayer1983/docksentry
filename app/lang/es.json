@@ -309,6 +309,7 @@
   "web_info_credentials_hint": "El token del bot y el Chat ID solo se pueden definir por variables de entorno. WEB_PORT y WEB_PASSWORD también son solo de entorno — cambiarlos desde la interfaz que estás usando ahora mismo te dejaría fuera.",
   "web_badge_update": "update",
   "web_badge_update_tt": "Hay una actualización disponible — usa el botón de actualizar de la fila o la actualización en lote.",
+  "web_badge_update_to": "update a {version}",
   "web_badge_pinned_tt": "Fijado — excluido de las comprobaciones de actualización.",
   "web_badge_auto_tt": "Actualización automática activada — se ejecuta en el siguiente ciclo programado.",
   "web_label_authoritative": "Lo controla una etiqueta docksentry.* del archivo compose — quita allí la etiqueta para poder cambiarlo.",

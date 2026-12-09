@@ -309,6 +309,7 @@
   "web_info_credentials_hint": "Bot Token と Chat ID は環境変数でのみ設定できます。WEB_PORT と WEB_PASSWORD も環境変数専用です — 今まさに使っている画面から変更すると、締め出されてしまうためです。",
   "web_badge_update": "update",
   "web_badge_update_tt": "更新があります — 行の更新ボタンを開くか、一括更新を使ってください。",
+  "web_badge_update_to": "{version} へ update",
   "web_badge_pinned_tt": "固定中 — 更新確認から除外されています。",
   "web_badge_auto_tt": "自動更新が有効 — 次のスケジュールのタイミングで実行されます。",
   "web_label_authoritative": "compose ファイルの docksentry.* ラベルで制御されています — 変更するにはそちらのラベルを外してください。",

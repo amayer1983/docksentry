@@ -195,7 +195,7 @@
             ? '<span class="v2-pending is-updating">' +
               esc(r.updating_label || L.pending) + '</span>'
             : r.update
-            ? '<span class="v2-pending">' + esc(L.pending) + '</span>' +
+            ? '<span class="v2-pending">' + esc(r.update_label || L.pending) + '</span>' +
               (S.can.update
                 ? '<button type="button" class="v2-btn v2-btn-primary v2-btn-sm" ' +
                   'data-act="update" data-key="' + esc(r.key) + '">' +

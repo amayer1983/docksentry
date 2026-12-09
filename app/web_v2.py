@@ -89,7 +89,7 @@ def _repo_of(image):
     return last.split("@", 1)[0].split(":", 1)[0]
 
 
-def container_rows(views, host_key, updating_label=None):
+def container_rows(views, host_key, updating_label=None, update_label=None):
     """Every container on every host, flattened, as plain dicts.
 
     Built from the same `_status_view` dicts the old table renders from,
@@ -122,6 +122,7 @@ def container_rows(views, host_key, updating_label=None):
         advisories = view.get("advisories") or {}
         own = view.get("own_name") or ""
         updating = view.get("updating") or {}
+        versions = view.get("pending_versions") or {}
         for c in view["containers"]:
             name = c["name"]
             key = host_key(host, name)
@@ -141,6 +142,12 @@ def container_rows(views, host_key, updating_label=None):
                 "update": name in pending or key in pending,
                 # …and the one it said wrongly: "update available" stayed
                 # up while the update was already running (#2, @LeeNX).
+                # "update to 1.26" when the pending entry names the
+                # target; "" when it does not, and the client keeps its
+                # own plain wording.
+                "update_label": (update_label(versions[name])
+                                 if (update_label and versions.get(name))
+                                 else ""),
                 "updating": name in updating,
                 "updating_label": (updating_label(updating[name])
                                    if (name in updating and updating_label)
@@ -186,9 +193,10 @@ def capabilities(read_only=False):
     return {c: not read_only for c in ALL_CAPS}
 
 
-def payload(views, host_key, stats=None, can=None, updating_label=None):
+def payload(views, host_key, stats=None, can=None, updating_label=None,
+            update_label=None):
     """The whole status page as one JSON document."""
-    rows = container_rows(views, host_key, updating_label)
+    rows = container_rows(views, host_key, updating_label, update_label)
     hosts = []
     for v in views:
         if v.get("unreachable"):

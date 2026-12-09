@@ -309,6 +309,7 @@
   "web_info_credentials_hint": "봇 토큰과 채팅 ID는 환경 변수로만 설정할 수 있습니다. WEB_PORT와 WEB_PASSWORD도 환경 변수 전용입니다 — 지금 쓰고 있는 화면에서 바꾸면 스스로 들어올 수 없게 됩니다.",
   "web_badge_update": "업데이트",
   "web_badge_update_tt": "업데이트가 있습니다 — 해당 행의 업데이트 버튼을 누르거나 일괄 업데이트를 사용하세요.",
+  "web_badge_update_to": "{version} 로 업데이트",
   "web_badge_pinned_tt": "고정됨 — 업데이트 확인에서 제외됩니다.",
   "web_badge_auto_tt": "자동 업데이트 켜짐 — 다음 예약 주기에 실행됩니다.",
   "web_label_authoritative": "compose 파일의 docksentry.* 라벨이 결정합니다 — 바꾸려면 그쪽 라벨을 제거하세요.",

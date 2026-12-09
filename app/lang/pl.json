@@ -309,6 +309,7 @@
   "web_info_credentials_hint": "Token bota i ID czatu można ustawić tylko przez zmienne środowiskowe. WEB_PORT i WEB_PASSWORD też są wyłącznie ze środowiska — zmiana ich w interfejsie, z którego właśnie korzystasz, odcięłaby Ci dostęp.",
   "web_badge_update": "aktualizacja",
   "web_badge_update_tt": "Dostępna jest aktualizacja — użyj przycisku aktualizacji w wierszu albo aktualizacji zbiorczej.",
+  "web_badge_update_to": "aktualizacja do {version}",
   "web_badge_pinned_tt": "Przypięty — wykluczony ze sprawdzania aktualizacji.",
   "web_badge_auto_tt": "Auto-aktualizacja włączona — wykona się przy następnym zaplanowanym tyknięciu.",
   "web_label_authoritative": "Sterowane etykietą docksentry.* w pliku compose — żeby to zmienić, usuń tam etykietę.",
