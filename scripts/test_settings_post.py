@@ -35,6 +35,7 @@ actually changed — a save on the Cleanup tab must not bounce a working bot.
 import os
 import sys
 import types
+from urllib.parse import quote
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
@@ -81,6 +82,9 @@ class FakeConfig(types.SimpleNamespace):
         base.update(kw)
         super().__init__(**base)
 
+    def env_override(self, key):
+        return None
+
     def save_persistent(self):
         self.saves += 1
 
@@ -113,6 +117,36 @@ def post(cfg, body, restart=None, path="/connections"):
     h._page_connections = lambda: None
     h.do_POST()
     return out.get("loc", "")
+
+
+def _rendered_field(cfg, name):
+    """The value the Connections page puts in the input `name`."""
+    import html as _h
+    import re
+    class _Page:
+        """The values under test from `cfg`; every other setting the
+        page asks for reads as empty."""
+        def __getattr__(self, n):
+            if n.startswith("_"):
+                raise AttributeError(n)
+            return getattr(cfg, n, "")
+    handler_cls = web_ui.create_handler(
+        _Page(), checker=None, bot=types.SimpleNamespace(t=None), store=None)
+    h = handler_cls.__new__(handler_cls)
+    h.path = "/connections"
+    h.headers = {}
+    h.client_address = ("127.0.0.1", 0)
+    h.rfile = types.SimpleNamespace(read=lambda n: b"")
+    got = {}
+    h._send_html = lambda html, **kw: got.update(html=html)
+    h._check_auth = lambda: True
+    h._session_user = lambda: "admin"
+    h._page_connections()
+    page = got["html"]
+    if isinstance(page, bytes):
+        page = page.decode("utf-8", "replace")
+    m = re.search(r'<input type="text" name="%s" value="([^"]*)"' % name, page)
+    return _h.unescape(m.group(1)) if m else None
 
 
 def main():
@@ -163,6 +197,25 @@ def main():
         checks[f"a blank field leaves the list {saved!r} (nobody) as it is"] = (
             cfg.telegram_allowed_users == saved
             and cfg.discord_allowed_users == saved)
+    # The value the page really renders, posted back unchanged: a saved
+    # list with no usable name must not come out as "everyone".
+    for saved in ([""], ["", " "], ["", ""], [None], [None, ""],
+                  [{"id": 1}]):
+        cfg = FakeConfig(telegram_allowed_users=list(saved),
+                         discord_allowed_users=list(saved))
+        shown = {}
+        for _f in ("telegram_allowed_users", "discord_allowed_users"):
+            shown[_f] = _rendered_field(cfg, _f)
+        post(cfg, "&".join(f"{k}={quote(v)}" for k, v in shown.items())
+             + "&bot_label=x")
+        checks[f"saving the page unchanged keeps {saved!r} (nobody) as it is"] = (
+            cfg.telegram_allowed_users == saved
+            and cfg.discord_allowed_users == saved)
+    cfg = FakeConfig(telegram_allowed_users=["7", " ", "8"],
+                     discord_allowed_users=["7", " ", "8"])
+    checks["the page shows only the names of a list"] = (
+        _rendered_field(cfg, "telegram_allowed_users") == "7, 8"
+        and _rendered_field(cfg, "discord_allowed_users") == "7, 8")
     cfg = FakeConfig(telegram_allowed_users=["1"], discord_allowed_users=["1"])
     post(cfg, "telegram_allowed_users=&discord_allowed_users=&bot_label=x")
     checks["…while a blank field still clears a list with a name"] = (

@@ -17,7 +17,7 @@ import webauth
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import parse_qs, quote, urlparse
 
-from config import INT_RANGES, PERSISTENT_KEYS, allow_list, allow_list_entries
+from config import INT_RANGES, PERSISTENT_KEYS, allow_list
 
 
 def _keep_list(value):
@@ -8005,7 +8005,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 
   <div class="adv-only">
     <label>{t("web_discord_allowed_users")} {help_(t("web_discord_allowed_users_help"))}{env_("discord_allowed_users")}</label>
-    <input type="text" name="discord_allowed_users" value="{_e(', '.join(str(u) for u in allow_list_entries(config.discord_allowed_users)))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
+    <input type="text" name="discord_allowed_users" value="{_e(', '.join(str(u) for u in (allow_list(config.discord_allowed_users)[0] or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
   </div>
 <h3 style="font-size:14px;color:var(--accent);margin:22px 0 4px">{t("web_conn_discordbot")}</h3>
 <p class="card-intro" style="margin-top:0">{t("web_conn_discordbot_intro")}</p>
@@ -8233,7 +8233,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
     <input type="text" name="telegram_topic_id" value="{_e(config.telegram_topic_id)}" placeholder="{_e(t('web_topic_id_placeholder'))}" form="conn-form">
 
     <label>{t("web_allowed_users")} {help_(t("web_allowed_users_help"))}{env_("telegram_allowed_users")}</label>
-    <input type="text" name="telegram_allowed_users" value="{_e(', '.join(str(u) for u in allow_list_entries(config.telegram_allowed_users)))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
+    <input type="text" name="telegram_allowed_users" value="{_e(', '.join(str(u) for u in (allow_list(config.telegram_allowed_users)[0] or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
 
   </div>
 </div>
