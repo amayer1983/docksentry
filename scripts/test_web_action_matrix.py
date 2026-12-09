@@ -1371,7 +1371,9 @@ BRANCH_NOTES = {
                            "appended; JSON answer.",
     "test_channel": ":2842, the saved settings of one channel, isolated; "
                     "the verdict is read off what the channel printed.",
-    "test_webhook": ":2941, the typed URL; ok unless something raises. "
+    "test_webhook": "the typed URL in a copy of the config, answered by the "
+                    "channel test (only that channel; the verdict is what the "
+                    "send said). "
                     "Since S5 the URL goes through the Connections page's "
                     "link check first (Discord: a Discord host).",
     "backup_import": ":3148. Declared length over cap + 8 KB → 413, body "
@@ -7846,30 +7848,30 @@ EXPECTED = {
                          '"web"}'],
                'backups': 1}},
     ('multi', 'test_webhook: kind=webhook url=https://hook.invalid/404'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=https://hook.invalid/404',
-                'http': '200 | Content-Type: application/json | body: {"ok": true}',
+                'http': '200 | Content-Type: application/json | body: {"error": "Webhook '
+                        'error: HTTP 404", "ok": false}',
                 'out': ['<webhook 404> {"event": "message", "text": "🧪 Docksentry test '
-                        'message from Web UI (webhook)"}',
-                        '<log> Webhook error: HTTP 404']}],
+                        'message from Web UI (webhook)"}']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
                          '{"kind": "webhook", "webhook_url": "<redacted:24>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('one', 'test_webhook: kind=webhook url=https://hook.invalid/404'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=https://hook.invalid/404',
-                'http': '200 | Content-Type: application/json | body: {"ok": true}',
+                'http': '200 | Content-Type: application/json | body: {"error": "Webhook '
+                        'error: HTTP 404", "ok": false}',
                 'out': ['<webhook 404> {"event": "message", "text": "🧪 Docksentry test '
-                        'message from Web UI (webhook)"}',
-                        '<log> Webhook error: HTTP 404']}],
+                        'message from Web UI (webhook)"}']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
                          '{"kind": "webhook", "webhook_url": "<redacted:24>"}, "source": '
                          '"web"}'],
                'backups': 1}},
     ('headless', 'test_webhook: kind=webhook url=https://hook.invalid/404'): {'steps': [{'do': 'POST /api/test_webhook kind=webhook&url=https://hook.invalid/404',
-                'http': '200 | Content-Type: application/json | body: {"ok": true}',
+                'http': '200 | Content-Type: application/json | body: {"error": "Webhook '
+                        'error: HTTP 404", "ok": false}',
                 'out': ['<webhook 404> {"event": "message", "text": "🧪 Docksentry test '
-                        'message from Web UI (webhook)"}',
-                        '<log> Webhook error: HTTP 404']}],
+                        'message from Web UI (webhook)"}']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/test_webhook", "actor": "admin", "detail": '
                          '{"kind": "webhook", "webhook_url": "<redacted:24>"}, "source": '

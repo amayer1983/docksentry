@@ -338,6 +338,93 @@ from scheduler import validate_cron as _validate_cron  # noqa: E402
 _literal_ip = link_guard.literal_ip
 
 
+def _channel_test_response(config, name, text=None):
+    """The answer to "send a test through channel `name`", from `config`.
+
+    One place for the Connections page's button (`/api/test_channel`, the
+    saved settings) and the old `/api/test_webhook` (a typed address in a
+    copy of the config): the channel is isolated, the send is the real
+    one, and the verdict is read off what the channel said, not off the
+    absence of an exception. `text` replaces the default message."""
+    from notifier import Notifier
+    known = {p.name for p in Notifier(config)._plugins}
+    if name not in known:
+        response = {"ok": False, "error": "unknown channel"}
+    else:
+        probe = Notifier(Notifier(config).isolated_config(name))
+        if not probe.has_channels():
+            # Nothing to test: the channel is incomplete. Say
+            # that rather than reporting a cheerful success
+            # for a message that went nowhere.
+            response = {"ok": False, "error": "not configured"}
+        else:
+            # The channels are best-effort by contract: they
+            # log and return on failure and never raise. So a
+            # bare try/except reports success for a message
+            # that went nowhere — measured, with a deliberately
+            # wrong webhook: the endpoint answered {"ok": true}
+            # while the channel printed
+            #
+            #   Discord webhook error: HTTP 404
+            #
+            # A cheerful success for something that did not
+            # happen is the whole failure mode this button
+            # exists to prevent, so the verdict comes from
+            # what the channel actually said. That line is its
+            # designed signal; showing it in the toast just
+            # saves someone the trip to `docker logs`.
+            #
+            # redirect_stdout is process-wide, so for the
+            # second or two a test takes, another thread's
+            # output would land in this buffer instead of the
+            # log. Bounded, and only on an explicit button
+            # press — worth it to stop reporting sends that
+            # did not happen.
+            import contextlib as _ctx
+            import notify_retry as _nr
+            buf = _io.StringIO()
+            # A test runs the real send path, and that path
+            # holds a failed message for redelivery. So a
+            # test pressed while the server is down used to
+            # leave an entry behind that arrived minutes
+            # later out of nowhere (@NotRetarded, #66). A
+            # test is a question about now: whatever it
+            # queued is taken back out, and the toast says
+            # that this is what a real alert would have
+            # done instead of calling it a flat failure.
+            _mark = _nr.queue.snapshot()
+            try:
+                with _ctx.redirect_stdout(buf):
+                    probe.send_message(
+                        text or f"🧪 Docksentry test message ({name})")
+                said = buf.getvalue().strip()
+            except Exception as e:
+                said = f"{type(e).__name__}: {e}"
+            _held = _nr.queue.drop_since(_mark)
+            last = said.splitlines()[-1].strip() if said else ""
+            if _held:
+                # It did not get through, and on a real
+                # alert it would not have been lost either.
+                # Both halves belong in the answer.
+                response = {"ok": False,
+                            "error": (f"{last[:160]} — a real "
+                                      f"alert would be held and "
+                                      f"retried for up to 15 "
+                                      f"minutes").strip(" —")}
+            elif last and any(w in last.lower() for w in
+                              ("error", "failed", "refused",
+                               "timed out", "rejected")):
+                response = {"ok": False, "error": last[:200]}
+            elif last:
+                # Said something that is not a failure — the
+                # SMTP "verification is OFF" warning is the
+                # one that exists. Sent, and worth repeating.
+                response = {"ok": True, "note": last[:200]}
+            else:
+                response = {"ok": True}
+    return response
+
+
 def _validate_webhook_url(url, kind="generic"):
     """
     Validate a user-supplied webhook URL.
@@ -3694,82 +3781,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 body = self.rfile.read(length).decode()
                 name = parse_qs(body).get("name", [""])[0].strip().lower()
 
-                from notifier import Notifier
-                known = {p.name for p in Notifier(config)._plugins}
-                if name not in known:
-                    response = {"ok": False, "error": "unknown channel"}
-                else:
-                    probe = Notifier(Notifier(config).isolated_config(name))
-                    if not probe.has_channels():
-                        # Nothing to test: the channel is incomplete. Say
-                        # that rather than reporting a cheerful success
-                        # for a message that went nowhere.
-                        response = {"ok": False, "error": "not configured"}
-                    else:
-                        # The channels are best-effort by contract: they
-                        # log and return on failure and never raise. So a
-                        # bare try/except reports success for a message
-                        # that went nowhere — measured, with a deliberately
-                        # wrong webhook: the endpoint answered {"ok": true}
-                        # while the channel printed
-                        #
-                        #   Discord webhook error: HTTP 404
-                        #
-                        # A cheerful success for something that did not
-                        # happen is the whole failure mode this button
-                        # exists to prevent, so the verdict comes from
-                        # what the channel actually said. That line is its
-                        # designed signal; showing it in the toast just
-                        # saves someone the trip to `docker logs`.
-                        #
-                        # redirect_stdout is process-wide, so for the
-                        # second or two a test takes, another thread's
-                        # output would land in this buffer instead of the
-                        # log. Bounded, and only on an explicit button
-                        # press — worth it to stop reporting sends that
-                        # did not happen.
-                        import contextlib as _ctx
-                        import notify_retry as _nr
-                        buf = _io.StringIO()
-                        # A test runs the real send path, and that path
-                        # holds a failed message for redelivery. So a
-                        # test pressed while the server is down used to
-                        # leave an entry behind that arrived minutes
-                        # later out of nowhere (@NotRetarded, #66). A
-                        # test is a question about now: whatever it
-                        # queued is taken back out, and the toast says
-                        # that this is what a real alert would have
-                        # done instead of calling it a flat failure.
-                        _mark = _nr.queue.snapshot()
-                        try:
-                            with _ctx.redirect_stdout(buf):
-                                probe.send_message(
-                                    f"🧪 Docksentry test message ({name})")
-                            said = buf.getvalue().strip()
-                        except Exception as e:
-                            said = f"{type(e).__name__}: {e}"
-                        _held = _nr.queue.drop_since(_mark)
-                        last = said.splitlines()[-1].strip() if said else ""
-                        if _held:
-                            # It did not get through, and on a real
-                            # alert it would not have been lost either.
-                            # Both halves belong in the answer.
-                            response = {"ok": False,
-                                        "error": (f"{last[:160]} — a real "
-                                                  f"alert would be held and "
-                                                  f"retried for up to 15 "
-                                                  f"minutes").strip(" —")}
-                        elif last and any(w in last.lower() for w in
-                                          ("error", "failed", "refused",
-                                           "timed out", "rejected")):
-                            response = {"ok": False, "error": last[:200]}
-                        elif last:
-                            # Said something that is not a failure — the
-                            # SMTP "verification is OFF" warning is the
-                            # one that exists. Sent, and worth repeating.
-                            response = {"ok": True, "note": last[:200]}
-                        else:
-                            response = {"ok": True}
+                response = _channel_test_response(config, name)
 
                 payload = json.dumps(response).encode()
                 self.send_response(200)
@@ -3784,8 +3796,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # can debug a new value without committing it first.
                 # Superseded by /api/test_channel, which covers every
                 # channel and reports what the channel actually said.
-                # Kept because it is a documented endpoint and costs
-                # nothing; nothing in the interface calls it any more.
+                # Kept because it is a documented endpoint; nothing in
+                # the interface calls it any more. It answers through the
+                # same logic (`_channel_test_response`) and goes in 3.1.
                 length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(length).decode()
                 params = parse_qs(body)
@@ -3806,31 +3819,21 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 elif not link_ok:
                     response = {"ok": False, "error": link_err}
                 else:
-                    # Build a one-off Notifier with the user-typed URL
-                    # injected, leaving the rest of config untouched —
-                    # we don't want to mutate the live config or
-                    # trigger quiet-hours suppression.
+                    # The typed address goes into a copy of the config
+                    # (the live one stays as it is) and the test is the
+                    # channel test of /api/test_channel: only that
+                    # channel is sent to, and the verdict is what the
+                    # send really said. Removal planned for 3.1.
                     from copy import copy as _copy
-                    from notifier import Notifier
                     test_config = _copy(config)
-                    test_config.discord_webhook = url if kind == "discord" else ""
-                    test_config.webhook_url = url if kind == "webhook" else ""
-                    # Disable quiet hours for the test so the user
-                    # actually sees the result.
-                    test_config.quiet_hours_start = ""
-                    test_config.quiet_hours_end = ""
-                    test_notifier = Notifier(test_config)
-                    try:
-                        # send_message returns None — surface failures
-                        # via stderr-style print; we don't currently
-                        # have a structured return. Wrap in try and
-                        # consider any exception a failure.
-                        test_notifier.send_message(
-                            f"🧪 Docksentry test message from Web UI ({kind})"
-                        )
-                        response = {"ok": True}
-                    except Exception as e:
-                        response = {"ok": False, "error": str(e)[:200]}
+                    if kind == "discord":
+                        test_config.discord_webhook = url
+                    else:
+                        test_config.webhook_url = url
+                    response = _channel_test_response(
+                        test_config, "discord" if kind == "discord"
+                        else "webhook",
+                        text=f"🧪 Docksentry test message from Web UI ({kind})")
 
                 payload = json.dumps(response).encode()
                 self.send_response(200)

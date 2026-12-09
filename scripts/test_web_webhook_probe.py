@@ -146,4 +146,62 @@ for kind, url, what in REFUSED + TAKEN:
     checks[f"the test and the Connections page agree on {what}"] = (
         refused_here == refused_on_save)
 
+# ── the test goes through the channel test: one channel, a real verdict ─
+# The endpoint is kept for scripts that call it; it answers by the same
+# logic as /api/test_channel, so a test of a typed webhook reaches only
+# that webhook (not ntfy, Gotify or the others) and reports what the
+# send really said. Removal is planned for 3.1.
+import io                                              # noqa: E402
+import json                                            # noqa: E402
+import urllib.error                                    # noqa: E402
+
+for _attr, _val in (("ntfy_url", "http://ntfy.lan/alerts"),
+                    ("gotify_url", "http://gotify.lan"),
+                    ("gotify_token", "GT"),
+                    ("apprise_url", "http://apprise.lan/notify"),
+                    ("discord_webhook",
+                     "https://discord.com/api/webhooks/9/saved"),
+                    ("webhook_url", "http://saved.lan/hook")):
+    setattr(inst.cfg, _attr, _val)
+
+_ANSWERS = {}
+
+
+def _answering(req, *a, **k):
+    url = getattr(req, "full_url", req)
+    SENT.append(url)
+    code = _ANSWERS.get(url)
+    if code:
+        raise urllib.error.HTTPError(url, code, "x", {}, io.BytesIO(b"{}"))
+    return _Answer()
+
+
+urllib.request.urlopen = _answering
+answer, sent, _r = probe("webhook", "http://192.168.1.10:8123/hook")
+checks["a typed webhook is tested alone: nothing else configured is sent to"] = (
+    sent == ["http://192.168.1.10:8123/hook"])
+answer, sent, _r = probe("discord", "https://discord.com/api/webhooks/1/abc")
+checks["…the same for a typed Discord webhook"] = (
+    sent == ["https://discord.com/api/webhooks/1/abc"])
+for _code in (404, 401):
+    _u = f"http://192.168.1.10:8123/answers{_code}"
+    _ANSWERS[_u] = _code
+    answer, sent, _r = probe("webhook", _u)
+    checks[f"a webhook that answers {_code} is not reported as sent"] = (
+        isinstance(answer, dict) and answer.get("ok") is False
+        and str(_code) in str(answer.get("error")))
+_u = "http://192.168.1.10:8123/answers503"
+_ANSWERS[_u] = 503
+answer, sent, _r = probe("webhook", _u)
+checks["…and one that is only busy says so, and holds nothing back"] = (
+    isinstance(answer, dict) and answer.get("ok") is False
+    and "retried" in str(answer.get("error")))
+import notify_retry                                    # noqa: E402
+checks["…the test leaves nothing in the retry queue"] = (
+    not notify_retry.queue.snapshot())
+_ANSWERS.clear()
+answer, sent, _r = probe("webhook", "http://192.168.1.10:8123/fine")
+checks["a webhook that answers is reported as sent"] = (
+    isinstance(answer, dict) and answer.get("ok") is True)
+
 sys.exit(w.report(checks))
