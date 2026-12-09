@@ -20,9 +20,12 @@ False, 12345, true, "x"}:
   stays, the answer names the key;
 - a real list is checked: names come in; a list of no names comes in as
   it is only where the current value lets everyone in (the gate itself
-  is asked) and it holds an entry that is not blank, otherwise it is
-  left out like the rest. A blank entry is no name; both gates now
-  let nobody in on a list of nothing else (B4), so it is left out;
+  is asked), otherwise it is left out like the rest. That includes a
+  list of blank entries (`[""]`): both gates let nobody in on it (B4),
+  as a load keeps it, so a restore over an open list takes it as it is
+  and does not turn it into "everyone". A value that is not a list is
+  left out in every case, deliberately: a restore never makes nobody
+  of a value no gate reads as a list;
 - whatever the answer says, the Telegram and the Discord gate, asked
   with a listed and an unlisted user, do exactly that afterwards: "taken
   as it is" lets nobody in, "left out" changes nothing, a restored list
@@ -171,9 +174,10 @@ for key in KEYS:
             elif bun == [] or [u for u in bun
                                 if isinstance(u, str) and u.strip()]:
                 want = "taken"
-            elif all(isinstance(u, str) for u in bun):
-                want = "left out"          # nothing but blank entries
             else:
+                # A list of no names, blank entries included: taken as
+                # it is over a current value that lets everyone in, like
+                # a load takes it (B4b); left out over anything else.
                 want = ("as is" if before[own][1] is True else "left out")
             with open(c.settings_file, encoding="utf-8") as f:
                 disk = json.load(f)

@@ -648,8 +648,9 @@ class DiscordBot:
                 self._allowlist_said = True
                 self.log(f"Discord: refusing every interaction: "
                          f"DISCORD_ALLOWED_USERS {_why}, so nobody is let "
-                         f"in. Set it to the user IDs that may, or clear "
-                         f"it to allow everyone on the server.")
+                         f"in. Set it to the user IDs that may, or use the "
+                         f"'Clear list (allow everyone)' button under "
+                         f"Connections in the web UI.")
             return False
         if allowed is None:
             return True

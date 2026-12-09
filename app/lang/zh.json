@@ -468,6 +468,8 @@
   "web_allowed_users": "允许的用户 ID",
   "web_allowed_users_help": "可选 — 允许控制机器人的 Telegram 用户 ID 列表，用逗号分隔。在群组中不希望每个成员都能触发更新时很有用。留空则允许所配置聊天中的任何人。",
   "web_allowed_users_placeholder": "例如 123456789, 987654321",
+  "web_allow_nobody": "已保存的列表没有有效条目,因此任何人都无法进入。请输入用户 ID,或清空列表以允许所有人。",
+  "web_allow_clear": "清空列表(允许所有人)",
   "web_groups_restart_dependents": "主容器更新后重启依赖它的容器",
   "web_groups_restart_dependents_hint": "当列表中的第一个容器（即“主容器”，例如 Gluetun）被更新后，等它报告健康，分组内其余成员都会重启。适用于 VPN 附属容器 / 共享网络命名空间的组合 —— 命名空间的持有者一重启，依赖它的容器就断网。",
   "web_groups_restart_dependents_badge": "重启依赖容器",

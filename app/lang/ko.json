@@ -468,6 +468,8 @@
   "web_allowed_users": "허용된 사용자 ID",
   "web_allowed_users_help": "선택 사항 — 봇을 제어할 수 있는 텔레그램 사용자 ID를 쉼표로 구분합니다. 모든 구성원이 업데이트를 실행하지 않았으면 하는 그룹에서 유용합니다. 비워 두면 설정된 대화의 누구나 실행할 수 있습니다.",
   "web_allowed_users_placeholder": "예: 123456789, 987654321",
+  "web_allow_nobody": "저장된 목록에 유효한 항목이 없어서 아무도 들어올 수 없습니다. 사용자 ID를 입력하거나 목록을 비워 모두 허용하세요.",
+  "web_allow_clear": "목록 비우기 (모두 허용)",
   "web_groups_restart_dependents": "HEAD 컨테이너가 업데이트되면 의존 컨테이너 다시 시작",
   "web_groups_restart_dependents_hint": "목록의 첫 번째 컨테이너(\"HEAD\", 예: Gluetun)가 업데이트되면, HEAD가 정상이라고 보고한 뒤 나머지 그룹 구성원을 모두 다시 시작합니다. 네임스페이스 소유자가 다시 시작할 때 의존 컨테이너의 연결이 끊기는 VPN 사이드카 / 네트워크 네임스페이스 공유 구성에 사용하세요.",
   "web_groups_restart_dependents_badge": "의존 컨테이너 재시작",

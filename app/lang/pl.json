@@ -468,6 +468,8 @@
   "web_allowed_users": "Dozwolone ID użytkowników",
   "web_allowed_users_help": "Opcjonalne — lista ID użytkowników Telegram oddzielonych przecinkami, którzy mogą sterować botem. Przydatne w grupach, gdzie nie każdy członek ma uruchamiać aktualizacje. Puste pole zezwala każdemu na skonfigurowanym czacie.",
   "web_allowed_users_placeholder": "np. 123456789, 987654321",
+  "web_allow_nobody": "Zapisana lista nie ma żadnego poprawnego wpisu, więc nikt nie wejdzie. Wpisz identyfikatory użytkowników albo wyczyść listę, aby wpuścić wszystkich.",
+  "web_allow_clear": "Wyczyść listę (zezwól wszystkim)",
   "web_groups_restart_dependents": "Restartuj zależne, gdy aktualizuje się kontener-głowa",
   "web_groups_restart_dependents_hint": "Gdy PIERWSZY kontener na liście („głowa”, np. Gluetun) zostaje zaktualizowany, wszyscy pozostali członkowie grupy są restartowani po tym, jak głowa zgłosi stan healthy. Do konfiguracji z VPN-sidecarem i wspólną przestrzenią nazw sieci, gdzie zależne tracą łączność przy restarcie właściciela przestrzeni nazw.",
   "web_groups_restart_dependents_badge": "restart zależnych",

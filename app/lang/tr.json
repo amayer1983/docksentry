@@ -468,6 +468,8 @@
   "web_allowed_users": "İzinli kullanıcı ID'leri",
   "web_allowed_users_help": "İsteğe bağlı — botu kullanabilecek Telegram kullanıcı ID'lerinin virgülle ayrılmış listesi. Her üyenin güncelleme başlatmasını istemediğiniz gruplarda işe yarar. Boş bırakılırsa yapılandırılan sohbetteki herkes kullanabilir.",
   "web_allowed_users_placeholder": "örn. 123456789, 987654321",
+  "web_allow_nobody": "Kayıtlı listede geçerli bir giriş yok, bu yüzden kimse giremez. Kullanıcı kimlikleri girin ya da herkesi içeri almak için listeyi temizleyin.",
+  "web_allow_clear": "Listeyi temizle (herkese izin ver)",
   "web_groups_restart_dependents": "Baş konteyner güncellendiğinde bağımlıları yeniden başlat",
   "web_groups_restart_dependents_hint": "Listedeki İLK konteyner (\"baş\", örn. Gluetun) güncellendiğinde, o sağlıklı bildirdikten sonra gruptaki diğer bütün üyeler yeniden başlatılır. Ad alanı sahibi yeniden başladığında bağımlıların bağlantısını yitirdiği VPN sidecar / paylaşımlı ağ ad alanı kurulumları için.",
   "web_groups_restart_dependents_badge": "bağımlıları yeniden başlat",

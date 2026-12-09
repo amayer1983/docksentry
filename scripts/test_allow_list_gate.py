@@ -80,6 +80,13 @@ for label, val in BAD:
     checks[f"discord {label}: nobody is let in"] = r == (False, False)
     checks[f"discord {label}: one log line says why"] = (
         len([l for l in logs if "nobody is let in" in l]) == 1)
+    # The way out the log names is the button on the Connections page
+    # (B4b), not "clear it": a blank field there changes nothing.
+    checks[f"telegram {label}: the log points to the button"] = (
+        "Clear list (allow everyone)" in out and "clear it" not in out)
+    checks[f"discord {label}: the log points to the button"] = (
+        any("Clear list (allow everyone)" in l for l in logs)
+        and not any("clear it" in l for l in logs))
 
 # what is not configured keeps meaning everyone
 r, _ = tg_auth([])
@@ -107,16 +114,6 @@ for label, val in BAD:
 checks["start: open-group warning for []"] = _m.open_group_warning(
     types.SimpleNamespace(bot_token="1:x", chat_id="-100",
                           telegram_allowed_users=[])) != ""
-def _entries(v):
-    try:
-        return _c.allow_list_entries(v)
-    except Exception:  # noqa: BLE001 — a crash is a failed check
-        return "raised"
-
-
-checks["entries for a page: a non-list shows as nothing, no crash"] = all(
-    _entries(v) == [] for _, v in BAD if not isinstance(v, list))
-
 # A real load over a settings.json: empty text is no usable entry either
 # and must reach the gates as it was saved, not as the [] a comma split
 # makes of it (which means everyone).

@@ -119,10 +119,8 @@ def post(cfg, body, restart=None, path="/connections"):
     return out.get("loc", "")
 
 
-def _rendered_field(cfg, name):
-    """The value the Connections page puts in the input `name`."""
-    import html as _h
-    import re
+def _rendered_page(cfg):
+    """The Connections page as the real handler renders it from `cfg`."""
     class _Page:
         """The values under test from `cfg`; every other setting the
         page asks for reads as empty."""
@@ -145,6 +143,14 @@ def _rendered_field(cfg, name):
     page = got["html"]
     if isinstance(page, bytes):
         page = page.decode("utf-8", "replace")
+    return page
+
+
+def _rendered_field(cfg, name):
+    """The value the Connections page puts in the input `name`."""
+    import html as _h
+    import re
+    page = _rendered_page(cfg)
     m = re.search(r'<input type="text" name="%s" value="([^"]*)"' % name, page)
     return _h.unescape(m.group(1)) if m else None
 
@@ -220,6 +226,81 @@ def main():
     post(cfg, "telegram_allowed_users=&discord_allowed_users=&bot_label=x")
     checks["…while a blank field still clears a list with a name"] = (
         cfg.telegram_allowed_users == [] and cfg.discord_allowed_users == [])
+
+    # B4b: a list that lets nobody in is said so on the page, next to its
+    # field, with its own button that clears it; the help text there does
+    # not promise "empty = everyone". The real page, every value that is
+    # no list or has no name (None, 12345 and true must not crash it).
+    from i18n import get_translator
+    en = get_translator("en")
+    from config import allow_list
+    import html as _html
+    def _has(page, text):
+        """The help text on the page, as the page escapes it."""
+        return text in page or _html.escape(text) in page
+    sets = {"telegram_allowed_users": "web_allowed_users_help",
+            "discord_allowed_users": "web_discord_allowed_users_help"}
+    for saved in (None, 12345, True, "", [""], ["", " "], [None],
+                  [{"id": 1}], {}, 0, False):
+        for key, helpkey in sets.items():
+            cfg = FakeConfig(**{key: saved})
+            try:
+                page = _rendered_page(cfg)
+            except Exception as e:  # noqa: BLE001 — recorded
+                page = f"raised {type(e).__name__}"
+            ok = (f'name="{key}_clear"' in page
+                  and f'data-allow-nobody="{key}"' in page
+                  and en("web_allow_nobody") in page
+                  and en("web_allow_clear") in page
+                  and not _has(page, en(helpkey)))
+            checks[f"{key} {saved!r}: the page warns and offers the "
+                   f"button, no 'empty = everyone' help"] = ok
+    for saved in ([], ["1"], ["7", " "]):
+        for key, helpkey in sets.items():
+            page = _rendered_page(FakeConfig(**{key: list(saved)}))
+            checks[f"{key} {saved!r}: no warning, no button, help stays"] = (
+                f'name="{key}_clear"' not in page
+                and f'data-allow-nobody="{key}"' not in page
+                and _has(page, en(helpkey)))
+    # The warning belongs to its own list.
+    page = _rendered_page(FakeConfig(telegram_allowed_users=[""],
+                                     discord_allowed_users=["1"]))
+    checks["only the list that lets nobody in is flagged"] = (
+        'name="telegram_allowed_users_clear"' in page
+        and 'name="discord_allowed_users_clear"' not in page
+        and _has(page, en("web_discord_allowed_users_help")))
+    # The button empties exactly its own list, with a blank field next to
+    # it; a plain save with the blank field keeps the list (above).
+    for saved in (None, 12345, True, [""], ["", " "], [{"id": 1}]):
+        cfg = FakeConfig(telegram_allowed_users=saved,
+                         discord_allowed_users=saved)
+        post(cfg, "telegram_allowed_users=&discord_allowed_users="
+                  "&telegram_allowed_users_clear=1&bot_label=x")
+        checks[f"the Telegram button clears {saved!r}, not the Discord list"] = (
+            cfg.telegram_allowed_users == []
+            and cfg.discord_allowed_users == saved
+            and allow_list(cfg.telegram_allowed_users)[0] is None)
+        cfg = FakeConfig(telegram_allowed_users=saved,
+                         discord_allowed_users=saved)
+        post(cfg, "telegram_allowed_users=&discord_allowed_users="
+                  "&discord_allowed_users_clear=1&bot_label=x")
+        checks[f"the Discord button clears {saved!r}, not the Telegram list"] = (
+            cfg.discord_allowed_users == []
+            and cfg.telegram_allowed_users == saved
+            and allow_list(cfg.discord_allowed_users)[0] is None)
+    restarts = []
+    cfg = FakeConfig(discord_allowed_users=[""])
+    post(cfg, "discord_allowed_users=&discord_allowed_users_clear=1",
+         restart=lambda: restarts.append(1) or (True, "", ""))
+    checks["clearing the Discord list restarts the bot like any change"] = (
+        cfg.discord_allowed_users == [] and len(restarts) == 1)
+    # Without the button nothing changes: other settings saved, field
+    # blank, the nobody-list stays (as above for every value).
+    cfg = FakeConfig(telegram_allowed_users=[""], discord_allowed_users=[""])
+    post(cfg, "telegram_allowed_users=&discord_allowed_users=&bot_label=y")
+    checks["saving other settings keeps both nobody-lists"] = (
+        cfg.telegram_allowed_users == [""]
+        and cfg.discord_allowed_users == [""] and cfg.bot_label == "y")
 
     # A field that is not in the submission at all is still untouched —
     # keep_blank_values must not turn "absent" into "empty".

@@ -3298,6 +3298,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                             u.strip() for u in raw.replace(";", ",").split(",")
                             if u.strip()
                         ]
+                # The button next to a list that lets nobody in: the one
+                # explicit way to empty it (= everyone).
+                if "discord_allowed_users_clear" in params:
+                    _users = []
                 _discord_after = (
                     _token,
                     (params["discord_app_id"][0].strip()
@@ -3331,6 +3335,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         config.telegram_allowed_users = [
                             u.strip() for u in raw.split(",") if u.strip()
                         ]
+                if "telegram_allowed_users_clear" in params:
+                    config.telegram_allowed_users = []
                 if "bot_label" in params:
                     # Cap at 32 chars — Telegram message length isn't a
                     # concern at that size but a runaway label would be
@@ -7914,6 +7920,33 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         f'</div>')
                 return html_
 
+            def allow_help(key, help_key):
+                """The help bubble of an allow list's label. A saved list
+                that lets nobody in gets none: its text says "leave empty
+                to allow anyone", which is not true of that list."""
+                if allow_list(getattr(config, key))[1]:
+                    return ""
+                return help_(t(help_key))
+
+            def allow_nobody_row(key):
+                """A warning and a button under the field of an allow list
+                that lets nobody in (`allow_list`), or nothing. The button
+                is a submit of the page's own form like every save here,
+                so it is covered by the same CSRF check; the handler
+                empties exactly this list when it reads `<key>_clear`."""
+                if not allow_list(getattr(config, key))[1]:
+                    return ""
+                return (
+                    f'<div data-allow-nobody="{key}" style="margin:8px 0 0;'
+                    f'padding:10px 12px;background:var(--bg);'
+                    f'border-left:3px solid var(--warn);'
+                    f'border-radius:var(--radius-sm)">'
+                    f'<div>{t("web_allow_nobody")}</div>'
+                    f'<button type="submit" class="btn-sm btn-outline" '
+                    f'name="{key}_clear" value="1" form="conn-form" '
+                    f'style="margin-top:8px">{t("web_allow_clear")}</button>'
+                    f'</div>')
+
             discord_clear_row = ""
             if config.discord_bot_token:
                 discord_clear_row = (
@@ -8004,8 +8037,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
   </div>
 
   <div class="adv-only">
-    <label>{t("web_discord_allowed_users")} {help_(t("web_discord_allowed_users_help"))}{env_("discord_allowed_users")}</label>
+    <label>{t("web_discord_allowed_users")} {allow_help("discord_allowed_users", "web_discord_allowed_users_help")}{env_("discord_allowed_users")}</label>
     <input type="text" name="discord_allowed_users" value="{_e(', '.join(str(u) for u in (allow_list(config.discord_allowed_users)[0] or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
+    {allow_nobody_row("discord_allowed_users")}
   </div>
 <h3 style="font-size:14px;color:var(--accent);margin:22px 0 4px">{t("web_conn_discordbot")}</h3>
 <p class="card-intro" style="margin-top:0">{t("web_conn_discordbot_intro")}</p>
@@ -8232,9 +8266,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
     <label>Telegram Topic ID {help_(t("web_topic_id_help"))}{env_("telegram_topic_id")}</label>
     <input type="text" name="telegram_topic_id" value="{_e(config.telegram_topic_id)}" placeholder="{_e(t('web_topic_id_placeholder'))}" form="conn-form">
 
-    <label>{t("web_allowed_users")} {help_(t("web_allowed_users_help"))}{env_("telegram_allowed_users")}</label>
+    <label>{t("web_allowed_users")} {allow_help("telegram_allowed_users", "web_allowed_users_help")}{env_("telegram_allowed_users")}</label>
     <input type="text" name="telegram_allowed_users" value="{_e(', '.join(str(u) for u in (allow_list(config.telegram_allowed_users)[0] or [])))}" placeholder="{_e(t('web_allowed_users_placeholder'))}" form="conn-form">
-
+    {allow_nobody_row("telegram_allowed_users")}
   </div>
 </div>
 

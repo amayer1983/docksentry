@@ -214,6 +214,10 @@ def main():
         # never sends a field it very much does.
         for m in re.finditer(r'secret_field\(\s*"(\w+)"', region):
             sent |= {m.group(1), m.group(1) + "_clear"}
+        # And the button under an allow list that lets nobody in: the
+        # name is the list's key plus `_clear`, built by the helper.
+        for m in re.finditer(r'allow_nobody_row\(\s*"(\w+)"', region):
+            sent.add(m.group(1) + "_clear")
         # Same for the per-channel state line: `channel_head("gotify")`
         # renders that channel's switch and its `_shown` marker, with the
         # name built from the argument, so the literal never appears in

@@ -687,9 +687,10 @@ class TelegramBot:
             self._warn_rejected_once(
                 "allowlist",
                 f"Ignoring every command: TELEGRAM_ALLOWED_USERS {_why}, "
-                f"so nobody is let in. Set it to the user IDs that may, "
-                f"or clear it to allow everyone in the chat. (Said once; "
-                f"further ones are silent.)")
+                f"so nobody is let in. Set it to the user IDs that may, or "
+                f"use the 'Clear list (allow everyone)' button under "
+                f"Connections in the web UI. (Said once; further ones are "
+                f"silent.)")
             return False
         if allowed_strs and user_id not in allowed_strs:
             if self.config.debug:

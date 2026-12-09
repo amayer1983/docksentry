@@ -468,6 +468,8 @@
   "web_allowed_users": "ID utente consentiti",
   "web_allowed_users_help": "Facoltativo — elenco separato da virgole di ID utente Telegram autorizzati a controllare il bot. Utile nei gruppi dove non vuoi che ogni membro possa avviare aggiornamenti. Lascia vuoto per consentire chiunque nella chat configurata.",
   "web_allowed_users_placeholder": "es. 123456789, 987654321",
+  "web_allow_nobody": "L'elenco salvato non ha nessuna voce valida, quindi non entra nessuno. Inserisci ID utente oppure svuotalo per far entrare tutti.",
+  "web_allow_clear": "Svuota elenco (consenti a tutti)",
   "web_groups_restart_dependents": "Riavvia i dipendenti quando si aggiorna il container testa",
   "web_groups_restart_dependents_hint": "Quando il PRIMO container dell'elenco (la \"testa\", es. Gluetun) viene aggiornato, tutti gli altri membri del gruppo vengono riavviati dopo che la testa si dichiara sana. Serve per configurazioni con sidecar VPN / namespace di rete condiviso, dove i dipendenti perdono la connettività quando il proprietario del namespace si riavvia.",
   "web_groups_restart_dependents_badge": "riavvia dipendenti",

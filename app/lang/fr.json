@@ -468,6 +468,8 @@
   "web_allowed_users": "ID d'utilisateurs autorisés",
   "web_allowed_users_help": "Facultatif — liste d'ID d'utilisateurs Telegram, séparés par des virgules, autorisés à piloter le bot. Utile dans les groupes où vous ne voulez pas que chaque membre déclenche des mises à jour. Laissez vide pour autoriser tout le monde dans le chat configuré.",
   "web_allowed_users_placeholder": "p. ex. 123456789, 987654321",
+  "web_allow_nobody": "La liste enregistrée ne contient aucune entrée valide, donc personne n'est admis. Saisissez des ID d'utilisateur ou videz-la pour admettre tout le monde.",
+  "web_allow_clear": "Vider la liste (autoriser tout le monde)",
   "web_groups_restart_dependents": "Redémarrer les dépendants quand le conteneur de tête est mis à jour",
   "web_groups_restart_dependents_hint": "Quand le PREMIER conteneur de la liste (la \"tête\", p. ex. Gluetun) est mis à jour, tous les autres membres du groupe sont redémarrés une fois que la tête se déclare saine. À utiliser pour les montages à sidecar VPN / namespace réseau partagé, où les dépendants perdent la connectivité au redémarrage du propriétaire du namespace.",
   "web_groups_restart_dependents_badge": "redémarrage des dépendants",

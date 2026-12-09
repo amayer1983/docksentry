@@ -573,13 +573,6 @@ def allow_list(value):
     return names, ""
 
 
-def allow_list_entries(value):
-    """The entries of an allow list for showing or editing: the list
-    itself, or nothing for a value that is not a list (which the gates
-    read as nobody, `allow_list`)."""
-    return list(value) if isinstance(value, list) else []
-
-
 def _blank(entry):
     """An entry that is text with nothing in it: no name, and no entry
     either. Telegram skips it, so it cannot be what restricts a list."""
@@ -593,23 +586,23 @@ def check_restored(key, value, current):
     A value that cannot be used is left out and the current one stays.
     For an allow list that is anything that is not a list — None, {}, 0,
     a number, true, text — and a list of no names, blank entries
-    included (`[""]`, `[{"id": …}, ""]`). The one exception is a list
-    with an entry that is no name, such as `[{"id": …}]`, over a current
-    value its own gate reads as everyone (`_lets_everyone_in`): leaving
-    it out there would keep the gate open, and at the start or on a new
-    instance the current list is the environment's, which usually is
-    empty. So that list is taken as it is, the way a load takes it (see
-    ACCESS_KEYS), and `as_is` says so. Both gates refuse every user on
-    such a list until it is set again. A list of only blank entries is
-    not taken that way: Telegram would read it as everyone. All of it is
-    measured cell by cell in test_allow_list_restore_matrix.
+    included (`[""]`, `[{"id": …}, ""]`). A value that is not a list is
+    left out in every case, on purpose: no gate reads it as a list, and a
+    restore does not make "nobody" of it. The one exception is a list of
+    no names (`[{"id": …}]`, `[""]`) over a current value its own gate
+    reads as everyone (`_lets_everyone_in`): leaving it out there would
+    keep the gate open, and at the start or on a new instance the
+    current list is the environment's, which usually is empty. So that
+    list is taken as it is, the way a load takes it (see ACCESS_KEYS),
+    and `as_is` says so. Both gates refuse every user on such a list
+    until it is set again (the Connections page has a button for that).
+    All of it is measured cell by cell in test_allow_list_restore_matrix.
     """
     if key in OPEN_WHEN_EMPTY and not isinstance(value, list):
         return UNUSABLE, f"is a {type(value).__name__}, not a list", False
     got, note = check_setting(key, value)
     if (got is UNUSABLE and key in OPEN_WHEN_EMPTY
-            and _lets_everyone_in(current, key)
-            and [u for u in value if not _blank(u)]):
+            and _lets_everyone_in(current, key)):
         return value, note, True
     return got, note, False
 
@@ -676,7 +669,8 @@ def check_setting(key, value):
                 # Text with no name in it is no "not configured" list:
                 # read as [] it would let everyone in. Not usable, so a
                 # load leaves it as saved (ACCESS_KEYS) and the gates
-                # let nobody in, as a restore treats the same text.
+                # let nobody in. (A restore of the same text over an
+                # open list is left out, see check_restored.)
                 return UNUSABLE, "has no usable entry"
             return names, "text read as a comma-separated list"
         if not isinstance(value, list):
