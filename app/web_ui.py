@@ -26,7 +26,8 @@ def _keep_list(value):
 from i18n import safe_language
 from link_resolver import LinkResolver
 import readouts
-from secret_settings import (SECRET_URL_KEYS, credential_lost, mask_url,
+import link_guard
+from secret_settings import (MASK, SECRET_URL_KEYS, credential_lost, mask_url,
                              unmask_url)
 
 
@@ -315,14 +316,10 @@ _LOGO_B64 = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAA9v0lEQVR42rW9ebhlVXn
 # (same rationale as app.css above).
 
 
-# Cloud metadata endpoints — credential theft targets, hard-blocked
-_CLOUD_METADATA_HOSTS = {
-    "169.254.169.254",          # AWS, Azure, OpenStack, DigitalOcean (IPv4 link-local)
-    "fd00:ec2::254",            # AWS IPv6 metadata
-    "metadata.google.internal", # GCP
-    "metadata.goog",            # GCP
-    "metadata",                 # Some cloud providers' short hostname
-}
+# Cloud metadata endpoints — credential theft targets, hard-blocked. The
+# list and the reading of an address live in link_guard, which the
+# channels ask again right before they send.
+_CLOUD_METADATA_HOSTS = link_guard.CLOUD_METADATA_HOSTS
 
 # Discord webhook hosts (used for stricter discord_webhook validation)
 _DISCORD_HOSTS = {
@@ -338,25 +335,7 @@ _DISCORD_HOSTS = {
 from scheduler import validate_cron as _validate_cron  # noqa: E402
 
 
-def _literal_ip(host):
-    """The address `host` is written as, or None for a name.
-
-    The dotted form, IPv6, and the other ways an IPv4 address can be
-    written that the resolver reads as an address without asking DNS: a
-    single number, hex, octal, a shortened dotted form (`2852039166`,
-    `0xa9fea9fe`, `169.254.43518` are all 169.254.169.254 to
-    getaddrinfo, measured on glibc, and in the review of S5 on the
-    image's musl as well, 29.11.2026).
-    `socket.inet_aton` reads the same forms."""
-    try:
-        return ipaddress.ip_address(host)
-    except ValueError:
-        pass
-    import socket
-    try:
-        return ipaddress.ip_address(socket.inet_aton(host))
-    except (OSError, ValueError):
-        return None
+_literal_ip = link_guard.literal_ip
 
 
 def _validate_webhook_url(url, kind="generic"):
@@ -3282,6 +3261,31 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                             getattr(config, _plain)):
                         errors.append(_web_translator(config.language)(
                             "web_url_credential_moved", field=_field))
+                # The addresses of ntfy, Gotify, Matrix and Apprise get
+                # the check the two webhooks have had: http(s) only and no
+                # cloud metadata or link-local target (Apprise: the
+                # metadata block only, its address is no ordinary link).
+                # The names are looked up when a message goes out, not
+                # here, so saving never waits for DNS.
+                for _plain, _field in (("ntfy_url", "ntfy URL"),
+                                       ("ntfy_server", "ntfy server"),
+                                       ("gotify_url", "Gotify URL"),
+                                       ("matrix_homeserver",
+                                        "Matrix homeserver"),
+                                       ("apprise_url", "Apprise URL")):
+                    if _plain not in params:
+                        continue
+                    _cand = unmask_url(params[_plain][0].strip(),
+                                       getattr(config, _plain))
+                    if MASK in _cand:
+                        continue
+                    if _plain == "apprise_url":
+                        _err = link_guard.reason(
+                            _cand, schemes=None, resolve=False) if _cand else None
+                    else:
+                        _err = _validate_webhook_url(_cand)[1]
+                    if _err:
+                        errors.append(f"{_field}: {_err}")
                 # `_discord_changed` decides afterwards whether the bot
                 # has to be restarted, so saving anything else on this
                 # page never bounces a working bot. Worked out here,

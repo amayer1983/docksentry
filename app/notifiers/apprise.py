@@ -43,7 +43,8 @@ import urllib.request
 
 import notify_retry
 
-from .base import BaseNotifier, channel_setting, retryable_status
+import link_guard
+from .base import BaseNotifier, channel_setting, open_url, retryable_status
 
 #: Apprise's own severities. Mapping onto them (rather than sending
 #: everything as "info") is what makes a failed update stand out on
@@ -107,8 +108,14 @@ class AppriseNotifier(BaseNotifier):
             url, data=data, method="POST",
             headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            # Metadata block only: the address is Apprise's API, which
+            # is not an ordinary link.
+            with open_url(req, schemes=None) as r:
                 return r.status
+        except link_guard.LinkRefused as e:
+            # A no, not a not-yet: nothing for the retry queue.
+            print(f"Apprise notification failed: {e}")
+            return None
         except urllib.error.HTTPError as e:
             # Deliberately NOT the response body. The request that
             # produced this error carried APPRISE_URLS, and Apprise echoes

@@ -15,12 +15,29 @@ live here so the plugins stay tiny and behave identically.
 
 import json
 import os
+import link_guard
 import retry_after as _ra
 import socket
 import time
 import urllib.error
 import urllib.request
 
+
+
+# Every redirect a channel meets is held to the same rule as the address
+# it was sent to (once per process; see link_guard).
+link_guard.install()
+
+
+def open_url(req, timeout=15, schemes=("http", "https")):
+    """`urllib.request.urlopen`, after the address passed `link_guard`.
+
+    Raises `link_guard.LinkRefused` for an address a notification must
+    not go to; a channel logs that as a refusal and does not retry.
+    `schemes=None` is for Apprise, whose address is not an ordinary link
+    and gets the metadata block only."""
+    link_guard.check(req.full_url, schemes=schemes)
+    return urllib.request.urlopen(req, timeout=timeout)
 
 
 def _retry_after(err):
@@ -95,8 +112,12 @@ def post_json_with_retry(url, payload, headers, channel, on_network_failure=None
     slept = 0.0
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with open_url(req) as resp:
                 return resp.status
+        except link_guard.LinkRefused as e:
+            # A no, not a not-yet: nothing for the retry queue.
+            print(f"{channel} error: {e}")
+            return None
         except urllib.error.HTTPError as e:
             # 429 is the one status that IS transient, and it says so: the
             # server sends `Retry-After` precisely so a client can wait.

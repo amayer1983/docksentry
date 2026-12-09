@@ -463,6 +463,31 @@ def main():
         and "ntfy" in _loc.lower() and "Matrix" in _loc
         and cfg.ntfy_url == "https://u:pw@ntfy.example/t")
 
+    # The addresses of the plugin channels get the webhooks' check: only
+    # http(s), and not a cloud metadata or link-local target. Apprise's
+    # own address only gets the metadata block.
+    for _f, _bad, _ok in (
+            ("ntfy_url", "http://169.254.169.254/t", "http://lan.example/t"),
+            ("ntfy_server", "http://[fe80::1]", "https://ntfy.sh"),
+            ("gotify_url", "http://metadata.google.internal",
+             "http://192.168.1.5:8080"),
+            ("matrix_homeserver", "ftp://matrix.example",
+             "https://matrix.example"),
+            ("apprise_url", "http://169.254.169.254:8000/notify",
+             "apprise://lan.example/notify")):
+        cfg = FakeConfig(ntfy_topic="old")
+        _loc = post(cfg, f"conn_page=1&ntfy_topic=new&{_f}=" + quote(_bad))
+        checks[f"{_f}: a metadata or link-local address is turned down"] = (
+            _loc.startswith("/connections?error=")
+            and getattr(cfg, _f) == "" and cfg.ntfy_topic == "old")
+        post(cfg, f"conn_page=1&{_f}=" + quote(_ok))
+        checks[f"{_f}: …and a LAN or public one is saved"] = (
+            getattr(cfg, _f) == _ok)
+    cfg = FakeConfig()
+    post(cfg, "conn_page=1&apprise_url=" + quote("pover://user@token/x"))
+    checks["apprise_url: its own scheme is no reason to turn it down"] = (
+        cfg.apprise_url == "pover://user@token/x")
+
     # An emptied plain field still clears, exactly like the others.
     post(cfg, "conn_page=1&ntfy_topic=&matrix_room=")
     checks["an emptied plain plugin field is cleared"] = (

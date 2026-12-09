@@ -28,7 +28,8 @@ import urllib.request
 
 import notify_retry
 
-from .base import BaseNotifier, channel_setting, retryable_status
+import link_guard
+from .base import BaseNotifier, channel_setting, open_url, retryable_status
 
 
 def _header_value(text):
@@ -157,8 +158,12 @@ class NtfyNotifier(BaseNotifier):
             url, data=(body or "").encode("utf-8"),
             headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with open_url(req) as resp:
                 return resp.status
+        except link_guard.LinkRefused as e:
+            # A no, not a not-yet: nothing for the retry queue.
+            print(f"ntfy error: {e}")
+            return None
         except urllib.error.HTTPError as e:
             # First, and it has to stay first: HTTPError is a subclass of
             # URLError, so the network clause below would otherwise

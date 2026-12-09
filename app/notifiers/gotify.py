@@ -32,7 +32,8 @@ import urllib.request
 
 import notify_retry
 
-from .base import BaseNotifier, channel_setting, retryable_status
+import link_guard
+from .base import BaseNotifier, channel_setting, open_url, retryable_status
 
 #: Gotify priorities. Its Android client treats ≥8 as loud (bypasses
 #: quiet settings), which is right for a failed update and wrong for
@@ -94,8 +95,12 @@ class GotifyNotifier(BaseNotifier):
                      # the query form ends up in the server's access log.
                      "X-Gotify-Key": token})
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with open_url(req) as r:
                 return r.status
+        except link_guard.LinkRefused as e:
+            # A no, not a not-yet: nothing for the retry queue.
+            print(f"Gotify notification failed: {e}")
+            return None
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
                 print("Gotify rejected the token — GOTIFY_TOKEN must be an "

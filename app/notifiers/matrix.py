@@ -37,7 +37,8 @@ import urllib.request
 import notify_retry
 from container_store import is_safe_link
 
-from .base import BaseNotifier, channel_setting, retryable_status
+import link_guard
+from .base import BaseNotifier, channel_setting, open_url, retryable_status
 
 
 def _esc(value):
@@ -106,7 +107,7 @@ class MatrixNotifier(BaseNotifier):
             data=json.dumps(body).encode() if body is not None else None,
             headers={"Content-Type": "application/json",
                      "Authorization": f"Bearer {_token(self.config)}"})
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with open_url(req) as r:
             return json.loads(r.read() or b"{}")
 
     def _resolve_room(self):
@@ -181,6 +182,10 @@ class MatrixNotifier(BaseNotifier):
             # greylisting (#66).
             if retryable_status(e.code) and on_network_failure is not None:
                 on_network_failure()
+        except link_guard.LinkRefused as e:
+            # A no, not a not-yet: nothing for the retry queue. Above
+            # the ValueError clause only for the reader; it is not one.
+            print(f"Matrix notification failed: {e}")
         except ValueError as e:
             # The homeserver answered, with something that is not JSON.
             # It used to sit in the clause below and will not go back
