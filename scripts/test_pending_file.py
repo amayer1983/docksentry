@@ -477,7 +477,7 @@ TG_SECTIONS = [
     ("Telegram \"I'll do it manually\"",
      srcslice.method_source(telegram_bot.TelegramBot, "_cb_update_skip",
                             label="Telegram update_skip"),
-     ("pending_store.read(", "pending_store.write(", "pending_store.clear(")),
+     ("pending.read(", "pending.write(", "pending.clear(")),
     ("Engine run_keys' rewrite", _single, ("_pending.write(",)),
     # Since P1 "Update all" no longer clears the file: it takes out what
     # it ran, through the shared removal (`pending.remove`), and the file

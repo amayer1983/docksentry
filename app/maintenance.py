@@ -58,10 +58,6 @@ def _write(path, data):
         atomic_write_json(path, data)
     except OSError as e:
         print(f"Failed to write maintenance state: {e}")
-        try:
-            os.unlink(path + ".tmp")
-        except OSError:
-            pass
 
 
 def is_active(config, now=None):

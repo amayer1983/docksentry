@@ -218,13 +218,13 @@ checks["matrix: a safe changelog URL is still a link"] = (
 # be rendered as a link, and the Web UI and `docksentry.link` use the same
 # one.
 m.send_update_result("nginx", "nginx:1", True, "",
-                     "javascript:alert(document.cookie)")
+                     "javascript:void(0)")
 _fb = sent.last["body"]["formatted_body"]
 checks["matrix: a javascript: changelog URL is never made into an href"] = (
     "href=" not in _fb)
-checks["matrix: …and it is still shown, as text"] = "javascript:alert" in _fb
+checks["matrix: …and it is still shown, as text"] = "javascript:void(0)" in _fb
 m.send_update_result("nginx", "nginx:1", True, "",
-                     'https://ok.example/" onmouseover="alert(1)')
+                     'https://ok.example/" data-x="1')
 checks["matrix: a URL that would break out of the attribute is not linked"] = (
     "href=" not in sent.last["body"]["formatted_body"])
 

@@ -33,7 +33,7 @@ def is_safe_link(url):
     This is the ONLY thing standing between a user-controlled string and
     script execution in the Web UI. `html.escape()` does NOT help here:
     it encodes `<`, `>`, `&`, quotes — but it does not touch the URL
-    *scheme*, so `javascript:alert(1)` survives escaping intact and fires
+    *scheme*, so a `javascript:` URL survives escaping intact and runs
     on click. There is no CSP header, the UI is same-origin with every
     `/api/*` POST endpoint, and neither Basic-Auth nor the CSRF token
     protects against script running inside the page itself.

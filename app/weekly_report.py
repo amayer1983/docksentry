@@ -168,10 +168,7 @@ def _write_state(path, state):
     except OSError:
         # weekly-report state is purely cosmetic (last-sent timestamp);
         # silent fail is acceptable as before.
-        try:
-            os.unlink(path + ".tmp")
-        except OSError:
-            pass
+        pass
 
 
 def should_send_now(config, now=None):

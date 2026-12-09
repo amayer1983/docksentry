@@ -1893,8 +1893,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             `container_links.json` predating the validation (restored
             from an old backup, hand-edited, written by a pre-#52 build)
             were never checked on the way in, and `html.escape()` does
-            not touch a URL scheme — `javascript:alert(1)` survives
-            escaping intact and fires on click. No fresh check, no link.
+            not touch a URL scheme — a `javascript:` URL survives
+            escaping intact and runs on click. No fresh check, no link.
 
             `target="_blank"` always ships with `rel="noopener
             noreferrer"`, same as the four footer links: without

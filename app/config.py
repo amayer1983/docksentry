@@ -4,6 +4,7 @@
 import json
 import os
 import re
+import tempfile
 
 
 def _strip_quotes(value):
@@ -1688,16 +1689,24 @@ class Config:
                     return
         except OSError:
             pass
-        tmp = self.setup_state_file + ".tmp"
+        # A temp name of its own per write: two saves at the same moment
+        # must not open one shared `<file>.tmp` and publish each other's
+        # half-written bytes (atomic_write_json does the same).
+        tmp = None
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
+            fd, tmp = tempfile.mkstemp(
+                dir=os.path.dirname(self.setup_state_file) or ".",
+                prefix=os.path.basename(self.setup_state_file) + ".",
+                suffix=".tmp")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(want + "\n")
             os.replace(tmp, self.setup_state_file)
         except OSError:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
     def _apply_saved(self, key, value):
         """Apply one value from settings.json, checked (`check_setting`).
@@ -1951,10 +1960,6 @@ class Config:
                 was_claimed or chose_open or bool(data.get("web_password")))
         except OSError as e:
             print(f"Failed to save settings: {e}")
-            try:
-                os.unlink(self.settings_file + ".tmp")
-            except OSError:
-                pass
             # Said to the caller as well: a restore must not report
             # settings it could not write.
             return False

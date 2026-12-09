@@ -2132,7 +2132,7 @@ GUARDED = [
      "                    pass  # MUTATION: runs without the owner's name\n",
      'test_dead_host_everywhere.py'),
 
-    ("A single update looks up its link before 'Updating …' is said",
+    ("A single update looks up its link first",
      "app/update_engine.py",
      "                entry = dict(target)\n                try:\n                    enrich([entry])\n",
      "                entry = dict(target)\n                try:\n                    pass  # MUTATION: no lookup before the mark\n",
@@ -6255,13 +6255,13 @@ GUARDED = [
 
     ('"I\'ll do it manually" keeps the other hosts\' pending entries',
      'app/telegram_bot.py',
-     '                pending_store.write(self.config.pending_file, keep)\n',
-     '                pending_store.clear(self.config.pending_file)\n',
+     '                pending.write(self.config.pending_file, keep)\n',
+     '                pending.clear(self.config.pending_file)\n',
      'test_telegram_callback_matrix.py'),
 
     ('…and deletes the pending file on a single host',
      'app/telegram_bot.py',
-     '            else:\n                pending_store.clear(self.config.pending_file)\n',
+     '            else:\n                pending.clear(self.config.pending_file)\n',
      '            else:\n                pass\n',
      'test_telegram_callback_matrix.py'),
 
@@ -14584,6 +14584,20 @@ GUARDED = [
      "  - package-ecosystem: \"docker\"\n",
      "  - package-ecosystem: \"npm\"\n",
      "test_build_pipeline_pins.py"),
+    ("the setup state is written through a temp file of its own",
+     "app/config.py",
+     "            fd, tmp = tempfile.mkstemp(\n"
+     "                dir=os.path.dirname(self.setup_state_file) or \".\",\n"
+     "                prefix=os.path.basename(self.setup_state_file) + \".\",\n"
+     "                suffix=\".tmp\")\n",
+     "            tmp = self.setup_state_file + \".tmp\"\n"
+     "            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)\n",
+     "test_setup_state_tmp.py"),
+    ("…and a write that fails takes its temp file with it",
+     "app/config.py",
+     "        except OSError:\n            if tmp:\n                try:\n",
+     "        except OSError:\n            if False:\n                try:\n",
+     "test_setup_state_tmp.py"),
     ("…builds nothing when release_channel cannot decide",
      ".github/workflows/docker-publish.yml",
      "            if ! ROLLING=\"$(printf '%s\\n' \"$TAG_LIST\" | python3 scripts/release_channel.py \"$VERSION\")\"; then\n",
@@ -15443,7 +15457,7 @@ GUARDED = [
      'test_selfupdate_cleanup_handover.py'),
     ('"I\'ll do it manually" rewrites the pending list under its lock',
      'app/telegram_bot.py',
-     '        with pending_store.LOCK:\n',
+     '        with pending.LOCK:\n',
      '        if True:\n',
      'test_selfupdate_cleanup_handover.py'),
     # F4 review: the automatic check's own release is what hands a

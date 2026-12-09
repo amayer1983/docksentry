@@ -4272,9 +4272,7 @@ class TelegramBot:
         # never saw, and they only reappeared on that host's next scan
         # (#7). Without a registry there is exactly one host and this
         # is the old behaviour.
-        # (The alias is from the one long `_handle_callback`, where
-        # `_pending` was the live stop offers.)
-        import pending as pending_store
+        import pending
         # The button carries the token of the message it sits under: it
         # dismisses exactly that message's entries, whichever host they
         # belong to. Under a message for nas the bare form removed the
@@ -4295,18 +4293,18 @@ class TelegramBot:
         # update's removal that landed between this read and this write
         # was undone, and the container it had just updated was listed
         # as pending again until its host's next check.
-        with pending_store.LOCK:
+        with pending.LOCK:
             if self.hosts and getattr(self.hosts, "is_multi", False):
                 from container_store import LOCAL_HOST as _LOCAL
                 keep = [u for u in
-                        pending_store.read(self.config.pending_file)
+                        pending.read(self.config.pending_file)
                         if pending_host(u) != _LOCAL]
                 if keep:
-                    pending_store.write(self.config.pending_file, keep)
+                    pending.write(self.config.pending_file, keep)
                 else:
-                    pending_store.clear(self.config.pending_file)
+                    pending.clear(self.config.pending_file)
             else:
-                pending_store.clear(self.config.pending_file)
+                pending.clear(self.config.pending_file)
 
     def _cb_update_one(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
         # The payload is a host key (#7): `nginx` locally, `nas/nginx`
@@ -5334,8 +5332,9 @@ class TelegramBot:
         # @famewolf ran it while dockmox was drowning in wrongly-
         # pulled images and it answered for one machine out of three
         # (#2). `@srv30` narrows it to one host, `@all` is the same as
-        # the default. The walk, the skip-when-busy and the wording
-        # are the core's now; Discord gets the same walk for free.
+        # the default. The walk, the queue behind a running update
+        # and the wording are the core's now; Discord gets the same walk
+        # for free.
         targets, host_err = aim.targets, aim.error
         if host_err:
             self.send_message(host_err)

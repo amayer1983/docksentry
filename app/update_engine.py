@@ -2830,8 +2830,8 @@ class UpdateEngine:
         # healthy. It used to raise out of here into the batch's except
         # after the head's ✅ had gone out: a second, failing report for
         # an update that ran, and its group-mates dropped (review of
-        # Q11c, measured with a host that stops answering right after
-        # the recreate: TimeoutExpired from `_restart_count`).
+        # Q11c: a host that stops answering right after the recreate
+        # raises TimeoutExpired from `_restart_count`).
         try:
             outcome, _, _ = checker._wait_healthy(head_name, max_wait)
         except Exception as e:                      # noqa: BLE001
