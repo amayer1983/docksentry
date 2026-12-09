@@ -1871,7 +1871,7 @@ class TelegramBot:
                 {"text": self.t("confirm_stop_btn"),
                  "callback_data": f"stop_go:{token}"},
                 {"text": self.t("restore_cancel_btn"),
-                 "callback_data": "stop_cancel"},
+                 "callback_data": f"stop_cancel:{token}"},
             ]]})
 
     def _download_file(self, file_id):
@@ -4055,23 +4055,40 @@ class TelegramBot:
     # "Update all", the snapshot `/updateall @host` hands in.
 
     def _cb_stop_cancel(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
+        # Only the one who asked cancels the question, like the answer
+        # (`stop_go`): refused before the buttons come off, so the asker
+        # keeps them. A bare `stop_cancel` is from before the token and
+        # names nobody; there is only ever one offer (`single`), and
+        # none survives a restart, so it clears as it always did.
+        _stok = data.partition(":")[2]
+        _pend = getattr(self, "_pending_stops", None)
+        if _pend is None:
+            _pend = self._pending_stops = {}
+        if _stok and confirm.gate(_pend, _stok, user_id)[0] == \
+                confirm.NOT_YOURS:
+            self.answer_callback(callback["id"],
+                                 self.t("chan_confirm_not_yours"))
+            return
         self.answer_callback(callback["id"], self.t("chan_cancelled"))
         if msg_id and chat_id:
             self.remove_buttons(chat_id, msg_id)
-        # Every live stop offer, not only this one: the button carries
-        # no token, and there is only ever one (`single`).
-        getattr(self, "_pending_stops", {}).clear()
+        if _stok:
+            _pend.pop(_stok, None)
+        else:
+            _pend.clear()
 
     def _cb_stop_go(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
-        # Buttons off first, token popped, so a double tap cannot
-        # stop the same thing twice. Everything else is re-derived —
-        # `lifecycle.act` runs every guard again, because minutes may
-        # have passed since the question was asked.
-        if msg_id and chat_id:
-            self.remove_buttons(chat_id, msg_id)
+        # Everything is re-derived — `lifecycle.act` runs every guard
+        # again, because minutes may have passed since the question was
+        # asked.
+        #
         # Fail closed, the way Discord does — the same `confirm.claim`:
         # no recorded asker, or a different one, and nothing happens. A
-        # stop is not the place to be generous about who may answer.
+        # stop is not the place to be generous about who may answer. The
+        # claim comes BEFORE the buttons come off: a refused press leaves
+        # the record for its asker (the claim does not pop it), and the
+        # asker still needs a button to press. The claim pops the token,
+        # so a double tap cannot stop the same thing twice.
         verdict, rec = confirm.claim(
             getattr(self, "_pending_stops", {}), data.split(":", 1)[1],
             user_id, self._now(), ttl=self.STOP_CONFIRM_TTL)
@@ -4079,6 +4096,8 @@ class TelegramBot:
             self.answer_callback(callback["id"],
                                  self.t("chan_confirm_not_yours"))
             return
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
         if verdict != confirm.CLAIMED:
             # The message keeps the answer; the toast only points at
             # it. Saying the same sentence twice in a row reads like
@@ -4177,12 +4196,12 @@ class TelegramBot:
         # to *do*, not a thing to read — my own point when I
         # tested this. So offer the restart rather than describing
         # it. Only after a restore that actually applied something.
-        self.send_message(
+        self._remember_owner(self.send_message(
             text,
             reply_markup=({"inline_keyboard": [[
                 {"text": self.t("restart_now_btn"),
                  "callback_data": "restart_self"},
-            ]]} if ok else None))
+            ]]} if ok else None)), user_id if ok else None)
 
     def _cb_restart_self(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
         # Asked before anything is said or taken away: while a self-update
@@ -4417,7 +4436,8 @@ class TelegramBot:
     # the reader, not because a press depends on it. `noop` came last
     # (D10). Data no route answers is dropped without a reply, as before.
     _CALLBACK_ROUTES = [
-        (lambda self, data: data == "stop_cancel", "_cb_stop_cancel"),
+        (lambda self, data: data == "stop_cancel"
+                       or data.startswith("stop_cancel:"), "_cb_stop_cancel"),
         (lambda self, data: data.startswith("stop_go:"), "_cb_stop_go"),
         (lambda self, data: data.startswith("restore_cancel"), "_cb_restore_cancel"),
         (lambda self, data: data.startswith("restore_go:"), "_cb_restore_go"),
@@ -4433,6 +4453,42 @@ class TelegramBot:
         (lambda self, data: data.startswith("restart_deps:"), "_cb_restart_deps"),
         (lambda self, data: data == "noop", "_cb_noop"),
     ]
+
+    #: Buttons under a reply to one person's typed command: only that
+    #: person presses them. A broadcast (an update offer, an alert) has
+    #: no such owner and belongs to every allowed user.
+    _OWNED_BUTTONS = ("lifecycle:", "restart_deps:", "restart_self")
+    _OWNERS_KEPT = 500
+
+    def _remember_owner(self, result, user_id):
+        """Note who asked for the message `result` (what `send_message`
+        returned) carries buttons under. Nothing to note for a message
+        that did not go out or that nobody asked for."""
+        if not user_id or not isinstance(result, dict):
+            return
+        mid = (result.get("result") or {}).get("message_id")
+        if not mid:
+            return
+        owners = getattr(self, "_button_owners", None)
+        if owners is None:
+            owners = self._button_owners = collections.OrderedDict()
+        owners[mid] = str(user_id)
+        while len(owners) > self._OWNERS_KEPT:
+            owners.popitem(last=False)
+
+    def _button_refused(self, callback, data, user_id, msg_id):
+        """True (after telling the presser) when `data` sits under
+        somebody else's reply. A message with no recorded asker — from
+        before a restart — is open to every allowed user, as it was
+        before there was an owner to ask."""
+        if not data.startswith(self._OWNED_BUTTONS) or not msg_id:
+            return False
+        owner = (getattr(self, "_button_owners", None) or {}).get(msg_id)
+        if owner is None or owner == user_id:
+            return False
+        self.answer_callback(callback["id"],
+                             self.t("chan_confirm_not_yours"))
+        return True
 
     def _handle_callback(self, callback, checker, snapshot=None):
         self._sweep_restores()
@@ -4467,6 +4523,10 @@ class TelegramBot:
         except Exception:
             pass
 
+        # Before any route takes the buttons off: a refused press leaves
+        # them for the one who asked.
+        if self._button_refused(callback, data, user_id, msg_id):
+            return
         for match, method in self._CALLBACK_ROUTES:
             if match(self, data):
                 getattr(self, method)(callback, data, user_id, msg_id,
@@ -4512,7 +4572,7 @@ class TelegramBot:
             lines.append(f"{icon} `{nm}`{tag} — {si['state']}{health}")
         self.send_message("\n".join(lines))
 
-    def _send_status_detail(self, host, resolved, checker):
+    def _send_status_detail(self, host, resolved, checker, asker=None):
         """`/status <name>`: send one container's detail on `host`.
 
         Returns None once sent, or the "not found" text when the container
@@ -4576,10 +4636,10 @@ class TelegramBot:
             buttons.append({"text": self.t("lifecycle_btn_start"),
                             "callback_data": f"lifecycle:start:{resolved}"})
 
-        self.send_message(
+        self._remember_owner(self.send_message(
             "\n".join(lines),
             reply_markup={"inline_keyboard": [buttons]},
-        )
+        ), asker)
         return None
 
     # The flag family, one method per command; the route table
@@ -4920,7 +4980,7 @@ class TelegramBot:
                     shown = True
                     return
                 gone = self._send_status_detail(
-                    one.host, one.names[0], checker)
+                    one.host, one.names[0], checker, asker=user_id)
                 if gone:
                     first_err = first_err or gone
                 else:
@@ -5434,7 +5494,9 @@ class TelegramBot:
                 continue
             found = True
             body, markup = self._build_group_detail(arg, store, host=host)
-            self.send_message(body + self._host_tag(host), markup)
+            self._remember_owner(
+                self.send_message(body + self._host_tag(host), markup),
+                user_id if markup else None)
         if not found:
             self.send_message(self.t("groups_not_found", name=arg))
 

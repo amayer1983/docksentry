@@ -99,8 +99,12 @@ _CUT = "cut off mid-write"
 SCENARIOS = [
     ("unauthorised chat", [("tap", "update_all", USER, "999")]),
     # ── stop ────────────────────────────────────────────────────────
-    ("stop_cancel", [("type", "/stop web"), ("tap", "stop_cancel"),
+    ("stop_cancel", [("type", "/stop web"), ("tap", "stop_cancel:<tok>"),
                      ("tap", "stop_go:<tok>")]),
+    ("stop_cancel foreign", [("type", "/stop web"),
+                             ("tap", "stop_cancel:<tok>", OTHER),
+                             ("tap", "stop_go:<tok>")]),
+    ("stop_cancel bare", [("type", "/stop web"), ("tap", "stop_cancel")]),
     ("stop_go owner", [("type", "/stop web"), ("tap", "stop_go:<tok>"),
                        ("tap", "stop_go:<tok>")]),
     ("stop_go @nas", [("type", "/stop web @nas"),
@@ -124,6 +128,12 @@ SCENARIOS = [
     ("restore_go expired", [("upload", USER), ("age",),
                             ("tap", "restore_go:<tok>")]),
     ("restart_self", [("tap", "restart_self")]),
+    ("restart_self after restore", [("upload", USER),
+                                    ("tap", "restore_go:<tok>"),
+                                    ("tap", "restart_self")]),
+    ("restart_self after restore foreign",
+     [("upload", USER), ("tap", "restore_go:<tok>"),
+      ("tap", "restart_self", OTHER), ("tap", "restart_self")]),
     # ── update all / skip ───────────────────────────────────────────
     ("update_all bare", [("tap", "update_all")]),
     ("update_all:<tok> local", [("notify", ["local"]),
@@ -285,6 +295,16 @@ SCENARIOS = [
     ("restart_deps one member", [("group", "local", "g1", ["web"]),
                                  ("tap", "restart_deps:g1")]),
     ("restart_deps unknown", [("tap", "restart_deps:nosuch")]),
+    ("restart_deps typed foreign",
+     [("group", "local", "g1", ["web", "db"]), ("type", "/groups g1"),
+      ("tap", "restart_deps:g1", OTHER), ("tap", "restart_deps:g1")]),
+    ("lifecycle typed", [("type", "/status web"),
+                         ("tap", "lifecycle:restart:web")]),
+    ("lifecycle typed foreign",
+     [("type", "/status web"), ("tap", "lifecycle:restart:web", OTHER),
+      ("tap", "lifecycle:restart:web")]),
+    ("lifecycle stop typed foreign",
+     [("type", "/status web"), ("tap", "lifecycle:stop:web", OTHER)]),
     ("noop", [("notify", None), ("tap", "update_one:web"), ("tap", "noop")]),
     ("unknown data", [("tap", "bogus")]),
 ]
@@ -312,11 +332,12 @@ PINNED_FOR = {
 BRANCH_NOTES = {
     "unauthorised chat": "`_handle_callback`: `_check_auth` refuses before "
         "the audit seam and answers the toast only.",
-    "stop_cancel": "`_cb_stop_cancel` clears every live stop offer, so the "
-        "token is gone for the next press.",
-    "stop_go": "`_cb_stop_go`: buttons off first, then the owner gate (fail "
-        "closed), the TTL, the pop; the press re-runs `lifecycle.act` with "
-        "the offer's own @token.",
+    "stop_cancel": "`_cb_stop_cancel`: owner gate before the buttons come "
+        "off, then drops only its own token; the bare legacy form clears "
+        "the (restart-empty) table.",
+    "stop_go": "`_cb_stop_go`: the owner gate (fail closed), the TTL and the "
+        "pop come first, the buttons come off after; the press re-runs "
+        "`lifecycle.act` with the offer's own @token.",
     "restore_cancel": "`_cb_restore_cancel` drops only its own token; the "
         "bare legacy form drops nothing, so the offer still restores.",
     "restore_go": "`_cb_restore_go`: owner gate before the buttons come off; "
@@ -445,12 +466,15 @@ class Row:
             self.markups.append(reply_markup)
             for r in (reply_markup or {}).get("inline_keyboard") or []:
                 for b in r:
-                    mt = re.match(r"(stop_go|restore_go|restore_cancel):"
+                    mt = re.match(r"(stop_go|stop_cancel|restore_go|"
+                                  r"restore_cancel):"
                                   r"([0-9a-f]{12})$",
                                   b.get("callback_data") or "")
                     if mt:
                         self.tokens[mt.group(2)] = "<tok>"
-            sent_ids.append(len(sent_ids) + 1)
+            # The id a tap under this message carries (`tap` below): the
+            # owner of a button is told by it (B5).
+            sent_ids.append(100 + len(self.markups) - 1)
             return {"ok": True, "result": {"message_id": sent_ids[-1]}}
 
         def api_call(method, data=None, *a, **k):
@@ -1265,18 +1289,19 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── stop_cancel ─────────────────────────────────────────────────
-    # `_cb_stop_cancel` clears every live stop offer, so the token is gone
-    # for the next press.
+    # `_cb_stop_cancel`: owner gate before the buttons come off, then drops
+    # only its own token; the bare legacy form clears the (restart-empty)
+    # table.
     ('multi', 'stop_cancel'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
                 'raised': None},
-               {'do': 'tap stop_cancel',
+               {'do': 'tap stop_cancel:<tok>',
                 'out': ['<toast> Cancelled — nothing was changed.', '<unbutton>'],
                 'hosts': {},
                 'events': [],
@@ -1297,12 +1322,12 @@ EXPECTED = {
                'locked': False}},
     ('single', 'stop_cancel'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
                 'raised': None},
-               {'do': 'tap stop_cancel',
+               {'do': 'tap stop_cancel:<tok>',
                 'out': ['<toast> Cancelled — nothing was changed.', '<unbutton>'],
                 'hosts': {},
                 'events': [],
@@ -1321,15 +1346,109 @@ EXPECTED = {
                'restores': 0,
                'majors': {},
                'locked': False}},
+    ('multi', 'stop_cancel foreign'): {'steps': [{'do': 'type /stop web',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_cancel:<tok> 8',
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Running stop…',
+                        '🟥 `web` stopped.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'stop_cancel foreign'): {'steps': [{'do': 'type /stop web',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_cancel:<tok> 8',
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'stop_cancel bare'): {'steps': [{'do': 'type /stop web',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_cancel',
+                'out': ['<toast> Cancelled — nothing was changed.', '<unbutton>'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'stop_cancel bare'): {'steps': [{'do': 'type /stop web',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_cancel',
+                'out': ['<toast> Cancelled — nothing was changed.', '<unbutton>'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
     # ── stop_go ─────────────────────────────────────────────────────
-    # `_cb_stop_go`: buttons off first, then the owner gate (fail closed),
-    # the TTL, the pop; the press re-runs `lifecycle.act` with the offer's
-    # own @token.
+    # `_cb_stop_go`: the owner gate (fail closed), the TTL and the pop come
+    # first, the buttons come off after; the press re-runs `lifecycle.act`
+    # with the offer's own @token.
     ('multi', 'stop_go owner'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
@@ -1361,7 +1480,7 @@ EXPECTED = {
                'locked': False}},
     ('single', 'stop_go owner'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
@@ -1389,7 +1508,7 @@ EXPECTED = {
                'locked': False}},
     ('multi', 'stop_go @nas'): {'steps': [{'do': 'type /stop web @nas',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'inspect --format t=5',
                           'nas': 'ps -a --format, inspect --format t=5, inspect --format '
                                  't=10'},
@@ -1431,14 +1550,13 @@ EXPECTED = {
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok> 8',
-                'out': ['<unbutton>',
-                        '<toast> Only the person who ran the command can confirm it.'],
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
                 'hosts': {},
                 'events': [],
                 'raised': None},
@@ -1461,14 +1579,13 @@ EXPECTED = {
                'locked': False}},
     ('single', 'stop_go foreign'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok> 8',
-                'out': ['<unbutton>',
-                        '<toast> Only the person who ran the command can confirm it.'],
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
                 'hosts': {},
                 'events': [],
                 'raised': None},
@@ -1489,7 +1606,7 @@ EXPECTED = {
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
@@ -1511,7 +1628,7 @@ EXPECTED = {
                'locked': False}},
     ('single', 'stop_go expired'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
@@ -1889,6 +2006,156 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     ('single', 'restart_self'): {'steps': [{'do': 'tap restart_self',
+                'out': ['<unbutton>',
+                        '<toast> Restarting…',
+                        '🔄 Restarting — back in a moment. (restart policy: '
+                        '`unless-stopped`)'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10 ×2, '
+                                   'inspect --format t=15'},
+                'events': ['selfrestart.go_down'],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'restart_self after restore'): {'steps': [{'do': 'upload 7',
+                'out': ['📥 *A backup arrived*\n'
+                        '\n'
+                        '`backup.json`\n'
+                        'From: *matrix* · 2026-11-19T10:00 · vx\n'
+                        'Contains: pinned\n'
+                        '\n'
+                        'Restoring overwrites the settings, groups, pins, notes, links and '
+                        'update windows on *this* instance. Nothing has been changed yet.  '
+                        '[♻️ Restore→restore_go:<tok> | ✋ Cancel→restore_cancel:<tok>]'],
+                'hosts': {},
+                'events': ["download_file('F1')"],
+                'raised': None},
+               {'do': 'tap restore_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Restoring…',
+                        '✅ Restored: pinned  [🔄 Restart now→restart_self]'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap restart_self',
+                'out': ['<unbutton>',
+                        '<toast> Restarting…',
+                        '🔄 Restarting — back in a moment. (restart policy: '
+                        '`unless-stopped`)'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10 ×2, '
+                                   'inspect --format t=15'},
+                'events': ['selfrestart.go_down'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'restart_self after restore'): {'steps': [{'do': 'upload 7',
+                'out': ['📥 *A backup arrived*\n'
+                        '\n'
+                        '`backup.json`\n'
+                        'From: *matrix* · 2026-11-19T10:00 · vx\n'
+                        'Contains: pinned\n'
+                        '\n'
+                        'Restoring overwrites the settings, groups, pins, notes, links and '
+                        'update windows on *this* instance. Nothing has been changed yet.  '
+                        '[♻️ Restore→restore_go:<tok> | ✋ Cancel→restore_cancel:<tok>]'],
+                'hosts': {},
+                'events': ["download_file('F1')"],
+                'raised': None},
+               {'do': 'tap restore_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Restoring…',
+                        '✅ Restored: pinned  [🔄 Restart now→restart_self]'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap restart_self',
+                'out': ['<unbutton>',
+                        '<toast> Restarting…',
+                        '🔄 Restarting — back in a moment. (restart policy: '
+                        '`unless-stopped`)'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10 ×2, '
+                                   'inspect --format t=15'},
+                'events': ['selfrestart.go_down'],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'restart_self after restore foreign'): {'steps': [{'do': 'upload 7',
+                'out': ['📥 *A backup arrived*\n'
+                        '\n'
+                        '`backup.json`\n'
+                        'From: *matrix* · 2026-11-19T10:00 · vx\n'
+                        'Contains: pinned\n'
+                        '\n'
+                        'Restoring overwrites the settings, groups, pins, notes, links and '
+                        'update windows on *this* instance. Nothing has been changed yet.  '
+                        '[♻️ Restore→restore_go:<tok> | ✋ Cancel→restore_cancel:<tok>]'],
+                'hosts': {},
+                'events': ["download_file('F1')"],
+                'raised': None},
+               {'do': 'tap restore_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Restoring…',
+                        '✅ Restored: pinned  [🔄 Restart now→restart_self]'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap restart_self 8',
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap restart_self',
+                'out': ['<unbutton>',
+                        '<toast> Restarting…',
+                        '🔄 Restarting — back in a moment. (restart policy: '
+                        '`unless-stopped`)'],
+                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10 ×2, '
+                                   'inspect --format t=15'},
+                'events': ['selfrestart.go_down'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'restart_self after restore foreign'): {'steps': [{'do': 'upload 7',
+                'out': ['📥 *A backup arrived*\n'
+                        '\n'
+                        '`backup.json`\n'
+                        'From: *matrix* · 2026-11-19T10:00 · vx\n'
+                        'Contains: pinned\n'
+                        '\n'
+                        'Restoring overwrites the settings, groups, pins, notes, links and '
+                        'update windows on *this* instance. Nothing has been changed yet.  '
+                        '[♻️ Restore→restore_go:<tok> | ✋ Cancel→restore_cancel:<tok>]'],
+                'hosts': {},
+                'events': ["download_file('F1')"],
+                'raised': None},
+               {'do': 'tap restore_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Restoring…',
+                        '✅ Restored: pinned  [🔄 Restart now→restart_self]'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap restart_self 8',
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap restart_self',
                 'out': ['<unbutton>',
                         '<toast> Restarting…',
                         '🔄 Restarting — back in a moment. (restart policy: '
@@ -5091,7 +5358,7 @@ EXPECTED = {
     ('multi', 'lifecycle:stop:web'): {'steps': [{'do': 'tap lifecycle:stop:web',
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
@@ -5105,7 +5372,7 @@ EXPECTED = {
     ('single', 'lifecycle:stop:web'): {'steps': [{'do': 'tap lifecycle:stop:web',
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
@@ -5119,7 +5386,7 @@ EXPECTED = {
     ('multi', 'lifecycle:stop:web confirmed'): {'steps': [{'do': 'tap lifecycle:stop:web',
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
@@ -5140,7 +5407,7 @@ EXPECTED = {
     ('single', 'lifecycle:stop:web confirmed'): {'steps': [{'do': 'tap lifecycle:stop:web',
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
@@ -5161,7 +5428,7 @@ EXPECTED = {
     ('multi', 'lifecycle:stop:web cancelled'): {'steps': [{'do': 'tap lifecycle:stop:web',
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
@@ -5188,7 +5455,7 @@ EXPECTED = {
     ('single', 'lifecycle:stop:web cancelled'): {'steps': [{'do': 'tap lifecycle:stop:web',
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
@@ -5215,14 +5482,13 @@ EXPECTED = {
     ('multi', 'lifecycle:stop:web foreign'): {'steps': [{'do': 'tap lifecycle:stop:web',
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok> 8',
-                'out': ['<unbutton>',
-                        '<toast> Only the person who ran the command can confirm it.'],
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
                 'hosts': {},
                 'events': [],
                 'raised': None},
@@ -5242,14 +5508,13 @@ EXPECTED = {
     ('single', 'lifecycle:stop:web foreign'): {'steps': [{'do': 'tap lifecycle:stop:web',
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
-                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel]'],
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
                                    '--format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok> 8',
-                'out': ['<unbutton>',
-                        '<toast> Only the person who ran the command can confirm it.'],
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
                 'hosts': {},
                 'events': [],
                 'raised': None},
@@ -5482,6 +5747,332 @@ EXPECTED = {
                'locked': False}},
     ('single', 'restart_deps unknown'): {'steps': [{'do': 'tap restart_deps:nosuch',
                 'out': ['<toast> No dependents'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'restart_deps typed foreign'): {'steps': [{'do': "group local g1 ['web', 'db']",
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'type /groups g1',
+                'out': ['*Group: g1*\n'
+                        '🔁 restart-dependents: *on* — updating the head restarts the '
+                        'others\n'
+                        '\n'
+                        '🟢 `web` 👑\n'
+                        '🟢 `db`  [🔁 Restart dependents now→restart_deps:g1]'],
+                'hosts': {'local': 'ps --format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap restart_deps:g1 8',
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap restart_deps:g1',
+                'out': ['<toast> Restarting dependents…',
+                        '<unbutton>',
+                        '🔁 `web` dependents restarted: `db`'],
+                'hosts': {'local': 'inspect --format t=10, restart t=30'},
+                'events': ['wait_healthy@local:web max=5'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'restart_deps typed foreign'): {'steps': [{'do': "group local g1 ['web', 'db']",
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'type /groups g1',
+                'out': ['*Group: g1*\n'
+                        '🔁 restart-dependents: *on* — updating the head restarts the '
+                        'others\n'
+                        '\n'
+                        '🟢 `web` 👑\n'
+                        '🟢 `db`  [🔁 Restart dependents now→restart_deps:g1]'],
+                'hosts': {'local': 'ps --format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap restart_deps:g1 8',
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap restart_deps:g1',
+                'out': ['<toast> Restarting dependents…',
+                        '<unbutton>',
+                        '🔁 `web` dependents restarted: `db`'],
+                'hosts': {'local': 'inspect --format t=10, restart t=30'},
+                'events': ['wait_healthy@local:web max=5'],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'lifecycle typed'): {'steps': [{'do': 'type /status web',
+                'out': ['🔎 *web* — ✅ running (healthy) · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*  [🔁 Restart→lifecycle:restart:web | 🟥 '
+                        'Stop→lifecycle:stop:web]',
+                        '🔎 *web* @nas — ✅ running (healthy) · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*',
+                        '🔎 *web* @flaky — ✅ running · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*',
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's\n'
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s'],
+                'hosts': {'local': 'ps -a --format, inspect t=10, image inspect --format '
+                                   't=10, stats --no-stream --format t=20, inspect --size '
+                                   '--format t=15, image inspect --format t=15, inspect '
+                                   '--format t=10',
+                          'nas': 'ps -a --format t=10, inspect t=10, image inspect '
+                                 '--format t=10, stats --no-stream --format t=20, inspect '
+                                 '--size --format t=15, image inspect --format t=15',
+                          'dead': 'ps -a --format t=10',
+                          'refused': 'ps -a --format t=10',
+                          'flaky': 'ps -a --format t=10, inspect t=10, image inspect '
+                                   '--format t=10, stats --no-stream --format t=20, '
+                                   'inspect --size --format t=15, image inspect --format '
+                                   't=15'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap lifecycle:restart:web',
+                'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'lifecycle typed'): {'steps': [{'do': 'type /status web',
+                'out': ['🔎 *web* — ✅ running (healthy) · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*  [🔁 Restart→lifecycle:restart:web | 🟥 '
+                        'Stop→lifecycle:stop:web]'],
+                'hosts': {'local': 'ps -a --format, inspect t=10, image inspect --format '
+                                   't=10, stats --no-stream --format t=20, inspect --size '
+                                   '--format t=15, image inspect --format t=15, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap lifecycle:restart:web',
+                'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'lifecycle typed foreign'): {'steps': [{'do': 'type /status web',
+                'out': ['🔎 *web* — ✅ running (healthy) · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*  [🔁 Restart→lifecycle:restart:web | 🟥 '
+                        'Stop→lifecycle:stop:web]',
+                        '🔎 *web* @nas — ✅ running (healthy) · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*',
+                        '🔎 *web* @flaky — ✅ running · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*',
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's\n'
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s'],
+                'hosts': {'local': 'ps -a --format, inspect t=10, image inspect --format '
+                                   't=10, stats --no-stream --format t=20, inspect --size '
+                                   '--format t=15, image inspect --format t=15, inspect '
+                                   '--format t=10',
+                          'nas': 'ps -a --format t=10, inspect t=10, image inspect '
+                                 '--format t=10, stats --no-stream --format t=20, inspect '
+                                 '--size --format t=15, image inspect --format t=15',
+                          'dead': 'ps -a --format t=10',
+                          'refused': 'ps -a --format t=10',
+                          'flaky': 'ps -a --format t=10, inspect t=10, image inspect '
+                                   '--format t=10, stats --no-stream --format t=20, '
+                                   'inspect --size --format t=15, image inspect --format '
+                                   't=15'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap lifecycle:restart:web 8',
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap lifecycle:restart:web',
+                'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'lifecycle typed foreign'): {'steps': [{'do': 'type /status web',
+                'out': ['🔎 *web* — ✅ running (healthy) · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*  [🔁 Restart→lifecycle:restart:web | 🟥 '
+                        'Stop→lifecycle:stop:web]'],
+                'hosts': {'local': 'ps -a --format, inspect t=10, image inspect --format '
+                                   't=10, stats --no-stream --format t=20, inspect --size '
+                                   '--format t=15, image inspect --format t=15, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap lifecycle:restart:web 8',
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap lifecycle:restart:web',
+                'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'lifecycle stop typed foreign'): {'steps': [{'do': 'type /status web',
+                'out': ['🔎 *web* — ✅ running (healthy) · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*  [🔁 Restart→lifecycle:restart:web | 🟥 '
+                        'Stop→lifecycle:stop:web]',
+                        '🔎 *web* @nas — ✅ running (healthy) · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*',
+                        '🔎 *web* @flaky — ✅ running · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*',
+                        '⚠️ `dead` unreachable (Docker is not answering) · next try in 60 '
+                        's\n'
+                        '⚠️ `refused` unreachable (connection refused) · next try in 60 s'],
+                'hosts': {'local': 'ps -a --format, inspect t=10, image inspect --format '
+                                   't=10, stats --no-stream --format t=20, inspect --size '
+                                   '--format t=15, image inspect --format t=15, inspect '
+                                   '--format t=10',
+                          'nas': 'ps -a --format t=10, inspect t=10, image inspect '
+                                 '--format t=10, stats --no-stream --format t=20, inspect '
+                                 '--size --format t=15, image inspect --format t=15',
+                          'dead': 'ps -a --format t=10',
+                          'refused': 'ps -a --format t=10',
+                          'flaky': 'ps -a --format t=10, inspect t=10, image inspect '
+                                   '--format t=10, stats --no-stream --format t=20, '
+                                   'inspect --size --format t=15, image inspect --format '
+                                   't=15'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap lifecycle:stop:web 8',
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'lifecycle stop typed foreign'): {'steps': [{'do': 'type /status web',
+                'out': ['🔎 *web* — ✅ running (healthy) · ⏱ ?\n'
+                        '\n'
+                        '📦 `nginx:1.25`\n'
+                        '     `251ad31786ba`\n'
+                        '\n'
+                        '🔁 unless-stopped\n'
+                        '\n'
+                        '🔄 *Update available*  [🔁 Restart→lifecycle:restart:web | 🟥 '
+                        'Stop→lifecycle:stop:web]'],
+                'hosts': {'local': 'ps -a --format, inspect t=10, image inspect --format '
+                                   't=10, stats --no-stream --format t=20, inspect --size '
+                                   '--format t=15, image inspect --format t=15, inspect '
+                                   '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap lifecycle:stop:web 8',
+                'out': ['<toast> Only the person who ran the command can confirm it.'],
                 'hosts': {},
                 'events': [],
                 'raised': None}],

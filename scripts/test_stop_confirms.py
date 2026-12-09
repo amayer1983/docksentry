@@ -163,7 +163,7 @@ checks["…and stops nothing yet"] = ck.stopped == []
 btns = buttons(rows)
 checks["…offering a confirm and a cancel"] = (
     len(btns) == 2 and btns[0].startswith("stop_go:")
-    and btns[1] == "stop_cancel")
+    and btns[1].startswith("stop_cancel:"))
 
 out = press(bot, _go(btns))
 checks["the press is what stops it"] = ck.stopped == ["web"]
@@ -178,7 +178,7 @@ checks["…and says the confirmation is gone"] = (
 # Cancel means cancel.
 bot, ck = make_bot()
 btns = buttons(cmd(bot, "/stop web"))
-press(bot, "stop_cancel")
+press(bot, btns[1] if len(btns) > 1 else "stop_cancel:none")
 checks["cancelling stops nothing"] = ck.stopped == []
 press(bot, _go(btns))
 checks["…and the token is dead afterwards"] = ck.stopped == []
