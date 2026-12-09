@@ -51,7 +51,7 @@ def script_json(obj):
     parser looks for the literal text `</script` and ends the block
     there, wherever it appears — including inside a string. So
 
-        json.dumps({"lang": "</scr" "ipt><scr" "ipt>alert(1)//"})
+        json.dumps({"lang": "</scr" "ipt><b>x</b>"})
 
     produces a perfectly valid JSON document that closes the block and
     opens a new one. Measured 18.10.2026; `<` and `/` come through

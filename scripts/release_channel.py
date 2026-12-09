@@ -60,11 +60,20 @@ def channel(version, tags):
 def channels(version, tags):
     """Every rolling tag `version` moves, in the order latest, beta.
 
-    A pre-release moves `beta` only. A release that moves `latest` moves
+    A pre-release moves `beta` only, and only when it ranks at or above
+    every release tag too. A release that moves `latest` moves
     `beta` as well when it ranks at or above every pre-release tag.
     """
     names = []
     name = channel(version, tags)[0]
+    if name == "beta":
+        # A pre-release published after the final it leads up to (a
+        # re-run, or a run that ends later) must not pull `beta` back
+        # below it.
+        final = [t for t in tags if "-" not in t]
+        key = changelog.version_key
+        if final and key(version) < max(key(t) for t in final):
+            name = ""
     if name:
         names.append(name)
     if "-" not in version and names:
@@ -86,14 +95,19 @@ def main(argv):
               f"so it cannot say which tags are newer.", file=sys.stderr)
         return 1
     name, newest = channel(version, tags)
+    names = channels(version, tags)
     want = "beta" if "-" in version else "latest"
-    if name:
+    if name and want not in names:
+        final = max((t for t in tags if "-" not in t),
+                    key=changelog.version_key)
+        print(f"v{version} is older than v{final}; `{want}` stays where "
+              f"it is.", file=sys.stderr)
+    elif name:
         print(f"v{version} is the newest on `{want}`; moving it.",
               file=sys.stderr)
     else:
         print(f"v{version} is older than v{newest}; `{want}` stays on "
               f"v{newest}.", file=sys.stderr)
-    names = channels(version, tags)
     if "-" not in version and "beta" in names:
         print(f"v{version} ranks above every pre-release; `beta` follows "
               f"it.", file=sys.stderr)

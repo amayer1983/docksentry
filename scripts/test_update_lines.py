@@ -182,7 +182,12 @@ def _checker(old, new, *, outcome="healthy", vanished=False):
     _dates = iter((old, new))
     # A third lookup is a fault in what is measured, not a reason to end
     # the procedure in a StopIteration: it gets a date no check expects.
-    c._get_image_created = lambda img: next(_dates, "1999-01-01")
+    c._created_lookups = []
+
+    def _created(img):
+        c._created_lookups.append(img)
+        return next(_dates, "1999-01-01")
+    c._get_image_created = _created
     c._get_image_size = lambda img: "20 MB"
     c._get_image_version_label = lambda img: ""
     c._layer_farewell = lambda n: ""
@@ -227,6 +232,11 @@ try:
                f"build"] = (
             ok is True and f"{_same}, 📦 20 MB" in msg
             and "2026-11-18 → 2026-11-18" not in msg)
+        # Measured: the Compose path asks twice (before and after the
+        # pull), the standalone path takes its dates from the inspect.
+        checks[f"…({what}) and looks the image date up exactly as often "
+               f"as the path does"] = (
+            len(c._created_lookups) == (2 if drive is _compose else 0))
         checks[f"…({what}) and the history entry says the same"] = (
             len(history) == 1 and _same in history[0]
             and "→ 2026-11-18" not in history[0])
