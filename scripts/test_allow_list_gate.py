@@ -117,6 +117,34 @@ def _entries(v):
 checks["entries for a page: a non-list shows as nothing, no crash"] = all(
     _entries(v) == [] for _, v in BAD if not isinstance(v, list))
 
+# A real load over a settings.json: empty text is no usable entry either
+# and must reach the gates as it was saved, not as the [] a comma split
+# makes of it (which means everyone).
+import json  # noqa: E402
+import tempfile  # noqa: E402
+for k_ in ("TELEGRAM_ALLOWED_USERS", "DISCORD_ALLOWED_USERS"):
+    os.environ.pop(k_, None)
+
+
+def loaded(saved):
+    d = tempfile.mkdtemp()
+    os.environ["DATA_DIR"] = d
+    with open(os.path.join(d, "settings.json"), "w") as f:
+        json.dump({"telegram_allowed_users": saved,
+                   "discord_allowed_users": saved}, f)
+    with redirect_stdout(io.StringIO()):
+        c = _c.Config.from_env()
+    return (_c.allow_list(c.telegram_allowed_users)[0],
+            _c.allow_list(c.discord_allowed_users)[0])
+
+
+for saved in ("", "   ", " , "):
+    checks[f"load of saved text {saved!r}: nobody, both bots"] = (
+        loaded(saved) == ([], []))
+checks["load of saved text '1, 2': a list of two"] = (
+    loaded("1, 2") == (["1", "2"], ["1", "2"]))
+checks["load of a saved []: everyone"] = loaded([]) == (None, None)
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}")

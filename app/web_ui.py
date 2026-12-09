@@ -17,7 +17,7 @@ import webauth
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import parse_qs, quote, urlparse
 
-from config import INT_RANGES, PERSISTENT_KEYS, allow_list_entries
+from config import INT_RANGES, PERSISTENT_KEYS, allow_list, allow_list_entries
 
 
 def _keep_list(value):
@@ -3290,10 +3290,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 _users = _keep_list(config.discord_allowed_users)
                 if "discord_allowed_users" in params:
                     raw = params["discord_allowed_users"][0]
-                    # A saved value that is no list lets nobody in and
-                    # shows as an empty field: a blank field must not
+                    # A saved value that lets nobody in (no list, or no
+                    # usable entry) shows as an empty field: a blank field must not
                     # turn that into "everyone".
-                    if raw.strip() or isinstance(_users, list):
+                    if raw.strip() or allow_list(_users)[0] != []:
                         _users = [
                             u.strip() for u in raw.replace(";", ",").split(",")
                             if u.strip()
@@ -3325,9 +3325,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 if "telegram_allowed_users" in params:
                     raw = params["telegram_allowed_users"][0]
                     # As for Discord above: a blank field leaves a saved
-                    # value that is no list (nobody) as it is.
-                    if raw.strip() or isinstance(
-                            config.telegram_allowed_users, list):
+                    # value that lets nobody in as it is.
+                    if raw.strip() or allow_list(
+                            config.telegram_allowed_users)[0] != []:
                         config.telegram_allowed_users = [
                             u.strip() for u in raw.split(",") if u.strip()
                         ]

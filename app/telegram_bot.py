@@ -4058,8 +4058,9 @@ class TelegramBot:
         # Only the one who asked cancels the question, like the answer
         # (`stop_go`): refused before the buttons come off, so the asker
         # keeps them. A bare `stop_cancel` is from before the token and
-        # names nobody; there is only ever one offer (`single`), and
-        # none survives a restart, so it clears as it always did.
+        # names nobody and no offer from before the restart is left for
+        # it to cancel, so it only takes its own buttons off and leaves
+        # the table to the live offers of others.
         _stok = data.partition(":")[2]
         _pend = getattr(self, "_pending_stops", None)
         if _pend is None:
@@ -4074,8 +4075,6 @@ class TelegramBot:
             self.remove_buttons(chat_id, msg_id)
         if _stok:
             _pend.pop(_stok, None)
-        else:
-            _pend.clear()
 
     def _cb_stop_go(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
         # Everything is re-derived — `lifecycle.act` runs every guard

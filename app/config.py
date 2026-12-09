@@ -671,8 +671,14 @@ def check_setting(key, value):
         return UNUSABLE, f"is a {type(value).__name__}, not text"
     if want is list:
         if isinstance(value, str):
-            return ([p.strip() for p in value.split(",") if p.strip()],
-                    "text read as a comma-separated list")
+            names = [p.strip() for p in value.split(",") if p.strip()]
+            if not names and key in OPEN_WHEN_EMPTY:
+                # Text with no name in it is no "not configured" list:
+                # read as [] it would let everyone in. Not usable, so a
+                # load leaves it as saved (ACCESS_KEYS) and the gates
+                # let nobody in, as a restore treats the same text.
+                return UNUSABLE, "has no usable entry"
+            return names, "text read as a comma-separated list"
         if not isinstance(value, list):
             return UNUSABLE, f"is a {type(value).__name__}, not a list"
         if key == "api_tokens":

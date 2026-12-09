@@ -156,6 +156,17 @@ def main():
     post(cfg, "discord_allowed_users=&bot_label=x")
     checks["…the same for the Discord list"] = (
         cfg.discord_allowed_users is True)
+    for saved in ([""], ["", " "], [None]):
+        cfg = FakeConfig(telegram_allowed_users=list(saved),
+                         discord_allowed_users=list(saved))
+        post(cfg, "telegram_allowed_users=&discord_allowed_users=&bot_label=x")
+        checks[f"a blank field leaves the list {saved!r} (nobody) as it is"] = (
+            cfg.telegram_allowed_users == saved
+            and cfg.discord_allowed_users == saved)
+    cfg = FakeConfig(telegram_allowed_users=["1"], discord_allowed_users=["1"])
+    post(cfg, "telegram_allowed_users=&discord_allowed_users=&bot_label=x")
+    checks["…while a blank field still clears a list with a name"] = (
+        cfg.telegram_allowed_users == [] and cfg.discord_allowed_users == [])
 
     # A field that is not in the submission at all is still untouched —
     # keep_blank_values must not turn "absent" into "empty".
