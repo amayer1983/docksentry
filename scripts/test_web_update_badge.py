@@ -96,7 +96,7 @@ empty = render_status([entry("")])
 checks["table row: names the target version"] = (
     ">update to 1.26.1</span>" in with_v)
 checks["…once for the row and once for the narrow-screen card"] = (
-    with_v.count(">update to 1.26.1</span>") >= 2)
+    with_v.count(">update to 1.26.1</span>") == 2)
 checks["no version in the entry: the plain badge"] = (
     f">{plain}</span>" in without and "update to" not in without)
 checks["an empty version: the plain badge, no blank"] = (
