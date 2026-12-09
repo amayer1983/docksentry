@@ -503,7 +503,8 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
                     # environment's names (config.env_allow_kept).
                     values[key] = env_allow_kept(
                         key, got,
-                        (getattr(config, "_env_seeded", None) or {}).get(key))
+                        (getattr(config, "_env_seeded", None) or {}).get(key),
+                        config)
             if unusable:
                 errors.append(_say("restore_settings_unusable",
                                    keys=", ".join(sorted(unusable))))

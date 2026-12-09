@@ -573,7 +573,7 @@ def allow_list(value):
     return names, ""
 
 
-def env_allow_kept(key, value, env_value):
+def env_allow_kept(key, value, env_value, owner=None):
     """`value` for an allow list, except that a saved empty list does not
     override a non-empty one from the environment (TELEGRAM_ALLOWED_USERS /
     DISCORD_ALLOWED_USERS): then the environment's names apply. Every
@@ -582,9 +582,20 @@ def env_allow_kept(key, value, env_value):
 
     Versions up to 2.3.0 wrote every key on every save, so an empty list
     can sit in a settings.json that nobody set on purpose, and it must not
-    open a gate the environment closed."""
+    open a gate the environment closed.
+
+    With `owner` (the Config), a substitution is noted on it, so that
+    `save_persistent` does not write the environment's names into
+    settings.json: a saved list outranks the environment, and the names
+    would stay in force after the variable is changed or removed."""
     if (key in OPEN_WHEN_EMPTY and isinstance(value, list) and not value
             and allow_list(env_value)[0]):
+        if owner is not None:
+            noted = getattr(owner, "_allow_from_env", None)
+            if noted is None:
+                noted = set()
+                setattr(owner, "_allow_from_env", noted)
+            noted.add(key)
         return list(env_value)
     return value
 
@@ -1664,7 +1675,7 @@ class Config:
                   f"{' ' if note.startswith('is ') else ': '}{note}.",
                   flush=True)
         # What the attribute holds here is still the environment's value.
-        kept = env_allow_kept(key, got, getattr(self, key, None))
+        kept = env_allow_kept(key, got, getattr(self, key, None), self)
         if kept is not got:
             print(f"{where}: {key} is saved as an empty list; "
                   f"{PERSISTENT_ENV_VARS[key]} from the environment stays "
@@ -1866,6 +1877,14 @@ class Config:
             changed_now = value != base.get(key)
             kept_on_purpose = (key in was_saved
                                and value != PERSISTENT_ENV_DEFAULTS.get(key))
+            # An allow list that is only the environment's names standing
+            # in for a saved empty one is not written: a saved list
+            # outranks the environment, so the names would stay in force
+            # after the variable is changed or removed.
+            if (key in getattr(self, "_allow_from_env", ())
+                    and value == (getattr(self, "_env_seeded", None)
+                                  or {}).get(key)):
+                continue
             if changed_now or kept_on_purpose:
                 data[key] = value
         if getattr(self, "web_auth_disabled", False) is True:
@@ -1957,7 +1976,7 @@ class Config:
                 print(f"WARNING: backup: {_named(key, value)} "
                       f"{_note} — not restored.", flush=True)
                 continue
-            got = env_allow_kept(key, got, getattr(self, key, None))
+            got = env_allow_kept(key, got, getattr(self, key, None), self)
             setattr(self, key, got)
             applied.append(key)
         if not applied:

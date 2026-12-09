@@ -242,6 +242,51 @@ for key, var in KEYS:
     checks[f"{key}: no env names: no such note"] = (
         f'data-allow-env="{key}"' not in page(c))
 
+# What a save writes: the environment's names standing in for a saved []
+# are not frozen into settings.json (a saved list outranks the environment,
+# so they would stay after the variable is changed or removed).
+def on_disk(cfg, key):
+    with open(cfg.settings_file, encoding="utf-8") as f:
+        return json.load(f).get(key, "absent")
+
+
+for key, var in KEYS:
+    c = load({key: [], "bot_label": "x"}, "111")
+    c.bot_label = "y"
+    c.save_persistent()
+    checks[f"{key}: an unrelated save does not write the env's names"] = (
+        on_disk(c, key) == "absent")
+    # then the variable changes / goes away
+    with open(c.settings_file, encoding="utf-8") as f:
+        kept = json.load(f)
+    c2 = load(kept, "222")
+    checks[f"{key}: env changed 111 -> 222 after a save: only 222"] = (
+        [str(u) for u in getattr(c2, key)] == ["222"])
+    c3 = load(kept, None)
+    checks[f"{key}: env removed after a save: everyone"] = (
+        who(c3, GATE[key]) == EVERYONE)
+    for body, label in ((f"{key}=&bot_label=x", "blank field"),
+                        (f"{key}_clear=1&bot_label=x", "clear button")):
+        c = load({key: ["222"]}, "111")
+        post(c, body)
+        checks[f"{key}: {label} does not write the env's names"] = (
+            on_disk(c, key) == "absent")
+    c = load({key: ["222"]}, "111")
+    with contextlib.redirect_stdout(io.StringIO()):
+        backup.restore({"settings": {key: []}}, c, store(),
+                       cm.PERSISTENT_KEYS)
+    checks[f"{key}: a restore of [] does not write the env's names"] = (
+        on_disk(c, key) == "absent")
+    # a list saved on purpose that matches the env stays saved, and the
+    # page does not claim the environment is in force
+    c = load({key: ["111"]}, "111")
+    c.bot_label = "y"
+    c.save_persistent()
+    checks[f"{key}: a list saved on purpose that matches env stays saved"] = (
+        on_disk(c, key) == ["111"])
+    checks[f"{key}: ... and the page does not say the env's list is in force"] = (
+        f'data-allow-env="{key}"' not in page(c))
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}")

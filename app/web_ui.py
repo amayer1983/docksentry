@@ -3306,7 +3306,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 _users = env_allow_kept(
                     "discord_allowed_users", _users,
                     (getattr(config, "_env_seeded", None) or {}).get(
-                        "discord_allowed_users"))
+                        "discord_allowed_users"), config)
                 _discord_after = (
                     _token,
                     (params["discord_app_id"][0].strip()
@@ -3346,7 +3346,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 config.telegram_allowed_users = env_allow_kept(
                     "telegram_allowed_users", config.telegram_allowed_users,
                     (getattr(config, "_env_seeded", None) or {}).get(
-                        "telegram_allowed_users"))
+                        "telegram_allowed_users"), config)
                 if "bot_label" in params:
                     # Cap at 32 chars — Telegram message length isn't a
                     # concern at that size but a runaway label would be
@@ -7965,6 +7965,12 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                              or {}).get(key)
                 names = allow_list(env_value)[0]
                 if not names or allow_list(getattr(config, key))[0] != names:
+                    return ""
+                # Only where the environment's names stand in for a saved
+                # empty list: a saved list that happens to match is in
+                # force on its own, and removing the variable changes
+                # nothing there.
+                if key not in getattr(config, "_allow_from_env", ()):
                     return ""
                 from config import PERSISTENT_ENV_VARS
                 return (
