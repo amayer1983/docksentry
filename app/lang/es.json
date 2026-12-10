@@ -475,6 +475,8 @@
   "web_allow_nobody": "La lista guardada no tiene ninguna entrada válida, así que no entra nadie. Introduce ID de usuario o usa el botón de abajo para dejar entrar a todos.",
   "web_allow_clear": "Vaciar lista (permitir a todos)",
   "web_allow_env_in_force": "En vigor: la lista del entorno ({var}). Una lista vacía guardada no la sustituye; para dejar entrar a todos, quita la variable.",
+  "web_allow_nobody_env": "La lista guardada no tiene ninguna entrada válida, así que no entra nadie. Introduce ID de usuario o usa el botón de abajo: entonces vale la lista del entorno ({var}).",
+  "web_allow_clear_env": "Vaciar lista (vale la lista del entorno)",
   "web_groups_restart_dependents": "Reiniciar los dependientes cuando se actualice el contenedor principal",
   "web_groups_restart_dependents_hint": "Cuando se actualiza el PRIMER contenedor de la lista (el «principal», p. ej. Gluetun), el resto de miembros del grupo se reinician después de que el principal informe de que está sano. Úsalo en configuraciones con sidecar VPN o namespace de red compartido, donde los dependientes pierden la conectividad al reiniciarse el dueño del namespace.",
   "web_groups_restart_dependents_badge": "reiniciar dependientes",

@@ -475,6 +475,8 @@
   "web_allow_nobody": "La liste enregistrée ne contient aucune entrée valide, donc personne n'est admis. Saisissez des ID d'utilisateur ou utilisez le bouton ci-dessous pour admettre tout le monde.",
   "web_allow_clear": "Vider la liste (autoriser tout le monde)",
   "web_allow_env_in_force": "En vigueur : la liste de l'environnement ({var}). Une liste vide enregistrée ne la remplace pas ; pour admettre tout le monde, supprimez la variable.",
+  "web_allow_nobody_env": "La liste enregistrée ne contient aucune entrée valide, donc personne n'est admis. Saisissez des ID d'utilisateur ou utilisez le bouton ci-dessous : la liste de l'environnement ({var}) s'applique alors.",
+  "web_allow_clear_env": "Vider la liste (la liste de l'environnement s'applique)",
   "web_groups_restart_dependents": "Redémarrer les dépendants quand le conteneur de tête est mis à jour",
   "web_groups_restart_dependents_hint": "Quand le PREMIER conteneur de la liste (la \"tête\", p. ex. Gluetun) est mis à jour, tous les autres membres du groupe sont redémarrés une fois que la tête se déclare saine. À utiliser pour les montages à sidecar VPN / namespace réseau partagé, où les dépendants perdent la connectivité au redémarrage du propriétaire du namespace.",
   "web_groups_restart_dependents_badge": "redémarrage des dépendants",

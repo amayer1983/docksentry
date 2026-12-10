@@ -287,6 +287,45 @@ for key, var in KEYS:
     checks[f"{key}: ... and the page does not say the env's list is in force"] = (
         f'data-allow-env="{key}"' not in page(c))
 
+# What is typed after a substitution is written, and is written as typed:
+# only the environment's names standing in for the saved [] are left out.
+for key, var in KEYS:
+    c = load({key: []}, "111")
+    post(c, f"{key}=222&bot_label=x")
+    checks[f"{key}: names typed over a substituted [] are written"] = (
+        on_disk(c, key) == ["222"])
+    # ... and so is the environment's own name when it is typed later on
+    post(c, f"{key}=111&bot_label=x")
+    checks[f"{key}: the env's name typed after that is written too"] = (
+        on_disk(c, key) == ["111"])
+    # an unrelated save with the field untouched (it posts the list in
+    # force) still does not freeze the environment's names
+    c = load({key: []}, "111")
+    post(c, f"{key}=111&bot_label=x")
+    checks[f"{key}: the field posted untouched does not write the names"] = (
+        on_disk(c, key) == "absent")
+
+# A saved list that lets nobody in, with environment names: the button
+# yields the environment's list, and the page says that instead of
+# promising everyone.
+for key, var in KEYS:
+    for nobody in ([""], [{"id": 5}]):
+        c = load({key: nobody}, "111")
+        p = page(c)
+        what = f"{key} nobody list {nobody!r} + env 111"
+        warn = en("web_allow_nobody_env", var=var)
+        btn = en("web_allow_clear_env")
+        checks[f"{what}: the page names the environment's list"] = (
+            warn in p and btn in p)
+        checks[f"{what}: the page does not promise everyone"] = (
+            en("web_allow_clear") not in p
+            and en("web_allow_nobody") not in p)
+    c = load({key: [""]}, None)
+    p = page(c)
+    checks[f"{key}: nobody list without env names: the old wording"] = (
+        en("web_allow_clear") in p
+        and en("web_allow_nobody_env", var=var) not in p)
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}")

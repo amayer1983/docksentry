@@ -475,6 +475,8 @@
   "web_allow_nobody": "已保存的列表没有有效条目,因此任何人都无法进入。请输入用户 ID,或使用下方的按钮允许所有人。",
   "web_allow_clear": "清空列表(允许所有人)",
   "web_allow_env_in_force": "当前生效的是环境变量中的列表({var})。已保存的空列表不会替换它;要允许所有人,请删除该变量。",
+  "web_allow_nobody_env": "已保存的列表没有有效条目,因此任何人都无法进入。请输入用户 ID,或使用下方的按钮:此时环境变量中的列表({var})生效。",
+  "web_allow_clear_env": "清空列表(环境变量中的列表生效)",
   "web_groups_restart_dependents": "主容器更新后重启依赖它的容器",
   "web_groups_restart_dependents_hint": "当列表中的第一个容器（即“主容器”，例如 Gluetun）被更新后，等它报告健康，分组内其余成员都会重启。适用于 VPN 附属容器 / 共享网络命名空间的组合 —— 命名空间的持有者一重启，依赖它的容器就断网。",
   "web_groups_restart_dependents_badge": "重启依赖容器",

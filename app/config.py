@@ -1938,10 +1938,14 @@ class Config:
             # in for a saved empty one is not written: a saved list
             # outranks the environment, so the names would stay in force
             # after the variable is changed or removed.
-            if (key in getattr(self, "_allow_from_env", ())
-                    and value == (getattr(self, "_env_seeded", None)
-                                  or {}).get(key)):
-                continue
+            # Once a list that differs from the environment's has been
+            # saved, the note is dropped: what is typed after that is
+            # the user's own, even when it matches the environment.
+            if key in getattr(self, "_allow_from_env", ()):
+                if value == (getattr(self, "_env_seeded", None)
+                             or {}).get(key):
+                    continue
+                self._allow_from_env.discard(key)
             if changed_now or kept_on_purpose:
                 data[key] = value
         if getattr(self, "web_auth_disabled", False) is True:

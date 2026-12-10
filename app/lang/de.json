@@ -351,6 +351,8 @@
   "web_allow_nobody": "Die gespeicherte Liste hat keinen gültigen Eintrag, deshalb kommt niemand rein. Trage Nutzer-IDs ein oder nimm den Knopf darunter, damit alle hineinkommen.",
   "web_allow_clear": "Liste leeren (alle erlauben)",
   "web_allow_env_in_force": "In Kraft: die Liste aus der Umgebung ({var}). Eine gespeicherte leere Liste ersetzt sie nicht; um alle hineinzulassen, entferne die Variable.",
+  "web_allow_nobody_env": "Die gespeicherte Liste hat keinen gültigen Eintrag, deshalb kommt niemand rein. Trage Nutzer-IDs ein oder nimm den Knopf darunter: dann gilt die Liste aus der Umgebung ({var}).",
+  "web_allow_clear_env": "Liste leeren (Liste aus der Umgebung gilt)",
   "web_bot_label": "Bot-Label",
   "web_bot_label_help": "Optionales Präfix vor jeder Benachrichtigung — nützlich, wenn mehrere Docksentry-Instanzen in dieselbe Telegram-Gruppe, denselben Discord-Channel oder Webhook posten, damit erkennbar ist, von welchem Host eine Nachricht stammt. Max. 32 Zeichen.",
   "web_bot_label_placeholder": "z. B. 🖥 pve1",

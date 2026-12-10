@@ -8007,15 +8007,26 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 empties exactly this list when it reads `<key>_clear`."""
                 if not allow_list(getattr(config, key))[1]:
                     return ""
+                # With names in the environment, clearing the list does
+                # not let everyone in: the environment's list applies
+                # (`env_allow_kept`). The text and the button say so.
+                if allow_list((getattr(config, "_env_seeded", None)
+                               or {}).get(key))[0]:
+                    from config import PERSISTENT_ENV_VARS
+                    text = _e(t("web_allow_nobody_env",
+                                var=PERSISTENT_ENV_VARS[key]))
+                    label = t("web_allow_clear_env")
+                else:
+                    text, label = t("web_allow_nobody"), t("web_allow_clear")
                 return (
                     f'<div data-allow-nobody="{key}" style="margin:8px 0 0;'
                     f'padding:10px 12px;background:var(--bg);'
                     f'border-left:3px solid var(--warn);'
                     f'border-radius:var(--radius-sm)">'
-                    f'<div>{t("web_allow_nobody")}</div>'
+                    f'<div>{text}</div>'
                     f'<button type="submit" class="btn-sm btn-outline" '
                     f'name="{key}_clear" value="1" form="conn-form" '
-                    f'style="margin-top:8px">{t("web_allow_clear")}</button>'
+                    f'style="margin-top:8px">{label}</button>'
                     f'</div>')
 
             def allow_env_row(key):

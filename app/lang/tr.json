@@ -475,6 +475,8 @@
   "web_allow_nobody": "Kayıtlı listede geçerli bir giriş yok, bu yüzden kimse giremez. Kullanıcı kimlikleri girin ya da herkesi içeri almak için aşağıdaki düğmeyi kullanın.",
   "web_allow_clear": "Listeyi temizle (herkese izin ver)",
   "web_allow_env_in_force": "Geçerli olan: ortamdaki liste ({var}). Kayıtlı boş bir liste onun yerine geçmez; herkesi içeri almak için değişkeni kaldırın.",
+  "web_allow_nobody_env": "Kayıtlı listede geçerli bir giriş yok, bu yüzden kimse giremez. Kullanıcı kimlikleri girin ya da aşağıdaki düğmeyi kullanın: o zaman ortamdaki liste ({var}) geçerli olur.",
+  "web_allow_clear_env": "Listeyi temizle (ortamdaki liste geçerli olur)",
   "web_groups_restart_dependents": "Baş konteyner güncellendiğinde bağımlıları yeniden başlat",
   "web_groups_restart_dependents_hint": "Listedeki İLK konteyner (\"baş\", örn. Gluetun) güncellendiğinde, o sağlıklı bildirdikten sonra gruptaki diğer bütün üyeler yeniden başlatılır. Ad alanı sahibi yeniden başladığında bağımlıların bağlantısını yitirdiği VPN sidecar / paylaşımlı ağ ad alanı kurulumları için.",
   "web_groups_restart_dependents_badge": "bağımlıları yeniden başlat",
