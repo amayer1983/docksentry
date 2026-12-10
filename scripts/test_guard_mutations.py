@@ -19596,6 +19596,11 @@ GUARDED = [
      'int(m.group(1)) < 1971',
      'int(m.group(1)) < 1',
      'test_death_logs.py'),
+    ('the scan asks the endpoint lookup once; only a stop-like caller retries',
+     'app/update_checker.py',
+     'for _ in range(2 if strict else 1):',
+     'for _ in range(2):',
+     'test_endpoint_guard.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

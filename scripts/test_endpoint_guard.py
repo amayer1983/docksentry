@@ -809,6 +809,29 @@ c = checker(h, lang="en")
 checks["srv30, one lookup times out, the retry answers: web is let "
        "through"] = c.endpoint_carries("web") is False
 
+# The scan asks once per pending update and reads a timeout as "nothing",
+# so a retry there only doubles the wait on a slow host: 5 scan calls are
+# 5 lookups. A stop-like caller (strict) keeps its second try.
+h = srv30()
+h.slow = {"ps"}
+c = checker(h, lang="en")
+for _ in range(5):
+    c.endpoint_words("web", "x")
+checks["srv30 slow: 5 scan lookups cost 5 backend calls, not 10"] = (
+    sum(1 for v, _t in h.calls if v == "ps") <= 5)
+h = srv30()
+h.slow = {"ps"}
+c = checker(h, lang="en")
+c.endpoint_words("web", "x", strict=True)
+checks["srv30 slow: a strict lookup still asks twice"] = (
+    sum(1 for v, _t in h.calls if v == "ps") == 2)
+h = srv30()
+h.slow = {"ps"}
+c = checker(h, lang="en")
+c.endpoint_check("web")
+checks["srv30 slow: the stop-time check still asks twice"] = (
+    sum(1 for v, _t in h.calls if v == "ps") == 2)
+
 # ── 10. a proxy that lives in a carrier's network namespace ───────────
 # `vpn` publishes 2375; `socket-proxy` runs with `network_mode:
 # container:vpn` and has no ports or address of its own. Measured on

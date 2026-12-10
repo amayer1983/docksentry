@@ -4788,10 +4788,12 @@ class UpdateChecker:
             return "unsure"
         return "carries" if c is not None else None
 
-    def _endpoint_probe(self, name):
-        """`(inspect or None, timed_out)`: the lookup once more after a
-        timeout, then given up."""
-        for _ in range(2):
+    def _endpoint_probe(self, name, strict=True):
+        """`(inspect or None, timed_out)`: a stop-like caller (`strict`)
+        asks once more after a timeout, then gives up. The scan asks
+        once: it reads a timeout as "nothing", and a retry would double
+        the wait on every pending update of a slow host."""
+        for _ in range(2 if strict else 1):
             try:
                 return self._endpoint_carrier(name), False
             except subprocess.TimeoutExpired:
@@ -4824,7 +4826,7 @@ class UpdateChecker:
         the update's refusal says the same. A lookup that timed out says
         nothing in the scan, but with `strict` (the update itself, which
         is about to stop something) it is the refusal of `endpoint_check`."""
-        c, unsure = self._endpoint_probe(name)
+        c, unsure = self._endpoint_probe(name, strict=strict)
         if unsure:
             return self._t("endpoint_guard_unsure", name=name) if strict else ""
         if c is None:
