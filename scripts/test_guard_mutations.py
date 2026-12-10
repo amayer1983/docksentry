@@ -19606,6 +19606,11 @@ GUARDED = [
      'if tok.endswith("/") and len(tok) > 1:',
      'if tok.endswith("/"):',
      'test_web_frame_ancestors.py'),
+    ('a v2.js that throws in gjs is a red check, not a silent skip',
+     'app/static/v2.js',
+     "'<span class=\"v2-pending\">' + esc(r.update_label || L.pending) + '</span>' +",
+     "esc(L.pending) // esc(r.update_label || L.pending) + '</span>' +",
+     'test_web_update_badge.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

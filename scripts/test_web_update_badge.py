@@ -179,12 +179,20 @@ checks["V2: the client prints the server's label on the update row"] = (
     "esc(r.update_label || L.pending)" in v2js)
 
 
+#: Why the last probe gave no list ("" when it did). A missing gjs is the
+#: only silent skip; a probe that ran and said nothing is a red check.
+_gjs_problem = ""
+
+
 def v2_client_rows(document):
     """The list's HTML as the real v2.js builds it from `document`, run in
-    gjs against a stand-in DOM. None where there is no gjs."""
+    gjs against a stand-in DOM. None where there is no gjs; "" with
+    `_gjs_problem` set where gjs ran and v2.js gave no list."""
+    global _gjs_problem
     import shutil
     import subprocess
     import tempfile
+    _gjs_problem = ""
     gjs = shutil.which("gjs")
     if not gjs:
         return None
@@ -196,16 +204,25 @@ def v2_client_rows(document):
             [gjs, os.path.join(HERE, "js_v2_rows_probe.js"),
              os.path.join(HERE, "..", "app", "static", "v2.js"), f.name],
             capture_output=True, text=True, timeout=60)
-        return json.loads(r.stdout.strip().splitlines()[-1]).get("list")
-    except Exception:                                       # noqa: BLE001
-        return None
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        if out.get("error") or "list" not in out:
+            _gjs_problem = str(out.get("error") or "no 'list' in output")
+            return ""
+        return out["list"]
+    except Exception as e:                                  # noqa: BLE001
+        _gjs_problem = f"{type(e).__name__}: {e}"[:200]
+        return ""
     finally:
         os.unlink(f.name)
 
 
 _with = v2_client_rows(v2_document([entry("1.26.1")]))
+_p1 = _gjs_problem
 _without = v2_client_rows(v2_document([entry()]))
+_p2 = _gjs_problem
 if _with is not None:
+    checks["run in gjs: v2.js builds the list without throwing"] = (
+        not _p1 and not _p2)
     checks["run in gjs: the list shows 'update to 1.26.1' on the row"] = (
         '<span class="v2-pending">update to 1.26.1</span>' in _with)
     checks["run in gjs: with no version the row keeps the client's words"] = (
