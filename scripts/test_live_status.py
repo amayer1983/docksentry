@@ -534,6 +534,31 @@ _bs.release()
 checks["release says the held lines now, and holds nothing back"] = (
     _alerts == ["❌ `a`: x", "❌ `b`: y"] and _bs.unsaid == [])
 
+# `release` with the host's closing line: one message, the line under it;
+# not live, nothing (the closing result lists the failure); no held line,
+# nothing (no closing line of its own for a host with nothing to say).
+class _Sent:
+    def __init__(self, live=True):
+        self.sent = []
+        self.live = types.SimpleNamespace(
+            live=live, sender=types.SimpleNamespace(
+                send_message=lambda text, **kw: self.sent.append(
+                    (text, kw))))
+
+
+for _live, _held, _want in ((True, ["❌ `a`: x", "❌ `b`: y"],
+                             [("head\n❌ `a`: x\n❌ `b`: y",
+                               {"auto": False, "once": True})]),
+                            (False, ["❌ `a`: x"], []),
+                            (True, [], [])):
+    _bs = __import__("live_status").BatchStatus(
+        None, t=lambda k, **kw: k, say=lambda x: None)
+    _s = _Sent(_live)
+    _bs.live, _bs.unsaid = _s.live, list(_held)
+    _bs.release("head")
+    checks[f"release with a closing line: live={_live}, held={len(_held)}: "
+           f"{len(_want)} message"] = (_s.sent == _want and _bs.unsaid == [])
+
 # ═════ 3. an edit that does not land ═══════════════════════════════════
 bot, eng, w, tg, pl, reg, cfg = build(
     NINE, edit_answer=lambda n: "gone" if n == 3 else "ok")

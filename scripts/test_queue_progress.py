@@ -886,9 +886,48 @@ checks["a pass over two hosts: a failure on the first host's last "
        "container is said before the second host is checked"] = (
     ok and len(_at_nas) == 1
     and any(f"❌ `{_last_local}`: pull failed" in m for m in _at_nas[0]))
+_head_a = "⚡ Auto-update complete · `local`: 5 updated · 1 failed"
+checks["…as one message under that host's own closing line"] = (
+    ok and len(_at_nas) == 1
+    and f"{_head_a}\n❌ `{_last_local}`: pull failed" in _at_nas[0]
+    and f"❌ `{_last_local}`: pull failed" not in _at_nas[0])
+checks["…and the pass's closing line, after the second host, is the "
+       "plain count"] = (
+    x.tg.loud()[-1] == "⚡ Auto-update complete: 8 updated · 1 failed")
 checks["…and not said a second time in the closing line"] = (
     sum(f"❌ `{_last_local}`" in t for _i, t, _l in x.tg.sends()) == 1
     and f"❌ `{_last_local}`" not in x.tg.loud()[-1])
+
+# The other direction: nothing failed on the first host, so nothing is said
+# for it before the second host's check (its result is in the closing line).
+x = build(NINE)
+x.cfg.cron_schedule = "* * * * *"
+x.cfg.auto_update_all = True
+x.cfg.auto_selfupdate = False
+x.cfg.auto_cleanup = False
+x.cfg.monitor_enabled = False
+x.w.found = {"local": entries(SIX), "nas": entries(NINE[6:])}
+_at_nas = []
+x.w.at_check = {"nas": lambda: _at_nas.append(list(x.tg.loud()))}
+ok = run_pass(x)
+checks["a pass over two hosts with no failure on the first: nothing is "
+       "said for it before the second host's check"] = (
+    ok and len(_at_nas) == 1 and len(_at_nas[0]) == 1)
+
+# The first host's last container fails, no second host has anything to
+# do: the failure is said once (a host follows, so under its own line).
+x = build(NINE)
+x.cfg.cron_schedule = "* * * * *"
+x.cfg.auto_update_all = True
+x.cfg.auto_selfupdate = False
+x.cfg.auto_cleanup = False
+x.cfg.monitor_enabled = False
+x.w.found = {"local": entries(SIX), "nas": []}
+x.w.fail[SIX[-1][1]] = "pull failed"
+ok = run_pass(x)
+checks["a failure on a host that another host follows is said once, "
+       "even when that host has nothing to update"] = (
+    ok and sum(f"❌ `{SIX[-1][1]}`" in t for _i, t, _l in x.tg.sends()) == 1)
 
 # The deferred check after a self-update restart walks the hosts too.
 x = build(NINE)

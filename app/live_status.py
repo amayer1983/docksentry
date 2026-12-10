@@ -328,12 +328,22 @@ class BatchStatus:
         lines = [strip_host(x, self.host) for x in lines]
         return "\n" + "\n".join(lines) if lines else ""
 
-    def release(self):
-        """Say the held failure lines now, each in a message of its own:
-        the closing message is not about to follow (another host of the
-        pass is still to be checked)."""
+    def release(self, head=None):
+        """Say the held failure lines now: the closing message is not
+        about to follow (another host of the pass is still to be
+        checked). With `head`, the host's own closing line, they go out
+        under it in one message that notifies, as they would have under
+        the pass's closing line; without, each in a message of its own.
+        Nothing when no line is held, and nothing when the status is not
+        live (the pass's closing result then lists them)."""
         try:
             lines, self.unsaid = self.unsaid, []
+            if head and lines:
+                if self.live is not None and self.live.live:
+                    self.live.sender.send_message(
+                        head + "\n" + "\n".join(lines),
+                        auto=self.auto, once=True)
+                return
             for line in lines:
                 self.alert(line)
         except Exception as e:                              # noqa: BLE001

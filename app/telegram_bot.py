@@ -2880,10 +2880,13 @@ class TelegramBot:
                     _pass.box["total"] = _before + _total
                     _more = _pass.box.get("more")
                     if _more is not None and _more():
-                        # The closing line comes after the next host's
-                        # check, which can take a long time: a failure
-                        # held back for it is said now.
-                        status.release()
+                        # The pass's closing line comes after the next
+                        # host's check, which can take a long time: a
+                        # failure held back for it is said now, under
+                        # this host's own closing line.
+                        status.release(_UE.summarize(
+                            self.t, self.t("autoupdate_done_on", host=_here),
+                            results))
                     self.announce(_head, telegram=False)
                 elif _one:
                     from live_status import shape
