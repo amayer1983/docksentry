@@ -8,8 +8,13 @@ one message (it notifies), edits that message as it goes (an edit
 makes no sound), and closes with a short message of its own (it
 notifies). While the status message is live, a failure is said at once
 in a message of its own, so a broken update is not left waiting for the
-end of the batch, unless it is the batch's last step: the closing
-message follows at once and carries the line. A status that never got a message id, or was given
+end of the batch, unless it is the batch's last step. Then the line
+rides on the closing message instead (`carried`), which follows when the
+batch ends: at once for one host, and for the last host of a scheduled
+pass. A host of a pass that another host follows says it at once
+(`release`), because the closing message comes only after that next
+host has been checked, and a check over SSH can take minutes. A status
+that never got a message id, or was given
 up because Telegram limits or is gone, says no failure on its own: the
 closing message then is the whole result, as before UX1, and lists it.
 
@@ -299,7 +304,8 @@ class BatchStatus:
             # message that notifies follows at once and carries it, so
             # the push preview names the container. If another step
             # comes after all (the queue drain goes on in this message,
-            # the next host), the line is said before that step runs.
+            # the next host), the line is said before that step runs; a host of a
+            # scheduled pass that others follow says it at `release`.
             fresh = self.unsaid + self.live.new_failures(raw)
             self.unsaid = []
             if running is None and not waiting:
@@ -317,7 +323,21 @@ class BatchStatus:
         message just settled to: when it could not, the closing message
         is the whole result and lists them (`close`)."""
         lines, self.unsaid = self.unsaid, []
+        # Under a heading that names the host (one host's status), the
+        # line does not name it a second time, as in the status itself.
+        lines = [strip_host(x, self.host) for x in lines]
         return "\n" + "\n".join(lines) if lines else ""
+
+    def release(self):
+        """Say the held failure lines now, each in a message of its own:
+        the closing message is not about to follow (another host of the
+        pass is still to be checked)."""
+        try:
+            lines, self.unsaid = self.unsaid, []
+            for line in lines:
+                self.alert(line)
+        except Exception as e:                              # noqa: BLE001
+            self.log(f"Update status could not be shown: {e}")
 
     def alert(self, line):
         """A failure, said at once in a message that notifies, while the

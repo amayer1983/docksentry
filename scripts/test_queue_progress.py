@@ -163,6 +163,9 @@ class Checker:
         return True, "updated"
 
     def check_all(self):
+        hook = getattr(self.world, "at_check", {}).get(self.host)
+        if hook is not None:
+            hook()
         return [dict(u) for u in self.world.found.get(self.host, [])]
 
     def cleanup_images(self):
@@ -862,6 +865,30 @@ checks["a pass over two hosts whose last container fails: two messages "
     ok and len(x.tg.loud()) == 2
     and "1 failed" in x.tg.loud()[-1]
     and "❌ `photos` @nas: pull failed" in x.tg.loud()[-1])
+
+# The last container of the FIRST host fails and a second host is still to
+# be checked: the closing line comes only after that check, which can take
+# minutes over SSH, so the failure is said before the second host's check
+# starts (measured on b55b293: it was held until then).
+x = build(NINE)
+x.cfg.cron_schedule = "* * * * *"
+x.cfg.auto_update_all = True
+x.cfg.auto_selfupdate = False
+x.cfg.auto_cleanup = False
+x.cfg.monitor_enabled = False
+x.w.found = {"local": entries(SIX), "nas": entries(NINE[6:])}
+_last_local = SIX[-1][1]
+x.w.fail[_last_local] = "pull failed"
+_at_nas = []
+x.w.at_check = {"nas": lambda: _at_nas.append(list(x.tg.loud()))}
+ok = run_pass(x)
+checks["a pass over two hosts: a failure on the first host's last "
+       "container is said before the second host is checked"] = (
+    ok and len(_at_nas) == 1
+    and any(f"❌ `{_last_local}`: pull failed" in m for m in _at_nas[0]))
+checks["…and not said a second time in the closing line"] = (
+    sum(f"❌ `{_last_local}`" in t for _i, t, _l in x.tg.sends()) == 1
+    and f"❌ `{_last_local}`" not in x.tg.loud()[-1])
 
 # The deferred check after a self-update restart walks the hosts too.
 x = build(NINE)

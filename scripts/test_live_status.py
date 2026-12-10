@@ -494,7 +494,45 @@ checks["a tap queued behind a failing last step: the failure is said "
                for x in w.loud_at.get(("nas", "web"), [])))
 checks["…and nothing is said twice"] = sum(
     "❌ `proxy`" in (d.get("text") or "")
-    for d, _kw in tg.sends()) <= 2
+    for d, _kw in tg.sends()) == 1
+
+# The closing message under a heading that names the host does not name it
+# again on the line it carries, and the line stands on its own line.
+bot, eng, w, tg, pl, reg, cfg = build([("nas", "proxy")])
+w.fail["proxy"] = "stop got no answer"
+ok, err = run_all(bot, reg)
+loud = tg.loud()
+checks["the carried line under a heading that names the host does not "
+       "name it twice"] = (
+    ok and len(loud) == 2
+    and loud[-1].endswith("\n❌ `proxy`: stop got no answer")
+    and "@nas" not in loud[-1])
+
+# `carried` hands the lines over once, and a closing that could not settle
+# leaves none behind (the result it sends lists them itself).
+_bs = __import__("live_status").BatchStatus(None, t=lambda k, **kw: k, say=lambda x: None)
+_bs.unsaid = ["❌ `a`: x"]
+_first, _second = _bs.carried(), _bs.carried()
+checks["the held lines are handed over once"] = (
+    _first == "\n❌ `a`: x" and _second == "")
+_bs.unsaid = ["❌ `a`: x"]
+_said = []
+_bs.say = _said.append
+_bs.settle = lambda head, lines: False
+_bs.close("head", ["✅ `b`: ok"], "summary")
+checks["a closing that could not settle forgets the held lines, and "
+       "says the result"] = (
+    _bs.unsaid == [] and _bs.carried() == ""
+    and _said == ["head\n\n✅ `b`: ok"])
+
+# `release` says them at once, each in a message of its own.
+_bs = __import__("live_status").BatchStatus(None, t=lambda k, **kw: k, say=lambda x: None)
+_alerts = []
+_bs.alert = _alerts.append
+_bs.unsaid = ["❌ `a`: x", "❌ `b`: y"]
+_bs.release()
+checks["release says the held lines now, and holds nothing back"] = (
+    _alerts == ["❌ `a`: x", "❌ `b`: y"] and _bs.unsaid == [])
 
 # ═════ 3. an edit that does not land ═══════════════════════════════════
 bot, eng, w, tg, pl, reg, cfg = build(

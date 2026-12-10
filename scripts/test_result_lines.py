@@ -828,8 +828,8 @@ GOLDEN = {
                  '❌ [media](https://hub.docker.com/r/jellyfin/jellyfin): ssh: '
                  'connection reset by peer',
                  '*Update Result* · `nas`: 1 failed\n'
-                 '❌ [media](https://hub.docker.com/r/jellyfin/jellyfin) @nas: '
-                 'ssh: connection reset by peer'],
+                 '❌ [media](https://hub.docker.com/r/jellyfin/jellyfin): ssh: '
+                 'connection reset by peer'],
          'raised': None},
     ('telegram', 'typed /update full2 @nas'):
         {'events': ["check_all@nas only=['full2']",
@@ -852,8 +852,8 @@ GOLDEN = {
                  'space left on device\n'
                  '🧹 Cleanup attempt failed: prune refused by the daemon',
                  '*Update Result* · `nas`: 1 failed\n'
-                 '❌ [full2](https://hub.docker.com/r/example/full) @nas: '
-                 'Error: no space left on device'],
+                 '❌ [full2](https://hub.docker.com/r/example/full): Error: no '
+                 'space left on device'],
          'raised': None},
     ('telegram', 'typed /update lab1'):
         {'events': ["check_all@local only=['lab1']"],
@@ -1681,8 +1681,8 @@ GOLDEN = {
                  'space left on device\n'
                  '🧹 Cleanup attempt failed: prune refused by the daemon',
                  '⚡ Auto-update complete · `nas`: 1 updated · 2 failed\n'
-                 '❌ [full2](https://hub.docker.com/r/example/full) @nas: '
-                 'Error: no space left on device'],
+                 '❌ [full2](https://hub.docker.com/r/example/full): Error: no '
+                 'space left on device'],
          'raised': None,
          'returned': 1},
     ('discord', '/update container:db'):

@@ -397,10 +397,16 @@ class Scheduler:
         back. The resumed pass only logs, as it always has.
         """
         applied = 0
-        for host_checker, host_name in self._checkers():
+        hosts = list(self._checkers())
+        for i, (host_checker, host_name) in enumerate(hosts):
             try:
                 updates = check(host_checker, host_name)
                 if updates:
+                    # Whether another host follows decides when a failure
+                    # on this one's last container is said (live_status).
+                    goes_on = getattr(self.bot, "auto_pass_goes_on", None)
+                    if goes_on is not None:
+                        goes_on(i < len(hosts) - 1)
                     done = self.bot.handle_autoupdates(updates, host_checker)
                     if scheduled:
                         applied += done or 0

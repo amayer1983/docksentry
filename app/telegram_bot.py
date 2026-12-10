@@ -2078,6 +2078,13 @@ class TelegramBot:
         by[id(self)] = p
         return p
 
+    def auto_pass_goes_on(self, more):
+        """The scheduler tells the pass, before each host's batch, whether
+        another host is still to be checked after it."""
+        p = _auto_pass_of(self)
+        if p is not None:
+            p.box["more"] = bool(more)
+
     def auto_pass_end(self, p):
         """The pass `p` is over: its status message gets the result of
         every host, grouped by host, and one closing line goes to
@@ -2870,6 +2877,11 @@ class TelegramBot:
                     # pass; the other channels get theirs now, as before.
                     _pass.sections.append((_here, list(results)))
                     _pass.box["total"] = _before + _total
+                    if _pass.box.get("more"):
+                        # The closing line comes after the next host's
+                        # check, which can take a long time: a failure
+                        # held back for it is said now.
+                        status.release()
                     self.announce(_head, telegram=False)
                 elif _one:
                     from live_status import shape
