@@ -190,16 +190,18 @@ t_en = i18n.get_translator("en")
 AVAILABLE = t_en("web_badge_update")
 
 # Since F-01 the waiting badge names the version the entry carries
-# (test_web_update_badge.py); here it only has to say "update".
-checks["waiting: the row says an update is available"] = (
-    f">{web_ui._update_label(t_en, '1.26')}</span>" in waiting)
+# (test_web_update_badge.py): the waiting row reads "update to 1.26", and
+# a running one must show neither that nor the plain "update".
+WAITING = f">{web_ui._update_label(t_en, '1.26')}</span>"
+PLAIN = f">{AVAILABLE}</span>"
+checks["waiting: the row says an update is available"] = WAITING in waiting
 checks["running: it stops saying that"] = (
-    f">{AVAILABLE}</span>" not in running)
+    WAITING not in running and PLAIN not in running)
 checks["running: it names the version instead"] = "1.26" in running
 checks["running: waiting and running do not read the same"] = (
     waiting != running)
 checks["running with no known target: still says something"] = (
-    unknown != waiting and f">{AVAILABLE}</span>" not in unknown)
+    unknown != waiting and WAITING not in unknown and PLAIN not in unknown)
 checks["…without printing a blank where the version would be"] = (
     web_ui._updating_label(t_en, "") in unknown
     and web_ui._updating_label(t_en, "1.26") not in unknown)

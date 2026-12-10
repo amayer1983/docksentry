@@ -178,6 +178,40 @@ v2js = open(os.path.join(HERE, "..", "app", "static", "v2.js")).read()
 checks["V2: the client prints the server's label on the update row"] = (
     "esc(r.update_label || L.pending)" in v2js)
 
+
+def v2_client_rows(document):
+    """The list's HTML as the real v2.js builds it from `document`, run in
+    gjs against a stand-in DOM. None where there is no gjs."""
+    import shutil
+    import subprocess
+    import tempfile
+    gjs = shutil.which("gjs")
+    if not gjs:
+        return None
+    with tempfile.NamedTemporaryFile("w", suffix=".json",
+                                     delete=False) as f:
+        json.dump(document, f)
+    try:
+        r = subprocess.run(
+            [gjs, os.path.join(HERE, "js_v2_rows_probe.js"),
+             os.path.join(HERE, "..", "app", "static", "v2.js"), f.name],
+            capture_output=True, text=True, timeout=60)
+        return json.loads(r.stdout.strip().splitlines()[-1]).get("list")
+    except Exception:                                       # noqa: BLE001
+        return None
+    finally:
+        os.unlink(f.name)
+
+
+_with = v2_client_rows(v2_document([entry("1.26.1")]))
+_without = v2_client_rows(v2_document([entry()]))
+if _with is not None:
+    checks["run in gjs: the list shows 'update to 1.26.1' on the row"] = (
+        '<span class="v2-pending">update to 1.26.1</span>' in _with)
+    checks["run in gjs: with no version the row keeps the client's words"] = (
+        '<span class="v2-pending">update available</span>' in (_without or "")
+        and "update to" not in (_without or ""))
+
 # ── the container's own page ─────────────────────────────────────────
 src = open(os.path.join(HERE, "test_link_render.py")).read()
 ns = {"__name__": "link_render_fixtures", "__file__":

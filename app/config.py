@@ -113,6 +113,12 @@ def parse_frame_ancestors(raw):
     for tok in tokens:
         # `_env` strips one outer pair of quotes, which is all of
         # "'self'" when it stands alone; so plain `self` means 'self'.
+        # What is copied from an address bar ("https://Dash.lan/") is the
+        # same origin to a browser: capitals do not matter, and one
+        # trailing slash is no path.
+        tok = tok.lower()
+        if tok.endswith("/"):
+            tok = tok[:-1]
         if tok == "self":
             tok = "'self'"
         if tok == "none":

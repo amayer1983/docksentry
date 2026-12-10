@@ -148,4 +148,17 @@ checks["parse: IPv6 literal and port wildcard"] = (
 checks["parse: names the first bad token"] = (
     p("https://a.lan ; x") == ("", ";"))
 
+# What gets copied from an address bar is taken: a trailing slash and
+# capital letters are the same origin to the browser. A path is still no
+# origin, and neither is a second slash.
+checks["parse: a trailing slash is the same origin"] = (
+    p("https://dash.lan/") == ("https://dash.lan", ""))
+checks["parse: capitals are the same origin"] = (
+    p("HTTPS://Dash.LAN:8443/") == ("https://dash.lan:8443", ""))
+checks["parse: a path is still refused"] = (
+    p("https://dash.lan/x")[0] == "" and p("https://dash.lan//")[0] == "")
+checks["parse: NONE is refused like none"] = p("NONE") == ("", "none")
+checks["parse: the same origin written twice is named once"] = (
+    p("https://dash.lan https://DASH.lan/") == ("https://dash.lan", ""))
+
 sys.exit(w.report(checks))
