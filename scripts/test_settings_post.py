@@ -32,6 +32,7 @@ deliberate act, and the bot is only restarted when one of its own fields
 actually changed — a save on the Cleanup tab must not bounce a working bot.
 """
 
+import json
 import os
 import sys
 import types
@@ -301,6 +302,13 @@ def main():
                                      discord_allowed_users=[""]))
     scan = _Scan()
     scan.feed(page)
+    _de = __import__("i18n").get_translator("de")
+    checks["the warning points at the button below, not at emptying the "
+           "field (which keeps the list)"] = (
+        "button below" in en("web_allow_nobody")
+        and "clear it" not in en("web_allow_nobody")
+        and "Knopf darunter" in _de("web_allow_nobody")
+        and "leere" not in _de("web_allow_nobody"))
     checks["the first conn-form submit button has no name (Enter saves)"] = (
         len(scan.subs) >= 3 and scan.subs[0] == "")
     checks["the nobody-list warnings are not inside an adv-only block"] = (
@@ -309,8 +317,34 @@ def main():
         and not any(scan.warn_in_adv.values()))
     js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "..", "app", "static", "app.js")).read()
+    # The text first: the hidden input has to be appended to the form
+    # before `form.submit()` in the same callback.
+    _cb = js[js.index("form.dataset.confirmedEmpty = '1';"):]
+    _cb = _cb[:_cb.index("form.submit();") + len("form.submit();")]
     checks["the confirm dialog's submit keeps the pressed button's name"] = (
-        "ev.submitter" in js and "h.name = sub.name" in js)
+        "ev.submitter" in _cb and "h.name = sub.name" in _cb
+        and 0 <= _cb.find("form.appendChild(h);") < _cb.find("form.submit();"))
+    # Then the real file, run in gjs (SpiderMonkey) against a stand-in DOM,
+    # where there is one: what the form submits after "Save anyway".
+    import shutil as _sh
+    import subprocess as _sp
+    _gjs = _sh.which("gjs")
+    if _gjs:
+        _here = os.path.dirname(os.path.abspath(__file__))
+        try:
+            _r = _sp.run([_gjs, os.path.join(_here, "js_confirm_probe.js"),
+                          os.path.join(_here, "..", "app", "static",
+                                       "app.js")],
+                         capture_output=True, text=True, timeout=60)
+            _out = json.loads(_r.stdout.strip().splitlines()[-1])
+        except Exception:                                   # noqa: BLE001
+            _out = None
+        checks["run in gjs: 'Save anyway' submits the pressed button's "
+               "name and value"] = (
+            _out is not None and _out[0]["prevented"]
+            and _out[0]["submitted"] == [["telegram_allowed_users_clear=1"]])
+        checks["run in gjs: …and a plain save submits no extra field"] = (
+            _out is not None and _out[1]["submitted"] == [[]])
     # The button empties exactly its own list, with a blank field next to
     # it; a plain save with the blank field keeps the list (above).
     for saved in (None, 12345, True, [""], ["", " "], [{"id": 1}]):

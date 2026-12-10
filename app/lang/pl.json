@@ -472,7 +472,7 @@
   "web_allowed_users": "Dozwolone ID użytkowników",
   "web_allowed_users_help": "Opcjonalne — lista ID użytkowników Telegram oddzielonych przecinkami, którzy mogą sterować botem. Przydatne w grupach, gdzie nie każdy członek ma uruchamiać aktualizacje. Puste pole zezwala każdemu na skonfigurowanym czacie.",
   "web_allowed_users_placeholder": "np. 123456789, 987654321",
-  "web_allow_nobody": "Zapisana lista nie ma żadnego poprawnego wpisu, więc nikt nie wejdzie. Wpisz identyfikatory użytkowników albo wyczyść listę, aby wpuścić wszystkich.",
+  "web_allow_nobody": "Zapisana lista nie ma żadnego poprawnego wpisu, więc nikt nie wejdzie. Wpisz identyfikatory użytkowników albo użyj przycisku poniżej, aby wpuścić wszystkich.",
   "web_allow_clear": "Wyczyść listę (zezwól wszystkim)",
   "web_allow_env_in_force": "Obowiązuje: lista ze środowiska ({var}). Zapisana pusta lista jej nie zastępuje; aby wpuścić wszystkich, usuń zmienną.",
   "web_groups_restart_dependents": "Restartuj zależne, gdy aktualizuje się kontener-głowa",

@@ -472,7 +472,7 @@
   "web_allowed_users": "ID utente consentiti",
   "web_allowed_users_help": "Facoltativo — elenco separato da virgole di ID utente Telegram autorizzati a controllare il bot. Utile nei gruppi dove non vuoi che ogni membro possa avviare aggiornamenti. Lascia vuoto per consentire chiunque nella chat configurata.",
   "web_allowed_users_placeholder": "es. 123456789, 987654321",
-  "web_allow_nobody": "L'elenco salvato non ha nessuna voce valida, quindi non entra nessuno. Inserisci ID utente oppure svuotalo per far entrare tutti.",
+  "web_allow_nobody": "L'elenco salvato non ha nessuna voce valida, quindi non entra nessuno. Inserisci ID utente oppure usa il pulsante qui sotto per far entrare tutti.",
   "web_allow_clear": "Svuota elenco (consenti a tutti)",
   "web_allow_env_in_force": "In vigore: l'elenco dell'ambiente ({var}). Un elenco vuoto salvato non lo sostituisce; per far entrare tutti, rimuovi la variabile.",
   "web_groups_restart_dependents": "Riavvia i dipendenti quando si aggiorna il container testa",

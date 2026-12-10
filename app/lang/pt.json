@@ -472,7 +472,7 @@
   "web_allowed_users": "IDs de utilizador permitidos",
   "web_allowed_users_help": "Opcional — lista de IDs de utilizador do Telegram, separados por vírgulas, com permissão para controlar o bot. Útil em grupos onde não quer que qualquer membro despolete atualizações. Deixe vazio para permitir qualquer pessoa no chat configurado.",
   "web_allowed_users_placeholder": "ex.: 123456789, 987654321",
-  "web_allow_nobody": "A lista guardada não tem nenhuma entrada válida, por isso ninguém entra. Introduza IDs de utilizador ou esvazie-a para deixar entrar todos.",
+  "web_allow_nobody": "A lista guardada não tem nenhuma entrada válida, por isso ninguém entra. Introduza IDs de utilizador ou use o botão abaixo para deixar entrar todos.",
   "web_allow_clear": "Esvaziar lista (permitir a todos)",
   "web_allow_env_in_force": "Em vigor: a lista do ambiente ({var}). Uma lista vazia guardada não a substitui; para deixar entrar todos, remova a variável.",
   "web_groups_restart_dependents": "Reiniciar os dependentes quando o contentor principal é atualizado",

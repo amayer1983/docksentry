@@ -472,7 +472,7 @@
   "web_allowed_users": "Toegestane gebruikers-ID's",
   "web_allowed_users_help": "Optioneel — Telegram-gebruikers-ID's, gescheiden door komma's, die de bot mogen besturen. Handig in groepen waar je niet wilt dat elk lid updates kan starten. Leeg laten staat iedereen in de ingestelde chat toe.",
   "web_allowed_users_placeholder": "bijv. 123456789, 987654321",
-  "web_allow_nobody": "De opgeslagen lijst heeft geen geldige invoer, dus niemand komt erin. Voer gebruikers-ID's in of maak de lijst leeg om iedereen toe te laten.",
+  "web_allow_nobody": "De opgeslagen lijst heeft geen geldige invoer, dus niemand komt erin. Voer gebruikers-ID's in of gebruik de knop hieronder om iedereen toe te laten.",
   "web_allow_clear": "Lijst leegmaken (iedereen toestaan)",
   "web_allow_env_in_force": "Van kracht: de lijst uit de omgeving ({var}). Een opgeslagen lege lijst vervangt die niet; verwijder de variabele om iedereen toe te laten.",
   "web_groups_restart_dependents": "Afhankelijke containers herstarten wanneer de kopcontainer wordt bijgewerkt",

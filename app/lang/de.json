@@ -348,7 +348,7 @@
   "web_allowed_users": "Erlaubte User-IDs",
   "web_allowed_users_help": "Optional — kommagetrennte Liste von Telegram-User-IDs, die den Bot steuern dürfen. Nützlich in Gruppen, in denen nicht jedes Mitglied Updates auslösen soll. Leer = jeder im konfigurierten Chat ist erlaubt.",
   "web_allowed_users_placeholder": "z. B. 123456789, 987654321",
-  "web_allow_nobody": "Die gespeicherte Liste hat keinen gültigen Eintrag, deshalb kommt niemand rein. Trage Nutzer-IDs ein oder leere sie, damit alle hineinkommen.",
+  "web_allow_nobody": "Die gespeicherte Liste hat keinen gültigen Eintrag, deshalb kommt niemand rein. Trage Nutzer-IDs ein oder nimm den Knopf darunter, damit alle hineinkommen.",
   "web_allow_clear": "Liste leeren (alle erlauben)",
   "web_allow_env_in_force": "In Kraft: die Liste aus der Umgebung ({var}). Eine gespeicherte leere Liste ersetzt sie nicht; um alle hineinzulassen, entferne die Variable.",
   "web_bot_label": "Bot-Label",
