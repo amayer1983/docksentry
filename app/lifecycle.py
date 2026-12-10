@@ -139,9 +139,12 @@ def _guard(action, name, checker, store, update_running):
         # too — it is a stop first, and nobody has measured that the
         # daemon finishes it once the connection that asked for it dies.
         try:
-            if checker.endpoint_carries(name):
-                return Reply("endpoint_guard_action",
-                             {"action": action, "name": name}, ok=False)
+            kind = checker.endpoint_check(name)
+            if kind == "unsure":
+                return Reply("endpoint_guard_unsure", {"name": name}, ok=False)
+            if kind is not None:
+                return Reply(f"endpoint_guard_{action}", {"name": name},
+                             ok=False)
         except Exception:
             pass
     if update_running:

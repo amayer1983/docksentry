@@ -31,6 +31,7 @@ and answers EOF, and every call after that is refused. What it holds:
 import contextlib
 import io
 import json
+import subprocess
 import os
 import sys
 import tempfile
@@ -84,6 +85,10 @@ class Host:
         #: Names `ps` still lists that are gone by the `inspect` after it:
         #: a `--rm` job, or a container another tool removes.
         self.ghosts = []
+        #: "ps" / "inspect": the guard's own lookup (the listing, or the
+        #: inspect of several names) never answers in time. The update's
+        #: own calls are other calls and work.
+        self.slow = set()
 
     @property
     def door(self):
@@ -174,6 +179,10 @@ class Host:
         g = self._gate(verb, target if len(args) > 1 else "")
         if g:
             return g
+        if (verb == "ps" and "ps" in self.slow and "-a" not in args) or (
+                verb == "inspect" and "inspect" in self.slow
+                and "--format" not in args and len(args) > 2):
+            raise subprocess.TimeoutExpired(["docker"] + args, 15)
         if verb == "ps":
             return R(0, "".join(f"{n}\n" for n, c in self.c.items()
                                 if c["state"] == "running" or "-a" in args)
@@ -451,11 +460,14 @@ for action in ("stop", "restart"):
             outcome, work = None, f"raised {e}"
     keys = [getattr(r, "key", "") for r in getattr(outcome, "replies", ())]
     checks[f"/{action} socket-proxy: refused before anyone is asked"] = (
-        work == [] and "endpoint_guard_action" in keys)
+        work == [] and f"endpoint_guard_{action}" in keys)
     rend = [de(r.key, **r.params) for r in getattr(outcome, "replies", ())
-            if getattr(r, "key", "") == "endpoint_guard_action"]
+            if getattr(r, "key", "") == f"endpoint_guard_{action}"]
     checks[f"/{action} socket-proxy: says why, in German"] = (
         bool(rend) and "Verbindung" in rend[0])
+    checks[f"/{action} socket-proxy: the verb is German too"] = (
+        bool(rend) and ("Stopp" if action == "stop" else "Neustart")
+        in rend[0] and f" {action} " not in rend[0])
     with quiet():
         outcome, work = lifecycle.plan(
             action, ["srv30"], backend_for=lambda _h: h,
@@ -722,6 +734,111 @@ for age, want_start in ((60, True), (2 * 86400, False)):
     checks[f"a {'fresh' if want_start else 'day-old'} note on a host that "
            f"answers: web {'is' if want_start else 'is not'} started"] = (
         started is want_start)
+
+# ── 9. a lookup that times out is no "carries nothing" ───────────────
+# A host that is slow, not dead: the lookup's `ps` or bulk `inspect`
+# runs out of time while the update's own calls would still go through.
+# Measured on c40014e with this stand-in: the update went on, sent the
+# stop, and the proxy exited. Now every route that would stop something
+# refuses, once the lookup has been tried twice.
+for slow in ("ps", "inspect"):
+    h = srv30()
+    h.slow = {slow}
+    c = checker(h, lang="en")
+    ok, msg = update(c, "socket-proxy",
+                     "ghcr.io/tecnativa/docker-socket-proxy:latest",
+                     compose_project="sp", compose_service="socket-proxy")
+    checks[f"srv30, {slow} times out: the update of socket-proxy is "
+           f"refused"] = ok is False and "held back" in str(msg)
+    checks[f"srv30, {slow} times out: nothing was stopped, the proxy "
+           f"runs"] = (h.changed("socket-proxy") == []
+                       and h.c["socket-proxy"]["state"] == "running")
+    h = srv30()
+    h.slow = {slow}
+    c = checker(h, lang="en")
+    ok, msg = update(c, "web", "nginx:1.25")
+    checks[f"srv30, {slow} times out: even web waits (nothing says it "
+           f"is not the door)"] = (ok is False and h.changed("web") == [])
+    h = srv30()
+    h.slow = {slow}
+    c = checker(h)
+    with quiet():
+        ok2, msg2 = c.recreate_dependent("socket-proxy", "gluetun")
+    checks[f"srv30, {slow} times out: a dependent recreate is refused"] = (
+        ok2 is False and h.changed("socket-proxy") == [])
+    h = srv30()
+    h.slow = {slow}
+    c = checker(h)
+    for action in ("stop", "restart"):
+        with quiet():
+            outcome, work = lifecycle.plan(
+                action, ["srv30"], backend_for=lambda _h: h,
+                checker_for=lambda _h: c, store_for=lambda _h: None,
+                partial="web")
+        keys = [getattr(r, "key", "") for r in outcome.replies]
+        checks[f"srv30, {slow} times out: /{action} is refused as "
+               f"unsure"] = work == [] and "endpoint_guard_unsure" in keys
+    h = srv30()
+    h.slow = {slow}
+    c = checker(h)
+    checks[f"srv30, {slow} times out: the scan says nothing about it "
+           f"(only a stop is held)"] = (
+        c.endpoint_words("socket-proxy", "x") == "")
+
+checks["the unsure sentence speaks German and names the container"] = (
+    "zurückgehalten" in de("endpoint_guard_unsure", name="socket-proxy")
+    and "socket-proxy" in de("endpoint_guard_unsure", name="socket-proxy"))
+
+# One slow answer, then a good one: the second try decides, nothing is held.
+class _Once(Host):
+    tries = 0
+
+    def run(self, args, timeout=None, **k):
+        if args[0] == "ps" and "-a" not in args and not self.tries:
+            self.tries = 1
+            raise subprocess.TimeoutExpired(["docker"] + args, 15)
+        return super().run(args, timeout=timeout, **k)
+
+
+h = _Once(containers=srv30().c)
+c = checker(h, lang="en")
+checks["srv30, one lookup times out, the retry answers: the proxy is "
+       "still found"] = c.endpoint_carries("socket-proxy") is True
+h = _Once(containers=srv30().c)
+c = checker(h, lang="en")
+checks["srv30, one lookup times out, the retry answers: web is let "
+       "through"] = c.endpoint_carries("web") is False
+
+# ── 10. a proxy that lives in a carrier's network namespace ───────────
+# `vpn` publishes 2375; `socket-proxy` runs with `network_mode:
+# container:vpn` and has no ports or address of its own. Measured on
+# c40014e: only vpn was flagged, socket-proxy's update stopped it.
+def netns_host():
+    return Host(containers={
+        "vpn": {"state": "running", "image": "qmcgaw/gluetun",
+                "ports": {"2375/tcp": [{"HostIp": "", "HostPort": "2375"}]},
+                "networks": [("bridge", "172.17.0.2", [])]},
+        "socket-proxy": {"state": "running",
+                         "image": "ghcr.io/tecnativa/docker-socket-proxy",
+                         "netmode": "container:id-vpn", "networks": []},
+        "viaName": {"state": "running", "image": "x:1",
+                    "netmode": "container:vpn", "networks": []},
+        "web": {"state": "running", "image": "nginx:1.25",
+                "networks": [("bridge", "172.17.0.3", [])]}})
+
+
+h = netns_host()
+c = checker(h, lang="en")
+import endpoint_guard                                # noqa: E402
+found = endpoint_guard.carriers(h, own_id="id-docksentry")
+checks["netns: the head and both members carry the connection"] = (
+    sorted(found) == ["socket-proxy", "viaName", "vpn"])
+ok, msg = update(c, "socket-proxy", "x:1")
+checks["netns: the update of the member is refused and it is not "
+       "stopped"] = (ok is False and h.changed("socket-proxy") == []
+                     and h.c["socket-proxy"]["state"] == "running")
+checks["netns: web, in no one's namespace, is not flagged"] = (
+    "web" not in found)
 
 if _old_env is not None:
     os.environ["DOCKER_HOST"] = _old_env

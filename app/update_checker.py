@@ -4009,9 +4009,8 @@ class UpdateChecker:
             return False, self._t("upd_dep_no_image")
         # Never the container that carries our connection to this host
         # (`endpoint_carries`): the stop below would go through it.
-        if self.endpoint_carries(name):
-            msg = self._t("endpoint_guard_action", action="recreate",
-                          name=name)
+        msg = self.endpoint_refusal(name, "recreate")
+        if msg:
             self._save_history(name, image, False, msg)
             return False, msg
 
@@ -4737,30 +4736,76 @@ class UpdateChecker:
         """The inspect of `name` when it carries this checker's connection
         to its host (`endpoint_guard`), else None.
 
-        A lookup that fails reads as None: the update would fail at its
-        first call to that host all the same, before anything is
-        stopped."""
+        A lookup that fails reads as None: a refused or unreachable host
+        fails the update at its first call all the same, before anything
+        is stopped. A lookup that times out is different (see
+        `endpoint_check`), so it is not swallowed here."""
         import endpoint_guard
         try:
             found = endpoint_guard.carriers(self.backend,
                                             own_id=self._own_container_id)
+        except subprocess.TimeoutExpired:
+            raise
         except Exception:                                   # noqa: BLE001
             return None
         return (found or {}).get(name)
 
-    def endpoint_carries(self, name):
-        """Whether stopping `name` would cut our own connection to its
-        host. Asked before every stop, restart and recreate a person or a
-        pass can start: an update, a dependent, /stop and /restart."""
-        return self._endpoint_carrier(name) is not None
+    def endpoint_check(self, name):
+        """What stopping `name` would do to our connection to its host:
+        "carries" (it is the container that serves it), "unsure" (the
+        lookup timed out twice on a tcp:// endpoint, so nothing says it
+        does not), or None.
 
-    def endpoint_words(self, name, image=None):
+        A slow host is not a dead one: the update's own calls run with
+        longer timeouts than the lookup and could still go through, and
+        the stop would then cut the connection. So a stop-like action
+        reads a timeout as a refusal. I measured the unguarded case with
+        a stand-in: the lookup's `ps` timing out let the update stop the
+        proxy."""
+        c, unsure = self._endpoint_probe(name)
+        if unsure:
+            return "unsure"
+        return "carries" if c is not None else None
+
+    def _endpoint_probe(self, name):
+        """`(inspect or None, timed_out)`: the lookup once more after a
+        timeout, then given up."""
+        for _ in range(2):
+            try:
+                return self._endpoint_carrier(name), False
+            except subprocess.TimeoutExpired:
+                continue
+        return None, True
+
+    def endpoint_carries(self, name):
+        """Whether stopping `name` should be refused because it would cut
+        our own connection to its host, or because that cannot be ruled
+        out in time. Asked before every stop, restart and recreate a
+        person or a pass can start: an update, a dependent, /stop and
+        /restart."""
+        return self.endpoint_check(name) is not None
+
+    def endpoint_refusal(self, name, action):
+        """The refusal text in the reader's language, "" when `name` may
+        be touched. `action` is "stop", "restart" or "recreate"."""
+        kind = self.endpoint_check(name)
+        if kind is None:
+            return ""
+        if kind == "unsure":
+            return self._t("endpoint_guard_unsure", name=name)
+        return self._t(f"endpoint_guard_{action}", name=name)
+
+    def endpoint_words(self, name, image=None, *, strict=False):
         """Why `name` is only reported and how to update it on its host,
         in the reader's language, or "" when it carries nothing.
 
         One line: the scan puts it under the update in every offer, and
-        the update's refusal says the same."""
-        c = self._endpoint_carrier(name)
+        the update's refusal says the same. A lookup that timed out says
+        nothing in the scan, but with `strict` (the update itself, which
+        is about to stop something) it is the refusal of `endpoint_check`."""
+        c, unsure = self._endpoint_probe(name)
+        if unsure:
+            return self._t("endpoint_guard_unsure", name=name) if strict else ""
         if c is None:
             return ""
         import endpoint_guard
@@ -4817,7 +4862,7 @@ class UpdateChecker:
         # again (srv30, 06.12.2026). Not a setting: no label can make
         # cutting the line we talk through a good idea. It is reported
         # with the command that updates it on the host instead.
-        words = self.endpoint_words(name, image)
+        words = self.endpoint_words(name, image, strict=True)
         if words:
             self._debug(f"  REFUSED: {name} carries the connection to "
                         f"{getattr(self.backend, 'name', 'local')}")

@@ -2893,11 +2893,10 @@ class UpdateEngine:
                     # Not the container that carries our connection to
                     # this host: the restart goes through it, and a
                     # restart is a stop first (srv30, 06.12.2026).
-                    carries = getattr(checker, "endpoint_carries", None)
-                    if carries is not None and carries(dep):
-                        failed.append((dep, checker._t(
-                            "endpoint_guard_action", action="restart",
-                            name=dep)))
+                    refusal = getattr(checker, "endpoint_refusal", None)
+                    said = refusal(dep, "restart") if refusal else ""
+                    if said:
+                        failed.append((dep, said))
                         print(f"Not restarting dependent {dep}: it carries "
                               f"the connection to its host")
                         continue

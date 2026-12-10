@@ -27,13 +27,22 @@ What counts as a match, on that host's own container list:
     DNS: its name, a network alias or DNS name, or its compose service, on
     a network it shares with Docksentry.
 
+  * a container that shares the network namespace of a matched one
+    (`network_mode: container:X`, compose `service:X`): the matched one
+    publishes the port, this one answers on it.
+
 Not matched: a proxy running with `network_mode: host`. It publishes no
 port and has no address of its own, so only its image would hint at it,
 and an image is no proof. `docs/security.md` says to label such a proxy
 `docksentry.monitor-only=true`.
 
-A lookup that fails decides nothing: the update would fail the same way
-at its first call, before anything is stopped. A container that is gone
+A lookup that fails decides nothing as far as `carriers` goes (None). A
+refused or unreachable host fails the update at its first call the same
+way, before anything is stopped. A host that is only slow does not: the
+update's own calls run with longer timeouts and could still succeed. So
+a lookup that TIMES OUT raises `subprocess.TimeoutExpired` out of
+`carriers`, and the checker (`endpoint_carries`) reads that as a refusal
+where something would be stopped. A container that is gone
 between the `ps` and the `inspect` (a `--rm` job, one another tool
 removes) is no failed lookup: the host answered, and docker and podman
 both exit non-zero there and still print every container they found
@@ -188,6 +197,26 @@ def match(containers, host, port, *, local, own_id="", resolve=_resolve):
             found = [c for c in others if by_port(c)]
     else:
         found = [c for c in others if by_port(c) or by_address(c)]
+    # A container that shares a found one's network namespace
+    # (`network_mode: container:X`, compose `service:X`) is reached through
+    # the same published port: the head publishes it, the member serves it.
+    # Stopping the member cuts the connection just as stopping the head
+    # does, and it has no ports or address of its own to match on.
+    found = list(found)
+    grew = True
+    while grew:
+        grew = False
+        heads = {_name(c) for c in found} | {c.get("Id") or "" for c in found}
+        for c in others:
+            if c in found:
+                continue
+            mode = (c.get("HostConfig") or {}).get("NetworkMode") or ""
+            ref = mode[len("container:"):] if mode.startswith("container:") else ""
+            if ref and (ref in heads or any(
+                    h and len(ref) >= 12 and h.startswith(ref)
+                    for h in heads)):
+                found.append(c)
+                grew = True
     return {_name(c): c for c in found if _name(c)}
 
 
