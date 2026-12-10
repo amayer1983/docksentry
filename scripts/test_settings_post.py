@@ -528,6 +528,37 @@ def main():
         _loc = post(cfg, f"conn_page=1&{_f}=" + quote(_bad))
         checks[f"{_f}: {_bad.split('/')[2]} written with escapes is turned down"] = (
             _loc.startswith("/connections?error=") and getattr(cfg, _f) == "")
+    # The same rule as the one the send applies: a trailing dot and an
+    # IPv4 address inside an IPv6 one are the same target, so none of
+    # these is saved only to be refused at every send.
+    for _f, _bad in (
+            ("ntfy_url", "http://[::ffff:169.254.169.254]/t"),
+            ("ntfy_url", "http://[::ffff:a9fe:a9fe]/t"),
+            ("ntfy_server", "http://169.254.169.254./"),
+            ("gotify_url", "http://metadata.google.internal./"),
+            ("matrix_homeserver", "http://metadata.google.internal./"),
+            ("webhook_url", "http://[::ffff:169.254.169.254]/x"),
+            ("webhook_url", "http://169.254.169.254./x")):
+        cfg = FakeConfig()
+        _loc = post(cfg, f"conn_page=1&{_f}=" + quote(_bad))
+        checks[f"{_f}: {_bad} is turned down at save time"] = (
+            _loc.startswith("/connections?error=") and getattr(cfg, _f) == "")
+    # An address that holds the mask without a saved credential behind it
+    # is read for its host like any other: the mask is no way past the check.
+    for _f, _bad in (("gotify_url", "http://169.254.169.254/?t=" + _ss.MASK),
+                     ("ntfy_url", "http://metadata.google.internal/" + _ss.MASK),
+                     ("matrix_homeserver",
+                      "http://[::ffff:169.254.169.254]/?access_token="
+                      + _ss.MASK)):
+        cfg = FakeConfig()
+        _loc = post(cfg, f"conn_page=1&{_f}=" + quote(_bad))
+        checks[f"{_f}: a blocked host with the mask in the address is turned down"] = (
+            _loc.startswith("/connections?error=") and getattr(cfg, _f) == "")
+    cfg = FakeConfig()
+    _loc = post(cfg, "conn_page=1&gotify_url=" + quote("http://lan.example/?t=" + _ss.MASK))
+    checks["…and a harmless host with the mask in it is not turned down for its host"] = (
+        _loc.startswith("/connections?saved=1"))
+
     cfg = FakeConfig()
     post(cfg, "conn_page=1&apprise_url=" + quote("pover://user@token/x"))
     checks["apprise_url: its own scheme is no reason to turn it down"] = (

@@ -489,19 +489,13 @@ def _validate_webhook_url(url, kind="generic"):
     # urllib decodes percent escapes in the host before it connects.
     host_lower = unquote(parsed.hostname).lower()
 
-    # Cloud metadata: block hostname form
-    if host_lower in _CLOUD_METADATA_HOSTS:
-        return False, f"Cloud metadata endpoint ({host_lower}) is blocked"
-
-    # Cloud metadata: block IP-literal form (e.g. http://169.254.169.254)
-    ip = _literal_ip(host_lower)
-    if ip is not None:
-        if str(ip) in _CLOUD_METADATA_HOSTS:
-            return False, "Cloud metadata endpoint IP is blocked"
-        # Also block link-local addresses — they're rarely used legitimately
-        # and can be abused (AWS metadata is a link-local IP).
-        if ip.is_link_local:
-            return False, f"Link-local address ({ip}) is blocked"
+    # Cloud metadata and link-local targets: the rule the send applies,
+    # so an address that would be refused when a message goes out is
+    # refused here too (trailing dot, IPv4-mapped IPv6, percent escapes).
+    # No name lookup: saving never waits for DNS.
+    why = link_guard.reason(url, resolve=False)
+    if why:
+        return False, why
 
     if kind == "discord" and host_lower not in _DISCORD_HOSTS:
         return False, f"Discord webhook host must be discord.com (got {host_lower})"
@@ -3399,7 +3393,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         continue
                     _cand = unmask_url(params[_plain][0].strip(),
                                        getattr(config, _plain))
-                    if MASK in _cand:
+                    # Already turned down above: its credential cannot
+                    # follow the new address. Any other address that
+                    # still holds the mask is read for its host like the
+                    # rest, so a blocked target cannot hide behind it.
+                    if MASK in _cand and credential_lost(
+                            params[_plain][0].strip(),
+                            getattr(config, _plain)):
                         continue
                     if _plain == "apprise_url":
                         _err = link_guard.reason(
