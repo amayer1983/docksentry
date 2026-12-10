@@ -196,10 +196,24 @@ def _tg(ck, cfg):
     bot._store_for = lambda host_name: bot.store
     bot.link_resolver = types.SimpleNamespace(
         resolve_container_link=lambda *a, **k: "")
+    # The batch runs on the engine, as it does in production: a real
+    # `UpdateEngine` carrying what the batch reads from itself. Handed the
+    # Telegram bot as `self` instead, any attribute the batch starts to
+    # read would end this procedure in an AttributeError that has nothing
+    # to do with the pin list.
+    eng = bot.engine
+    eng.config = cfg
+    eng.t = bot.t
+    for _name in ("send_message", "_enrich_with_source_url", "_display_name",
+                  "_host_by_name", "_checker_for", "_group_of",
+                  "_run_queued_selfupdate", "_multi", "_maybe_cooldown",
+                  "notifier", "link_resolver", "_store_for"):
+        setattr(eng, _name, getattr(bot, _name))
+    eng.store = bot.store
     bot._process_update_batch = (
-        lambda *a, **k: UpdateEngine._process_update_batch(bot, *a, **k))
+        lambda *a, **k: UpdateEngine._process_update_batch(eng, *a, **k))
     # The batch asks the pin check right before each update (Q16g).
-    bot.held_back = lambda *a, **k: UpdateEngine.held_back(bot, *a, **k)
+    bot.held_back = lambda *a, **k: UpdateEngine.held_back(eng, *a, **k)
     bot.mark_updating = bot.engine.mark_updating
     bot.clear_updating = bot.engine.clear_updating
     return bot, said
