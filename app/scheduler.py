@@ -397,8 +397,36 @@ class Scheduler:
         back. The resumed pass only logs, as it always has.
         """
         applied = 0
-        hosts = list(self._checkers())
-        for i, (host_checker, host_name) in enumerate(hosts):
+        # The host list is read one host at a time, as it always was: a
+        # list that fails after its first host still has that host's pass.
+        # Whether another host follows is only asked when a batch ends
+        # (`more`), by reading one host ahead.
+        source = iter(self._checkers())
+        ahead = []
+
+        def more():
+            if not ahead:
+                try:
+                    ahead.append(("host", next(source)))
+                except StopIteration:
+                    ahead.append(("end", None))
+                except Exception as e:                      # noqa: BLE001
+                    ahead.append(("error", e))
+            return ahead[0][0] == "host"
+
+        while True:
+            if ahead:
+                kind, item = ahead.pop()
+                if kind == "end":
+                    break
+                if kind == "error":
+                    raise item
+            else:
+                try:
+                    item = next(source)
+                except StopIteration:
+                    break
+            host_checker, host_name = item
             try:
                 updates = check(host_checker, host_name)
                 if updates:
@@ -406,7 +434,7 @@ class Scheduler:
                     # on this one's last container is said (live_status).
                     goes_on = getattr(self.bot, "auto_pass_goes_on", None)
                     if goes_on is not None:
-                        goes_on(i < len(hosts) - 1)
+                        goes_on(more)
                     done = self.bot.handle_autoupdates(updates, host_checker)
                     if scheduled:
                         applied += done or 0

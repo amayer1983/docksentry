@@ -337,7 +337,7 @@ class BatchStatus:
             for line in lines:
                 self.alert(line)
         except Exception as e:                              # noqa: BLE001
-            self.log(f"Update status could not be shown: {e}")
+            self.log(f"Update status could not say the held lines: {e}")
 
     def alert(self, line):
         """A failure, said at once in a message that notifies, while the

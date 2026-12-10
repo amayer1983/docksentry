@@ -2079,11 +2079,12 @@ class TelegramBot:
         return p
 
     def auto_pass_goes_on(self, more):
-        """The scheduler tells the pass, before each host's batch, whether
-        another host is still to be checked after it."""
+        """The scheduler tells the pass, before each host's batch, how to
+        ask whether another host is still to be checked after it (a
+        callable, asked when the batch ends)."""
         p = _auto_pass_of(self)
         if p is not None:
-            p.box["more"] = bool(more)
+            p.box["more"] = more
 
     def auto_pass_end(self, p):
         """The pass `p` is over: its status message gets the result of
@@ -2877,7 +2878,8 @@ class TelegramBot:
                     # pass; the other channels get theirs now, as before.
                     _pass.sections.append((_here, list(results)))
                     _pass.box["total"] = _before + _total
-                    if _pass.box.get("more"):
+                    _more = _pass.box.get("more")
+                    if _more is not None and _more():
                         # The closing line comes after the next host's
                         # check, which can take a long time: a failure
                         # held back for it is said now.
