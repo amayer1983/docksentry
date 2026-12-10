@@ -202,10 +202,15 @@ checks["mass file: failed fetch still reads as unreachable"] = (
 
 # Docker applies --tail before --until: a long new run empties the tail.
 # The stand-in models that; the cut must not ask for a tail.
-def docker_like(old_lines, new_lines):
+# `until_first` is the other order: Podman's journald driver applies
+# --until before --tail (measured on Podman 4.9.3); its k8s-file and
+# Docker's json-file apply the tail first.
+def docker_like(old_lines, new_lines, until_first=False):
     def logs(name, *, tail=None, timeout=None, until=None):
         allv = ["old%d" % i for i in range(old_lines)] + \
                ["new%d" % i for i in range(new_lines)]
+        if until_first and until is not None:
+            allv = [x for x in allv if x.startswith("old")]
         if tail is not None:
             allv = allv[-tail:]
         if until is not None:
@@ -230,7 +235,7 @@ checks["the old run printed nothing: empty, not new lines"] = (text == "")
 
 # The cut must not read the whole log: a json-file log has no size limit
 # by default, and reading 3 million lines up to the death took 10 s and
-# 490 MB (measured). The stand-in records every tail it is asked for.
+# 532 MB (measured). The stand-in records every tail it is asked for.
 def docker_sized(old_lines, new_lines):
     asked = []
     inner = docker_like(old_lines, new_lines)
@@ -259,6 +264,20 @@ u, asked = docker_sized(30, 150000)
 text, bounded = u._tail_logs_before_death("web", lines=10)
 checks["a new run beyond the window: unbounded tail, labelled as such"] = (
     bounded is False and "new149999" in text)
+
+# The same cut against a driver that applies --until first (Podman's
+# journald): a short old run behind a long new one, a long old run, and
+# no old lines at all. The answer is the same as in the other order.
+for _old, _new in ((30, 5000), (3, 5000), (500, 50), (0, 50), (30, 3)):
+    for _first in (False, True):
+        _t, _b = docker_like(_old, _new, until_first=_first)\
+            ._tail_logs_before_death("web", lines=10)
+        _want = ["old%d" % i for i in range(max(0, _old - 10), _old)]
+        checks[f"old {_old} / new {_new}, "
+               f"{'until' if _first else 'tail'} applied first: the last "
+               f"old lines, none of the new run"] = (
+            _t.splitlines() == _want and _b is True
+            and "new" not in _t)
 
 # A log line that is not UTF-8 (Docker's `local` driver and Podman keep
 # the raw bytes) must not cost the whole section.

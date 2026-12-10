@@ -3809,7 +3809,7 @@ class UpdateChecker:
                 # returns nothing once the restarted run has printed that
                 # many lines (measured, Docker 29.5.3) — and no tail reads
                 # the whole history, which for a big json-file log took
-                # 10 s and 490 MB (measured). So the window grows tenfold
+                # 10 s and 532 MB (measured). So the window grows tenfold
                 # until the old lines show up, up to a cap; the last
                 # lines are kept here.
                 r = self._logs_up_to(name, lines, until)
