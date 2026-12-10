@@ -19601,6 +19601,11 @@ GUARDED = [
      'for _ in range(2 if strict else 1):',
      'for _ in range(2):',
      'test_endpoint_guard.py'),
+    ("a lone '/' in WEB_FRAME_ANCESTORS is named as the refused token",
+     'app/config.py',
+     'if tok.endswith("/") and len(tok) > 1:',
+     'if tok.endswith("/"):',
+     'test_web_frame_ancestors.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

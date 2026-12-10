@@ -117,7 +117,7 @@ def parse_frame_ancestors(raw):
         # same origin to a browser: capitals do not matter, and one
         # trailing slash is no path.
         tok = tok.lower()
-        if tok.endswith("/"):
+        if tok.endswith("/") and len(tok) > 1:
             tok = tok[:-1]
         if tok == "self":
             tok = "'self'"

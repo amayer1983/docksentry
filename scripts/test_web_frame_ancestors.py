@@ -125,7 +125,8 @@ for bad in ("https://a.lan; script-src *",
             "https://a.lan\r\nX-Evil: 1",
             "javascript:alert(1)",
             "data:",
-            "https://a.lan,'none'"):
+            "https://a.lan,'none'",
+            "https://dash.lan /"):
     cfg, inst, log = served(bad)
     r = inst.request("GET", "/login")
     checks[f"refused {bad!r}: stays closed, says so"] = (
@@ -157,6 +158,10 @@ checks["parse: capitals are the same origin"] = (
     p("HTTPS://Dash.LAN:8443/") == ("https://dash.lan:8443", ""))
 checks["parse: a path is still refused"] = (
     p("https://dash.lan/x")[0] == "" and p("https://dash.lan//")[0] == "")
+checks["parse: a lone slash is named, not swallowed"] = (
+    p("https://dash.lan /") == ("", "/") and p("/") == ("", "/"))
+checks["parse: a slash after an origin is still taken"] = (
+    p("HTTPS://Dash.lan/") == ("https://dash.lan", ""))
 checks["parse: NONE is refused like none"] = p("NONE") == ("", "none")
 checks["parse: the same origin written twice is named once"] = (
     p("https://dash.lan https://DASH.lan/") == ("https://dash.lan", ""))
