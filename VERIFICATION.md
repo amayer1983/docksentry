@@ -18,8 +18,8 @@ How Docksentry v3.0.0-beta.1 is checked, and what each check actually asserts.
 | Multi-host | 14 | 556 | `██████████████████████` |
 | Notifications | 21 | 1991 | `██████████████████████` |
 | Web interface | 10 | 329 | `██████████████████████` |
-| Other | 199 | 18139 | `██████████████████████` |
-| **Total** | **322** | **23625** | |
+| Other | 199 | 18198 | `██████████████████████` |
+| **Total** | **322** | **23684** | |
 
 ## Not in the automated run
 
@@ -6417,7 +6417,7 @@ A container that keeps failing is reported less and less often.
 
 </details>
 
-<details><summary>✅ <b>allow list env</b> — 52 checks</summary>
+<details><summary>✅ <b>allow list env</b> — 68 checks</summary>
 
 A saved empty allow list does not override the environment's names.
 
@@ -6473,6 +6473,22 @@ A saved empty allow list does not override the environment's names.
 - discord_allowed_users: a restore of [] does not write the env's names
 - discord_allowed_users: a list saved on purpose that matches env stays saved
 - discord_allowed_users: ... and the page does not say the env's list is in force
+- telegram_allowed_users: names typed over a substituted [] are written
+- telegram_allowed_users: the env's name typed after that is written too
+- telegram_allowed_users: the field posted untouched does not write the names
+- discord_allowed_users: names typed over a substituted [] are written
+- discord_allowed_users: the env's name typed after that is written too
+- discord_allowed_users: the field posted untouched does not write the names
+- telegram_allowed_users nobody list [''] + env 111: the page names the environment's list
+- telegram_allowed_users nobody list [''] + env 111: the page does not promise everyone
+- telegram_allowed_users nobody list [{'id': 5}] + env 111: the page names the environment's list
+- telegram_allowed_users nobody list [{'id': 5}] + env 111: the page does not promise everyone
+- telegram_allowed_users: nobody list without env names: the old wording
+- discord_allowed_users nobody list [''] + env 111: the page names the environment's list
+- discord_allowed_users nobody list [''] + env 111: the page does not promise everyone
+- discord_allowed_users nobody list [{'id': 5}] + env 111: the page names the environment's list
+- discord_allowed_users nobody list [{'id': 5}] + env 111: the page does not promise everyone
+- discord_allowed_users: nobody list without env names: the old wording
 
 </details>
 
@@ -9589,7 +9605,7 @@ The three group rules nothing was holding.
 
 </details>
 
-<details><summary>❌ <b>guard mutations</b> — 3135 checks</summary>
+<details><summary>❌ <b>guard mutations</b> — 3148 checks</summary>
 
 Does the suite actually hold the promises, or only run near them?
 
@@ -10874,7 +10890,7 @@ Does the suite actually hold the promises, or only run near them?
 - a batch closes with a short line when the status holds the result
 - …a result too long for the status still ends it, not at 'running'
 - …and a status that cannot close takes no update down
-- **FAILED** [stale] …nor one that cannot be shown while it runs
+- …nor one that cannot be shown while it runs
 - a long status is kept under Telegram's limit, newest lines kept
 - a message id is read only from an answer that has one
 - 'Update all' runs its status message along with the batch
@@ -11361,7 +11377,7 @@ Does the suite actually hold the promises, or only run near them?
 - …and a name written with a trailing dot
 - …and a host written with percent escapes, as urllib reads it
 - …a temporary lookup failure is not remembered like a missing name
-- the webhook check at save time reads an escaped host as urllib does
+- **FAILED** the webhook check at save time reads an escaped host as urllib does
 - a scheme other than http(s) is refused at send time
 - a name that did not resolve is not asked again at once
 - the save-time check does not wait for DNS
@@ -11555,6 +11571,16 @@ Does the suite actually hold the promises, or only run near them?
 - …and the restart button after a restore remembers who restored
 - …and the Connections page renders a saved Telegram list that is no list as nothing, not a crash
 - …and the Connections page renders a saved Discord list that is no list as nothing, not a crash
+- an address saved for a channel is read like the send reads it: trailing dot, IPv4-mapped IPv6
+- an address that holds the mask without a saved credential is still checked for its host
+- a row that is updating does not also show the waiting badge (the label test, beside the badge test)
+- a frame origin copied with capitals is the same origin
+- a frame origin copied with a trailing slash is the same origin
+- a cron range written backwards with a step (10-5/2) is refused
+- a host list that throws as the scheduler starts does not end its thread
+- the monitors are built in a later round once the host list answers
+- a failure on a host's last container that another host follows goes out under that host's own closing line
+- release says the held lines under the given closing line in one message
 - a list that lets nobody in shows a warning and a clear button on the Connections page
 - …and its help text does not say "leave empty to allow anyone"
 - the Telegram clear button empties that list
@@ -11581,6 +11607,9 @@ Does the suite actually hold the promises, or only run near them?
 - the Discord field saved empty keeps the environment's names
 - the Connections page says the environment's allow list is in force
 - a save does not write the environment's names in place of a saved empty allow list
+- names typed after a substitution are written, whatever the environment says
+- a list typed over a substitution ends the note, so the environment's own name typed later is written
+- a list that lets nobody in says that clearing it brings the environment's list, not everyone
 - the environment's names standing in for a saved empty allow list are noted
 - the page says the environment's list is in force only where it stands in
 - a failed restore puts the "no password" choice back too
@@ -12612,7 +12641,7 @@ Does the suite actually hold the promises, or only run near them?
 - B2: a blank container with no host keeps the usage line
 - B2: Telegram's /restart @host with no name asks the same
 - B2: the question speaks the chat's language
-- **FAILED** [stale] B17: an update never stops the container that carries the connection to its host
+- B17: an update never stops the container that carries the connection to its host
 - B17: …the scan reports it with the line that says why and how
 - B17: …a netns dependent that carries it is not recreated
 - B17: …nor restarted as a group member
@@ -13259,7 +13288,7 @@ No procedure may own a name on the daemon that another run also owns.
 
 </details>
 
-<details><summary>✅ <b>live status</b> — 112 checks</summary>
+<details><summary>✅ <b>live status</b> — 115 checks</summary>
 
 A batch of updates is one Telegram message that runs along (UX1).
 
@@ -13289,6 +13318,9 @@ A batch of updates is one Telegram message that runs along (UX1).
 - the held lines are handed over once
 - a closing that could not settle forgets the held lines, and says the result
 - release says the held lines now, and holds nothing back
+- release with a closing line: live=True, held=2: 1 message
+- release with a closing line: live=False, held=1: 0 message
+- release with a closing line: live=True, held=0: 0 message
 - an edit refused because the message is gone puts the status in a new message, without a sound
 - …the edits after it go to that new message
 - …and it still notifies twice only
@@ -14202,7 +14234,7 @@ A pin or an exclusion holds for a queued update too (Q16f).
 
 </details>
 
-<details><summary>✅ <b>queue progress</b> — 51 checks</summary>
+<details><summary>✅ <b>queue progress</b> — 55 checks</summary>
 
 A queued answer names what runs, and a result names its host (UX6).
 
@@ -14252,7 +14284,11 @@ A queued answer names what runs, and a result names its host (UX6).
 - a single-host pass whose last container fails notifies twice, the closing line carrying the failure
 - a pass over two hosts whose last container fails: two messages that notify, the closing line carries the failure
 - a pass over two hosts: a failure on the first host's last container is said before the second host is checked
+- …as one message under that host's own closing line
+- …and the pass's closing line, after the second host, is the plain count
 - …and not said a second time in the closing line
+- a pass over two hosts with no failure on the first: nothing is said for it before the second host's check
+- a failure on a host that another host follows is said once, even when that host has nothing to update
 - the deferred check after a restart is one status message over both hosts too
 - the job's words are German in German
 - no tap or request in the middle of an update raised
@@ -17081,7 +17117,7 @@ The rollback never removes the only copy of a container (F7).
 
 </details>
 
-<details><summary>✅ <b>schedule wizard backup</b> — 103 checks</summary>
+<details><summary>✅ <b>schedule wizard backup</b> — 108 checks</summary>
 
 The schedule, the setup wizard and the backup sentences hold what they say.
 
@@ -17109,6 +17145,10 @@ The schedule, the setup wizard and the backup sentences hold what they say.
 - a pass whose host list throws does not end the scheduler thread
 - …the round still ends in `_after_tick`, every round
 - …and the log says which pass failed and why
+- a host list that throws as the loop starts does not end the thread
+- …the monitors are built once it answers, and then run
+- …and the log says the monitors are not started yet
+- a host list that never answers still leaves the loop running
 - validate_cron turns away '61 * * * *'
 - validate_cron turns away '0 25 * * *'
 - validate_cron turns away '0 0 0 * *'
@@ -17123,6 +17163,7 @@ The schedule, the setup wizard and the backup sentences hold what they say.
 - validate_cron turns away '0 9-25 * * *'
 - validate_cron turns away '5-1 * * * *'
 - validate_cron turns away '1-70/2 * * * *'
+- validate_cron turns away '10-5/2 * * * *'
 - …and takes '59 23 31 12 *', the edges of every field
 - …and takes '0 0 1 1 0', the edges of every field
 - …and takes '0 0 * * 7', the edges of every field
@@ -17576,7 +17617,7 @@ settings.json is checked key by key when it is loaded.
 
 </details>
 
-<details><summary>✅ <b>settings post</b> — 126 checks</summary>
+<details><summary>✅ <b>settings post</b> — 137 checks</summary>
 
 Saving a settings form: clearing a field, and the Discord bot.
 
@@ -17690,6 +17731,17 @@ Saving a settings form: clearing a field, and the Discord bot.
 - webhook_url: metadata%2egoogle%2einternal written with escapes is turned down
 - ntfy_url: 169%2e254%2e169%2e254 written with escapes is turned down
 - gotify_url: metadata%2egoogle%2einternal written with escapes is turned down
+- ntfy_url: http://[::ffff:169.254.169.254]/t is turned down at save time
+- ntfy_url: http://[::ffff:a9fe:a9fe]/t is turned down at save time
+- ntfy_server: http://169.254.169.254./ is turned down at save time
+- gotify_url: http://metadata.google.internal./ is turned down at save time
+- matrix_homeserver: http://metadata.google.internal./ is turned down at save time
+- webhook_url: http://[::ffff:169.254.169.254]/x is turned down at save time
+- webhook_url: http://169.254.169.254./x is turned down at save time
+- gotify_url: a blocked host with the mask in the address is turned down
+- ntfy_url: a blocked host with the mask in the address is turned down
+- matrix_homeserver: a blocked host with the mask in the address is turned down
+- …and a harmless host with the mask in it is not turned down for its host
 - apprise_url: its own scheme is no reason to turn it down
 - an emptied plain plugin field is cleared
 - an unticked switch that WAS shown turns the channel off
@@ -25216,7 +25268,7 @@ The one check that stands between a cached login and another site.
 
 </details>
 
-<details><summary>✅ <b>web frame ancestors</b> — 29 checks</summary>
+<details><summary>✅ <b>web frame ancestors</b> — 34 checks</summary>
 
 WEB_FRAME_ANCESTORS: who may hold the Web UI in a frame.
 
@@ -25249,6 +25301,11 @@ WEB_FRAME_ANCESTORS: who may hold the Web UI in a frame.
 - a lone 'self' (quotes stripped by the environment) means 'self'
 - parse: IPv6 literal and port wildcard
 - parse: names the first bad token
+- parse: a trailing slash is the same origin
+- parse: capitals are the same origin
+- parse: a path is still refused
+- parse: NONE is refused like none
+- parse: the same origin written twice is named once
 
 </details>
 
@@ -25609,7 +25666,7 @@ Failed sign-ins earn a pause, on the login form and on Basic Auth alike.
 
 </details>
 
-<details><summary>✅ <b>web update badge</b> — 17 checks</summary>
+<details><summary>✅ <b>web update badge</b> — 19 checks</summary>
 
 The yellow "update" badge names the version it is about (F-01, #2).
 
@@ -25627,6 +25684,8 @@ The yellow "update" badge names the version it is about (F-01, #2).
 - V2 route: /api/v2/status words 'update to 1.26.1' on the row
 - V2 route: no version in the entry, no label
 - V2: the client prints the server's label on the update row
+- run in gjs: the list shows 'update to 1.26.1' on the row
+- run in gjs: with no version the row keeps the client's words
 - detail page: the badge names the version
 - detail page: no version, the plain badge
 - all 16 languages carry web_badge_update_to with {version}
