@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ Eski konteynerin içine (bir volume'a değil) {gb} GB yazılmıştı — onunla birlikte atıldı. Bunlar veri idiyse, bir volume'da olmalı.",
   "upd_stop_noanswer": "durdurma yanıt almadı: {detail}",
   "upd_stop_stopped": "durduruldu",
+  "upd_host_not_tried": "Denenmedi: ana makine yanıt vermedi ({detail})",
+  "upd_health_noout": "exit {code} (çıktı yok)",
   "upd_stop_killed": "durdurma süresi dolunca kill ile sonlandırıldı",
   "upd_kill_noanswer": "kill yanıt almadı: {detail}",
   "upd_stop_kill_failed": "hem durdurma hem kill başarısız oldu: {detail}",

@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ 이전 컨테이너 내부(볼륨이 아닌 곳)에 {gb} GB가 기록되어 있었고, 컨테이너와 함께 삭제되었습니다. 데이터였다면 볼륨에 두어야 합니다.",
   "upd_stop_noanswer": "중지에 응답이 없었습니다: {detail}",
   "upd_stop_stopped": "중지됨",
+  "upd_host_not_tried": "시도하지 않음: 호스트가 응답하지 않았습니다 ({detail})",
+  "upd_health_noout": "exit {code} (출력 없음)",
   "upd_stop_killed": "중지 시간 초과 후 kill됨",
   "upd_kill_noanswer": "kill에 응답이 없었습니다: {detail}",
   "upd_stop_kill_failed": "중지와 kill 모두 실패했습니다: {detail}",

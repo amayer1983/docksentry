@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ {gb} GB waren im alten Container selbst geschrieben (nicht in einem Volume) — mit ihm verworfen. Wenn das Daten waren, gehören sie in ein Volume.",
   "upd_stop_noanswer": "der Stopp bekam keine Antwort: {detail}",
   "upd_stop_stopped": "gestoppt",
+  "upd_host_not_tried": "Nicht versucht: Der Host hat nicht geantwortet ({detail})",
+  "upd_health_noout": "exit {code} (keine Ausgabe)",
   "upd_stop_killed": "nach Ablauf der Stoppzeit beendet (kill)",
   "upd_kill_noanswer": "der Kill bekam keine Antwort: {detail}",
   "upd_stop_kill_failed": "Stopp und Kill sind beide fehlgeschlagen: {detail}",

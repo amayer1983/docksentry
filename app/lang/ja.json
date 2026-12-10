@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ 古いコンテナ内部 (ボリューム外) に {gb} GB が書き込まれていました — コンテナと一緒に破棄されました。データだった場合はボリュームに置くべきです。",
   "upd_stop_noanswer": "停止に応答がありませんでした: {detail}",
   "upd_stop_stopped": "停止しました",
+  "upd_host_not_tried": "試行せず: ホストから応答がありませんでした ({detail})",
+  "upd_health_noout": "exit {code} (出力なし)",
   "upd_stop_killed": "停止タイムアウト後に kill しました",
   "upd_kill_noanswer": "kill に応答がありませんでした: {detail}",
   "upd_stop_kill_failed": "停止と kill の両方が失敗しました: {detail}",

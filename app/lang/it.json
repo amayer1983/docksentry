@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ {gb} GB erano stati scritti dentro il vecchio container (non in un volume) — scartati con esso. Se erano dati, vanno in un volume.",
   "upd_stop_noanswer": "l’arresto non ha ricevuto risposta: {detail}",
   "upd_stop_stopped": "fermato",
+  "upd_host_not_tried": "Non tentato: l'host non ha risposto ({detail})",
+  "upd_health_noout": "exit {code} (nessun output)",
   "upd_stop_killed": "terminato (kill) dopo il timeout di arresto",
   "upd_kill_noanswer": "il kill non ha ricevuto risposta: {detail}",
   "upd_stop_kill_failed": "sono falliti sia l’arresto sia il kill: {detail}",

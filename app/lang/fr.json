@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ {gb} Go avaient été écrits dans l’ancien conteneur lui-même (pas dans un volume) — supprimés avec lui. Si c’étaient des données, leur place est dans un volume.",
   "upd_stop_noanswer": "l’arrêt n’a pas reçu de réponse : {detail}",
   "upd_stop_stopped": "arrêté",
+  "upd_host_not_tried": "Non tenté : l'hôte n'a pas répondu ({detail})",
+  "upd_health_noout": "exit {code} (aucune sortie)",
   "upd_stop_killed": "tué après le délai d’arrêt",
   "upd_kill_noanswer": "le kill n’a pas reçu de réponse : {detail}",
   "upd_stop_kill_failed": "l’arrêt et le kill ont tous deux échoué : {detail}",

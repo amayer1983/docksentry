@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ पुराने कंटेनर के अंदर (किसी वॉल्यूम में नहीं) {gb} GB लिखा गया था — वह उसके साथ हट गया। अगर वह डेटा था, तो उसकी जगह किसी वॉल्यूम में है।",
   "upd_stop_noanswer": "स्टॉप का कोई जवाब नहीं मिला: {detail}",
   "upd_stop_stopped": "रोका गया",
+  "upd_host_not_tried": "कोशिश नहीं की गई: होस्ट ने जवाब नहीं दिया ({detail})",
+  "upd_health_noout": "exit {code} (कोई आउटपुट नहीं)",
   "upd_stop_killed": "स्टॉप टाइमआउट के बाद kill किया गया",
   "upd_kill_noanswer": "kill का कोई जवाब नहीं मिला: {detail}",
   "upd_stop_kill_failed": "स्टॉप और kill दोनों विफल रहे: {detail}",

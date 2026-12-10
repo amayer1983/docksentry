@@ -137,6 +137,16 @@ checks["the message labels it as the health check"] = (
     src.count("self._t('upd_health_said')") == 2
     and _en.get("upd_health_said") == "Health check said:")
 
+# A probe that failed without saying anything: the note is a sentence of
+# the instance's language, like the block it ends up in.
+for lang, want in (("en", "exit 3 (no output)"),
+                   ("de", "exit 3 (keine Ausgabe)")):
+    c, _ = checker({HEALTH: (0, json.dumps({
+        "Status": "unhealthy", "Log": [{"ExitCode": 3, "Output": ""}]}))})
+    c.config.language = lang
+    checks[f"a silent failing probe says so in {lang}"] = (
+        c._health_output("x") == want)
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}")

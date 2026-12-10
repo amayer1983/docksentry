@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ Tinham sido escritos {gb} GB dentro do container antigo (não num volume) — descartados com ele. Se eram dados, pertencem a um volume.",
   "upd_stop_noanswer": "a paragem não obteve resposta: {detail}",
   "upd_stop_stopped": "parado",
+  "upd_host_not_tried": "Não tentado: o host não respondeu ({detail})",
+  "upd_health_noout": "exit {code} (sem saída)",
   "upd_stop_killed": "terminado (kill) após o tempo de paragem",
   "upd_kill_noanswer": "o kill não obteve resposta: {detail}",
   "upd_stop_kill_failed": "falharam tanto a paragem como o kill: {detail}",

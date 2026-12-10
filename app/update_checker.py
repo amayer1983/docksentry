@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 import types
 import urllib.request
@@ -467,6 +468,26 @@ def merge_pending(prev, updates, failed_checks, host_name, host_of):
 
 
 class UpdateChecker:
+    @property
+    def _stop_forced(self):
+        """Whether the stop THIS thread last made had to be killed. A
+        thread's own, because the restart-dependents button stops another
+        container on the same checker in parallel; a shared flag let that
+        stop clear this one's note or add one that was not true."""
+        return getattr(self._stop_local, "forced", False)
+
+    @_stop_forced.setter
+    def _stop_forced(self, value):
+        self._stop_local.forced = bool(value)
+
+    @property
+    def _stop_local(self):
+        local = self.__dict__.get("_stop_local_store")
+        if local is None:
+            local = self.__dict__.setdefault("_stop_local_store",
+                                             threading.local())
+        return local
+
     @property
     def backend(self):
         """The container CLI backend for this checker.
@@ -3659,7 +3680,7 @@ class UpdateChecker:
                 if text:
                     out.append(f"exit {code}: {text[:300]}")
                 elif code not in (None, 0):
-                    out.append(f"exit {code} (no output)")
+                    out.append(self._t("upd_health_noout", code=code))
             if out:
                 return "\n".join(out)
         return ""

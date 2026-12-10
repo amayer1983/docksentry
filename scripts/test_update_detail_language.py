@@ -496,7 +496,7 @@ check("…an English row from before still counts",
 FUNCS = {"_kept_backup", "_unrenamed_words", "_rollback_words",
          "_layer_farewell", "_stop_container", "_stopped_how",
          "recreate_dependent", "update_container", "_update_compose",
-         "_verify_running_image", "_update_standalone"}
+         "_verify_running_image", "_update_standalone", "_health_output"}
 QUIET = {"_debug", "print", "_t", "run", "stop", "kill", "rm", "get",
          "_mark_inflight", "_keep_inflight", "getattr"}
 WORDS = re.compile(r"[A-Za-z]{2,} [A-Za-z]{2,}")
@@ -515,7 +515,7 @@ def _english_left(path):
                             for v in n.values)
             elif isinstance(n, ast.Constant) and isinstance(n.value, str):
                 if isinstance(parents.get(n), (ast.JoinedStr, ast.Expr,
-                                               ast.Compare)):
+                                               ast.Compare, ast.Tuple)):
                     continue      # part of an f-string; docstring; what
                     #               the CLI answered (`<no value>`)
                 s = n.value

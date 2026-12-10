@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ 旧容器内部（而非卷中）写入了 {gb} GB 数据 — 已随容器一起丢弃。如果那是数据，应该放在卷中。",
   "upd_stop_noanswer": "停止操作没有收到响应：{detail}",
   "upd_stop_stopped": "已停止",
+  "upd_host_not_tried": "未尝试：主机没有响应（{detail}）",
+  "upd_health_noout": "exit {code}（无输出）",
   "upd_stop_killed": "停止超时后已被 kill",
   "upd_kill_noanswer": "kill 操作没有收到响应：{detail}",
   "upd_stop_kill_failed": "停止和 kill 都失败了：{detail}",

@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ {gb} GB had been written inside the old container (not in a volume) — discarded with it. If that was data, it belongs in a volume.",
   "upd_stop_noanswer": "the stop got no answer: {detail}",
   "upd_stop_stopped": "stopped",
+  "upd_host_not_tried": "Not tried: the host did not answer ({detail})",
+  "upd_health_noout": "exit {code} (no output)",
   "upd_stop_killed": "killed after stop timeout",
   "upd_kill_noanswer": "the kill got no answer: {detail}",
   "upd_stop_kill_failed": "stop+kill both failed: {detail}",

@@ -68,6 +68,36 @@ checks["stop 0 → plain 'stopped'"] = ok and detail == "stopped"
 ok, detail = mk(exit_code=143)._stop_container("x", inspect_config={"Config": {}})
 checks["stop 143 (clean SIGTERM) → plain 'stopped'"] = ok and detail == "stopped"
 
+# ── the force-kill flag is the calling thread's own ──────────────────────
+# The restart-dependents button stops another container on the same
+# checker from its own thread. A flag on the checker let that stop clear
+# this one's note (or add a false one) between the stop and the read.
+import threading  # noqa: E402
+u = mk(exit_code=137)
+u._stop_container("x", inspect_config={"Config": {}})
+mine = u._stop_forced
+
+
+def _other():
+    u._stop_container("y", inspect_config={"Config": {}})   # also 137
+    u2 = mk(exit_code=0)
+    u._backend = u2._backend
+    u._stop_container("z", inspect_config={"Config": {}})   # plain stop
+t = threading.Thread(target=_other)
+t.start()
+t.join()
+checks["another thread's plain stop does not clear this thread's "
+       "force-kill flag"] = mine is True and u._stop_forced is True
+u = mk(exit_code=0)
+u._stop_container("x", inspect_config={"Config": {}})
+t = threading.Thread(target=lambda: (
+    setattr(u, "_backend", mk(exit_code=137)._backend),
+    u._stop_container("y", inspect_config={"Config": {}})))
+t.start()
+t.join()
+checks["…and another thread's force-kill does not mark this thread's "
+       "plain stop"] = u._stop_forced is False
+
 # ── the grace floor is honoured on the standalone stop ────────────────────
 u = mk(exit_code=0, floor=60)
 u._stop_container("x", inspect_config={"Config": {"StopTimeout": 5}})

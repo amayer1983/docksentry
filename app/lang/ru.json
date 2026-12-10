@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ Внутри старого контейнера (не в томе) было записано {gb} ГБ — удалено вместе с ним. Если это были данные, им место в томе.",
   "upd_stop_noanswer": "остановка осталась без ответа: {detail}",
   "upd_stop_stopped": "остановлен",
+  "upd_host_not_tried": "Не пробовали: хост не ответил ({detail})",
+  "upd_health_noout": "exit {code} (нет вывода)",
   "upd_stop_killed": "принудительно завершён после тайм-аута остановки",
   "upd_kill_noanswer": "kill остался без ответа: {detail}",
   "upd_stop_kill_failed": "не удались ни остановка, ни kill: {detail}",

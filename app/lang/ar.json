@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ كُتب {gb} GB داخل الحاوية القديمة (وليس في وحدة تخزين) — وحُذفت معها. إن كانت بيانات، فمكانها وحدة تخزين.",
   "upd_stop_noanswer": "لم يتلقَّ الإيقاف أي رد: {detail}",
   "upd_stop_stopped": "تم الإيقاف",
+  "upd_host_not_tried": "لم تتم المحاولة: المضيف لم يرد ({detail})",
+  "upd_health_noout": "الخروج {code} (بلا مخرجات)",
   "upd_stop_killed": "أُنهي قسراً بعد انتهاء مهلة الإيقاف",
   "upd_kill_noanswer": "لم يتلقَّ الإنهاء القسري أي رد: {detail}",
   "upd_stop_kill_failed": "فشل كل من الإيقاف والإنهاء القسري: {detail}",

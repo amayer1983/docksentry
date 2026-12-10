@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ W starym kontenerze (nie w wolumenie) zapisano {gb} GB — usunięte razem z nim. Jeśli to były dane, powinny być w wolumenie.",
   "upd_stop_noanswer": "zatrzymanie nie dostało odpowiedzi: {detail}",
   "upd_stop_stopped": "zatrzymany",
+  "upd_host_not_tried": "Nie próbowano: host nie odpowiedział ({detail})",
+  "upd_health_noout": "exit {code} (brak danych wyjściowych)",
   "upd_stop_killed": "zabity po upływie czasu na zatrzymanie",
   "upd_kill_noanswer": "kill nie dostał odpowiedzi: {detail}",
   "upd_stop_kill_failed": "zawiodło i zatrzymanie, i kill: {detail}",

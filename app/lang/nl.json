@@ -1260,6 +1260,8 @@
   "upd_layer_farewell": "⚠ Er was {gb} GB in de oude container zelf geschreven (niet in een volume) — samen met hem weggegooid. Als dat data was, hoort die in een volume.",
   "upd_stop_noanswer": "de stop kreeg geen antwoord: {detail}",
   "upd_stop_stopped": "gestopt",
+  "upd_host_not_tried": "Niet geprobeerd: de host antwoordde niet ({detail})",
+  "upd_health_noout": "exit {code} (geen uitvoer)",
   "upd_stop_killed": "gekilld na de stop-timeout",
   "upd_kill_noanswer": "de kill kreeg geen antwoord: {detail}",
   "upd_stop_kill_failed": "stop en kill zijn allebei mislukt: {detail}",

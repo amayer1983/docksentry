@@ -3487,7 +3487,11 @@ class UpdateEngine:
                 kind=update_result.FAILED, host=h, detail=err,
                 why="host_dead", params=(("names", names),)))
             from errfmt import human
-            why = f"Not tried: the host did not answer ({human(dead_hosts[h])})"
+            # A stand-in `self` without `_t` (see `_report_result`) says it
+            # the way the real engine does.
+            say = getattr(self, "_t", None) or (
+                lambda key, **kw: UpdateEngine._t(self, key, **kw))
+            why = say("upd_host_not_tried", detail=human(dead_hosts[h], say))
             if len(entries) == 1:
                 # One container: its own card, as before F1.
                 _report_result(self, names[0], entries[0].get("image", "?"),

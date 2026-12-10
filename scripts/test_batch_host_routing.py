@@ -327,6 +327,24 @@ checks["a remote host that stops answering fails its own entry only"] = (
     and "update_host_dead" in sent[-1]
     and rc.netns_asked == ["llama-server"])
 checks["…nothing is recreated there"] = rc.updated == []
+# The reason the card and the history carry is a key, not English words:
+# the stand-in `_t` shows the key and what it was handed, and the daemon's
+# timeout inside it goes through `error_timed_out` as well.
+import update_engine as _ue  # noqa: E402
+_said = []
+_real_report = _ue._report_result
+_ue._report_result = lambda eng, name, image, ok, detail, *a, **k: (
+    _said.append(detail))
+try:
+    run_update_all(MIXED[:2], RecChecker("local"),
+                   RecChecker("dock8520", dead=True))
+finally:
+    _ue._report_result = _real_report
+checks["…the reason on its card is a translated sentence, not English "
+       "words"] = (any(d.startswith("upd_host_not_tried detail=")
+                       and "Not tried" not in d
+                       and "error_timed_out" in d for d in _said)
+                   and not any("did not answer" in d for d in _said))
 checks["…and Update all still clears the snapshot from pending"] = (
     sorted(removed) == [("dock8520", "llama-server"), ("local", "web")])
 
