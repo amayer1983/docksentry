@@ -239,7 +239,7 @@ class FixedClock(datetime):
         return TICK
 
 
-def run_loop(cron, passes=4, throwing_checkers=False):
+def run_loop(cron, passes=4, throwing_checkers=False, flaky_hosts=False):
     """Drive the real `Scheduler._run` on a thread of its own, `passes`
     rounds. Returns what happened, the log and what ended the thread."""
     done = {"rounds": 0, "check_all": 0, "disk": 0, "monitor": 0,
@@ -247,7 +247,7 @@ def run_loop(cron, passes=4, throwing_checkers=False):
     tmp = tempfile.mkdtemp(dir=_ROOT)
     cfg = types.SimpleNamespace(
         cron_schedule=cron, auto_selfupdate=False, auto_cleanup=False,
-        monitor_enabled=not throwing_checkers, monitor_interval_seconds=30,
+        monitor_enabled=True, monitor_interval_seconds=30,
         disk_check_interval_seconds=30,
         maintenance_file=os.path.join(tmp, "maintenance.json"),
         deferred_check_file=os.path.join(tmp, "deferred.json"),
@@ -297,6 +297,17 @@ def run_loop(cron, passes=4, throwing_checkers=False):
     else:
         s._tick = lambda minute: done.__setitem__(
             "check_all", done["check_all"] + 1) or scheduler.TICK_RAN
+    if flaky_hosts:
+        # The monitors are built from the host list when the loop starts;
+        # it throws once, then answers.
+        _asked = []
+
+        def _flaky():
+            _asked.append(1)
+            if len(_asked) == 1:
+                raise RuntimeError("host list gone")
+            return [(Checker(), "")]
+        s._checkers = _flaky
     clk = {"t": 1000.0}
 
     def fake_sleep(sec):
@@ -368,11 +379,26 @@ if thr["died"] or thr["after_tick"] != 4:
     print(f"      → died {thr['died']}, rounds {thr['rounds']}, "
           f"after_tick {thr['after_tick']}")
 
+# The monitors come from the same host list, built as the loop starts.
+# That list throwing once must not end the thread either, and they come up
+# in a later round, once it answers.
+fl = run_loop("0 18 * * *", flaky_hosts=True)
+checks["a host list that throws as the loop starts does not end the thread"] = (
+    not fl["died"] and fl["rounds"] == 4 and not fl["alive_after"])
+checks["…the monitors are built once it answers, and then run"] = (
+    fl["monitor"] >= 1)
+checks["…and the log says the monitors are not started yet"] = (
+    "Monitors not started yet: host list gone" in fl["log"])
+thr_mon = run_loop("0 18 * * *", throwing_checkers=True)
+checks["a host list that never answers still leaves the loop running"] = (
+    not thr_mon["died"] and thr_mon["rounds"] == 4 and thr_mon["monitor"] == 0)
+
 # ── B11: a value outside its field's range is no schedule ──────────────
 OUT_OF_RANGE = ("61 * * * *", "0 25 * * *", "0 0 0 * *", "0 0 32 * *",
                 "0 0 * 0 *", "0 0 * 13 *", "0 0 * * 8", "60 * * * *",
                 "0 24 * * *", "1,2,60 * * * *", "0-60 * * * *",
-                "0 9-25 * * *", "5-1 * * * *", "1-70/2 * * * *")
+                "0 9-25 * * *", "5-1 * * * *", "1-70/2 * * * *",
+                "10-5/2 * * * *")
 for expr in OUT_OF_RANGE:
     ok, why = scheduler.validate_cron(expr)
     checks[f"validate_cron turns away {expr!r}"] = (

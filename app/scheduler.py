@@ -634,14 +634,20 @@ class Scheduler:
         # do: the baseline diff is per-host state, and one host's sweep
         # would read the other's containers as vanished.
         monitors = []
-        if getattr(self.config, "monitor_enabled", True):
+        # Built in the loop, not before it: a host list that throws at the
+        # start must not end the thread, and the monitors are built in a
+        # later round, once it answers.
+        monitors_built = not getattr(self.config, "monitor_enabled", True)
+
+        def build_monitors():
             from monitor import ContainerMonitor
-            for checker, host_name in self._checkers():
-                monitors.append(ContainerMonitor(
-                    self.config, checker, self.bot,
-                    backend=getattr(checker, "backend", None),
-                    host_name=host_name, post=self._post,
-                    host=self._host_named(host_name)))
+            return [ContainerMonitor(
+                self.config, checker, self.bot,
+                backend=getattr(checker, "backend", None),
+                host_name=host_name, post=self._post,
+                host=self._host_named(host_name))
+                for checker, host_name in self._checkers()]
+
         print(f"Scheduler started with schedule: {self.config.cron_schedule}")
         if last_check:
             print(f"Initial cron tick for {last_check} claimed by deferred-check (post-selfupdate)")
@@ -724,6 +730,12 @@ class Scheduler:
                 # Container state monitor — transitions only, quiet during
                 # updates (the tick itself checks the update mutex) and in
                 # maintenance mode.
+                if not monitors_built:
+                    try:
+                        monitors = build_monitors()
+                        monitors_built = True
+                    except Exception as e:                  # noqa: BLE001
+                        print(f"Monitors not started yet: {e}", flush=True)
                 try:
                     if monitors:
                         from maintenance import is_active as _maint_active2
