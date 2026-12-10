@@ -168,7 +168,7 @@ COMMANDS = [
             "help_lifecycle", "help_detail_lifecycle",
             discord_desc="Restart a container — or Docksentry itself, with no container",
             discord_options=(
-                _opt("container", "Container to restart (empty restarts Docksentry)"),
+                _opt("container", "Container to restart (none, and no host: restarts Docksentry)"),
                 HOST_WRITE,),
             targeting="write"),
     Command("maintenance",

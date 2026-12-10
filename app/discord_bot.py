@@ -2739,7 +2739,7 @@ class DiscordBot:
     def _cmd_lifecycle(self, action, opts, data, *, aim):
         import lifecycle
         arg = (opts.get("container") or "").strip()
-        if not arg and action == "restart":
+        if not arg and action == "restart" and (opts.get("host") or "").strip():
             # A host and no container (`_dispatch` keeps the bare one).
             # An unknown host says so first, as Telegram's `/restart @typo`.
             return aim.error or self.t("restart_host_needs_container")

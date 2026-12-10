@@ -703,6 +703,7 @@ EXTRA = [
     ("/status host:local", [_c("status", ("host", "local"))]),
     ("/restart host:local", [_c("restart", ("host", "local"))]),
     ("/restart host:'  '", [_c("restart", ("host", "  "))]),
+    ("/restart container:'  '", [_c("restart", ("container", "  "))]),
     ("/status container:web host:local", [_c(
         "status", ("container", "web"), ("host", "local"))]),
     ("/status container:media", [_c("status", ("container", "media"))]),
@@ -7103,6 +7104,18 @@ EXPECTED = {
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "  "}, '
                          '"source": "discord"}'],
                'files': {'restart_request.json': '{"by": "discord", "ts": <epoch>}'}}},
+    ('multi', "/restart container:'  '"): {'steps': [{'do': "cmd /restart container:'  '",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> Usage: `/restart <container>`  []']}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": "  '
+                         '"}, "source": "discord"}']}},
+    ('one', "/restart container:'  '"): {'steps': [{'do': "cmd /restart container:'  '",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> Usage: `/restart <container>`  []']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": "  '
+                         '"}, "source": "discord"}']}},
     ('multi', '/status container:web host:local'): {'steps': [{'do': "cmd /status container:'web' host:'local'",
                 'out': ['<ack deferred ephemeral>',
                         '<edit> 🔎 **web** — ✅ running (healthy) · ⏱ ?\n'

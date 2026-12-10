@@ -425,8 +425,8 @@ FROZEN_DISCORD = [{'name': 'status',
                  'container',
   'type': 1,
   'options': [{'name': 'container',
-               'description': 'Container to restart (empty restarts '
-                              'Docksentry)',
+               'description': 'Container to restart (none, and no host: '
+                              'restarts Docksentry)',
                'type': 3,
                'required': False},
               {'name': 'host',
@@ -476,7 +476,7 @@ FROZEN_DISCORD = [{'name': 'status',
 #: both measured on 421b326. Discord's again after D14 added /audit's
 #: `host` option (10713 bytes); Telegram's is untouched by it.
 DISCORD_PAYLOAD_SHA = (
-    "8dbdfa77bdde5bd8d954966ceef7bf9effd61e5d31c1f1d26d2f32bf6f36c1bd")
+    "d578971eee11c1be89479d64f8cf267c47481b513ba0cb9443bbe545d014a88d")
 TELEGRAM_PAYLOAD_SHA = (
     "a53d0b5ebdca56bb863165a998f0a035728b583a0dacea0006d314a747706848")
 
