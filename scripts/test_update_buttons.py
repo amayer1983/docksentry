@@ -184,6 +184,43 @@ try:
         _shape(kb) == ([2, 1], ["update_all", "update_skip"])
         and [b["text"] for b in _buttons(kb)]
         == [f"🔄 {x}" for x in names[:3]])
+
+    # ── tokens: unique per start, and a capped store ──────────────────
+    # A token from a message sent before a restart must name nothing
+    # after it (the counter starts at 1 again), and the store keeps 20.
+    import secrets as _secrets
+    _real_hex = _secrets.token_hex
+    _boots = iter(["aa11", "bb22", "cc33"])
+    _secrets.token_hex = lambda n=None: next(_boots)
+    try:
+        bot, sent = _bot("multi")
+        bot._reset_snapshots()
+        _notify(bot, sent, [_u("web", "local", 1)])
+        _old = list(bot._update_snapshots)
+        bot._reset_snapshots()
+        _notify(bot, sent, [_u("db", "nas", 2)])
+        _new = list(bot._update_snapshots)
+    finally:
+        _secrets.token_hex = _real_hex
+    checks["a restart gives the snapshot tokens a new prefix, so an old "
+           "message's token names nothing"] = (
+        len(_old) == 1 and len(_new) == 1 and _old != _new
+        and _old[0] not in bot._update_snapshots)
+    bot, sent = _bot("multi")
+    toks = []
+    err = None
+    try:
+        for i in range(25):
+            _notify(bot, sent, [_u(f"c{i}", "local", 1)])
+            toks.append(list(bot._update_snapshots)[-1])
+    except Exception as e:                                  # noqa: BLE001
+        err = e
+    checks["25 update messages do not raise, and the store keeps 20"] = (
+        err is None and len(bot._update_snapshots) == 20)
+    checks["…the oldest five tokens are gone, the newest 20 stay"] = (
+        err is None and not any(t_ in bot._update_snapshots
+                                for t_ in toks[:5])
+        and all(t_ in bot._update_snapshots for t_ in toks[5:]))
 finally:
     shutil.rmtree(m._TMP_ROOT, ignore_errors=True)
 
