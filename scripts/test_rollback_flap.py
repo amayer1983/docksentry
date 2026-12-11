@@ -2929,7 +2929,7 @@ finally:
 # update of `web` then ran `rm -f web_old` without a word.
 CFG_A1 = lambda data: types.SimpleNamespace(            # noqa: E731
     inflight_file=os.path.join(data, "update_inflight.json"))
-RM_HAND = "docker rm web_old"
+RM_HAND = "`web_old @nas`"      # a kept original on another host: no command
 
 
 def said_both(data):
@@ -2951,7 +2951,8 @@ def held_check(label, run, data, d):
     check(f"{label}: says the kept original is there and how to remove "
           f"it by hand, once",
           "`web_old`" in _msg and _msg.count(RM_HAND) == 1
-          and "@nas" in _msg and "rolled back" not in _msg,
+          and "docker rm" not in _msg and "# @" not in _msg
+          and "rolled back" not in _msg,
           f"msg {_msg!r}")
     return _ok, _msg
 
@@ -3061,6 +3062,7 @@ try:
     _ok, _msg = update_on(d, data)
     check("a kept note holds as before and gives the command to remove it "
           "by hand", _ok is False and str(_msg).count(RM_HAND) == 1
+          and "docker rm" not in str(_msg)
           and str(_msg).startswith("Not updated:"), f"msg {str(_msg)!r}")
 finally:
     shutil.rmtree(data, ignore_errors=True)

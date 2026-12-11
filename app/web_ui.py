@@ -5608,8 +5608,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             kept_old = sorted(set(kept_old))
             # The command names no host, so a leftover whose name is a
             # kept original on another host (`web_old` kept here, a
-            # `web_old` left over on nas) would be read as the kept one:
-            # those carry their host, one command each. Every other name
+            # `web_old` left over on nas) would be read as the kept one,
+            # and a command pasted into one shell removes it: those are
+            # named with their host and get no command. Every other name
             # stays in the one command as before.
             _marked = sorted({(n, h) for n, h in _left_at
                               if n in kept_bare})
@@ -5617,14 +5618,21 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 
             leftover_banner = ""
             if leftovers or _marked:
-                _rest = [" ".join(leftovers)] if leftovers else []
-                _rest += [f"{n}  # @{h}" for n, h in _marked]
-                _sep = chr(10) + "docker rm "
+                # Here the name is this host's own: the command removes
+                # what it says. Elsewhere it would remove this host's.
+                _mine = [n for n, h in _marked if h == LOCAL_HOST]
+                _there = [(n, h) for n, h in _marked if h != LOCAL_HOST]
+                _cmd_names = leftovers + _mine
+                _cmd = (f"<pre>docker rm {_e(' '.join(_cmd_names))}</pre>"
+                        if _cmd_names else "")
+                _amb = "".join(
+                    f"<p><code>{_e(n + ' @' + h)}</code></p>\n"
+                    for n, h in _there)
                 leftover_banner = f"""<div class="card card-warn">
 <h2>{_ICONS["alert"]} {t("web_leftover_title")}</h2>
 <p class="card-intro">{t("web_leftover_intro", count=len(leftovers) + len(_marked))}</p>
-<pre>docker rm {_e(_sep.join(_rest))}</pre>
-</div>"""
+{_cmd}
+{_amb}</div>"""
             if kept_old or own_old:
                 _kept_p = ""
                 if kept_old:

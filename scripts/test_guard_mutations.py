@@ -3044,8 +3044,9 @@ GUARDED = [
 
     ('leftover _old containers are named on the Status page, with the command to remove them',
      'app/web_ui.py',
-     '<pre>docker rm {_e(_sep.join(_rest))}</pre>\n',
-     '',
+     '                _cmd = (f"<pre>docker rm {_e(\' \'.join(_cmd_names))}</pre>"\n'
+     '                        if _cmd_names else "")\n',
+     '                _cmd = ""\n',
      'test_leftover_not_during_update.py'),
 
     ("…and rendering that page removes none of them",
@@ -15197,10 +15198,10 @@ GUARDED = [
     ('…and dropped in silence when it runs',
      'app/recovery.py',
      '    if runs is True:\n'
-     '        clear_inflight(config, host, path)\n'
+     '        drop_note()\n'
      '        return ""\n',
      '    if False:\n'
-     '        clear_inflight(config, host, path)\n'
+     '        drop_note()\n'
      '        return ""\n',
      'test_dead_host_everywhere.py'),
     ('…started again only when it ran before the update',
@@ -15216,10 +15217,10 @@ GUARDED = [
     ('…a start that fails says it needs a hand',
      'app/recovery.py',
      '        if getattr(r, "returncode", 1) == 0:\n'
-     '            clear_inflight(config, host, path)\n'
+     '            drop_note()\n'
      '            return _t("recovery_kept_started", name=label)\n',
      '        if True:\n'
-     '            clear_inflight(config, host, path)\n'
+     '            drop_note()\n'
      '            return _t("recovery_kept_started", name=label)\n',
      'test_dead_host_everywhere.py'),
     ('…a host quiet after the listing keeps the note',
@@ -15940,8 +15941,9 @@ GUARDED = [
      'test_web_login.py'),
     ('the leftover card offers the docker rm command',
      'app/web_ui.py',
-     '<pre>docker rm {_e(_sep.join(_rest))}</pre>\n',
-     '',
+     '                _cmd = (f"<pre>docker rm {_e(\' \'.join(_cmd_names))}</pre>"\n'
+     '                        if _cmd_names else "")\n',
+     '                _cmd = ""\n',
      'test_leftover_backups.py'),
     ("a confirmation table is swept by the deadline the caller gives",
      'app/confirm.py',
@@ -16450,7 +16452,7 @@ GUARDED = [
      'test_rollback_flap.py'),
     ("…but not while the note stays for the next start",
      'app/recovery.py',
-     '                if read_inflight(config, host, path):\n'
+     '                if marker and read_inflight(config, host, path):\n'
      '                    # The note stays (no answer); the next start says it.\n',
      '                if False:\n'
      '                    # The note stays (no answer); the next start says it.\n',
@@ -18888,8 +18890,9 @@ GUARDED = [
      'test_leftover_kept_originals.py'),
     ('B1: the start remembers web_old where it names it beside a running web',
      'app/recovery.py',
-     '                _said_both(config, host, name, old_name)\n'
+     '                marker = _said_both(config, host, name, old_name)\n'
      '                said = _kept_alone(',
+     '                marker = True\n'
      '                said = _kept_alone(',
      'test_leftover_kept_originals.py'),
     ('B1: …where it names both from a carried note',
@@ -19679,6 +19682,21 @@ GUARDED = [
      '                    drop_said(config, host, name)\n'
      '                    return said\n',
      '                    return said\n',
+     'test_leftover_kept_originals.py'),
+    ('A1: where the marker cannot be written, the running-beside start keeps its note',
+     'app/recovery.py',
+     '                                   host, path, keep_note=not marker)\n',
+     '                                   host, path)\n',
+     'test_leftover_kept_originals.py'),
+    ('A1: a kept original on another host is named, never given a command',
+     'app/update_checker.py',
+     '            cmd = f"{old_name} @{host}"\n',
+     '            cmd += f"  # @{host}"\n',
+     'test_rollback_flap.py'),
+    ('A1: a leftover on another host with a kept name here gets no command on the page',
+     'app/web_ui.py',
+     '                _mine = [n for n, h in _marked if h == LOCAL_HOST]\n',
+     '                _mine = [n for n, h in _marked]\n',
      'test_leftover_kept_originals.py'),
     ('A1: the marker file is one per host and container, not per file name',
      'app/recovery.py',

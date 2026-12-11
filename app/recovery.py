@@ -375,13 +375,16 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             # that would have named it was carried into this one.
             if rec.get("ran") is True or _runs(backend, name) is True:
                 # Written before `_kept_alone` clears the note, like the
-                # others; kept only where the note went. (Where the write
-                # failed, `_kept_alone` still clears: it starts `name`,
-                # which matters more, and is not changed here.)
-                _said_both(config, host, name, old_name)
+                # others; kept only where the note went. Where the write
+                # failed (a full disk) `_kept_alone` still starts `name`
+                # but leaves the note, so one of the two stays on disk.
+                marker = _said_both(config, host, name, old_name)
                 said = _kept_alone(config, backend, rec, age, label, _t,
-                                   host, path)
-                if read_inflight(config, host, path):
+                                   host, path, keep_note=not marker)
+                if not marker and said:
+                    # The note stayed; the next start names `old_name`.
+                    return said
+                if marker and read_inflight(config, host, path):
                     # The note stays (no answer); the next start says it.
                     drop_said(config, host, name)
                     return said
@@ -586,7 +589,8 @@ def note_age(rec):
         return 0
 
 
-def _kept_alone(config, backend, rec, age, label, _t, host, path):
+def _kept_alone(config, backend, rec, age, label, _t, host, path,
+                keep_note=False):
     """A kept note, and only `<name>` there (or an earlier run's
     `<name>_old` beside it, `rename_sent` False): the update was cut off
     before its rename reached the daemon — at the rename, right after the
@@ -615,9 +619,14 @@ def _kept_alone(config, backend, rec, age, label, _t, host, path):
     come back with exit 0 is looked at once, as in the update's rollback
     (`_start_and_look`)."""
     name = rec.get("name") or ""
+
+    def drop_note():
+        if not keep_note:
+            clear_inflight(config, host, path)
+
     runs = _running(backend, name)
     if runs is True:
-        clear_inflight(config, host, path)
+        drop_note()
         return ""
     if runs is None:
         print(f"Recovery of {label}: the host did not say whether it runs, "
@@ -634,18 +643,18 @@ def _kept_alone(config, backend, rec, age, label, _t, host, path):
                   f"stays for the next start ({str(e)[:200]})")
             return _t("recovery_kept_start_unanswered", name=label)
         if getattr(r, "returncode", 1) == 0:
-            clear_inflight(config, host, path)
+            drop_note()
             return _t("recovery_kept_started", name=label)
         runs = _running(backend, name)
         if runs is True:
-            clear_inflight(config, host, path)
+            drop_note()
             return _t("recovery_kept_started", name=label)
         if runs is None:
             print(f"Recovery of {label}: the start came back with exit "
                   f"{getattr(r, 'returncode', '?')} and the host did not "
                   f"say whether it runs, the note stays for the next start")
             return _t("recovery_kept_start_unanswered", name=label)
-    clear_inflight(config, host, path)
+    drop_note()
     return _t("recovery_kept_stopped", name=label)
 
 

@@ -533,7 +533,12 @@ for _label, _note, _ids, _run, _journal, _stays, _key in (
         ("new_not_running",
          {"name": "web", "old_name": "web_old", "host": "local",
           "ts": time.time(), "id": "sha-orig"},
-         {}, {}, True, (False, "restarting"), "recovery_new_not_running")):
+         {}, {}, True, (False, "restarting"), "recovery_new_not_running"),
+        ("kept_running_beside (ran)",
+         {"name": "web", "id": "sha-new", "backup_id": "sha-orig",
+          "ran": True},
+         {"web": "sha-new", "web_old": "sha-orig"}, {"web": True}, False,
+         None, "recovery_kept_running_beside")):
     container_store.atomic_write_json = _full_disk
     try:
         said, gone, page, _c, _b = after_start(
@@ -590,11 +595,10 @@ page = render(cfg_c, Daemon(["nginx", "nginx_old", "web", "web_old"]),
 _cmds = [l for l in page.split("\n") if "docker rm " in l]
 checks["kept on this host, a leftover with the same name on nas: the kept "
        "card names it"] = "<code>web_old</code>" in page
-checks["…the command marks the nas one, with its host"] = any(
-    "docker rm web_old" in l and "# @nas" in l for l in _cmds)
-checks["…and no command offers web_old without a host"] = not any(
-    "web_old" in l.replace("docker rm web_old  # @nas", "")
-    for l in _cmds)
+checks["…the nas one is named with its host, in no command"] = (
+    "<code>web_old @nas</code>" in page
+    and not any("web_old" in l for l in _cmds))
+checks["…and no `# @` shell comment is offered"] = "# @" not in page
 checks["…while names that are not ambiguous stay in one command"] = any(
     "nginx_old" in l and "app_old" in l and "# @" not in l for l in _cmds)
 
@@ -608,8 +612,8 @@ page = render(cfg_c2, Daemon(["web", "web_old"]), ["web"],
               remote=("nas", Daemon(["web", "web_old"]), ["web"]))
 _cmds = [l for l in page.split("\n") if "docker rm " in l]
 checks["kept on nas, a leftover with the same name here: the command "
-       "marks this host"] = any(
-    "docker rm web_old" in l and "# @local" in l for l in _cmds)
+       "removes this host's own"] = any(
+    "docker rm web_old" in l and "@" not in l for l in _cmds)
 checks["…and the kept one is on the card, with its host"] = (
     "<code>web_old @nas</code>" in page)
 

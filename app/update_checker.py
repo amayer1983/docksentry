@@ -2758,12 +2758,14 @@ class UpdateChecker:
 
     def _rm_by_hand(self, old_name, host):
         """The line that says how a person removes a kept original:
-        `docker rm <old_name>`, with `# @host` where the container is on
-        another host (the page's `<name> @host`)."""
+        `docker rm <old_name>` where the container is on this host. On
+        another host the line names it as the page does (`<name> @host`)
+        and is no command: pasted into a shell here, `docker rm` would
+        remove whatever `<old_name>` this host has."""
         from container_store import LOCAL_HOST
         cmd = f"docker rm {old_name}"
         if host and host != LOCAL_HOST:
-            cmd += f"  # @{host}"
+            cmd = f"{old_name} @{host}"
         return self._t("upd_kept_rm_hint", cmd=cmd)
 
     def _kept_by_note(self, name, old_name):
