@@ -207,6 +207,10 @@ try:
         len(_old) == 1 and len(_new) == 1 and _old != _new
         and _old[0] not in bot._update_snapshots)
     bot, sent = _bot("multi")
+    # A prefix with letters in it, as token_hex gives most of the time.
+    # Left to chance, an all-digit prefix (about 1 start in 7) lets a
+    # numeric sort pass for the FIFO it is not.
+    bot._snapshot_boot = "a3f0"
     toks = []
     err = None
     try:
