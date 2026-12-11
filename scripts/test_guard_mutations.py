@@ -19153,6 +19153,16 @@ GUARDED = [
      '  "endpoint_guard_unsure": "🔌 `{name}` zurückgehalten',
      '  "endpoint_guard_unsure": "🔌 `{name}` held back',
      'test_endpoint_guard.py'),
+    ('B17 fix: a member of the head\'s network is not told it carries the connection',
+     'app/update_checker.py',
+     '        head = endpoint_guard.head_of(c)\n        if head:\n',
+     '        head = endpoint_guard.head_of(c)\n        if False:\n',
+     'test_endpoint_guard.py'),
+    ('B17 fix: /stop of a member names the head it shares its network with',
+     'app/lifecycle.py',
+     '            if head:\n                return Reply("endpoint_guard_member",\n',
+     '            if False:\n                return Reply("endpoint_guard_member",\n',
+     'test_endpoint_guard.py'),
     # B18 should-fix batch 1: the last English update details, and a
     # force-kill flag that belongs to the thread that stopped.
     ('B18 fix: a host that did not answer says so in the instance language',

@@ -182,6 +182,8 @@
   "endpoint_guard_stop": "🔌 Paragem de `{name}` recusado — transporta a ligação do Docksentry ao seu host Docker, e pará-lo a partir daqui cortaria essa ligação. Faça-o manualmente nesse host.",
   "endpoint_guard_restart": "🔌 Reinício de `{name}` recusado — transporta a ligação do Docksentry ao seu host Docker, e pará-lo a partir daqui cortaria essa ligação. Faça-o manualmente nesse host.",
   "endpoint_guard_recreate": "🔌 Recriação de `{name}` recusado — transporta a ligação do Docksentry ao seu host Docker, e pará-lo a partir daqui cortaria essa ligação. Faça-o manualmente nesse host.",
+  "endpoint_guard_member": "🔌 `{name}` retido — partilha a rede com `{head}`, que transporta a ligação do Docksentry ao seu host Docker, pelo que pode transportá-la também. Pará-lo a partir daqui pode cortar essa ligação. Faça-o manualmente nesse host.",
+  "endpoint_guard_member_update": "🔌 `{name}` partilha a rede com `{head}`, que transporta a ligação do Docksentry ao seu host Docker, pelo que pode transportá-la também. Atualizá-lo a partir daqui pode cortar essa ligação, por isso o Docksentry apenas comunica a atualização. Atualize-o manualmente nesse host.",
   "endpoint_guard_unsure": "🔌 `{name}` retido — o Docksentry não conseguiu saber a tempo se transporta a ligação ao seu host Docker, por isso não lhe tocou. Tente novamente daqui a pouco.",
   "web_protect_stop": "Proteger contra a paragem",
   "web_detail_protect_hint": "Esconde e recusa a ação de paragem deste contentor, para não derrubar por acidente algo de que depende (por exemplo, o VPN/túnel que transporta o seu acesso remoto). O reinício e as atualizações continuam a funcionar.",

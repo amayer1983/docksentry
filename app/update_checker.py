@@ -4816,7 +4816,20 @@ class UpdateChecker:
             return ""
         if kind == "unsure":
             return self._t("endpoint_guard_unsure", name=name)
+        head = self.endpoint_head(name)
+        if head:
+            return self._t("endpoint_guard_member", name=name, head=head)
         return self._t(f"endpoint_guard_{action}", name=name)
+
+    def endpoint_head(self, name):
+        """The head's name when `name` is refused only because it shares
+        the head's network namespace, else "" (the head itself, a direct
+        match, nothing, or a lookup that fails)."""
+        import endpoint_guard
+        try:
+            return endpoint_guard.head_of(self._endpoint_carrier(name))
+        except Exception:                                   # noqa: BLE001
+            return ""
 
     def endpoint_words(self, name, image=None, *, strict=False):
         """Why `name` is only reported and how to update it on its host,
@@ -4833,6 +4846,10 @@ class UpdateChecker:
             return ""
         import endpoint_guard
         cli = getattr(self.backend, "cli_binary", None) or "docker"
+        head = endpoint_guard.head_of(c)
+        if head:
+            return self._t("endpoint_guard_member_update", name=name,
+                           head=head)
         cmd = endpoint_guard.howto(c, cli)
         if cmd:
             return self._t("endpoint_guard_update", name=name, howto=cmd)

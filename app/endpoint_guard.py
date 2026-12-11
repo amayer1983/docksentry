@@ -155,6 +155,10 @@ def _name(c):
     return (c.get("Name") or "").lstrip("/")
 
 
+# Key under which `match` notes the head on a member (not a Docker field).
+MEMBER_OF = "_docksentry_member_of"
+
+
 def match(containers, host, port, *, local, own_id="", resolve=_resolve):
     """The names in `containers` (inspect dicts) that carry `host:port`.
 
@@ -203,21 +207,37 @@ def match(containers, host, port, *, local, own_id="", resolve=_resolve):
     # Stopping the member cuts the connection just as stopping the head
     # does, and it has no ports or address of its own to match on.
     found = list(found)
+    taken = {id(c) for c in found}
     grew = True
     while grew:
         grew = False
         heads = {_name(c) for c in found} | {c.get("Id") or "" for c in found}
         for c in others:
-            if c in found:
+            if id(c) in taken:
                 continue
             mode = (c.get("HostConfig") or {}).get("NetworkMode") or ""
             ref = mode[len("container:"):] if mode.startswith("container:") else ""
             if ref and (ref in heads or any(
                     h and len(ref) >= 12 and h.startswith(ref)
                     for h in heads)):
-                found.append(c)
+                # Which found container it hangs on, so the words can say
+                # that it only shares the head's network (`head_of`). A
+                # copy: the host's inspect dict stays as it was.
+                via = next((f for f in found if ref in (
+                    _name(f), f.get("Id") or "") or (
+                    len(ref) >= 12 and (f.get("Id") or "").startswith(ref))),
+                    None)
+                root = (via or {}).get(MEMBER_OF) or _name(via or {})
+                found.append(dict(c, **{MEMBER_OF: root}))
+                taken.add(id(c))
                 grew = True
     return {_name(c): c for c in found if _name(c)}
+
+
+def head_of(c):
+    """The head's name when `c` counts only because it shares the head's
+    network namespace, "" for the head and for a direct match."""
+    return (c or {}).get(MEMBER_OF) or ""
 
 
 def carriers(backend, *, own_id="", now=None):

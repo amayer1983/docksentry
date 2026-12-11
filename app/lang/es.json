@@ -182,6 +182,8 @@
   "endpoint_guard_stop": "🔌 Detención de `{name}` rechazado: lleva la conexión de Docksentry con su host Docker, y detenerlo desde aquí cortaría esa conexión. Hazlo a mano en ese host.",
   "endpoint_guard_restart": "🔌 Reinicio de `{name}` rechazado: lleva la conexión de Docksentry con su host Docker, y detenerlo desde aquí cortaría esa conexión. Hazlo a mano en ese host.",
   "endpoint_guard_recreate": "🔌 Recreación de `{name}` rechazado: lleva la conexión de Docksentry con su host Docker, y detenerlo desde aquí cortaría esa conexión. Hazlo a mano en ese host.",
+  "endpoint_guard_member": "🔌 `{name}` retenido: comparte su red con `{head}`, que lleva la conexión de Docksentry con su host Docker, así que quizá la lleve también. Detenerlo desde aquí podría cortar esa conexión. Hazlo a mano en ese host.",
+  "endpoint_guard_member_update": "🔌 `{name}` comparte su red con `{head}`, que lleva la conexión de Docksentry con su host Docker, así que quizá la lleve también. Actualizarlo desde aquí podría cortar esa conexión, así que Docksentry solo avisa de la actualización. Actualízalo a mano en ese host.",
   "endpoint_guard_unsure": "🔌 `{name}` retenido: Docksentry no pudo saber a tiempo si lleva su conexión con su host Docker, así que lo dejó como está. Inténtalo de nuevo en un momento.",
   "web_protect_stop": "Proteger contra Detener",
   "web_detail_protect_hint": "Ocultar y rechazar la acción Detener en este contenedor, para que no puedas tumbar por accidente algo de lo que dependes (p. ej. la VPN o el túnel que lleva tu acceso remoto). Reiniciar y actualizar siguen funcionando.",

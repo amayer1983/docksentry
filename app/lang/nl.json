@@ -182,6 +182,8 @@
   "endpoint_guard_stop": "🔌 Stoppen van `{name}` geweigerd — hij draagt de verbinding van Docksentry met zijn Docker-host, en hem van hieruit stoppen zou die verbinding verbreken. Doe het met de hand op die host.",
   "endpoint_guard_restart": "🔌 Herstarten van `{name}` geweigerd — hij draagt de verbinding van Docksentry met zijn Docker-host, en hem van hieruit stoppen zou die verbinding verbreken. Doe het met de hand op die host.",
   "endpoint_guard_recreate": "🔌 Opnieuw aanmaken van `{name}` geweigerd — hij draagt de verbinding van Docksentry met zijn Docker-host, en hem van hieruit stoppen zou die verbinding verbreken. Doe het met de hand op die host.",
+  "endpoint_guard_member": "🔌 `{name}` tegengehouden — hij deelt zijn netwerk met `{head}`, die de verbinding van Docksentry met zijn Docker-host draagt, dus hij draagt die mogelijk ook. Hem van hieruit stoppen kan die verbinding verbreken. Doe het met de hand op die host.",
+  "endpoint_guard_member_update": "🔌 `{name}` deelt zijn netwerk met `{head}`, die de verbinding van Docksentry met zijn Docker-host draagt, dus hij draagt die mogelijk ook. Hem van hieruit bijwerken kan die verbinding verbreken, dus Docksentry meldt de update alleen. Werk hem met de hand bij op die host.",
   "endpoint_guard_unsure": "🔌 `{name}` tegengehouden — Docksentry kon niet op tijd vaststellen of hij de verbinding met zijn Docker-host draagt, en liet hem met rust. Probeer het zo nog eens.",
   "web_protect_stop": "Beschermen tegen stoppen",
   "web_detail_protect_hint": "Verberg de actie Stoppen voor deze container en weiger hem, zodat je niet per ongeluk iets onderuithaalt waar je van afhankelijk bent (bijv. de VPN of tunnel waarover je toegang op afstand loopt). Herstarten en updates werken gewoon.",

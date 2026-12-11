@@ -182,6 +182,8 @@
   "endpoint_guard_stop": "🔌 `{name}` 의 중지 을(를) 거부했습니다 — Docksentry와 Docker 호스트 사이의 연결을 담당하며, 여기서 중지하면 그 연결이 끊깁니다. 해당 호스트에서 직접 하세요.",
   "endpoint_guard_restart": "🔌 `{name}` 의 재시작 을(를) 거부했습니다 — Docksentry와 Docker 호스트 사이의 연결을 담당하며, 여기서 중지하면 그 연결이 끊깁니다. 해당 호스트에서 직접 하세요.",
   "endpoint_guard_recreate": "🔌 `{name}` 의 재생성 을(를) 거부했습니다 — Docksentry와 Docker 호스트 사이의 연결을 담당하며, 여기서 중지하면 그 연결이 끊깁니다. 해당 호스트에서 직접 하세요.",
+  "endpoint_guard_member": "🔌 `{name}` 은(는) 보류했습니다 — `{head}` 와 네트워크를 공유하며, `{head}` 가 Docksentry와 Docker 호스트 사이의 연결을 담당하므로 이 컨테이너도 담당할 수 있습니다. 여기서 중지하면 그 연결이 끊길 수 있습니다. 해당 호스트에서 직접 하세요.",
+  "endpoint_guard_member_update": "🔌 `{name}` 은(는) `{head}` 와 네트워크를 공유하며, `{head}` 가 Docksentry와 Docker 호스트 사이의 연결을 담당하므로 이 컨테이너도 담당할 수 있습니다. 여기서 업데이트하면 그 연결이 끊길 수 있으므로 Docksentry는 업데이트를 알리기만 합니다. 해당 호스트에서 직접 업데이트하세요.",
   "endpoint_guard_unsure": "🔌 `{name}` 을(를) 보류했습니다 — Docksentry가 이것이 Docker 호스트와의 연결을 담당하는지 제때 확인하지 못해 건드리지 않았습니다. 잠시 후 다시 시도하세요.",
   "web_protect_stop": "중지로부터 보호",
   "web_detail_protect_hint": "이 컨테이너의 중지 작업을 숨기고 거부합니다 — 원격 접속을 실어 나르는 VPN/터널처럼 의존하고 있는 것을 실수로 내리는 일을 막습니다. 재시작과 업데이트는 그대로 동작합니다.",

@@ -279,6 +279,8 @@
   "endpoint_guard_stop": "🔌 Stopp von `{name}` abgelehnt — er trägt Docksentrys Verbindung zu seinem Docker-Host, und ein Stopp von hier würde diese Verbindung kappen. Bitte direkt auf dem Host erledigen.",
   "endpoint_guard_restart": "🔌 Neustart von `{name}` abgelehnt — er trägt Docksentrys Verbindung zu seinem Docker-Host, und ein Stopp von hier würde diese Verbindung kappen. Bitte direkt auf dem Host erledigen.",
   "endpoint_guard_recreate": "🔌 Neuerstellung von `{name}` abgelehnt — er trägt Docksentrys Verbindung zu seinem Docker-Host, und ein Stopp von hier würde diese Verbindung kappen. Bitte direkt auf dem Host erledigen.",
+  "endpoint_guard_member": "🔌 `{name}` zurückgehalten — er teilt sein Netzwerk mit `{head}`, der Docksentrys Verbindung zu seinem Docker-Host trägt, und trägt sie womöglich mit. Ein Stopp von hier könnte diese Verbindung kappen. Bitte direkt auf dem Host erledigen.",
+  "endpoint_guard_member_update": "🔌 `{name}` teilt sein Netzwerk mit `{head}`, der Docksentrys Verbindung zu seinem Docker-Host trägt, und trägt sie womöglich mit. Ein Update von hier könnte diese Verbindung kappen, deshalb meldet Docksentry das Update nur. Auf dem Host von Hand aktualisieren.",
   "endpoint_guard_unsure": "🔌 `{name}` zurückgehalten — Docksentry konnte nicht rechtzeitig feststellen, ob er die Verbindung zu seinem Docker-Host trägt, und hat ihn in Ruhe gelassen. Gleich noch einmal versuchen.",
   "web_protect_stop": "Vor Stop schützen",
   "web_detail_protect_hint": "Die Stop-Aktion für diesen Container verbergen und verweigern, damit du nichts versehentlich abschaltest, von dem du abhängst (z. B. den VPN/Tunnel für deinen Remote-Zugriff). Restart und Updates funktionieren weiter.",

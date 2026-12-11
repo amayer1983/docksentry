@@ -182,6 +182,8 @@
   "endpoint_guard_stop": "🔌 Arrêt de `{name}` refusé — il porte la connexion de Docksentry à son hôte Docker, et l'arrêter d'ici couperait cette connexion. Faites-le à la main sur cet hôte.",
   "endpoint_guard_restart": "🔌 Redémarrage de `{name}` refusé — il porte la connexion de Docksentry à son hôte Docker, et l'arrêter d'ici couperait cette connexion. Faites-le à la main sur cet hôte.",
   "endpoint_guard_recreate": "🔌 Recréation de `{name}` refusé — il porte la connexion de Docksentry à son hôte Docker, et l'arrêter d'ici couperait cette connexion. Faites-le à la main sur cet hôte.",
+  "endpoint_guard_member": "🔌 `{name}` retenu — il partage son réseau avec `{head}`, qui porte la connexion de Docksentry à son hôte Docker, et pourrait donc la porter aussi. L'arrêter d'ici pourrait couper cette connexion. Faites-le à la main sur cet hôte.",
+  "endpoint_guard_member_update": "🔌 `{name}` partage son réseau avec `{head}`, qui porte la connexion de Docksentry à son hôte Docker, et pourrait donc la porter aussi. Le mettre à jour d'ici pourrait couper cette connexion, donc Docksentry se contente de signaler la mise à jour. Mettez-le à jour à la main sur cet hôte.",
   "endpoint_guard_unsure": "🔌 `{name}` mis de côté — Docksentry n'a pas pu savoir à temps s'il porte sa connexion à son hôte Docker, et n'y a pas touché. Réessayez dans un instant.",
   "web_protect_stop": "Protéger contre l'arrêt",
   "web_detail_protect_hint": "Masque et refuse l'action Arrêter pour ce conteneur, pour que vous ne coupiez pas par accident quelque chose dont vous dépendez (p. ex. le VPN / tunnel qui porte votre accès distant). Le redémarrage et les mises à jour fonctionnent toujours.",

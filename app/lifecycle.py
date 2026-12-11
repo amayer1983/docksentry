@@ -142,6 +142,10 @@ def _guard(action, name, checker, store, update_running):
             kind = checker.endpoint_check(name)
             if kind == "unsure":
                 return Reply("endpoint_guard_unsure", {"name": name}, ok=False)
+            head = checker.endpoint_head(name) if kind is not None else ""
+            if head:
+                return Reply("endpoint_guard_member",
+                             {"name": name, "head": head}, ok=False)
             if kind is not None:
                 return Reply(f"endpoint_guard_{action}", {"name": name},
                              ok=False)

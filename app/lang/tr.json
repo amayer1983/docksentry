@@ -182,6 +182,8 @@
   "endpoint_guard_stop": "🔌 `{name}` için durdurma reddedildi — Docksentry'nin Docker ana makinesiyle bağlantısını taşıyor ve buradan durdurmak bu bağlantıyı keserdi. Bunu o ana makinede elle yapın.",
   "endpoint_guard_restart": "🔌 `{name}` için yeniden başlatma reddedildi — Docksentry'nin Docker ana makinesiyle bağlantısını taşıyor ve buradan durdurmak bu bağlantıyı keserdi. Bunu o ana makinede elle yapın.",
   "endpoint_guard_recreate": "🔌 `{name}` için yeniden oluşturma reddedildi — Docksentry'nin Docker ana makinesiyle bağlantısını taşıyor ve buradan durdurmak bu bağlantıyı keserdi. Bunu o ana makinede elle yapın.",
+  "endpoint_guard_member": "🔌 `{name}` bekletiliyor — ağını `{head}` ile paylaşıyor; o da Docksentry'nin Docker ana makinesiyle bağlantısını taşıyor, dolayısıyla bunu o da taşıyor olabilir. Buradan durdurmak bu bağlantıyı kesebilir. Bunu o ana makinede elle yapın.",
+  "endpoint_guard_member_update": "🔌 `{name}` ağını `{head}` ile paylaşıyor; o da Docksentry'nin Docker ana makinesiyle bağlantısını taşıyor, dolayısıyla bunu o da taşıyor olabilir. Buradan güncellemek bu bağlantıyı kesebilir, bu yüzden Docksentry güncellemeyi yalnızca bildiriyor. O ana makinede elle güncelleyin.",
   "endpoint_guard_unsure": "🔌 `{name}` bekletildi — Docksentry, Docker ana makinesiyle bağlantıyı taşıyıp taşımadığını zamanında anlayamadı ve ona dokunmadı. Biraz sonra yeniden deneyin.",
   "web_protect_stop": "Durdurmaya karşı koru",
   "web_detail_protect_hint": "Bu konteynerin Durdur işlemini gizler ve reddeder; böylece bağımlı olduğunuz bir şeyi (örn. uzak erişiminizi taşıyan VPN/tünel) yanlışlıkla kapatamazsınız. Yeniden başlatma ve güncellemeler yine çalışır.",

@@ -182,6 +182,8 @@
   "endpoint_guard_stop": "🔌 Arresto di `{name}` rifiutato — porta la connessione di Docksentry al suo host Docker, e fermarlo da qui taglierebbe quella connessione. Fallo a mano su quell'host.",
   "endpoint_guard_restart": "🔌 Riavvio di `{name}` rifiutato — porta la connessione di Docksentry al suo host Docker, e fermarlo da qui taglierebbe quella connessione. Fallo a mano su quell'host.",
   "endpoint_guard_recreate": "🔌 Ricreazione di `{name}` rifiutato — porta la connessione di Docksentry al suo host Docker, e fermarlo da qui taglierebbe quella connessione. Fallo a mano su quell'host.",
+  "endpoint_guard_member": "🔌 `{name}` trattenuto — condivide la rete con `{head}`, che porta la connessione di Docksentry al suo host Docker, quindi potrebbe portarla anche lui. Fermarlo da qui potrebbe tagliare quella connessione. Fallo a mano su quell'host.",
+  "endpoint_guard_member_update": "🔌 `{name}` condivide la rete con `{head}`, che porta la connessione di Docksentry al suo host Docker, quindi potrebbe portarla anche lui. Aggiornarlo da qui potrebbe tagliare quella connessione, quindi Docksentry segnala solo l'aggiornamento. Aggiornalo a mano su quell'host.",
   "endpoint_guard_unsure": "🔌 `{name}` trattenuto — Docksentry non è riuscito a capire in tempo se porta la sua connessione al suo host Docker, perciò non l'ha toccato. Riprova tra un attimo.",
   "web_protect_stop": "Proteggi dallo Stop",
   "web_detail_protect_hint": "Nasconde e rifiuta l'azione Stop per questo container, così non butti giù per sbaglio qualcosa da cui dipendi (es. il VPN/tunnel che porta il tuo accesso remoto). Riavvio e aggiornamenti continuano a funzionare.",

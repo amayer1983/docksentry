@@ -182,6 +182,8 @@
   "endpoint_guard_stop": "🔌 Zatrzymanie dla `{name}` odrzucone — przenosi połączenie Docksentry z jego hostem Dockera, a zatrzymanie go stąd przerwałoby to połączenie. Zrób to ręcznie na tym hoście.",
   "endpoint_guard_restart": "🔌 Restart dla `{name}` odrzucone — przenosi połączenie Docksentry z jego hostem Dockera, a zatrzymanie go stąd przerwałoby to połączenie. Zrób to ręcznie na tym hoście.",
   "endpoint_guard_recreate": "🔌 Odtworzenie dla `{name}` odrzucone — przenosi połączenie Docksentry z jego hostem Dockera, a zatrzymanie go stąd przerwałoby to połączenie. Zrób to ręcznie na tym hoście.",
+  "endpoint_guard_member": "🔌 `{name}` wstrzymany — dzieli sieć z `{head}`, który przenosi połączenie Docksentry z jego hostem Dockera, więc może je przenosić także. Zatrzymanie go stąd mogłoby przerwać to połączenie. Zrób to ręcznie na tym hoście.",
+  "endpoint_guard_member_update": "🔌 `{name}` dzieli sieć z `{head}`, który przenosi połączenie Docksentry z jego hostem Dockera, więc może je przenosić także. Aktualizacja stąd mogłaby przerwać to połączenie, więc Docksentry tylko zgłasza aktualizację. Zaktualizuj go ręcznie na tym hoście.",
   "endpoint_guard_unsure": "🔌 `{name}` wstrzymany — Docksentry nie zdołał w porę ustalić, czy przenosi połączenie z hostem Dockera, więc go nie ruszył. Spróbuj ponownie za chwilę.",
   "web_protect_stop": "Chroń przed zatrzymaniem",
   "web_detail_protect_hint": "Ukryj i blokuj akcję Zatrzymaj dla tego kontenera, żeby nie wyłączyć przez przypadek czegoś, od czego zależysz (np. VPN-a albo tunelu niosącego Twój zdalny dostęp). Restart i aktualizacje działają dalej.",

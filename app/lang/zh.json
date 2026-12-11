@@ -182,6 +182,8 @@
   "endpoint_guard_stop": "🔌 已拒绝对 `{name}` 执行 停止 —— 它承载着 Docksentry 与其 Docker 主机的连接，从这里停止它会切断该连接。请在该主机上手动操作。",
   "endpoint_guard_restart": "🔌 已拒绝对 `{name}` 执行 重启 —— 它承载着 Docksentry 与其 Docker 主机的连接，从这里停止它会切断该连接。请在该主机上手动操作。",
   "endpoint_guard_recreate": "🔌 已拒绝对 `{name}` 执行 重新创建 —— 它承载着 Docksentry 与其 Docker 主机的连接，从这里停止它会切断该连接。请在该主机上手动操作。",
+  "endpoint_guard_member": "🔌 已暂缓 `{name}` —— 它与 `{head}` 共用网络，而 `{head}` 承载着 Docksentry 与其 Docker 主机的连接，所以它可能也在承载。从这里停止它可能会切断该连接。请在该主机上手动操作。",
+  "endpoint_guard_member_update": "🔌 `{name}` 与 `{head}` 共用网络，而 `{head}` 承载着 Docksentry 与其 Docker 主机的连接，所以它可能也在承载。从这里更新它可能会切断该连接，所以 Docksentry 只报告此更新。请在该主机上手动更新。",
   "endpoint_guard_unsure": "🔌 已暂缓处理 `{name}` —— Docksentry 未能及时确认它是否承载与其 Docker 主机的连接，因此没有动它。请稍后再试。",
   "web_protect_stop": "保护不被停止",
   "web_detail_protect_hint": "隐藏并拒绝此容器的停止操作，避免误关掉你依赖的东西（例如承载远程访问的 VPN / 隧道）。重启和更新仍然可用。",

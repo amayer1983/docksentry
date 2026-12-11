@@ -863,6 +863,59 @@ checks["netns: the update of the member is refused and it is not "
 checks["netns: web, in no one's namespace, is not flagged"] = (
     "web" not in found)
 
+# The words: a member only shares the head's network, so its sentence says
+# that and names the head. The head keeps the sentence that it carries.
+# Driven through the checker's own output, in both languages.
+CARRIES_EN = "carries Docksentry's connection"
+for lang, marker in (("en", "shares its network with `vpn`"),
+                     ("de", "teilt sein Netzwerk mit `vpn`")):
+    h = netns_host()
+    c = checker(h, lang=lang)
+    with quiet():
+        said = {n: c.endpoint_words(n, "x:1") for n in ("socket-proxy", "vpn")}
+        refused = {(n, a): c.endpoint_refusal(n, a)
+                   for n in ("socket-proxy", "viaName", "vpn")
+                   for a in ("stop", "restart", "recreate")}
+    old_vpn = {"en": "carries Docksentry", "de": "trägt Docksentrys"}[lang]
+    checks[f"member words ({lang}): the update line names the head"] = (
+        marker in said["socket-proxy"] and "`socket-proxy`" in said["socket-proxy"])
+    checks[f"member words ({lang}): it does not claim to carry it"] = (
+        old_vpn not in said["socket-proxy"].split(",", 1)[0])
+    checks[f"head words ({lang}): keeps the carrying sentence"] = (
+        old_vpn in said["vpn"] and marker not in said["vpn"])
+    checks[f"member refusal ({lang}): all actions name the head"] = all(
+        marker in refused[(n, a)] for n in ("socket-proxy", "viaName")
+        for a in ("stop", "restart", "recreate"))
+    checks[f"head refusal ({lang}): all actions keep the old sentence"] = all(
+        old_vpn in refused[("vpn", a)] and marker not in refused[("vpn", a)]
+        for a in ("stop", "restart", "recreate"))
+
+# /stop and /restart reply with the member key for a member, the old one
+# for the head.
+for name, want in (("socket-proxy", "endpoint_guard_member"),
+                   ("vpn", "endpoint_guard_stop")):
+    h = netns_host()
+    c = checker(h, lang="en")
+    with quiet():
+        outcome, work = lifecycle.plan(
+            "stop", ["srv30"], backend_for=lambda _h: h,
+            checker_for=lambda _h: c, store_for=lambda _h: None,
+            partial=name)
+    rep = [r for r in outcome.replies
+           if getattr(r, "key", "").startswith("endpoint_guard")]
+    checks[f"/stop {name}: reply key is {want}"] = (
+        work == [] and bool(rep) and rep[0].key == want
+        and (want != "endpoint_guard_member"
+             or rep[0].params.get("head") == "vpn"))
+
+# A direct match of the port keeps the old sentence too.
+h = srv30()
+c = checker(h, lang="en")
+with quiet():
+    direct = c.endpoint_refusal("socket-proxy", "stop")
+checks["direct match: keeps the old sentence"] = (
+    CARRIES_EN in direct and "shares its network" not in direct)
+
 if _old_env is not None:
     os.environ["DOCKER_HOST"] = _old_env
 
