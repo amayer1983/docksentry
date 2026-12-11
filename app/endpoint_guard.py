@@ -55,7 +55,10 @@ of them did not come back in 30 s, every lookup timed out, and every
 update, stop and restart on that host was refused for it, each after
 another minute of waiting (stand-in with 0.15 s per container: 270
 containers never answered, 40 per page do). The listing is still one
-`ps`, and a small host still costs one `ps` and one `inspect`.
+`ps`, and a small host still costs one `ps` and one `inspect`. The cache
+is stamped when the last page is in; a host that needs more than
+`TTL_SECONDS` for all pages (stand-in: 270 containers at 0.25 s each
+took 68 s) is looked up again on every check.
 
 A lookup that fails decides nothing as far as `carriers` goes (None). A
 refused or unreachable host fails the update at its first call the same
@@ -300,6 +303,7 @@ def carriers(backend, *, own_id="", now=None):
     target = tcp_target(ep, tls=bool(os.environ.get("DOCKER_TLS_VERIFY")))
     if target is None:
         return {}
+    stamp_at_end = now is None
     now = time.monotonic() if now is None else now
     seen = getattr(backend, "_endpoint_guard_seen", None)
     if seen and seen[1] == ep and now - seen[0] < TTL_SECONDS:
@@ -329,7 +333,10 @@ def carriers(backend, *, own_id="", now=None):
         own_id = (own_id() if local else "") or ""
     found = match(data, target[0], target[1], local=local, own_id=own_id)
     try:
-        backend._endpoint_guard_seen = (now, ep, found)
+        # Stamped when the answer is in: a lookup that took longer than
+        # `TTL_SECONDS` would otherwise be stale the moment it is stored.
+        backend._endpoint_guard_seen = (
+            time.monotonic() if stamp_at_end else now, ep, found)
     except Exception:                                       # noqa: BLE001
         pass
     return found

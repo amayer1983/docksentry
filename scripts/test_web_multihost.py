@@ -592,7 +592,11 @@ m5d.h.path = "/"
 m5d.h._page_status()
 checks["the answer is not on the page unless the redirect asks for it"] = (
     "carries Docksentry" not in m5d.h.rendered[-1])
-web_ui._lifecycle_said["at"] -= 10000
+_said = getattr(web_ui, "_lifecycle_said", None)
+if _said is None:                 # old code: red, not a crash
+    _said = {"at": 0, "replies": []}
+    checks["the refusal is kept for the page (_lifecycle_said)"] = False
+_said["at"] -= 10000
 m5d.h.path = "/?update=refused"
 m5d.h._page_status()
 checks["…and an old answer is not shown again after a few minutes"] = (
@@ -604,7 +608,7 @@ checks["a refused restart goes the same way"] = (
 post(m5d.h, "/api/lifecycle", "name=nas%2Fweb&action=stop")
 checks["a stop that is allowed redirects as before"] = (
     m5d.h.redirects[-1] != "/?update=refused" and m5d.nc.stopped == ["web"])
-web_ui._lifecycle_said["replies"] = []
+_said["replies"] = []
 m5e = build(tempfile.mkdtemp())
 m5e.h.path = "/?update=refused"
 m5e.h._page_status()

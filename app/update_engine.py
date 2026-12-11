@@ -3436,7 +3436,9 @@ class UpdateEngine:
                                 text=self._restart_group_dependents(
                                     u["name"], deps, checker,
                                     max_wait=wait_s)))
-                elif cur_group:
+                elif cur_group and not getattr(msg, "reported", False):
+                    # A container that is only reported was not touched: it
+                    # aborts nothing and its dependents are not restarted.
                     # Failure aborts the remainder of this group. If the failed
                     # container is a restart_dependents head, its dependents'
                     # namespace was torn down when it stopped and the rollback

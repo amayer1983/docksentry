@@ -646,6 +646,26 @@ if endpoint_guard is not None:
     checks["rules: one listing per host and minute"] = _ps() == 1
     eg.carriers(hh, now=time.monotonic() + eg.TTL_SECONDS + 1)
     checks["rules: …and a fresh one after that"] = _ps() == 2
+    # A lookup that itself takes longer than the TTL is stamped when it is
+    # in, not when it started: the next check right after is cached.
+    hh = srv30()
+    _clock = [1000.0]
+    _run2 = hh.run
+    def _slow(args, timeout=None, **k):                  # noqa: E306
+        _clock[0] += 40.0
+        return _run2(args, timeout, **k)
+    hh.run = _slow
+    _real_eg_time = eg.time
+    eg.time = types.SimpleNamespace(monotonic=lambda: _clock[0])
+    try:
+        eg.carriers(hh)
+        _n1 = len(hh.calls)
+        eg.carriers(hh)
+        _n2 = len(hh.calls)
+    finally:
+        eg.time = _real_eg_time
+    checks["rules: a lookup longer than the TTL is cached from when it ended"] = (
+        _n1 > 0 and _n2 == _n1)
     hh = srv30()
     hh.c["socket-proxy"]["state"] = "exited"   # the door is shut
     checks["rules: a host that does not answer decides nothing"] = (
@@ -1275,6 +1295,28 @@ checks["Update all: no failure card goes out for the carrier"] = (
     cards == ["web"])
 checks["Update all: the carrier was never stopped"] = (
     h.changed("socket-proxy") == [])
+checks["reported: the line names the container and its host"] = (
+    str(line).startswith("`socket-proxy` @srv30: "))
+# In a group the carrier aborts nothing: the next member is updated and no
+# dependent is restarted for it.
+_dep = []
+eng._restart_group_dependents = lambda *a, **k: _dep.append(a) or ""
+eng.hosts.is_multi = False       # the raw store, so the group is seen
+eng.store.get_groups = lambda: {"g": {
+    "containers": ["socket-proxy", "web"], "restart_dependents": True,
+    "wait_seconds": 0}}
+with quiet():
+    try:
+        res_g, _, _ = eng._process_update_batch(
+            [{"name": "socket-proxy", "image": "x:1", "host": "srv30"},
+             {"name": "web", "image": "nginx:1.25", "host": "srv30"}],
+            _wrap, auto=False)
+    except Exception as e:                           # noqa: BLE001
+        res_g = [f"raised {type(e).__name__}: {e}"]
+checks["reported in a group: the next member is not skipped"] = (
+    UR.count(res_g).get(UR.UPDATED) == 1
+    and not any("aborted" in str(x) for x in res_g))
+checks["reported in a group: no dependent is restarted for it"] = _dep == []
 
 if _old_env is not None:
     os.environ["DOCKER_HOST"] = _old_env
