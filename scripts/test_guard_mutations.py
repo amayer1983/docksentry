@@ -3042,12 +3042,11 @@ GUARDED = [
      "            bot.send_message(text, auto=True)",
      "test_weekly_report_channels.py"),
 
-    ("leftover _old containers are named on the Status page, with the "
-     "command to remove them",
-     "app/web_ui.py",
-     '<pre>docker rm {_e(" ".join(leftovers))}</pre>\n',
-     "",
-     "test_leftover_not_during_update.py"),
+    ('leftover _old containers are named on the Status page, with the command to remove them',
+     'app/web_ui.py',
+     '<pre>docker rm {_e(_sep.join(_rest))}</pre>\n',
+     '',
+     'test_leftover_not_during_update.py'),
 
     ("…and rendering that page removes none of them",
      "app/web_ui.py",
@@ -3742,11 +3741,12 @@ GUARDED = [
      "                        if (false) { location.href = r.url; return; }\n",
      "test_v2_endpoints.py"),
 
-    ("the V2 page shows the update banner the table shows",
-     "app/web_ui.py",
-     "                                 banner=self._update_banner(t)),\n",
+    ('the V2 page shows the update banner the table shows',
+     'app/web_ui.py',
+     '                                 banner=(self._update_banner(t)\n'
+     '                                         + _left + _major)),\n',
      '                                 banner=""),\n',
-     "test_v2_endpoints.py"),
+     'test_v2_endpoints.py'),
 
     ("…and the V2 shell puts it above the list",
      "app/web_v2.py",
@@ -15152,8 +15152,8 @@ GUARDED = [
      'test_dead_host_everywhere.py'),
     ('…and the both-names sentence in every language',
      'app/lang/ja.json',
-     '  "recovery_kept_both": "⚠️ `{name}` の更新はホストが応答しなくなった時点で途切れ、現在はコンテナと `{old}` の両方があります — 新しい方は一度も起動していない可能性があります。どちらを残すか確認してください。`{name}` の次回の更新で `{old}` は削除されるので、そちらを残す場合は先に名前を変更してください。",\n',
-     '  "recovery_kept_both": "⚠️ `{name}` の更新はホストが応答しなくなった時点で途切れ、現在はコンテナの両方があります — 新しい方は一度も起動していない可能性があります。どちらを残すか確認してください。`{name}` の次回の更新で 古い方は削除されるので、そちらを残す場合は先に名前を変更してください。",\n',
+     '  "recovery_kept_both": "⚠️ `{name}` の更新はホストが応答しなくなった時点で途切れ、現在はコンテナと `{old}` の両方があります — 新しい方は一度も起動していない可能性があります。どちらを残すか確認してください。`{old}` は自分で削除するまで残り、残っている間は `{name}` の更新は止まります。",\n',
+     '  "recovery_kept_both": "⚠️ `{name}` の更新はホストが応答しなくなった時点で途切れ、現在はコンテナと 古い方 の両方があります — 新しい方は一度も起動していない可能性があります。どちらを残すか確認してください。古い方 は自分で削除するまで残り、残っている間は `{name}` の更新は止まります。",\n',
      'test_dead_host_everywhere.py'),
     # F1 Nachtrag: the kept note as a matrix. Wherever the link drops, the
     # next start keeps what the update message promised; a note goes in
@@ -15938,9 +15938,9 @@ GUARDED = [
      '                    and webauth.username_matches(user, want_user)\n'
      '                    and pw == current)):\n',
      'test_web_login.py'),
-    ("the leftover card offers the docker rm command",
+    ('the leftover card offers the docker rm command',
      'app/web_ui.py',
-     '<pre>docker rm {_e(" ".join(leftovers))}</pre>\n',
+     '<pre>docker rm {_e(_sep.join(_rest))}</pre>\n',
      '',
      'test_leftover_backups.py'),
     ("a confirmation table is swept by the deadline the caller gives",
@@ -16246,12 +16246,15 @@ GUARDED = [
      '        held = self._kept_backup(name, old_name)\n'
      '        if False:\n',
      'test_rollback_flap.py'),
-    ("…only while the note is younger than a day",
+    ('A1: a kept note holds its <name>_old at any age, not for a day only',
      'app/update_checker.py',
+     '        if not isinstance(rec, dict):\n'
+     '            return ""\n'
+     '        cid = str(rec.get("id") or "")\n',
      '        if not isinstance(rec, dict) or (\n'
-     '                note_age(rec) > INFLIGHT_TRUST_SECONDS):\n',
-     '        if not isinstance(rec, dict) or (\n'
-     '                False):\n',
+     '                float(rec.get("ts") or 0) < time.time() - 86400):\n'
+     '            return ""\n'
+     '        cid = str(rec.get("id") or "")\n',
      'test_rollback_flap.py'),
     ("…and where the host does not say what <name>_old is, it stays too",
      'app/update_checker.py',
@@ -16923,23 +16926,23 @@ GUARDED = [
      'test_rollback_flap.py'),
     ('followup F8: en recovery_old_beside says the next update removes it, not that it stays',
      'app/lang/en.json',
+     '  "recovery_old_beside": "`{old}`, the container from before an earlier update, is still there beside it. It stays until you remove it yourself, and updates of `{name}` stop while it is there.",\n',
      '  "recovery_old_beside": "`{old}`, the container from before an earlier update, is still there beside it. The next update of `{name}` removes it — rename it first if you want to keep it.",\n',
-     '  "recovery_old_beside": "`{old}`, the container from before an earlier update, is still there beside it and stays as it is. Check whether to keep it.",\n',
      'test_selfupdate_window.py'),
     ('…en recovery_kept_running_beside too',
      'app/lang/en.json',
+     '  "recovery_kept_running_beside": "⚠️ An update to `{name}` was cut off when its host stopped answering; the container is running. `{old}`, the one from before an earlier update, is still there beside it. It stays until you remove it yourself, and updates of `{name}` stop while it is there.",\n',
      '  "recovery_kept_running_beside": "⚠️ An update to `{name}` was cut off when its host stopped answering; the container is running. `{old}`, the one from before an earlier update, is still there beside it. The next update of `{name}` removes it — rename it first if you want to keep it.",\n',
-     '  "recovery_kept_running_beside": "⚠️ An update to `{name}` was cut off when its host stopped answering; the container is running. `{old}`, the one from before an earlier update, is still there beside it and stays as it is. Check whether to keep it.",\n',
      'test_selfupdate_window.py'),
     ('…en recovery_kept_both too',
      'app/lang/en.json',
+     '  "recovery_kept_both": "⚠️ An update to `{name}` was cut off when its host stopped answering, and now both the container and `{old}` are there — the new one may never have started. Check which one to keep. `{old}` stays until you remove it yourself, and updates of `{name}` stop while it is there.",\n',
      '  "recovery_kept_both": "⚠️ An update to `{name}` was cut off when its host stopped answering, and now both the container and `{old}` are there — the new one may never have started. Check which one to keep: the next update of `{name}` removes `{old}`, so rename it first if that is the one.",\n',
-     '  "recovery_kept_both": "⚠️ An update to `{name}` was cut off when its host stopped answering, and now both the container and `{old}` are there. Both stay as they are — the new one may never have started. Check which one to keep and remove the other.",\n',
      'test_selfupdate_window.py'),
     ('…en recovery_rollback_unfinished too',
      'app/lang/en.json',
+     '  "recovery_rollback_unfinished": "⚠️ An update to `{name}` failed and its rollback did not finish. Both the new container and `{old}`, the one from before the update, are there. Check which one to keep. `{old}` stays until you remove it yourself, and updates of `{name}` stop while it is there.",\n',
      '  "recovery_rollback_unfinished": "⚠️ An update to `{name}` failed and its rollback did not finish. Both the new container and `{old}`, the one from before the update, are there. Check which one to keep: the next update of `{name}` removes `{old}`, so rename it first if that is the one.",\n',
-     '  "recovery_rollback_unfinished": "⚠️ An update to `{name}` failed and its rollback did not finish. Both the new container and `{old}`, the one from before the update, are there and stay as they are. Check which one to keep and remove the other.",\n',
      'test_selfupdate_window.py'),
     ('should-fix batch to 3610468: the headless Web UI button is somebody asking',
      'app/web_ui.py',
@@ -17082,16 +17085,6 @@ GUARDED = [
      '            if back or not renamed:\n',
      '            if back:\n',
      'test_rollback_flap.py'),
-    ('F9 P12: the hold on a kept <name>_old lasts the day, not an hour',
-     'app/update_checker.py',
-     '                note_age(rec) > INFLIGHT_TRUST_SECONDS):\n',
-     '                note_age(rec) > 3600):\n',
-     'test_rollback_flap.py'),
-    ('…nor a minute',
-     'app/update_checker.py',
-     '                note_age(rec) > INFLIGHT_TRUST_SECONDS):\n',
-     '                note_age(rec) > 60):\n',
-     'test_rollback_flap.py'),
     ('F9 P19: a look the link refused after the rollback\'s start is "not known"',
      'app/update_checker.py',
      '        if getattr(r, "returncode", 1) != 0:\n'
@@ -17121,7 +17114,7 @@ GUARDED = [
      'test_rollback_flap.py'),
     ('…said in every language (de)',
      'app/lang/de.json',
-     '  "recovery_new_not_running": "⚠️ Ein Update von `{name}` brach ab, während es auf den neuen Container wartete, und der neue bleibt nicht oben. Er und `{old}`, der von vor dem Update, sind beide da. Bitte prüfen, welcher bleiben soll: das nächste Update von `{name}` räumt `{old}` weg, also vorher umbenennen, wenn es der ist.",\n',
+     '  "recovery_new_not_running": "⚠️ Ein Update von `{name}` brach ab, während es auf den neuen Container wartete, und der neue bleibt nicht oben. Er und `{old}`, der von vor dem Update, sind beide da. Bitte prüfen, welcher bleiben soll. `{old}` bleibt, bis du es selbst entfernst, und Updates von `{name}` halten an, solange es da ist.",\n',
      '',
      'test_rollback_flap.py'),
     ('F9 P03: the sentence in every language (de)',
@@ -18893,37 +18886,38 @@ GUARDED = [
      '  "web_kept_old_title": "Behaltene Update-Sicherungen",\n',
      '  "web_kept_old_title": "Kept update backups",\n',
      'test_leftover_kept_originals.py'),
-    ("B1: the start remembers web_old where it names it beside a running web",
+    ('B1: the start remembers web_old where it names it beside a running web',
      'app/recovery.py',
-     '                    return said\n                _said_both(config, host, name, old_name)\n',
-     '                    return said\n',
+     '                _said_both(config, host, name, old_name)\n'
+     '                said = _kept_alone(',
+     '                said = _kept_alone(',
      'test_leftover_kept_originals.py'),
-    ("B1: …where it names both from a carried note",
+    ('B1: …where it names both from a carried note',
      'app/recovery.py',
-     "                        f\"{_t('recovery_old_beside', name=label, old=old_name)}\")\n"
-     "            clear_inflight(config, host, path)\n"
-     "            _said_both(config, host, name, old_name)\n",
-     "                        f\"{_t('recovery_old_beside', name=label, old=old_name)}\")\n"
-     "            clear_inflight(config, host, path)\n",
+     '                        f"{_t(\'recovery_old_beside\', name=label, old=old_name)}")\n'
+     '            _said_then_clear(config, host, path, name, old_name)\n',
+     '                        f"{_t(\'recovery_old_beside\', name=label, old=old_name)}")\n'
+     '            clear_inflight(config, host, path)\n',
      'test_leftover_kept_originals.py'),
-    ("B1: …where a rollback did not finish",
+    ('B1: …where a rollback did not finish',
      'app/recovery.py',
-     '            _said_both(config, host, name, old_name)\n'
+     '            _said_then_clear(config, host, path, name, old_name)\n'
      '            return _t("recovery_rollback_unfinished", name=label,\n',
+     '            clear_inflight(config, host, path)\n'
      '            return _t("recovery_rollback_unfinished", name=label,\n',
      'test_leftover_kept_originals.py'),
-    ("B1: …where the host stopped answering mid-update (kept_both)",
+    ('B1: …where the host stopped answering mid-update (kept_both)',
      'app/recovery.py',
      '            # drops the link). Both stay; the user picks.\n'
-     '            clear_inflight(config, host, path)\n'
-     '            _said_both(config, host, name, old_name)\n',
+     '            _said_then_clear(config, host, path, name, old_name)\n',
      '            # drops the link). Both stay; the user picks.\n'
      '            clear_inflight(config, host, path)\n',
      'test_leftover_kept_originals.py'),
-    ("B1: …where the new container does not stay up",
+    ('B1: …where the new container does not stay up',
      'app/recovery.py',
-     '                    _said_both(config, host, name, old_name)\n'
+     '                    _said_then_clear(config, host, path, name, old_name)\n'
      '                    return _t("recovery_new_not_running", name=label,\n',
+     '                    clear_inflight(config, host, path)\n'
      '                    return _t("recovery_new_not_running", name=label,\n',
      'test_leftover_kept_originals.py'),
     ("B1: what the start remembered counts only for its own host and name",
@@ -18932,9 +18926,11 @@ GUARDED = [
      '            (rec.get("host") or "local") != (host or "local")):\n',
      '    if not isinstance(rec, dict):\n',
      'test_leftover_kept_originals.py'),
-    ("B1: an update of web that ends with web running forgets it",
+    ('B1: an update of web that ends with web running forgets it',
      'app/update_checker.py',
+     '                return\n'
      '            drop_said(self.config, host, name)\n',
+     '                return\n'
      '            pass\n',
      'test_leftover_kept_originals.py'),
     ("B1: a host's journal the start left for the next start holds its <name>_old too",
@@ -19621,6 +19617,105 @@ GUARDED = [
      "'<span class=\"v2-pending\">' + esc(r.update_label || L.pending) + '</span>' +",
      "esc(L.pending) // esc(r.update_label || L.pending) + '</span>' +",
      'test_web_update_badge.py'),
+    # ── A1 (beta.2): a kept original stays kept ──
+    ('A1: an update leaves the <name>_old a start named beside <name> where it is',
+     'app/update_checker.py',
+     '        if not said or said != old_name:\n'
+     '            return ""\n',
+     '        if True:\n'
+     '            return ""\n',
+     'test_rollback_flap.py'),
+    ('A1: …and the hold forgets what the start remembered once the host says <name>_old is gone',
+     'app/update_checker.py',
+     '        if self._probe_id(old_name) == "":\n'
+     '            drop_said(self.config, host, name)\n'
+     '            return ""\n',
+     '        if self._probe_id(old_name) == "":\n'
+     '            return ""\n',
+     'test_rollback_flap.py'),
+    ('A1: …where the host does not say whether <name>_old is there, it stays',
+     'app/update_checker.py',
+     '        if self._probe_id(old_name) == "":\n'
+     '            drop_said(',
+     '        if self._probe_id(old_name) in ("", None):\n'
+     '            drop_said(',
+     'test_rollback_flap.py'),
+    ('A1: the hold on a kept note gives the command to remove it by hand',
+     'app/update_checker.py',
+     '            return f"{why}\\n{self._rm_by_hand(old_name, host)}"\n',
+     '            return why\n',
+     'test_rollback_flap.py'),
+    ('A1: …and so does the hold on what a start named',
+     'app/update_checker.py',
+     '                f"{self._rm_by_hand(old_name, host)}")\n',
+     '                f"")\n',
+     'test_rollback_flap.py'),
+    ('A1: …naming the host where the container is on another one',
+     'app/update_checker.py',
+     '        if host and host != LOCAL_HOST:\n',
+     '        if False:\n',
+     'test_rollback_flap.py'),
+    ('A1: the start writes what it names before it drops the note',
+     'app/recovery.py',
+     '    if _said_both(config, host, name, old_name):\n'
+     '        clear_inflight(config, host, path)\n'
+     '        return True\n',
+     '    clear_inflight(config, host, path)\n'
+     '    if _said_both(config, host, name, old_name):\n'
+     '        return True\n',
+     'test_leftover_kept_originals.py'),
+    ('A1: …and keeps the note where that write failed',
+     'app/recovery.py',
+     '    if _said_both(config, host, name, old_name):\n'
+     '        clear_inflight(config, host, path)\n'
+     '        return True\n',
+     '    _said_both(config, host, name, old_name)\n'
+     '    clear_inflight(config, host, path)\n'
+     '    if True:\n'
+     '        return True\n',
+     'test_leftover_kept_originals.py'),
+    ('A1: …and takes the marker back where the note stays for the next start',
+     'app/recovery.py',
+     '                    drop_said(config, host, name)\n'
+     '                    return said\n',
+     '                    return said\n',
+     'test_leftover_kept_originals.py'),
+    ('A1: the marker file is one per host and container, not per file name',
+     'app/recovery.py',
+     '                        f"{safe(name)}.{pair}.json")\n',
+     '                        f"{safe(name)}.json")\n',
+     'test_leftover_kept_originals.py'),
+    ('A1: a name kept on one host and left over on another carries its host in the command',
+     'app/web_ui.py',
+     '            _marked = sorted({(n, h) for n, h in _left_at\n'
+     '                              if n in kept_bare})\n',
+     '            _marked = []\n',
+     'test_leftover_kept_originals.py'),
+    ('A1: …and is not in the plain command as well',
+     'app/web_ui.py',
+     '            leftovers = [n for n in leftovers if n not in kept_bare]\n',
+     '            leftovers = list(leftovers)\n',
+     'test_leftover_kept_originals.py'),
+    ('A1: the list view shows the leftover and kept cards',
+     'app/web_ui.py',
+     '                                         + _left + _major)),\n',
+     '                                         + _major)),\n',
+     'test_leftover_kept_originals.py'),
+    ('A1: …and the major-update card',
+     'app/web_ui.py',
+     '                                         + _left + _major)),\n',
+     '                                         + _left)),\n',
+     'test_leftover_kept_originals.py'),
+    ("A1: the hold's command line is in every language (de)",
+     'app/lang/de.json',
+     '  "upd_kept_rm_hint": "Wenn du geprüft hast, welches bleiben soll, entferne es selbst: `{cmd}`",\n',
+     '  "upd_kept_rm_hint": "Wenn du geprüft hast, welches bleiben soll, entferne es selbst: (Befehl)",\n',
+     'test_rollback_flap.py'),
+    ("A1: …and the hold's sentence for what a start named (ja)",
+     'app/lang/ja.json',
+     '  "upd_kept_original": "`{old}` は `{name}` の以前の更新が開始した元のコンテナで、Docksentry の起動時に `{name}` の隣にあると伝えた後、保持されています。まだ残っているため、今回の更新は何にも触れる前に停止しました",\n',
+     '  "upd_kept_original": "古い方 は `{name}` の以前の更新が開始した元のコンテナで、Docksentry の起動時に `{name}` の隣にあると伝えた後、保持されています。まだ残っているため、今回の更新は何にも触れる前に停止しました",\n',
+     'test_rollback_flap.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

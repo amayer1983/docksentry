@@ -969,6 +969,14 @@ TOUCH = ("stop", "kill", "rm", "rename", "run", "start")
 UNFINISHED = en("recovery_rollback_unfinished", name="web @nas",
                 old="web_old")
 
+# A later update that gets past the hold on a note: since the hold lasts
+# at any age (A1), only the start's branches that read what such an
+# update carried over are still reached this way, so the tests below
+# switch the hold off to build that note, and the real update is shown
+# held in A1.
+NO_HOLD = lambda c: setattr(c, "_kept_backup",           # noqa: E731
+                            lambda n, o: "")
+
 # ── 2d. A later update and the backup an earlier one kept ───────────────
 # The review of 303e4ee, measured with its probe (scratchpad
 # f7rev/probes/twice.py) and the real `_update_standalone` twice: the
@@ -1035,10 +1043,7 @@ for _second, _cuts, _refuse in (
 for label, pre, age, stale in (
         ("no kept note, an older `web_old` from some earlier run", None, 0,
          True),
-        # As decided: the note holds the backup for a day, as long as the
-        # start would still act on it (`INFLIGHT_TRUST_SECONDS`).
-        ("a kept note older than a day that names it", {"id": STALE},
-         recovery.INFLIGHT_TRUST_SECONDS + 3600, True),
+        # A note that names it holds it at any age (A1, below).
         ("a kept note that names another container (cut at the stop)",
          {"id": ORIG, "ran": True, "rename_sent": False}, 0, True),
         ("a kept note without an Id that says its update sent no rename",
@@ -1143,7 +1148,7 @@ for how, cuts in (
         d = Flaky()
         d.state = {"web_old": ["exited", ORIG], "web": ["exited", NEW]}
         d.cuts = dict(cuts)
-        _ok, _msg = update_on(d, data)
+        _ok, _msg = update_on(d, data, patch=NO_HOLD)
         _note = read_kept(data)
         d.cuts.clear()
         _said = start_on(d, data)
@@ -1165,7 +1170,7 @@ try:
     d = Flaky()
     d.state = {"web_old": ["exited", ORIG], "web": ["exited", NEW]}
     d.cuts = {("stop", "web"): "lost", ("kill", "web"): "lost"}
-    update_on(d, data)
+    update_on(d, data, patch=NO_HOLD)
     d.cuts.clear()
     del d.calls[:]
     _ok, _msg = update_on(d, data)
@@ -1191,7 +1196,7 @@ try:
     for _ in range(2):
         age_kept(data, 2 * recovery.INFLIGHT_TRUST_SECONDS)
         d.cuts = {("stop", "web"): "lost", ("kill", "web"): "lost"}
-        update_on(d, data)
+        update_on(d, data, patch=NO_HOLD)
     _note = read_kept(data)
     d.cuts.clear()
     _said = start_on(d, data)
@@ -1235,7 +1240,7 @@ for how, cuts, refuse, said in (
         d = Flaky()
         d.state = {"web_old": ["exited", ORIG], "web": ["running", NEW]}
         d.cuts = dict(cuts)
-        _ok, _msg = update_on(d, data)
+        _ok, _msg = update_on(d, data, patch=NO_HOLD)
         _note = read_kept(data)
         d.cuts.clear()
         d.refuse = set(refuse)
@@ -1263,7 +1268,7 @@ try:
     d = Flaky()
     d.state = {"web_old": ["exited", ORIG], "web": ["running", NEW]}
     d.cuts = {("stop", "web"): "reply", ("kill", "web"): "reply"}
-    update_on(d, data)
+    update_on(d, data, patch=NO_HOLD)
     d.cuts = {("start", "web"): "reply"}
     _said = start_on(d, data)
     _kept = bool(notes(data))
@@ -1289,7 +1294,7 @@ try:
     d = Flaky()
     d.state = {"web_old": ["exited", ORIG], "web": ["exited", NEW]}
     d.cuts = {("stop", "web"): "lost", ("kill", "web"): "lost"}
-    update_on(d, data)
+    update_on(d, data, patch=NO_HOLD)
     _note = read_kept(data)
     d.cuts.clear()
     d.state["web"][0] = "running"
@@ -1328,7 +1333,7 @@ for how, setup, said_want in (
             age_kept(data, 2 * recovery.INFLIGHT_TRUST_SECONDS)
             d.state = {"web_old": ["exited", ORIG], "web": ["running", NEW]}
         d.cuts = {("stop", "web"): "reply", ("kill", "web"): "reply"}
-        update_on(d, data)
+        update_on(d, data, patch=NO_HOLD)
         d.cuts = {("start", "web"): "reply255"}
         _said = start_on(d, data)
         _runs_now = d.runs(NEW if setup == "beside" else ORIG)
@@ -2914,6 +2919,152 @@ try:
 finally:
     shutil.rmtree(data, ignore_errors=True)
 
+# ── A1. A kept original stays kept ─────────────────────────────────────
+# Decision of 11.12.2026: an update of `web` that finds a `web_old` which
+# is a kept original — a kept note names it (at any age), or the start
+# said "both" for it and remembered that (`recovery.said_original`) —
+# leaves it where it is, says so with the command to remove it by hand,
+# and stops before touching anything. Only a person removes it. Measured
+# on 974813e: the start's `recovery_kept_both` drops the note, the next
+# update of `web` then ran `rm -f web_old` without a word.
+CFG_A1 = lambda data: types.SimpleNamespace(            # noqa: E731
+    inflight_file=os.path.join(data, "update_inflight.json"))
+RM_HAND = "docker rm web_old"
+
+
+def said_both(data):
+    """What a start leaves after it said "both there" for web / web_old
+    on nas: the marker, no note."""
+    recovery._said_both(CFG_A1(data), "nas", "web", "web_old")
+
+
+def held_check(label, run, data, d):
+    _n = len(d.calls)
+    _ok, _msg = run(d, data)
+    _msg = str(_msg)
+    _touched = [k for k in d.calls[_n:] if k[0] in TOUCH]
+    check(f"{label}: stopped before touching anything",
+          _ok is False and not _touched and d.where(STALE) == ["web_old"]
+          and d.runs(ORIG) == ["web"],
+          f"ok {_ok}, touched {_touched}, names {sorted(d.state)}, "
+          f"msg {_msg!r}")
+    check(f"{label}: says the kept original is there and how to remove "
+          f"it by hand, once",
+          "`web_old`" in _msg and _msg.count(RM_HAND) == 1
+          and "@nas" in _msg and "rolled back" not in _msg,
+          f"msg {_msg!r}")
+    return _ok, _msg
+
+
+for _how, _run in (("an update", update_on),
+                   ("a dependent recreate", lambda d, data: (
+                       setattr(d, "data", data), dependent_on(d))[1])):
+    # the start said both, and nothing is left but the marker
+    data = tempfile.mkdtemp(prefix="a1-said-")
+    try:
+        said_both(data)
+        d = Flaky(stale=True)
+        held_check(f"{_how}, the start said web and web_old are both "
+                   f"there, its note gone", _run, data, d)
+        check(f"{_how}: …the marker stays while web_old is there",
+              recovery.said_original(CFG_A1(data), "nas", "web") == "web_old")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+    # the host does not say what web_old is: it stays too
+    data = tempfile.mkdtemp(prefix="a1-said-quiet-")
+    try:
+        said_both(data)
+        d = Flaky({("inspect", "web_old"): "lost"}, stale=True)
+        held_check(f"{_how}, the marker, the host quiet about web_old",
+                   _run, data, d)
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+    # a note, any age
+    data = tempfile.mkdtemp(prefix="a1-oldnote-")
+    try:
+        kept_note(data, id=STALE)
+        age_kept(data, 30 * recovery.INFLIGHT_TRUST_SECONDS)
+        d = Flaky(stale=True)
+        held_check(f"{_how}, a kept note thirty days old that names it",
+                   _run, data, d)
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+    # a person removed it: the update goes through, the marker is gone
+    data = tempfile.mkdtemp(prefix="a1-removed-")
+    try:
+        said_both(data)
+        d = Flaky()
+        _ok, _msg = _run(d, data)
+        check(f"{_how}: web_old removed by hand, the update goes through "
+              f"and forgets the marker",
+              _ok is True
+              and recovery.said_original(CFG_A1(data), "nas", "web") == "",
+              f"ok {_ok}, msg {str(_msg)!r}, marker "
+              f"{recovery.said_original(CFG_A1(data), 'nas', 'web')!r}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+    # the other direction: a leftover nothing points to is cleared as before
+    data = tempfile.mkdtemp(prefix="a1-leftover-")
+    try:
+        d = Flaky(stale=True)
+        _ok, _msg = _run(d, data)
+        check(f"{_how}: an ordinary leftover web_old (no note, no marker) "
+              f"is still cleared and the update goes through",
+              _ok is True and d.where(STALE) == []
+              and ("rm", "web_old") in d.calls,
+              f"ok {_ok}, msg {str(_msg)!r}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+    # a marker for another container or host holds nothing here
+    data = tempfile.mkdtemp(prefix="a1-other-")
+    try:
+        recovery._said_both(CFG_A1(data), "other", "web", "web_old")
+        recovery._said_both(CFG_A1(data), "nas", "db", "db_old")
+        d = Flaky(stale=True)
+        _ok, _msg = _run(d, data)
+        check(f"{_how}: a marker for another host, or another container, "
+              f"holds nothing", _ok is True and d.where(STALE) == [],
+              f"ok {_ok}, msg {str(_msg)!r}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+    # a note whose Id is another container's: cleared as before, any age
+    data = tempfile.mkdtemp(prefix="a1-otherid-")
+    try:
+        kept_note(data, id=ORIG)
+        age_kept(data, 30 * recovery.INFLIGHT_TRUST_SECONDS)
+        d = Flaky(stale=True)
+        _ok, _msg = _run(d, data)
+        check(f"{_how}: an old note whose Id is not web_old's holds nothing",
+              _ok is True and d.where(STALE) == [], f"ok {_ok}")
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+# …and the hold itself forgets a marker whose web_old is gone, even where
+# nothing else would (the end of an update drops it as well, so that is
+# switched off here).
+data = tempfile.mkdtemp(prefix="a1-gone-")
+try:
+    said_both(data)
+    d = Flaky()
+    update_on(d, data, patch=lambda c: setattr(
+        c, "_drop_kept", lambda *a, **k: None))
+    check("the hold forgets the marker once the host says web_old is gone",
+          recovery.said_original(CFG_A1(data), "nas", "web") == "")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
+# The note's own wording gives the command too.
+data = tempfile.mkdtemp(prefix="a1-note-words-")
+try:
+    kept_note(data, id=STALE)
+    d = Flaky(stale=True)
+    _ok, _msg = update_on(d, data)
+    check("a kept note holds as before and gives the command to remove it "
+          "by hand", _ok is False and str(_msg).count(RM_HAND) == 1
+          and str(_msg).startswith("Not updated:"), f"msg {str(_msg)!r}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
 # Every language says it, with the same placeholders as English.
 import re                                                   # noqa: E402
 _langs = sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
@@ -2925,7 +3076,9 @@ for key in ("recovery_restored_not_started",
             "recovery_old_beside",
             "recovery_kept_running_beside",
             "recovery_new_not_running",
-            "update_note_unwritable"):
+            "update_note_unwritable",
+            "upd_kept_original",
+            "upd_kept_rm_hint"):
     _en = json.load(open(os.path.join(APP, "lang", "en.json"),
                          encoding="utf-8")).get(key, "")
     _want = sorted(re.findall(r"\{\w+\}", _en))

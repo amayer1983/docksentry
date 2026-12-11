@@ -1440,7 +1440,13 @@ for _age, _want, _how in (
 # This stand-in has no Ids, so no note here carries one; the same cell
 # with real Ids, where only the carried `backup_id` tells the two apart,
 # is in test_rollback_flap.py (review of 3a7ffd0).
-_d, _data, _u = later(("run", "created"), ("stop", "lost"), age=2 * DAY)
+# The later update gets past the note only with the hold switched off:
+# since A1 an update leaves a kept `web_old` alone at any age (the real
+# update is shown held in test_rollback_flap.py), and this builds the
+# note such an update would carry over, for the start to read.
+_d, _data, _u = later(("run", "created"), ("stop", "lost"), age=2 * DAY,
+                      tweak=lambda c: setattr(c, "_kept_backup",
+                                              lambda n, o: ""))
 try:
     _said = start_on(_d, _data)
     check("both names there, the note two days old, a later update cut at "

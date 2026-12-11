@@ -22,6 +22,7 @@ v2.0.0 every successful start records its version, so a state file with no
 exit marker beside it is a hard kill, provably.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -81,14 +82,20 @@ def said_path(config, host, name):
         return ""
     safe = lambda v: "".join(                               # noqa: E731
         c if c.isalnum() or c in "-_." else "_" for c in str(v))
+    # The two parts joined by a dot read the same for host `nas` with
+    # `lan.web` and host `nas.lan` with `web`, and `safe` maps different
+    # characters to one: the digest of the exact pair keeps them apart.
+    # (Measured: both pairs gave `said_original.nas.lan.web.json`.)
+    pair = hashlib.sha1(
+        f"{host or 'local'}\0{name}".encode("utf-8")).hexdigest()[:10]
     return os.path.join(os.path.dirname(path) or ".",
                         f"said_original.{safe(host or 'local')}."
-                        f"{safe(name)}.json")
+                        f"{safe(name)}.{pair}.json")
 
 
 def _said_both(config, host, name, old_name):
-    """Remember that this start named `old_name` beside `name` and
-    dropped the note. Never raises.
+    """Remember that this start named `old_name` beside `name` and is
+    about to drop the note. Never raises; True where it is on disk.
 
     The note was the only thing that said `old_name` is an original and
     not debris, and the start drops it once it has said so (the hold
@@ -105,9 +112,26 @@ def _said_both(config, host, name, old_name):
         atomic_write_json(said_path(config, host, name),
                           {"host": host or "local", "name": name,
                            "old_name": old_name, "ts": time.time()})
+        return True
     except Exception as e:                                  # noqa: BLE001
         print(f"Recovery: could not remember {old_name} beside {name} "
               f"(non-fatal): {e}")
+        return False
+
+
+def _said_then_clear(config, host, path, name, old_name):
+    """`_said_both`, then the note goes: in that order. The note is the
+    other thing that says `old_name` is an original and not debris;
+    cleared first, a write that failed (a full disk) left nothing, and
+    the Status page offered `docker rm` for what may be the only copy
+    that worked (audit of beta.2, read from the code, then forced with a
+    write that raises). Where the marker cannot be written the note
+    stays, and the next start says it again."""
+    if _said_both(config, host, name, old_name):
+        clear_inflight(config, host, path)
+        return True
+    print(f"Recovery: the note for {name} stays for the next start")
+    return False
 
 
 def said_original(config, host, name):
@@ -350,19 +374,23 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             # with `old_name` named beside it, since the earlier note
             # that would have named it was carried into this one.
             if rec.get("ran") is True or _runs(backend, name) is True:
+                # Written before `_kept_alone` clears the note, like the
+                # others; kept only where the note went. (Where the write
+                # failed, `_kept_alone` still clears: it starts `name`,
+                # which matters more, and is not changed here.)
+                _said_both(config, host, name, old_name)
                 said = _kept_alone(config, backend, rec, age, label, _t,
                                    host, path)
                 if read_inflight(config, host, path):
                     # The note stays (no answer); the next start says it.
+                    drop_said(config, host, name)
                     return said
-                _said_both(config, host, name, old_name)
                 if not said:
                     return _t("recovery_kept_running_beside", name=label,
                               old=old_name)
                 return (f"{said} "
                         f"{_t('recovery_old_beside', name=label, old=old_name)}")
-            clear_inflight(config, host, path)
-            _said_both(config, host, name, old_name)
+            _said_then_clear(config, host, path, name, old_name)
             return _t("recovery_kept_both", name=label, old=old_name)
 
         if live and backup and path and _is(backend, name, rec.get("id")):
@@ -385,8 +413,7 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             # "cut off when its host stopped answering … the new one may
             # never have started" here (review of 616c382). Both stay;
             # said as it was.
-            clear_inflight(config, host, path)
-            _said_both(config, host, name, old_name)
+            _said_then_clear(config, host, path, name, old_name)
             return _t("recovery_rollback_unfinished", name=label,
                       old=old_name)
 
@@ -399,8 +426,7 @@ def recover_interrupted_update(config, backend, t=None, host=None,
             # that ran. The branch below deleted it without a word (F1
             # review, measured with a stand-in that creates `name` and then
             # drops the link). Both stay; the user picks.
-            clear_inflight(config, host, path)
-            _said_both(config, host, name, old_name)
+            _said_then_clear(config, host, path, name, old_name)
             return _t("recovery_kept_both", name=label, old=old_name)
 
         if live and not backup and path:
@@ -460,8 +486,7 @@ def recover_interrupted_update(config, backend, t=None, host=None,
                     return _t("recovery_host_unreachable", name=label,
                               old=old_name)
                 if not up:
-                    clear_inflight(config, host, path)
-                    _said_both(config, host, name, old_name)
+                    _said_then_clear(config, host, path, name, old_name)
                     return _t("recovery_new_not_running", name=label,
                               old=old_name)
                 backend.rm(old_name, force=True, timeout=30)

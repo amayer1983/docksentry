@@ -5490,6 +5490,165 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'</div>')
             return update_banner
 
+        def _status_cards(self, views, t, multi):
+            """The cards under the update banner: leftover update backups
+            (and the kept ones beside them), and the major updates that
+            wait for a yes. Returns (leftover_banner, major_banner), both
+            "" where there is nothing to say. Both views of the page show
+            them."""
+            from container_store import LOCAL_HOST, host_key
+            major_banner = ""
+            rows_mp = ""
+            for view in views:
+                if view.get("unreachable"):
+                    continue
+                for n, info in (view["major"] or {}).items():
+                    # Same host key as everywhere else — the confirm button
+                    # has to resume the update on the box it was held back
+                    # on, and `_confirm_major_update` splits exactly this.
+                    _mp_key = _e(host_key(view["host"], n))
+                    _mp_tag = (f' <span class="muted">@{_e(view["host"])}</span>'
+                               if multi else "")
+                    rows_mp += f"""<tr>
+<td><span style="color:var(--warn);vertical-align:middle">{_ICONS["alert"]}</span> <code>{_e(n)}</code>{_mp_tag}</td>
+<td><code>{_e(info.get('old_version',''))} → {_e(info.get('new_version',''))}</code></td>
+<td>
+<form method="POST" action="/api/major_confirm" class="inline-form">
+<input type="hidden" name="name" value="{_mp_key}">
+<input type="hidden" name="action" value="confirm">
+<button type="submit" class="btn-sm btn">{t("web_major_confirm")}</button>
+</form>
+<form method="POST" action="/api/major_confirm" class="inline-form" style="margin-left:6px">
+<input type="hidden" name="name" value="{_mp_key}">
+<input type="hidden" name="action" value="reject">
+<button type="submit" class="btn-sm btn-outline">{t("web_major_reject")}</button>
+</form>
+</td>
+</tr>"""
+            # ── leftover update backups ─────────────────────────
+            # Every update renames the running container to
+            # `<name>_old` before creating the replacement, and drops it
+            # once the new one is healthy. A run whose process died in
+            # between left one behind for good: nothing ever removed
+            # them — `cleanup_images` prunes images and
+            # `_prune_old_backups` deletes backup directories on disk.
+            # @LeeNX found three and reasonably concluded his containers
+            # were not updating (#56).
+            #
+            # Fixed going forward, but the ones already lying around are
+            # still there, and they are visible in the table above with
+            # no explanation of what they are. So: say it. Only where
+            # the live container exists too — that is the proof the swap
+            # finished — and only ever as a sentence. Removing a
+            # container we did not create in this run is the user's
+            # call, not ours, which is why this offers a command and not
+            # a button.
+            # Per host, not across them: a `foo_old` on one machine and a
+            # `foo` on another are two unrelated containers, and pairing
+            # them would accuse an innocent one of being our debris.
+            # A `ps -a` per host, because a leftover backup is STOPPED and
+            # the table above lists only what is running — the first
+            # version of this looked for them among the running
+            # containers and could therefore never have found one. One
+            # extra `ps` per host per render; measured at 42 ms against
+            # the demo instance (min 36, max 50 over five runs), on a
+            # page that already shells out several times.
+            # Failure is silent: a host that cannot answer costs its own
+            # notice, not the page.
+            leftovers = []
+            _left_at = []
+            kept_old = []
+            kept_bare = set()
+            own_old = ""
+            for _v in views:
+                _live = {c["name"] for c in (_v.get("containers") or ())}
+                _be = _v.get("backend")
+                if _be is None or not _live:
+                    continue
+                try:
+                    _r = _be.ps(all=True, fmt="{{.Names}}", timeout=10)
+                    if getattr(_r, "returncode", 1) != 0:
+                        continue
+                    _all = {n for n in (_r.stdout or "").split() if n}
+                except Exception:
+                    continue
+                # Per host, and only where the live container is present:
+                # that is the proof the swap finished. A `foo_old` on one
+                # machine and a `foo` on another are unrelated.
+                # …and not while its update is still running. During the
+                # swap BOTH exist — the new container is already up and
+                # the old one is still the rollback copy — so this fired
+                # mid-update and called a live safety net "left behind
+                # from an interrupted update", with a `docker rm` next to
+                # it. Following that advice removes the one thing a
+                # failed update would have fallen back to.
+                _busy = self._updating_now(_v.get("host") or "")
+                _found = [n for n in _all
+                          if n.endswith("_old") and n[:-4] in _live
+                          and n[:-4] not in _busy]
+                # …and not where it is an original an update kept, or our
+                # own version before: `docker rm` there removes what may
+                # be the only copy that worked (`_kept_originals`). Those
+                # are named on a card of their own, without a command.
+                _host = _v.get("host") or LOCAL_HOST
+                _held = self._kept_originals(_host, _found)
+                _own = _v.get("own_name") if _host == LOCAL_HOST else ""
+                for n in _found:
+                    if _own and n == f"{_own}_old":
+                        own_old = n
+                        kept_bare.add(n)
+                    elif n in _held:
+                        kept_old.append(n if _host == LOCAL_HOST
+                                        else f"{n} @{_host}")
+                        kept_bare.add(n)
+                    else:
+                        leftovers.append(n)
+                        _left_at.append((n, _host))
+            leftovers = sorted(set(leftovers))
+            kept_old = sorted(set(kept_old))
+            # The command names no host, so a leftover whose name is a
+            # kept original on another host (`web_old` kept here, a
+            # `web_old` left over on nas) would be read as the kept one:
+            # those carry their host, one command each. Every other name
+            # stays in the one command as before.
+            _marked = sorted({(n, h) for n, h in _left_at
+                              if n in kept_bare})
+            leftovers = [n for n in leftovers if n not in kept_bare]
+
+            leftover_banner = ""
+            if leftovers or _marked:
+                _rest = [" ".join(leftovers)] if leftovers else []
+                _rest += [f"{n}  # @{h}" for n, h in _marked]
+                _sep = chr(10) + "docker rm "
+                leftover_banner = f"""<div class="card card-warn">
+<h2>{_ICONS["alert"]} {t("web_leftover_title")}</h2>
+<p class="card-intro">{t("web_leftover_intro", count=len(leftovers) + len(_marked))}</p>
+<pre>docker rm {_e(_sep.join(_rest))}</pre>
+</div>"""
+            if kept_old or own_old:
+                _kept_p = ""
+                if kept_old:
+                    _intro = t("web_kept_old_intro", count=len(kept_old))
+                    _names = " ".join("<code>" + _e(n) + "</code>"
+                                      for n in kept_old)
+                    _kept_p += (f'<p class="card-intro">{_intro}</p>\n'
+                                f"<p>{_names}</p>\n")
+                if own_old:
+                    _self = t("web_kept_old_self",
+                              name="<code>" + _e(own_old) + "</code>")
+                    _kept_p += f'<p class="card-intro">{_self}</p>\n'
+                leftover_banner += f"""<div class="card card-warn">
+<h2>{_ICONS["alert"]} {t("web_kept_old_title")}</h2>
+{_kept_p}</div>"""
+
+            if rows_mp:
+                major_banner = f"""<div class="card card-warn">
+<h2>{_ICONS["alert"]} {t("web_major_pending_title")}</h2>
+<p class="card-intro">{t("web_major_pending_intro")}</p>
+<div class="table-scroll"><table>{rows_mp}</table></div>
+</div>"""
+            return leftover_banner, major_banner
+
         def _page_status(self):
             from container_store import LOCAL_HOST, host_key
             t = _web_translator(config.language)
@@ -5525,9 +5684,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # The banner the table shows too: the list view's bulk
                 # Update lands here with ?update=… (WB2). It is the only
                 # part the server renders; the rest fills in from JSON.
+                # The leftover, kept and major-update cards too: the list
+                # fills in rows from JSON, and had none of them.
+                _left, _major = self._status_cards(views, t, multi)
                 self._send_html(self._render_page(
                     web_v2.shell(t, _V, config.language,
-                                 banner=self._update_banner(t)),
+                                 banner=(self._update_banner(t)
+                                         + _left + _major)),
                     "status", wide=False))
                 return
 
@@ -5599,142 +5762,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'{_opts}</select>')
                 host_filter_js = self._host_filter_js(t, total_count)
 
-            major_banner = ""
-            rows_mp = ""
-            for view in views:
-                if view.get("unreachable"):
-                    continue
-                for n, info in (view["major"] or {}).items():
-                    # Same host key as everywhere else — the confirm button
-                    # has to resume the update on the box it was held back
-                    # on, and `_confirm_major_update` splits exactly this.
-                    _mp_key = _e(host_key(view["host"], n))
-                    _mp_tag = (f' <span class="muted">@{_e(view["host"])}</span>'
-                               if multi else "")
-                    rows_mp += f"""<tr>
-<td><span style="color:var(--warn);vertical-align:middle">{_ICONS["alert"]}</span> <code>{_e(n)}</code>{_mp_tag}</td>
-<td><code>{_e(info.get('old_version',''))} → {_e(info.get('new_version',''))}</code></td>
-<td>
-<form method="POST" action="/api/major_confirm" class="inline-form">
-<input type="hidden" name="name" value="{_mp_key}">
-<input type="hidden" name="action" value="confirm">
-<button type="submit" class="btn-sm btn">{t("web_major_confirm")}</button>
-</form>
-<form method="POST" action="/api/major_confirm" class="inline-form" style="margin-left:6px">
-<input type="hidden" name="name" value="{_mp_key}">
-<input type="hidden" name="action" value="reject">
-<button type="submit" class="btn-sm btn-outline">{t("web_major_reject")}</button>
-</form>
-</td>
-</tr>"""
-            # ── leftover update backups ─────────────────────────
-            # Every update renames the running container to
-            # `<name>_old` before creating the replacement, and drops it
-            # once the new one is healthy. A run whose process died in
-            # between left one behind for good: nothing ever removed
-            # them — `cleanup_images` prunes images and
-            # `_prune_old_backups` deletes backup directories on disk.
-            # @LeeNX found three and reasonably concluded his containers
-            # were not updating (#56).
-            #
-            # Fixed going forward, but the ones already lying around are
-            # still there, and they are visible in the table above with
-            # no explanation of what they are. So: say it. Only where
-            # the live container exists too — that is the proof the swap
-            # finished — and only ever as a sentence. Removing a
-            # container we did not create in this run is the user's
-            # call, not ours, which is why this offers a command and not
-            # a button.
-            # Per host, not across them: a `foo_old` on one machine and a
-            # `foo` on another are two unrelated containers, and pairing
-            # them would accuse an innocent one of being our debris.
-            # A `ps -a` per host, because a leftover backup is STOPPED and
-            # the table above lists only what is running — the first
-            # version of this looked for them among the running
-            # containers and could therefore never have found one. One
-            # extra `ps` per host per render; measured at 42 ms against
-            # the demo instance (min 36, max 50 over five runs), on a
-            # page that already shells out several times.
-            # Failure is silent: a host that cannot answer costs its own
-            # notice, not the page.
-            leftovers = []
-            kept_old = []
-            own_old = ""
-            for _v in views:
-                _live = {c["name"] for c in (_v.get("containers") or ())}
-                _be = _v.get("backend")
-                if _be is None or not _live:
-                    continue
-                try:
-                    _r = _be.ps(all=True, fmt="{{.Names}}", timeout=10)
-                    if getattr(_r, "returncode", 1) != 0:
-                        continue
-                    _all = {n for n in (_r.stdout or "").split() if n}
-                except Exception:
-                    continue
-                # Per host, and only where the live container is present:
-                # that is the proof the swap finished. A `foo_old` on one
-                # machine and a `foo` on another are unrelated.
-                # …and not while its update is still running. During the
-                # swap BOTH exist — the new container is already up and
-                # the old one is still the rollback copy — so this fired
-                # mid-update and called a live safety net "left behind
-                # from an interrupted update", with a `docker rm` next to
-                # it. Following that advice removes the one thing a
-                # failed update would have fallen back to.
-                _busy = self._updating_now(_v.get("host") or "")
-                _found = [n for n in _all
-                          if n.endswith("_old") and n[:-4] in _live
-                          and n[:-4] not in _busy]
-                # …and not where it is an original an update kept, or our
-                # own version before: `docker rm` there removes what may
-                # be the only copy that worked (`_kept_originals`). Those
-                # are named on a card of their own, without a command.
-                _host = _v.get("host") or LOCAL_HOST
-                _held = self._kept_originals(_host, _found)
-                _own = _v.get("own_name") if _host == LOCAL_HOST else ""
-                for n in _found:
-                    if _own and n == f"{_own}_old":
-                        own_old = n
-                    elif n in _held:
-                        kept_old.append(n if _host == LOCAL_HOST
-                                        else f"{n} @{_host}")
-                    else:
-                        leftovers.append(n)
-            leftovers = sorted(set(leftovers))
-            kept_old = sorted(set(kept_old))
-
+            leftover_banner, major_banner = self._status_cards(
+                views, t, multi)
             update_banner = self._update_banner(t)
-
-            leftover_banner = ""
-            if leftovers:
-                leftover_banner = f"""<div class="card card-warn">
-<h2>{_ICONS["alert"]} {t("web_leftover_title")}</h2>
-<p class="card-intro">{t("web_leftover_intro", count=len(leftovers))}</p>
-<pre>docker rm {_e(" ".join(leftovers))}</pre>
-</div>"""
-            if kept_old or own_old:
-                _kept_p = ""
-                if kept_old:
-                    _intro = t("web_kept_old_intro", count=len(kept_old))
-                    _names = " ".join("<code>" + _e(n) + "</code>"
-                                      for n in kept_old)
-                    _kept_p += (f'<p class="card-intro">{_intro}</p>\n'
-                                f"<p>{_names}</p>\n")
-                if own_old:
-                    _self = t("web_kept_old_self",
-                              name="<code>" + _e(own_old) + "</code>")
-                    _kept_p += f'<p class="card-intro">{_self}</p>\n'
-                leftover_banner += f"""<div class="card card-warn">
-<h2>{_ICONS["alert"]} {t("web_kept_old_title")}</h2>
-{_kept_p}</div>"""
-
-            if rows_mp:
-                major_banner = f"""<div class="card card-warn">
-<h2>{_ICONS["alert"]} {t("web_major_pending_title")}</h2>
-<p class="card-intro">{t("web_major_pending_intro")}</p>
-<div class="table-scroll"><table>{rows_mp}</table></div>
-</div>"""
 
             # Last-check timestamp from update_history.json
             last_check_text = t("web_stat_last_check_never")

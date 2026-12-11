@@ -122,14 +122,14 @@ def _config(data_dir, language="en"):
         inflight_file=os.path.join(data_dir, "update_inflight.json"))
 
 
-def render(cfg, daemon, running, remote=None):
+def render(cfg, daemon, running, remote=None, store=None):
     """The Status page. `remote`: (host, daemon, running) for a second
     host's view, built by the page's own `_status_view` with the same
     own name the page hands every host."""
     cls = web_ui.create_handler(
         cfg, _Checker(), bot=types.SimpleNamespace(
             engine=types.SimpleNamespace(updating={})),
-        store=_Store(), backend=daemon)
+        store=store or _Store(), backend=daemon)
     h = cls.__new__(cls)
     h.path = "/"
     if remote is not None:
@@ -500,6 +500,142 @@ _uc._probe_id = lambda n: _asked.append(n) or "sha"
 _uc._drop_kept("web", old_name="web_old")
 checks["…and asks the host nothing where nothing is remembered"] = (
     not _asked)
+
+# ── A1: the start's note and its marker, written in the right order ──
+# The note is dropped only after the marker is on disk: where the marker
+# cannot be written (a full disk), the note stays, so the page and the
+# next update still hold web_old. Measured on 974813e: the note went
+# first, the write failed, and the page offered `docker rm web_old`.
+import errno  # noqa: E402
+import container_store  # noqa: E402
+
+_aw = container_store.atomic_write_json
+
+
+def _full_disk(path, *a, **kw):
+    if "said_original" in str(path):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    return _aw(path, *a, **kw)
+
+
+for _label, _note, _ids, _run, _journal, _stays, _key in (
+        ("kept_both", {"name": "web", "id": "sha-new-never-ran"},
+         {"web": "sha-other", "web_old": "sha-orig"}, {}, False, None,
+         "recovery_kept_both"),
+        ("kept_both carried",
+         {"name": "web", "id": "sha-new", "backup_id": "sha-orig"},
+         {"web": "sha-new", "web_old": "sha-orig"}, {"web": False}, False,
+         None, "recovery_kept_both"),
+        ("rollback_unfinished",
+         {"name": "web", "id": "sha-orig", "failed": True},
+         {"web": "sha-new-broken", "web_old": "sha-orig"}, {}, False, None,
+         "recovery_rollback_unfinished"),
+        ("new_not_running",
+         {"name": "web", "old_name": "web_old", "host": "local",
+          "ts": time.time(), "id": "sha-orig"},
+         {}, {}, True, (False, "restarting"), "recovery_new_not_running")):
+    container_store.atomic_write_json = _full_disk
+    try:
+        said, gone, page, _c, _b = after_start(
+            _label, _note, ids=_ids, running=_run, path_is_journal=_journal,
+            stays=_stays)
+    finally:
+        container_store.atomic_write_json = _aw
+    checks[f"{_label}: the marker cannot be written, the start still says "
+           f"so"] = said.startswith(_key)
+    checks[f"{_label}: …and the note stays, so web_old is not offered "
+           f"docker rm"] = (not gone and not offers_rm(page, "web_old"))
+
+# The same where the start of web gets no answer (the host does not say
+# whether it runs): the note stays for the next start, which says it
+# again, so the marker written first is taken back.
+said, gone, page, cfg_na, _b = after_start(
+    "kept_running_beside, no answer",
+    {"name": "web", "id": "sha-new", "backup_id": "sha-orig", "ran": True},
+    ids={"web": "sha-new", "web_old": "sha-orig"}, running={})
+checks["(the host said nothing about web: the note stays)"] = (
+    said.startswith("recovery_host_unreachable") and not gone)
+checks["…and nothing is remembered yet, the next start names it"] = (
+    recovery.said_original(cfg_na, "local", "web") == "")
+checks["…while web_old is still not offered docker rm"] = (
+    not offers_rm(page, "web_old"))
+
+# ── A1: one marker file per host and container ───────────────────────
+_mc = _config(tempfile.mkdtemp())
+checks["the marker of nas / lan.web and of nas.lan / web are two files"] = (
+    recovery.said_path(_mc, "nas", "lan.web")
+    != recovery.said_path(_mc, "nas.lan", "web"))
+recovery._said_both(_mc, "nas", "lan.web", "lan.web_old")
+recovery._said_both(_mc, "nas.lan", "web", "web_old")
+checks["…and both are read back"] = (
+    recovery.said_original(_mc, "nas", "lan.web") == "lan.web_old"
+    and recovery.said_original(_mc, "nas.lan", "web") == "web_old")
+checks["a name the file name cannot hold does not share a file with "
+       "another"] = (
+    recovery.said_path(_mc, "a:b", "web") != recovery.said_path(
+        _mc, "a_b", "web"))
+
+# ── A1: the same name kept on one host and left over on another ──────
+# The kept card names web_old (kept on this host) while the command
+# line told the reader to remove `web_old` — which, on this host, is the
+# kept one. A leftover whose name is kept elsewhere is marked with its
+# host, and a name that is not ambiguous stays as it was.
+d_c = tempfile.mkdtemp()
+cfg_c = _config(d_c)
+write_note(cfg_c, "web", id="sha-orig")
+page = render(cfg_c, Daemon(["nginx", "nginx_old", "web", "web_old"]),
+              ["nginx", "web"],
+              remote=("nas", Daemon(["web", "web_old", "app", "app_old"]),
+                      ["web", "app"]))
+_cmds = [l for l in page.split("\n") if "docker rm " in l]
+checks["kept on this host, a leftover with the same name on nas: the kept "
+       "card names it"] = "<code>web_old</code>" in page
+checks["…the command marks the nas one, with its host"] = any(
+    "docker rm web_old" in l and "# @nas" in l for l in _cmds)
+checks["…and no command offers web_old without a host"] = not any(
+    "web_old" in l.replace("docker rm web_old  # @nas", "")
+    for l in _cmds)
+checks["…while names that are not ambiguous stay in one command"] = any(
+    "nginx_old" in l and "app_old" in l and "# @" not in l for l in _cmds)
+
+d_c2 = tempfile.mkdtemp()
+cfg_c2 = _config(d_c2)
+_p = recovery.kept_path(cfg_c2, "nas", "web")
+with open(_p, "w", encoding="utf-8") as f:
+    json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+               "ts": time.time()}, f)
+page = render(cfg_c2, Daemon(["web", "web_old"]), ["web"],
+              remote=("nas", Daemon(["web", "web_old"]), ["web"]))
+_cmds = [l for l in page.split("\n") if "docker rm " in l]
+checks["kept on nas, a leftover with the same name here: the command "
+       "marks this host"] = any(
+    "docker rm web_old" in l and "# @local" in l for l in _cmds)
+checks["…and the kept one is on the card, with its host"] = (
+    "<code>web_old @nas</code>" in page)
+
+# ── A1: the list view shows the same cards ───────────────────────────
+class _MajorStore(_Store):
+    def get_pending_major(self):
+        return {"web": {"old_version": "1.0", "new_version": "2.0"}}
+
+
+d_l = tempfile.mkdtemp()
+cfg_l = _config(d_l)
+cfg_l.status_view = "list"
+write_note(cfg_l, "web", id="sha-orig")
+page = render(cfg_l, Daemon(NAMES), RUNNING, store=_MajorStore())
+checks["list view: the leftover card with its command"] = (
+    LEFT in page and offers_rm(page, "nginx_old"))
+checks["list view: the kept card, web_old not offered docker rm"] = (
+    KEPT in page and "<code>web_old</code>" in page
+    and not offers_rm(page, "web_old"))
+checks["list view: the major-update card"] = (
+    en("web_major_pending_title") in page and "/api/major_confirm" in page)
+cfg_l.status_view = "table"
+_tbl = render(cfg_l, Daemon(NAMES), RUNNING, store=_MajorStore())
+checks["…and the table view has the same three cards"] = (
+    LEFT in _tbl and KEPT in _tbl
+    and en("web_major_pending_title") in _tbl)
 
 # ── rendering stays a read ───────────────────────────────────────────
 d4 = tempfile.mkdtemp()

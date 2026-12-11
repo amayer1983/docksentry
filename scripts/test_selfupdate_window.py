@@ -26,7 +26,8 @@ each driven here through the real code with the daemon stood in:
   buttons before /restart said "not now".
 
 And the recovery texts that said `<name>_old` "stays as it is", while
-the next update of `<name>` removes it.
+the next update of `<name>` removes it; since A1 (11.12.2026) the next
+update holds it, and the texts say that.
 """
 import ast
 import contextlib
@@ -585,20 +586,23 @@ _langs = {os.path.basename(f)[:-5]: json.load(open(f, encoding="utf-8"))
 checks["sixteen languages"] = len(_langs) == 16
 for _key in ("recovery_kept_running_beside", "recovery_kept_both",
              "recovery_rollback_unfinished"):
-    checks[f"{_key}: names the container whose next update removes "
-           f"`{{old}}`, in every language"] = all(
+    checks[f"{_key}: names the container whose updates stop while "
+           f"`{{old}}` is there, in every language"] = all(
         d.get(_key, "").count("{name}") == 2 and "{old}" in d.get(_key, "")
         for d in _langs.values())
-checks["recovery_old_beside: names the container whose next update "
-       "removes it, in every language"] = all(
+checks["recovery_old_beside: names the container whose updates "
+       "stop while it is there, in every language"] = all(
     "{name}" in d.get("recovery_old_beside", "") for d in _langs.values())
 for _key in ("recovery_old_beside", "recovery_kept_running_beside",
              "recovery_kept_both", "recovery_rollback_unfinished"):
     _txt = _langs["en"].get(_key, "")
-    checks[f"en {_key}: no 'stays as it is', says the next update removes "
-           f"it and to rename it"] = (
-        "as it is" not in _txt and "as they are" not in _txt
-        and "next update" in _txt and "rename" in _txt)
+    # Decision of 11.12.2026: the next update holds it (A1), so the
+    # text no longer says it removes it, nor to rename it first.
+    checks[f"en {_key}: says it stays until the reader removes it, and "
+           f"that updates stop meanwhile"] = (
+        "until you remove it yourself" in _txt
+        and "updates of `{name}` stop while it is there" in _txt
+        and "next update" not in _txt and "rename" not in _txt)
 _rec = ast.parse(open(os.path.join(APP, "recovery.py"),
                       encoding="utf-8").read())
 _beside = [n for n in ast.walk(_rec) if isinstance(n, ast.Call)

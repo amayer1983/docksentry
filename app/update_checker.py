@@ -2721,22 +2721,62 @@ class UpdateChecker:
         word (review of 303e4ee, measured with the stand-in daemon of
         test_rollback_flap.py: the original gone, the broken new one left
         under the name, "— rolled back" said to it). So it stays where a
-        kept note younger than `recovery.INFLIGHT_TRUST_SECONDS` points to
-        it: `old_name` carries the note's Id (or the `backup_id` a later
-        cut carried over), or whether it does cannot be told — no answer, no Id read, or a note without an Id that
-        does not say its update sent no rename. A `<name>_old` no such
-        note points to is cleared as before."""
+        kept note points to it, at any age (decision of 11.12.2026; it
+        was a day before, and the Status page already read any age):
+        `old_name` carries the note's Id (or the `backup_id` a later cut
+        carried over), or whether it does cannot be told — no answer, no
+        Id read, or a note without an Id that does not say its update
+        sent no rename.
+
+        And where the start named `old_name` beside `name` and dropped
+        the note (`recovery.said_original`): that message is all the
+        start says, and the next update removed the original it had just
+        called possibly the only copy that worked (audit of beta.2,
+        measured on 974813e). It stays while the host has it or does not
+        say; once the host says it is gone, what remembered it goes too.
+
+        A `<name>_old` no such note or marker points to is cleared as
+        before. Only a person removes a kept one: what this returns says
+        so and gives the command."""
+        host = getattr(getattr(self, "backend", None), "name", None)
+        why = self._kept_by_note(name, old_name)
+        if why:
+            return f"{why}\n{self._rm_by_hand(old_name, host)}"
         try:
-            from recovery import (INFLIGHT_TRUST_SECONDS, kept_path,
-                                  note_age, read_inflight)
+            from recovery import drop_said, said_original
+            said = said_original(self.config, host, name)
+        except Exception as e:                              # noqa: BLE001
+            self._debug(f"  Could not read what the start remembered: {e}")
+            return ""
+        if not said or said != old_name:
+            return ""
+        if self._probe_id(old_name) == "":
+            drop_said(self.config, host, name)
+            return ""
+        return (f"{self._t('upd_kept_original', old=old_name, name=name)}\n"
+                f"{self._rm_by_hand(old_name, host)}")
+
+    def _rm_by_hand(self, old_name, host):
+        """The line that says how a person removes a kept original:
+        `docker rm <old_name>`, with `# @host` where the container is on
+        another host (the page's `<name> @host`)."""
+        from container_store import LOCAL_HOST
+        cmd = f"docker rm {old_name}"
+        if host and host != LOCAL_HOST:
+            cmd += f"  # @{host}"
+        return self._t("upd_kept_rm_hint", cmd=cmd)
+
+    def _kept_by_note(self, name, old_name):
+        """`_kept_backup` for a kept note: why it holds `old_name`, or ""."""
+        try:
+            from recovery import kept_path, read_inflight
             path = kept_path(self.config, getattr(
                 getattr(self, "backend", None), "name", None), name)
             rec = read_inflight(self.config, path=path) if path else None
         except Exception as e:                              # noqa: BLE001
             self._debug(f"  Could not read the kept note: {e}")
             return ""
-        if not isinstance(rec, dict) or (
-                note_age(rec) > INFLIGHT_TRUST_SECONDS):
+        if not isinstance(rec, dict):
             return ""
         cid = str(rec.get("id") or "")
         # A later update cut before its rename carries the earlier
