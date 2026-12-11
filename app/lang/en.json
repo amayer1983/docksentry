@@ -634,6 +634,7 @@
   "web_update_restarting_title": "Updating itself",
   "web_update_stopping": "Docksentry is being stopped — no update was started, and nothing was queued either. Start it again once Docksentry is running again.",
   "web_update_stopping_title": "Being stopped",
+  "web_update_refused_title": "Not done",
   "web_update_pinned": "{count} container(s) not updated: pinned or excluded from updates.",
   "web_update_gone_title": "Nothing to update",
   "web_update_gone": "That container is no longer in the pending list — it may have been updated already, or the list was refreshed in the meantime.",

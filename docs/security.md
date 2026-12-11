@@ -72,12 +72,14 @@ volumes:
 
 The proxy is a container on the host it serves, and Docksentry talks to that host through it. Stopping it from Docksentry goes through the proxy itself: the daemon stops it, and from then on nothing reaches that host until someone starts the proxy there by hand. So Docksentry never stops, restarts or recreates the container that carries its connection. Its updates are still reported, with the command to run on the host, they are never applied unattended, and `/stop`, `/restart` and the update button say why they refuse.
 
-Docksentry recognises that container when the endpoint is `tcp://` (`DOCKER_HOST` here, or a host's endpoint in `DOCKER_HOSTS`) and the container publishes the endpoint's port, has the endpoint's address itself, or, locally, is what the endpoint's name points to on a network Docksentry shares with it, as in the example above. A container that shares the network namespace of one of those (`network_mode: container:<name>`, or `service:<name>` in compose) counts too: the other container publishes the port, this one answers on it. Such a member is held back and reported as well, and its message names the container whose network it shares instead of claiming it carries the connection. If the host is too slow to answer the lookup within its limit, Docksentry holds back every stop, restart and update on that host until it answers, rather than guessing. A proxy running with `network_mode: host` publishes nothing and has no address of its own, so it can't be recognised. Label that one yourself:
+Docksentry recognises that container when the endpoint is `tcp://` (`DOCKER_HOST` here, or a host's endpoint in `DOCKER_HOSTS`) and the container publishes the endpoint's port, has the endpoint's address itself, or, locally, is what the endpoint's name points to on a network Docksentry shares with it, as in the example above. A container that shares the network namespace of one of those (`network_mode: container:<name>`, or `service:<name>` in compose) counts too: the other container publishes the port, this one answers on it. Such a member is held back and reported as well, and its message names the container whose network it shares instead of claiming it carries the connection. If the host is too slow to answer the lookup within its limit, Docksentry holds back every stop, restart and update on that host until it answers, rather than guessing. The container list goes out in pages of 40, each with its own limit, so a host with a few hundred containers is not slow just for being big. A proxy running with `network_mode: host` publishes nothing and has no address of its own, and one behind a TCP forwarder (traefik, nginx stream, NAT) is not the one that holds the port, so neither can be recognised. Label that one yourself:
 
 ```yaml
     labels:
-      - docksentry.monitor-only=true
+      - docksentry.connection=true
 ```
+
+Docksentry then treats it exactly like a recognised one, members of its network included. The label only adds: `=false` does not release a container that is recognised anyway. It counts on `tcp://` endpoints, like the rest. `docksentry.monitor-only=true` is something else: no updates, but `/stop` and `/restart` still go through, which is not what a proxy needs.
 
 ## Multi-host: how Docksentry reaches the other machines
 

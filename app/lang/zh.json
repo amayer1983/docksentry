@@ -634,6 +634,7 @@
   "web_update_restarting_title": "正在更新自身",
   "web_update_stopping": "Docksentry 正在被停止——没有启动任何更新，也没有任何内容加入队列。Docksentry 重新运行后请重新启动它。",
   "web_update_stopping_title": "正在停止",
+  "web_update_refused_title": "未执行",
   "web_update_pinned": "{count} 个容器未更新：已固定或已排除在更新之外。",
   "web_update_gone_title": "没有可更新的内容",
   "web_update_gone": "该容器已不在待更新列表中 — 可能已经更新过，或者列表在此期间刷新了。",

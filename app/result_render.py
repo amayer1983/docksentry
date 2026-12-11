@@ -61,6 +61,8 @@ def telegram(r, t, display=None):
                  names=", ".join(f"`{n}`" for n in r.param("names") or ()))
     name = _named(r, display)
     if r.kind == R.KEPT:
+        if r.why == "reported":
+            return r.detail
         return t(f"update_held_{r.why}", name=name)
     # The glyph stays out of the sentence: it is what the closing line
     # counts by (`update_result.outcome`), in every language.

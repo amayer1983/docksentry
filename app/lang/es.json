@@ -634,6 +634,7 @@
   "web_update_restarting_title": "Actualizándose",
   "web_update_stopping": "Docksentry se está deteniendo — no se inició ninguna actualización y tampoco se puso nada en cola. Vuelve a iniciarla cuando Docksentry esté en marcha de nuevo.",
   "web_update_stopping_title": "Deteniéndose",
+  "web_update_refused_title": "No realizado",
   "web_update_pinned": "{count} contenedor(es) no actualizados: fijados o excluidos de las actualizaciones.",
   "web_update_gone_title": "Nada que actualizar",
   "web_update_gone": "Ese contenedor ya no está en la lista de pendientes — puede que ya se haya actualizado o que la lista se haya recargado mientras tanto.",

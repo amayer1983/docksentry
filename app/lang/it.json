@@ -634,6 +634,7 @@
   "web_update_restarting_title": "Si sta aggiornando",
   "web_update_stopping": "Docksentry si sta arrestando — nessun aggiornamento avviato, e non è stato messo nulla in coda. Avvialo di nuovo quando Docksentry è di nuovo in esecuzione.",
   "web_update_stopping_title": "In arresto",
+  "web_update_refused_title": "Non eseguito",
   "web_update_pinned": "{count} container non aggiornati: bloccati o esclusi dagli aggiornamenti.",
   "web_update_gone_title": "Niente da aggiornare",
   "web_update_gone": "Quel container non è più nella lista in attesa — forse è già stato aggiornato, oppure la lista è stata ricaricata nel frattempo.",

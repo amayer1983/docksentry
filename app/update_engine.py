@@ -3405,8 +3405,11 @@ class UpdateEngine:
                 except Exception as _ce:
                     _say(update_result.note("cleanup_attempt_failed",
                                             error=str(_ce)[:120]))
-                _report_result(self, u["name"], u["image"], success, msg,
-                               u.get("source_url", ""))
+                # No failure card for a container that is only reported:
+                # its line says how to update it by hand.
+                if not getattr(msg, "reported", False):
+                    _report_result(self, u["name"], u["image"], success, msg,
+                                   u.get("source_url", ""))
                 if on_result is not None:
                     on_result(u, success, msg)
 

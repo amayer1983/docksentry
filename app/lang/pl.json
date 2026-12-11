@@ -634,6 +634,7 @@
   "web_update_restarting_title": "Aktualizuje się",
   "web_update_stopping": "Docksentry jest właśnie zatrzymywany — nie uruchomiono żadnej aktualizacji i nic nie trafiło do kolejki. Uruchom ją ponownie, gdy Docksentry znowu działa.",
   "web_update_stopping_title": "Zatrzymywanie",
+  "web_update_refused_title": "Nie wykonano",
   "web_update_pinned": "Nie zaktualizowano kontenerów: {count} — przypięte lub wykluczone z aktualizacji.",
   "web_update_gone_title": "Nie ma czego aktualizować",
   "web_update_gone": "Tego kontenera nie ma już na liście oczekujących — mógł zostać już zaktualizowany albo lista została w międzyczasie odświeżona.",

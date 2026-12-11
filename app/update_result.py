@@ -65,6 +65,15 @@ class Detail(str):
         return obj
 
 
+class Reported(str):
+    """`update_container`'s refusal of a container that is only reported:
+    the one that carries Docksentry's connection to its host. The words
+    say why and how to update it there. A string like every message;
+    `reported` tells a batch that nothing went wrong, so it is not a
+    failure in "Update all" on any channel."""
+    reported = True
+
+
 @dataclass(frozen=True)
 class Result:
     """One thing a batch has to say.
@@ -84,7 +93,9 @@ class Result:
       host that did not answer, one `FAILED` for all of its entries,
       none of them tried — `detail` is the clipped error, `name` empty);
       `"group_aborted"` (group);
-      `"major"` (old, new); for `KEPT` the answer `held_back` gave; for a
+      `"major"` (old, new); for `KEPT` the answer `held_back` gave, or
+      `"reported"` (the container carries Docksentry's connection to its
+      host: `detail` is the line that says how to update it there); for a
       `NOTE` `"cleanup_enospc"` (host, message), `"cleanup_between_updates"`
       (pct, threshold, message), `"cleanup_attempt_failed"` (error),
       `"dependents"` or `"rollback"` (with `text`);
@@ -141,6 +152,12 @@ def of_update(entry, success, msg, *, why=""):
     """The `Result` for a pending entry `update_container` answered with
     `(success, msg)` — or, with `why="raised"`, for one that raised and
     `msg` is the clipped error."""
+    if not success and getattr(msg, "reported", False):
+        # Refused by design, not failed: the line says how to do it by
+        # hand and the closing line does not count it.
+        return Result(kind=KEPT, name=entry["name"], host=entry.get("host"),
+                      link=entry.get("source_url") or "",
+                      detail=str(msg), why="reported")
     return Result(kind=UPDATED if success else FAILED,
                   name=entry["name"], host=entry.get("host"),
                   link=entry.get("source_url") or "",

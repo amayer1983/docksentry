@@ -1208,9 +1208,6 @@ def _mark(table, rows, why, setups=SETUPS):
             table[(_s, _r)] = why
 
 
-_mark(KNOWN_DEFECTS, ["lifecycle: stop refused/web"],
-      "no slice yet: the refused host answers 'not found', in the log only",
-      ("multi",))
 _mark(KNOWN_DEFECTS, ["check_one: name=zzz/web"],
       "no slice yet: an unknown host answers 'missing name'")
 _mark(KNOWN_DEFECTS, ["check_one: name=nas/web", "check_one: name=dead/web",
@@ -1220,12 +1217,6 @@ _mark(KNOWN_DEFECTS, ["check_one: name=nas/web", "check_one: name=dead/web",
       ("one", "headless"))
 _mark(KNOWN_DEFECTS, ["check_one: name=nosuch"],
       "no slice yet: a container that does not exist reads as up to date")
-_mark(KNOWN_DEFECTS, ["lifecycle: stop docksentry",
-                      "lifecycle: restart docksentry",
-                      "lifecycle: stop web, protected",
-                      "lifecycle: stop web, lock held"],
-      "no slice yet: the refusal goes to the log, the browser is just "
-      "redirected")
 _mark(KNOWN_DEFECTS, ["cooldown: name=web seconds=abc",
                       "cooldown: 3600, then abc"],
       "no slice yet: a value that is not a number clears the cooldown "
@@ -5704,7 +5695,7 @@ EXPECTED = {
                          '"web"}'],
                'backups': 1}},
     ('multi', 'lifecycle: stop docksentry'): {'steps': [{'do': 'POST /api/lifecycle name=docksentry&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop docksentry: 🛡 Refused to stop `docksentry` — '
                         "that's me. Use /selfupdate for self-updates."],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
@@ -5714,7 +5705,7 @@ EXPECTED = {
                          '"target": "docksentry"}'],
                'backups': 1}},
     ('one', 'lifecycle: stop docksentry'): {'steps': [{'do': 'POST /api/lifecycle name=docksentry&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop docksentry: 🛡 Refused to stop `docksentry` — '
                         "that's me. Use /selfupdate for self-updates."],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
@@ -5724,7 +5715,7 @@ EXPECTED = {
                          '"target": "docksentry"}'],
                'backups': 1}},
     ('headless', 'lifecycle: stop docksentry'): {'steps': [{'do': 'POST /api/lifecycle name=docksentry&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop docksentry: 🛡 Refused to stop `docksentry` — '
                         "that's me. Use /selfupdate for self-updates."],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
@@ -5734,7 +5725,7 @@ EXPECTED = {
                          '"target": "docksentry"}'],
                'backups': 1}},
     ('multi', 'lifecycle: restart docksentry'): {'steps': [{'do': 'POST /api/lifecycle name=docksentry&action=restart',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle restart docksentry: 🛡 Refused to restart '
                         "`docksentry` — that's me. Use /selfupdate for self-updates."],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
@@ -5744,7 +5735,7 @@ EXPECTED = {
                          '"target": "docksentry"}'],
                'backups': 1}},
     ('one', 'lifecycle: restart docksentry'): {'steps': [{'do': 'POST /api/lifecycle name=docksentry&action=restart',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle restart docksentry: 🛡 Refused to restart '
                         "`docksentry` — that's me. Use /selfupdate for self-updates."],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
@@ -5754,7 +5745,7 @@ EXPECTED = {
                          '"target": "docksentry"}'],
                'backups': 1}},
     ('headless', 'lifecycle: restart docksentry'): {'steps': [{'do': 'POST /api/lifecycle name=docksentry&action=restart',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle restart docksentry: 🛡 Refused to restart '
                         "`docksentry` — that's me. Use /selfupdate for self-updates."],
                 'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
@@ -5789,7 +5780,7 @@ EXPECTED = {
                          '"target": "nas/web"}'],
                'backups': 1}},
     ('multi', 'lifecycle: stop dead/web'): {'steps': [{'do': 'POST /api/lifecycle name=dead/web&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop web: Could not list containers: Command '
                         "'['docker', '-H', 'ssh://dead', 'ps', '-a', '--format', "
                         "'{{.Names}}']' t"],
@@ -5814,7 +5805,7 @@ EXPECTED = {
                          '"target": "dead/web"}'],
                'backups': 1}},
     ('multi', 'lifecycle: stop refused/web'): {'steps': [{'do': 'POST /api/lifecycle name=refused/web&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop web: Container `web` not found.'],
                 'hosts': {'refused': 'ps -a --format'}}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -5864,7 +5855,7 @@ EXPECTED = {
                          '"target": "webdav"}'],
                'backups': 1}},
     ('multi', 'lifecycle: stop nosuch'): {'steps': [{'do': 'POST /api/lifecycle name=nosuch&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop nosuch: Container `nosuch` not found.'],
                 'hosts': {'local': 'ps -a --format'}}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -5873,7 +5864,7 @@ EXPECTED = {
                          '"nosuch"}'],
                'backups': 1}},
     ('one', 'lifecycle: stop nosuch'): {'steps': [{'do': 'POST /api/lifecycle name=nosuch&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop nosuch: Container `nosuch` not found.'],
                 'hosts': {'local': 'ps -a --format'}}],
      'state': {'pending': ['web@local'],
@@ -5882,7 +5873,7 @@ EXPECTED = {
                          '"nosuch"}'],
                'backups': 1}},
     ('headless', 'lifecycle: stop nosuch'): {'steps': [{'do': 'POST /api/lifecycle name=nosuch&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop nosuch: Container `nosuch` not found.'],
                 'hosts': {'local': 'ps -a --format'}}],
      'state': {'pending': ['web@local'],
@@ -5948,7 +5939,7 @@ EXPECTED = {
                          '{"name": "web"}, "source": "web", "target": "web"}'],
                'backups': 1}},
     ('multi', 'lifecycle: stop we'): {'steps': [{'do': 'POST /api/lifecycle name=we&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop we: Multiple matches: `web`, `webdav`. Be '
                         'more specific.'],
                 'hosts': {'local': 'ps -a --format'}}],
@@ -5958,7 +5949,7 @@ EXPECTED = {
                          '"we"}'],
                'backups': 1}},
     ('one', 'lifecycle: stop we'): {'steps': [{'do': 'POST /api/lifecycle name=we&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop we: Multiple matches: `web`, `webdav`. Be '
                         'more specific.'],
                 'hosts': {'local': 'ps -a --format'}}],
@@ -5968,7 +5959,7 @@ EXPECTED = {
                          '"we"}'],
                'backups': 1}},
     ('headless', 'lifecycle: stop we'): {'steps': [{'do': 'POST /api/lifecycle name=we&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop we: Multiple matches: `web`, `webdav`. Be '
                         'more specific.'],
                 'hosts': {'local': 'ps -a --format'}}],
@@ -5979,7 +5970,7 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'lifecycle: stop web, protected'): {'steps': [{'do': 'store local toggle_protect_stop web'},
                {'do': 'POST /api/lifecycle name=web&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop web: 🛡 `web` is protected from Stop. Remove '
                         'the protection first (container detail page in the Web UI, or '
                         '`/protect web`). Restart still works.'],
@@ -5993,7 +5984,7 @@ EXPECTED = {
                'backups': 1}},
     ('one', 'lifecycle: stop web, protected'): {'steps': [{'do': 'store local toggle_protect_stop web'},
                {'do': 'POST /api/lifecycle name=web&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop web: 🛡 `web` is protected from Stop. Remove '
                         'the protection first (container detail page in the Web UI, or '
                         '`/protect web`). Restart still works.'],
@@ -6007,7 +5998,7 @@ EXPECTED = {
                'backups': 1}},
     ('headless', 'lifecycle: stop web, protected'): {'steps': [{'do': 'store local toggle_protect_stop web'},
                {'do': 'POST /api/lifecycle name=web&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop web: 🛡 `web` is protected from Stop. Remove '
                         'the protection first (container detail page in the Web UI, or '
                         '`/protect web`). Restart still works.'],
@@ -6021,7 +6012,7 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'lifecycle: stop web, lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/lifecycle name=web&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop web: ⏳ Updates in progress — stop refused so '
                         "it can't interfere with a running update. Try again once they "
                         'finish.'],
@@ -6034,7 +6025,7 @@ EXPECTED = {
                'backups': 1}},
     ('one', 'lifecycle: stop web, lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/lifecycle name=web&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop web: ⏳ Updates in progress — stop refused so '
                         "it can't interfere with a running update. Try again once they "
                         'finish.'],
@@ -6047,7 +6038,7 @@ EXPECTED = {
                'backups': 1}},
     ('headless', 'lifecycle: stop web, lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/lifecycle name=web&action=stop',
-                'http': '303 | Location: /',
+                'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop web: ⏳ Updates in progress — stop refused so '
                         "it can't interfere with a running update. Try again once they "
                         'finish.'],

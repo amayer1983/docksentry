@@ -196,7 +196,10 @@
               esc(r.updating_label || L.pending) + '</span>'
             : r.update
             ? '<span class="v2-pending">' + esc(r.update_label || L.pending) + '</span>' +
-              (S.can.update
+              (r.reported
+                ? '<span class="v2-hint" title="' + esc(r.reported) + '">' +
+                  esc(r.reported) + '</span>'
+                : S.can.update
                 ? '<button type="button" class="v2-btn v2-btn-primary v2-btn-sm" ' +
                   'data-act="update" data-key="' + esc(r.key) + '">' +
                   esc(L.update) + '</button>'
@@ -247,7 +250,10 @@
                 ? '<p class="v2-hint">' +
                   esc(r.updating_label || L.pending) + '</p>'
                 : '') +
-            (r.update && !r.updating && S.can.update
+            (r.reported && r.update && !r.updating
+                ? '<p class="v2-hint">' + esc(r.reported) + '</p>'
+                : '') +
+            (r.update && !r.updating && !r.reported && S.can.update
                 ? '<div class="v2-actions">' +
                   '<button type="button" class="v2-btn v2-btn-primary" data-act="update" ' +
                   'data-key="' + esc(r.key) + '">' + esc(L.update) + '</button></div>'
@@ -307,8 +313,14 @@
         if (!r || S.busy.has(key)) return;
         if (action === 'stop' && !confirm(L.confirmStop.replace('%s', r.name))) return;
         S.busy.add(key);
-        ACTIONS[action](r).then(function () {
+        ACTIONS[action](r).then(function (res) {
             S.busy.delete(key);
+            // A refused Stop or Restart: the server redirects to the page
+            // that says why.
+            if (res && res.redirected && /[?&]update=refused/.test(res.url)) {
+                location.href = res.url;
+                return;
+            }
             return load();
         }).catch(function () { S.busy.delete(key); });
     }

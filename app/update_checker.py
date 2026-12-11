@@ -16,7 +16,8 @@ from datetime import datetime, timedelta
 # The container CLI seam. Module-level so the @staticmethod/@classmethod
 # helpers (which have no self) can reach the shared backend too.
 import container_backend as _cb
-from update_result import Change as _Change, Detail as _Detail
+from update_result import (Change as _Change, Detail as _Detail,
+                           Reported as _Reported)
 from errfmt import clip, cli_said
 
 
@@ -4959,7 +4960,7 @@ class UpdateChecker:
             self._debug(f"  REFUSED: {name} carries the connection to "
                         f"{getattr(self.backend, 'name', 'local')}")
             self._save_history(name, image, False, words)
-            return False, words
+            return False, _Reported(words)
 
         # Not while a self-update helper still watches the version that
         # runs here: rolled back, it is killed mid-recreate (pre-tag audit

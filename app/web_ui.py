@@ -128,6 +128,23 @@ def _e(value):
     return html.escape(str(value if value is not None else ""), quote=True)
 
 
+def _words_html(text):
+    """A chat sentence as HTML: escaped, and the `code` the chats print
+    in backticks as <code>."""
+    import re
+    return re.sub(r"`([^`]*)`", r"<code>\1</code>", _e(text))
+
+
+#: What the last click on Stop or Restart was told, when it was refused:
+#: `(i18n key, params)` per reply and the time. The redirect says only
+#: that there is something to read (`?update=refused`); the words stay
+#: here, so a URL cannot carry a sentence of anybody's choosing. Shown for
+#: as long as `_LIFECYCLE_SAID_SECONDS`, and not cleared by being read: a
+#: reload or the list view's own navigation shows it again.
+_lifecycle_said = {"replies": [], "at": 0.0}
+_LIFECYCLE_SAID_SECONDS = 300
+
+
 # ── SVG icon set (Lucide-inspired strokes) ──────────────────────────
 # Inline SVG so they pick up `color` from the parent (currentColor) — we
 # want Pin to be red when active and grey when inactive, and the only way
@@ -3737,10 +3754,23 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                             store_for=lambda _x: _st,
                             partial=name,
                             update_running=bot.update_running)
-                        for _r in ((outcome.fatal,) if outcome.fatal
-                                   else outcome.replies):
+                        _said = [_r for _r in ((outcome.fatal,)
+                                               if outcome.fatal
+                                               else outcome.replies)]
+                        for _r in _said:
                             print(f"Lifecycle {action} {name}: "
                                   f"{bot.t(_r.key, **_r.params)}")
+                        # A refusal (the guards, the endpoint guard among
+                        # them) is shown on the page, as both chats show
+                        # it; before, it went to the log and the page
+                        # came back looking as it had.
+                        _no = [(_r.key, dict(_r.params)) for _r in _said
+                               if not getattr(_r, "ok", True)]
+                        if _no:
+                            _lifecycle_said["replies"] = _no
+                            _lifecycle_said["at"] = time.monotonic()
+                            self._send_redirect("/?update=refused")
+                            return
                     except Exception as e:
                         print(f"Lifecycle action failed: {e}")
                 ref = self.headers.get("Referer", "/")
@@ -4876,6 +4906,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 "own_name": own_name,
                 "pending": pending,
                 "pending_names": [u["name"] for u in pending],
+                # `{name: line}` for the entries that are only reported:
+                # the container that carries our connection to this host
+                # (`endpoint_guard`). The row says why instead of
+                # offering an update that would be refused.
+                "pending_reported": {u["name"]: u["endpoint_guard"]
+                                     for u in pending
+                                     if u.get("endpoint_guard")},
                 # `{name: target version}` for the badge; "" when the
                 # image does not say.
                 "pending_versions": {u["name"]: u.get("new_version") or ""
@@ -4920,6 +4957,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             own_name = view["own_name"]
             pending_names = view["pending_names"]
             pending_versions = view.get("pending_versions") or {}
+            pending_reported = view.get("pending_reported") or {}
             updating = view.get("updating") or {}
             pinned = view["pinned"]
             auto_list = view["auto_list"]
@@ -5013,6 +5051,12 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                            f'{_e(_updating_label(t, updating[c["name"]]))}</span>')
             elif c["name"] in pending_names:
                 badges += f' <span class="badge badge-yellow" title="{_e(t("web_badge_update_tt"))}">{_e(_update_label(t, pending_versions.get(c["name"])))}</span>'
+                if pending_reported.get(c["name"]):
+                    # Only reported: the line says why and how to do it
+                    # on the host, as Telegram's offer prints it.
+                    badges += (f'<div class="muted" style="margin-top:4px">'
+                               f'{_words_html(pending_reported[c["name"]])}'
+                               f'</div>')
             if is_pinned_c:
                 badges += f' <span class="badge badge-red" title="{_e(t("web_badge_pinned_tt"))}">{t("web_pinned_badge")}</span>'
                 if _lab_pin is not None:
@@ -5162,7 +5206,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 f'<button type="submit"{_mo_off or _run_off} class="btn-icon is-active" '
                 f'title="{_e(_mo_title or _run_title)}">{_ICONS["refresh"]}</button>'
                 f'</form>'
-            ) if (c["name"] in pending_names or _running) else ''
+            ) if ((c["name"] in pending_names
+                   and not pending_reported.get(c["name"])) or _running) else ''
             pin_form_action = "/api/unpin" if is_pinned_c else "/api/pin"
             _pin_disabled = ' disabled' if (_lab_pin is not None or _monitor_only) else ''
             # Monitor-only wins the tooltip, as it does on the auto toggle:
@@ -5426,7 +5471,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             if _upd in ("started", "gone", "pinlist", "queued",
                         "already_queued", "queue_full", "same_running",
                         "host_unknown", "pending_unreadable", "held",
-                        "pinned", "restarting", "stopping"):
+                        "pinned", "restarting", "stopping", "refused"):
                 _calm = _upd in ("started", "queued", "already_queued",
                                  "same_running")
                 _kind = "card" if _calm else "card-warn"
@@ -5471,6 +5516,15 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     _text = t("web_update_queue_full", max=_unum("max"))
                 elif _upd in ("held", "pinned"):
                     _text = t("web_update_" + _upd, count=_unum("n"))
+                elif _upd == "refused":
+                    # What a refused Stop or Restart was told (kept for
+                    # a few minutes, see `_lifecycle_said`).
+                    _said = _lifecycle_said
+                    if (not _said["replies"] or time.monotonic()
+                            - _said["at"] > _LIFECYCLE_SAID_SECONDS):
+                        return ""
+                    _text = " ".join(_words_html(t(k, **p))
+                                     for k, p in _said["replies"])
                 else:
                     _text = t("web_update_" + _upd)
                 if (_upd in ("queued", "already_queued", "same_running")
@@ -6246,7 +6300,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
 
             # ── Action bar ────────────────────────────────────────
             action_buttons = []
-            if pending_for_self:
+            if pending_for_self and not pending_for_self.get("endpoint_guard"):
                 action_buttons.append(
                     f'<form method="POST" action="/api/update" class="inline-form">'
                     f'<input type="hidden" name="name" value="{_e(name)}">'
@@ -6287,6 +6341,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'{_e(_updating_label(t, _updating_here[name]))}</span>')
             elif pending_for_self:
                 badges.append(f'<span class="badge badge-yellow">{_e(_update_label(t, pending_for_self.get("new_version")))}</span>')
+                if pending_for_self.get("endpoint_guard"):
+                    badges.append(
+                        f'<div class="muted" style="margin-top:4px">'
+                        f'{_words_html(pending_for_self["endpoint_guard"])}</div>')
             badges_html = " ".join(badges)
 
             compose_row = ""

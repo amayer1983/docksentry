@@ -634,6 +634,7 @@
   "web_update_restarting_title": "يحدّث نفسه",
   "web_update_stopping": "يجري إيقاف Docksentry — لم يبدأ أي تحديث، ولم يُضف شيء إلى الطابور أيضاً. ابدأه مجدداً عندما يعمل Docksentry من جديد.",
   "web_update_stopping_title": "يجري الإيقاف",
+  "web_update_refused_title": "لم يتم التنفيذ",
   "web_update_pinned": "لم يتم تحديث {count} حاوية: مثبّتة أو مستبعدة من التحديثات.",
   "web_update_gone_title": "لا شيء للتحديث",
   "web_update_gone": "لم تعد هذه الحاوية في قائمة الانتظار — ربما جرى تحديثها بالفعل، أو أُعيد تحميل القائمة في هذه الأثناء.",

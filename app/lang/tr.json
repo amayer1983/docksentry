@@ -634,6 +634,7 @@
   "web_update_restarting_title": "Kendini güncelliyor",
   "web_update_stopping": "Docksentry durduruluyor — hiçbir güncelleme başlatılmadı ve kuyruğa da hiçbir şey eklenmedi. Docksentry yeniden çalıştığında onu yeniden başlat.",
   "web_update_stopping_title": "Durduruluyor",
+  "web_update_refused_title": "Yapılmadı",
   "web_update_pinned": "{count} konteyner güncellenmedi: sabitlenmiş veya güncellemelerden hariç tutulmuş.",
   "web_update_gone_title": "Güncellenecek bir şey yok",
   "web_update_gone": "Bu konteyner artık bekleyenler listesinde değil — ya çoktan güncellendi ya da liste bu arada yenilendi.",

@@ -89,6 +89,13 @@ class Host:
         #: inspect of several names) never answers in time. The update's
         #: own calls are other calls and work.
         self.slow = set()
+        #: Seconds the host needs per container for one `inspect` of
+        #: several names (a far host: the JSON travels). A call whose
+        #: `timeout` is shorter than that for the names it was given
+        #: times out, as the CLI's does. 0: instant.
+        self.per_name = 0
+        #: How many names each `inspect` of several names was given.
+        self.inspect_sizes = []
 
     @property
     def door(self):
@@ -183,6 +190,12 @@ class Host:
                 verb == "inspect" and "inspect" in self.slow
                 and "--format" not in args and len(args) > 2):
             raise subprocess.TimeoutExpired(["docker"] + args, 15)
+        if (verb == "inspect" and "--format" not in args
+                and len(args) > 2):
+            self.inspect_sizes.append(len(args) - 1)
+            if (self.per_name and timeout is not None
+                    and self.per_name * (len(args) - 1) > timeout):
+                raise subprocess.TimeoutExpired(["docker"] + args, timeout)
         if verb == "ps":
             return R(0, "".join(f"{n}\n" for n, c in self.c.items()
                                 if c["state"] == "running" or "-a" in args)
@@ -915,6 +928,353 @@ with quiet():
     direct = c.endpoint_refusal("socket-proxy", "stop")
 checks["direct match: keeps the old sentence"] = (
     CARRIES_EN in direct and "shares its network" not in direct)
+
+# ── 11. A2: a label for a proxy nobody can recognise ──────────────────
+# `docksentry.connection=true` makes Docksentry treat a container exactly
+# like a recognised carrier. A proxy in `network_mode: host` publishes no
+# port and has no address (see endpoint_guard's docstring), and one behind
+# a TCP forwarder is not the one the endpoint's port belongs to.
+def hostmode_proxy(label=None, extra=None):
+    labels = dict(PROXY_LABELS)
+    if label is not None:
+        labels["docksentry.connection"] = label
+    d = srv30()
+    d.c["socket-proxy"].pop("ports")
+    d.c["socket-proxy"]["netmode"] = "host"
+    d.c["socket-proxy"]["networks"] = []
+    d.c["socket-proxy"]["labels"] = labels
+    d.c.update(extra or {})
+    return d
+
+
+h = hostmode_proxy()
+c = checker(h, lang="en")
+ok, msg = update(c, "socket-proxy", "x:1")
+checks["label: control, a host-mode proxy without the label is not "
+       "recognised (the update goes through)"] = (
+    ("stop", "socket-proxy") in h.calls)
+
+h = hostmode_proxy("true")
+c = checker(h, lang="en")
+ok, msg = update(c, "socket-proxy", "x:1",
+                 compose_project="sp", compose_service="socket-proxy")
+checks["label: the update of the labelled container is refused"] = (
+    ok is False and "carries Docksentry's connection" in str(msg))
+checks["label: …nothing reached the host for it, it still runs"] = (
+    h.changed("socket-proxy") == []
+    and h.c["socket-proxy"]["state"] == "running")
+checks["label: …and the answer gives the command for the host"] = (
+    HOWTO in str(msg))
+for action in ("stop", "restart"):
+    h = hostmode_proxy("true")
+    c = checker(h, lang="en")
+    with quiet():
+        outcome, work = lifecycle.plan(
+            action, ["srv30"], backend_for=lambda _h: h,
+            checker_for=lambda _h: c, store_for=lambda _h: None,
+            partial="socket-proxy")
+    rep = [r for r in outcome.replies
+           if getattr(r, "key", "").startswith("endpoint_guard")]
+    checks[f"label: /{action} of it is refused before anyone is asked"] = (
+        work == [] and bool(rep) and rep[0].key == f"endpoint_guard_{action}")
+h = hostmode_proxy("true")
+c = checker(h, lang="en")
+with quiet():
+    msg = c.endpoint_refusal("socket-proxy", "recreate")
+checks["label: a dependent recreate of it is refused"] = (
+    "carries Docksentry's connection" in msg)
+with quiet():
+    words = c.endpoint_words("socket-proxy", "x:1")
+checks["label: the scan's line says it is only reported, with the "
+       "command"] = ("only reports" in words and HOWTO in words)
+checks["label: web beside it is not touched by the rule"] = (
+    c.endpoint_words("web", "nginx:1.25") == ""
+    and c.endpoint_carries("web") is False)
+
+# Every spelling label_bool reads as true; anything else is no label.
+for val, want in (("true", True), ("TRUE", True), ("1", True),
+                  ("yes", True), ("on", True), ("false", False),
+                  ("no", False), ("", False), ("maybe", False)):
+    h = hostmode_proxy(val)
+    c = checker(h, lang="en")
+    with quiet():
+        got = c.endpoint_carries("socket-proxy")
+    checks[f"label: value {val!r} counts as "
+           f"{'a carrier' if want else 'no label'}"] = got is want
+
+# `=false` does not switch a recognised carrier off: the label only adds.
+h = srv30()
+h.c["socket-proxy"]["labels"] = dict(PROXY_LABELS, **{
+    "docksentry.connection": "false"})
+c = checker(h, lang="en")
+with quiet():
+    checks["label: =false does not unguard a recognised carrier"] = (
+        c.endpoint_carries("socket-proxy") is True)
+
+# monitor-only keeps its own meaning: it is no carrier, and the label is
+# no monitor-only.
+h = hostmode_proxy(None)
+h.c["socket-proxy"]["labels"]["docksentry.monitor-only"] = "true"
+c = checker(h, lang="en")
+with quiet():
+    checks["label: monitor-only alone does not make a carrier"] = (
+        c.endpoint_carries("socket-proxy") is False)
+h = hostmode_proxy("true")
+c = checker(h, lang="en")
+checks["label: the label does not make it monitor-only"] = (
+    c.is_monitor_only("socket-proxy", h.c["socket-proxy"]["labels"])
+    is False)
+
+# A container in the labelled one's network namespace is held with it,
+# like a member of a recognised carrier.
+h = hostmode_proxy("true", {"viaProxy": {
+    "state": "running", "image": "x:1", "netmode": "container:socket-proxy",
+    "networks": []}})
+found = endpoint_guard.carriers(h, own_id="id-docksentry")
+checks["label: its network-namespace member is held with it"] = (
+    sorted(found) == ["socket-proxy", "viaProxy"]
+    and endpoint_guard.head_of(found["viaProxy"]) == "socket-proxy"
+    and endpoint_guard.head_of(found["socket-proxy"]) == "")
+
+# The label is read from the listing the guard already takes: no extra
+# call, and none at all on an endpoint that is not tcp://.
+h = hostmode_proxy("true")
+endpoint_guard.carriers(h, own_id="id-docksentry")
+checks["label: costs no call beyond the one ps and one inspect"] = (
+    [v for v, _t in h.calls] == ["ps", "inspect"])
+h = hostmode_proxy("true")
+h.endpoint = "ssh://root@srv30"
+checks["label: on an ssh:// endpoint nothing is asked, nothing carries"] = (
+    endpoint_guard.carriers(h, own_id="id-docksentry") == {}
+    and h.calls == [])
+
+# Locally too (DOCKER_HOST=tcp://…): a labelled container counts.
+os.environ["DOCKER_HOST"] = "tcp://127.0.0.1:2375"
+try:
+    h = local_host()
+    h.c["socket-proxy"]["networks"] = [("other", "172.30.0.2", [])]
+    h.c["socket-proxy"]["labels"] = dict(PROXY_LABELS, **{
+        "docksentry.connection": "true"})
+    c = checker(h, lang="en")
+    with quiet():
+        checks["label: local, behind a name Docksentry cannot match"] = (
+            c.endpoint_carries("socket-proxy") is True
+            and c.endpoint_carries("web") is False)
+finally:
+    os.environ.pop("DOCKER_HOST", None)
+
+# ── 12. A2: a name that merely starts like a head is not its member ───
+# `container:socket-proxy` names the container `socket-proxy`; the real
+# carrier is `socket-proxy-main`. Compared by prefix against the heads'
+# NAMES as well as their ids, the 12-letter name matched.
+h = srv30()
+h.c["socket-proxy-main"] = h.c.pop("socket-proxy")
+h.door_name = "socket-proxy-main"
+h.c["stray"] = {"state": "running", "image": "x:1",
+                "netmode": "container:socket-proxy", "networks": []}
+h.c["real"] = {"state": "running", "image": "x:1",
+               "netmode": "container:socket-proxy-main", "networks": []}
+found = endpoint_guard.carriers(h, own_id="id-docksentry")
+checks["M1: a container named like the start of a head's name is no "
+       "member"] = "stray" not in found
+checks["M1: a container that names the head exactly still is"] = (
+    sorted(found) == ["real", "socket-proxy-main"])
+FULL_ID = "abcdef0123456789" + "0" * 48
+head_doc = Host(containers={"p": dict(
+    state="running", ports={"2375/tcp": [{"HostIp": "", "HostPort": "2375"}]},
+    networks=[("bridge", "1.2.3.4", [])])})._doc("p")
+head_doc["Id"] = FULL_ID
+mem_id = Host(containers={"m": dict(
+    state="running", netmode="container:abcdef012345", networks=[])})._doc("m")
+mem_long = Host(containers={"n": dict(
+    state="running", netmode="container:" + FULL_ID, networks=[])})._doc("n")
+mem_short = Host(containers={"s": dict(
+    state="running", netmode="container:abcdef", networks=[])})._doc("s")
+got = endpoint_guard.match([head_doc, mem_id, mem_long, mem_short],
+                           "10.0.0.5", 2375, local=False,
+                           resolve=lambda h_: set())
+checks["M1: an id prefix of 12 letters or more and the full id still "
+       "match"] = set(got) == {"p", "m", "n"}
+head_named = dict(head_doc, Name="/abcdef012345xyz", Id="f" * 64)
+got = endpoint_guard.match([head_named, mem_id], "10.0.0.5", 2375,
+                           local=False, resolve=lambda h_: set())
+checks["M1: …and a 12-letter prefix of a head's NAME does not"] = (
+    set(got) == {"abcdef012345xyz"})
+
+
+# ── 13. A2: a large host is asked in pages ────────────────────────────
+# One `inspect` of every running container has to travel in one answer.
+# At 270 containers and a far host it never came back within 30 s, the
+# guard read that as "unsure", and every update, stop and restart on the
+# host was refused, each after another minute of waiting.
+def big_host(n, per_name=0.15):
+    d = srv30()
+    for i in range(n):
+        d.c[f"c{i:03d}"] = {"state": "running", "image": "x:1",
+                            "networks": [("bridge", f"10.1.{i // 250}."
+                                          f"{i % 250 + 2}", [])]}
+    d.per_name = per_name
+    return d
+
+
+h = big_host(270)
+timed_out = False
+try:
+    found = endpoint_guard.carriers(h, own_id="id-docksentry")
+except subprocess.TimeoutExpired:
+    found, timed_out = None, True
+checks["pages: 270 containers at 0.15 s each are answered, not timed out"] = (
+    not timed_out and found is not None and "socket-proxy" in found)
+checks["pages: no container beside the proxy is taken for a carrier"] = (
+    found is not None and set(found) == {"socket-proxy"})
+checks["pages: every inspect stays small enough for its own timeout"] = (
+    bool(h.inspect_sizes) and max(h.inspect_sizes) * h.per_name <= 30
+    and sum(h.inspect_sizes) == 273)
+checks["pages: one ps"] = [v for v, _t in h.calls].count("ps") == 1
+before = len(h.calls)
+try:
+    endpoint_guard.carriers(h, own_id="id-docksentry")
+except subprocess.TimeoutExpired:
+    pass
+checks["pages: the answer is kept for the minute (no further call)"] = (
+    not timed_out and len(h.calls) == before)
+
+h = big_host(270)
+c = checker(h, lang="en")
+ok, msg = update(c, "socket-proxy", "x:1")
+checks["pages: the update of the proxy on that host says what it is, "
+       "not 'unsure'"] = (ok is False and "carries Docksentry's connection"
+                          in str(msg) and "couldn't tell" not in str(msg))
+h = big_host(270)
+c = checker(h, lang="en")
+update(c, "c007", "x:1")
+checks["pages: another container on that host is updated"] = (
+    ("stop", "c007") in h.calls)
+h = big_host(270)
+c = checker(h, lang="en")
+with quiet():
+    outcome, work = lifecycle.plan(
+        "restart", ["srv30"], backend_for=lambda _h: h,
+        checker_for=lambda _h: c, store_for=lambda _h: None, partial="c007")
+checks["pages: /restart of another container on that host is planned"] = (
+    work == [("srv30", ["c007"])])
+
+# A host so slow that even one page does not come back in time is still
+# "unsure", as before: nothing says the proxy is not what stops.
+h = big_host(270, per_name=1.0)
+c = checker(h, lang="en")
+ok, msg = update(c, "c007", "x:1")
+checks["pages: a page that still times out keeps the host refused"] = (
+    ok is False and h.changed("c007") == [])
+
+# Small hosts: still one ps and one inspect (T3 pins the cost).
+h = srv30()
+endpoint_guard.carriers(h, own_id="id-docksentry")
+checks["pages: a small host costs the one inspect it did"] = (
+    [v for v, _t in h.calls] == ["ps", "inspect"])
+
+# ── 14. A2: Update all does not count a reported container as failed ──
+import update_result as UR                           # noqa: E402
+import result_render                                 # noqa: E402
+import threading                                     # noqa: E402
+h = srv30()
+c = checker(h, lang="en")
+ok, msg = update(c, "socket-proxy", "x:1")
+checks["reported: the refusal travels as a reported message"] = (
+    ok is False and getattr(msg, "reported", False) is True)
+h2 = srv30()
+c2 = checker(h2, lang="en")
+ok2, msg2 = update(c2, "web", "nginx:1.25")
+r = UR.of_update({"name": "socket-proxy", "host": "srv30"}, ok, msg)
+checks["reported: it is a result of its own, not a failure"] = (
+    r.kind == UR.KEPT and r.why == "reported" and r.counted is None)
+line = UR.Line(result_render.telegram(r, en), r)
+checks["reported: the line carries the words and no cross"] = (
+    "carries Docksentry's connection" in line and "❌" not in line)
+checks["reported: the closing count leaves it out"] = (
+    UR.count([line]) == {})
+checks["reported: a failure that is not the guard still counts"] = (
+    UR.of_update({"name": "x"}, False, "boom").kind == UR.FAILED)
+
+h = srv30()
+c = checker(h, lang="en")
+
+
+class _Wrap:
+    """The real checker for the proxy, a plain one for the rest."""
+    backend = types.SimpleNamespace(name="srv30")
+
+    def update_container(self, name, image, **kw):
+        if name == "socket-proxy":
+            return c.update_container(name, image, **kw)
+        return True, "OK (🗓️ a → b, 📦 1 MB)"
+
+    def cleanup_images(self):
+        return True, ""
+
+    def get_disk_usage(self):
+        return 10.0, 1 << 30, 2 << 30
+
+    def netns_target_name(self, name):
+        return None
+
+    def image_version_label(self, image):
+        return ""
+
+
+eng = UpdateEngine.__new__(UpdateEngine)
+eng._update_lock = threading.Lock()
+eng._update_queue = []
+eng._update_queue_lock = threading.Lock()
+eng._queued_selfupdate = None
+eng._updating = {}
+eng._swap_in_flight = False
+eng.notifier = None
+_wrap = _Wrap()
+
+
+class _Reg(list):
+    is_multi = True
+
+    def get(self, name):
+        return next((x for x in self if x.name == name), None)
+
+
+eng.hosts = _Reg([types.SimpleNamespace(name="srv30", checker=_wrap,
+                                        is_local=False)])
+eng.config = types.SimpleNamespace(
+    pending_file="/nonexistent", auto_update_all=False,
+    disk_warn_auto_cleanup=False, disk_warn_percent=85, language="en")
+eng.store = types.SimpleNamespace(
+    get_groups=lambda: {}, get_cooldown=lambda n: 0, get_pinned=lambda: [],
+    get_autoupdate=lambda: [], get_ask_before_major=lambda: [],
+    add_pending_major=lambda *a, **k: None)
+eng._enrich_with_source_url = lambda updates: None
+eng._display_name = lambda u: u["name"]
+eng._is_major_bump = lambda u, c_: (False, "", "")
+eng.t = lambda k, **kw: en(k, **kw)
+cards = []
+eng.broadcast = types.SimpleNamespace(
+    update_result=lambda name, *a, **k: cards.append(name))
+with quiet():
+    try:
+        res, n_ok, _ = eng._process_update_batch(
+            [{"name": "socket-proxy", "image": "x:1", "host": "srv30"},
+             {"name": "web", "image": "nginx:1.25", "host": "srv30"}],
+            _wrap, auto=False)
+    except Exception as e:                           # noqa: BLE001
+        res, n_ok = [f"raised {type(e).__name__}: {e}"], -1
+cnt = UR.count(res)
+checks["Update all: web counts as updated"] = cnt.get(UR.UPDATED) == 1
+checks["Update all: the carrier is no failure in the count"] = (
+    cnt.get(UR.FAILED, 0) == 0)
+checks["Update all: its line says it is only reported"] = any(
+    "carries Docksentry's connection" in str(x) and "❌" not in str(x)
+    for x in res)
+checks["Update all: no failure card goes out for the carrier"] = (
+    cards == ["web"])
+checks["Update all: the carrier was never stopped"] = (
+    h.changed("socket-proxy") == [])
 
 if _old_env is not None:
     os.environ["DOCKER_HOST"] = _old_env

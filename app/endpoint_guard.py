@@ -31,10 +31,31 @@ What counts as a match, on that host's own container list:
     (`network_mode: container:X`, compose `service:X`): the matched one
     publishes the port, this one answers on it.
 
-Not matched: a proxy running with `network_mode: host`. It publishes no
-port and has no address of its own, so only its image would hint at it,
-and an image is no proof. `docs/security.md` says to label such a proxy
-`docksentry.monitor-only=true`.
+  * a container labelled `docksentry.connection=true`. For what cannot be
+    recognised from here: a proxy running with `network_mode: host`
+    publishes no port and has no address of its own, and behind a TCP
+    forwarder (traefik, nginx stream, NAT) the one that holds the port is
+    the forwarder, not the proxy. The label says it; the container is
+    then treated exactly like a recognised one, members of its network
+    namespace included. It only adds: `=false` does not unguard a
+    container that is recognised anyway. It is read from the listing
+    taken for the other rules, and only on a `tcp://` endpoint, like
+    them. `docksentry.monitor-only` keeps its own meaning (no update, the
+    rest of the container's life is up to the person) and does not stop
+    `/stop` or `/restart`.
+
+Not matched: a proxy running with `network_mode: host` and no label. It
+publishes no port and has no address of its own, so only its image would
+hint at it, and an image is no proof. `docs/security.md` says to label
+such a proxy `docksentry.connection=true`.
+
+The inspect goes out in pages of `PAGE` names, each with its own timeout:
+one answer for every running container of a far host with a few hundred
+of them did not come back in 30 s, every lookup timed out, and every
+update, stop and restart on that host was refused for it, each after
+another minute of waiting (stand-in with 0.15 s per container: 270
+containers never answered, 40 per page do). The listing is still one
+`ps`, and a small host still costs one `ps` and one `inspect`.
 
 A lookup that fails decides nothing as far as `carriers` goes (None). A
 refused or unreachable host fails the update at its first call the same
@@ -61,6 +82,15 @@ from urllib.parse import urlsplit
 #: How long one host's answer is reused. A pass asks once per container
 #: it would touch; one listing per host and minute is enough.
 TTL_SECONDS = 60
+
+#: How many names one `inspect` is given. The timeout is per page, so the
+#: time a page may take does not depend on how many containers the host
+#: runs.
+PAGE = 40
+
+#: The label that names a container as the one that carries the
+#: connection, for what the rules below cannot recognise.
+LABEL = "docksentry.connection"
 
 _WILDCARD = {"", "0.0.0.0", "::"}
 
@@ -155,6 +185,25 @@ def _name(c):
     return (c.get("Name") or "").lstrip("/")
 
 
+def labelled(c):
+    """Whether `c` carries `docksentry.connection` with a true value, read
+    the way `UpdateChecker.label_bool` reads every `docksentry.*` label
+    (true, 1, yes, on; any case)."""
+    v = ((c.get("Config") or {}).get("Labels") or {}).get(LABEL)
+    return isinstance(v, str) and v.strip().lower() in (
+        "true", "1", "yes", "on")
+
+
+def _is_head(ref, c):
+    """Whether `ref`, as `container:<ref>` names it, is the container `c`:
+    its exact name, its id, or an id prefix of 12 letters or more. Never a
+    prefix of its name: `container:socket-proxy` is not a member of
+    `socket-proxy-main`."""
+    cid = c.get("Id") or ""
+    return ref == _name(c) or (bool(cid) and (
+        ref == cid or (len(ref) >= 12 and cid.startswith(ref))))
+
+
 # Key under which `match` notes the head on a member (not a Docker field).
 MEMBER_OF = "_docksentry_member_of"
 
@@ -201,32 +250,30 @@ def match(containers, host, port, *, local, own_id="", resolve=_resolve):
             found = [c for c in others if by_port(c)]
     else:
         found = [c for c in others if by_port(c) or by_address(c)]
+    # What the rules cannot see, the label says (`LABEL`).
+    taken = {id(c) for c in found}
+    found = list(found) + [c for c in others
+                           if labelled(c) and id(c) not in taken]
     # A container that shares a found one's network namespace
     # (`network_mode: container:X`, compose `service:X`) is reached through
     # the same published port: the head publishes it, the member serves it.
     # Stopping the member cuts the connection just as stopping the head
     # does, and it has no ports or address of its own to match on.
-    found = list(found)
     taken = {id(c) for c in found}
     grew = True
     while grew:
         grew = False
-        heads = {_name(c) for c in found} | {c.get("Id") or "" for c in found}
         for c in others:
             if id(c) in taken:
                 continue
             mode = (c.get("HostConfig") or {}).get("NetworkMode") or ""
             ref = mode[len("container:"):] if mode.startswith("container:") else ""
-            if ref and (ref in heads or any(
-                    h and len(ref) >= 12 and h.startswith(ref)
-                    for h in heads)):
-                # Which found container it hangs on, so the words can say
-                # that it only shares the head's network (`head_of`). A
-                # copy: the host's inspect dict stays as it was.
-                via = next((f for f in found if ref in (
-                    _name(f), f.get("Id") or "") or (
-                    len(ref) >= 12 and (f.get("Id") or "").startswith(ref))),
-                    None)
+            # Which found container it hangs on, so the words can say
+            # that it only shares the head's network (`head_of`).
+            via = next((f for f in found if _is_head(ref, f)),
+                       None) if ref else None
+            if via is not None:
+                # A copy: the host's inspect dict stays as it was.
                 root = (via or {}).get(MEMBER_OF) or _name(via or {})
                 found.append(dict(c, **{MEMBER_OF: root}))
                 taken.add(id(c))
@@ -263,18 +310,21 @@ def carriers(backend, *, own_id="", now=None):
     names = [n.strip() for n in (r.stdout or "").splitlines() if n.strip()]
     if not names:
         return {}
-    r = backend.run(["inspect"] + names, timeout=30)
-    try:
-        data = json.loads(r.stdout or "[]")
-    except ValueError:
-        return None
-    data = [c for c in data if isinstance(c, dict)] if isinstance(
-        data, list) else []
-    # Non-zero with containers in the answer: some listed names were gone
-    # by now, the rest is the host's word. Non-zero with none: no answer
-    # (an unreachable tcp:// prints `[]`, measured).
-    if getattr(r, "returncode", 1) != 0 and not data:
-        return None
+    data = []
+    for i in range(0, len(names), PAGE):
+        r = backend.run(["inspect"] + names[i:i + PAGE], timeout=30)
+        try:
+            page = json.loads(r.stdout or "[]")
+        except ValueError:
+            return None
+        page = [c for c in page if isinstance(c, dict)] if isinstance(
+            page, list) else []
+        # Non-zero with containers in the answer: some listed names were
+        # gone by now, the rest is the host's word. Non-zero with none: no
+        # answer (an unreachable tcp:// prints `[]`, measured).
+        if getattr(r, "returncode", 1) != 0 and not page:
+            return None
+        data.extend(page)
     if callable(own_id):
         own_id = (own_id() if local else "") or ""
     found = match(data, target[0], target[1], local=local, own_id=own_id)

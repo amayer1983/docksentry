@@ -634,6 +634,7 @@
   "web_update_restarting_title": "खुद को अपडेट कर रहा है",
   "web_update_stopping": "Docksentry को रोका जा रहा है — कोई अपडेट शुरू नहीं हुआ, और कतार में भी कुछ नहीं जोड़ा गया। Docksentry के फिर से चलने पर इसे फिर से शुरू करें।",
   "web_update_stopping_title": "रोका जा रहा है",
+  "web_update_refused_title": "नहीं किया गया",
   "web_update_pinned": "{count} कंटेनर अपडेट नहीं हुए: पिन किए हुए या अपडेट से बाहर रखे गए।",
   "web_update_gone_title": "अपडेट करने के लिए कुछ नहीं",
   "web_update_gone": "वह कंटेनर अब लंबित सूची में नहीं है — हो सकता है वह पहले ही अपडेट हो चुका हो, या इस बीच सूची ताज़ा हो गई हो।",

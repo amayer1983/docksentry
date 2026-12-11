@@ -136,6 +136,15 @@ class FakeChecker:
     def _would_kill_self(self, name):
         return bool(self._own) and name == self._own
 
+    #: Names whose stop would cut Docksentry's connection to this host.
+    carries = ()
+
+    def endpoint_check(self, name):
+        return "carries" if name in self.carries else None
+
+    def endpoint_head(self, name):
+        return ""
+
     def update_container(self, name, image, **kw):
         self.updated.append((name, image))
         return True, "updated"
@@ -559,6 +568,48 @@ checks["nothing runs while an update holds the lock"] = m5c.lc.stopped == []
 m5c.bot.engine._update_lock.release()
 post(m5c.h, "/api/lifecycle", "name=db&action=stop")
 checks["…and it works again once the lock is free"] = m5c.lc.stopped == ["db"]
+
+# What the chats say when the endpoint guard refuses a stop or restart,
+# the Web UI says too: the click used to end in a redirect and a line on
+# stdout, and the page looked as it had before.
+m5d = build(tempfile.mkdtemp())
+m5d.nc.carries = ("plex",)
+post(m5d.h, "/api/lifecycle", "name=nas%2Fplex&action=stop")
+checks["a refused stop sends the page to the answer"] = (
+    m5d.h.redirects[-1] == "/?update=refused")
+checks["…and nothing was stopped"] = m5d.nc.stopped == []
+m5d.h.path = "/?update=refused"
+m5d.h._page_status()
+_banner = m5d.h.rendered[-1]
+checks["the card has a real title, not a missing key"] = (
+    "Not done" in _banner and "web_update_refused_title" not in _banner)
+checks["the page says why: it carries Docksentry's connection"] = (
+    "carries Docksentry&#x27;s connection" in _banner
+    or "carries Docksentry's connection" in _banner)
+checks["…naming the container, in the page's language"] = (
+    "Stop of plex refused" in _banner)
+m5d.h.path = "/"
+m5d.h._page_status()
+checks["the answer is not on the page unless the redirect asks for it"] = (
+    "carries Docksentry" not in m5d.h.rendered[-1])
+web_ui._lifecycle_said["at"] -= 10000
+m5d.h.path = "/?update=refused"
+m5d.h._page_status()
+checks["…and an old answer is not shown again after a few minutes"] = (
+    "carries Docksentry" not in m5d.h.rendered[-1])
+post(m5d.h, "/api/lifecycle", "name=nas%2Fplex&action=restart")
+checks["a refused restart goes the same way"] = (
+    m5d.h.redirects[-1] == "/?update=refused"
+    and restarts(m5d.nb) == [])
+post(m5d.h, "/api/lifecycle", "name=nas%2Fweb&action=stop")
+checks["a stop that is allowed redirects as before"] = (
+    m5d.h.redirects[-1] != "/?update=refused" and m5d.nc.stopped == ["web"])
+web_ui._lifecycle_said["replies"] = []
+m5e = build(tempfile.mkdtemp())
+m5e.h.path = "/?update=refused"
+m5e.h._page_status()
+checks["…and with nothing said, ?update=refused shows no card"] = (
+    "card-warn" not in m5e.h.rendered[-1])
 
 # ── 6. updates: right pending entries, right checker, one lock ────────
 

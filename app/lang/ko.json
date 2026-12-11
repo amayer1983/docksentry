@@ -634,6 +634,7 @@
   "web_update_restarting_title": "자체 업데이트 중",
   "web_update_stopping": "Docksentry가 중지되는 중입니다 — 업데이트가 시작되지 않았고 대기열에도 아무것도 추가되지 않았습니다. Docksentry가 다시 실행되면 다시 시작하세요.",
   "web_update_stopping_title": "중지되는 중",
+  "web_update_refused_title": "실행하지 않음",
   "web_update_pinned": "컨테이너 {count}개는 업데이트하지 않았습니다: 고정되었거나 업데이트에서 제외됨.",
   "web_update_gone_title": "업데이트할 항목 없음",
   "web_update_gone": "해당 컨테이너가 더 이상 대기 목록에 없습니다. 이미 업데이트되었거나 그 사이에 목록이 새로 고쳐졌을 수 있습니다.",

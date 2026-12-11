@@ -123,6 +123,7 @@ def container_rows(views, host_key, updating_label=None, update_label=None):
         own = view.get("own_name") or ""
         updating = view.get("updating") or {}
         versions = view.get("pending_versions") or {}
+        reported = view.get("pending_reported") or {}
         for c in view["containers"]:
             name = c["name"]
             key = host_key(host, name)
@@ -148,6 +149,11 @@ def container_rows(views, host_key, updating_label=None, update_label=None):
                 "update_label": (update_label(versions[name])
                                  if (update_label and versions.get(name))
                                  else ""),
+                # The line that says why this one is only reported (it
+                # carries Docksentry's connection to its host) and how to
+                # update it there; "" for every other row. The client
+                # shows it in place of the Update button.
+                "reported": reported.get(name, ""),
                 "updating": name in updating,
                 "updating_label": (updating_label(updating[name])
                                    if (name in updating and updating_label)

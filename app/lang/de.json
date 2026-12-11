@@ -634,6 +634,7 @@
   "web_update_restarting_title": "Aktualisiert sich selbst",
   "web_update_stopping": "Docksentry wird gerade gestoppt — kein Update gestartet, und eingereiht wurde auch nichts. Starte es erneut, sobald Docksentry wieder läuft.",
   "web_update_stopping_title": "Wird gestoppt",
+  "web_update_refused_title": "Nicht ausgeführt",
   "web_update_pinned": "{count} Container nicht aktualisiert: gepinnt oder von Updates ausgenommen.",
   "web_update_gone_title": "Nichts zu aktualisieren",
   "web_update_gone": "Der Container steht nicht mehr in der Liste — vielleicht ist er schon aktualisiert, oder die Liste wurde zwischenzeitlich neu geladen.",
