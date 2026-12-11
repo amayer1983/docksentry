@@ -617,6 +617,24 @@ checks["kept on nas, a leftover with the same name here: the command "
 checks["…and the kept one is on the card, with its host"] = (
     "<code>web_old @nas</code>" in page)
 
+# A kept original here while `web` is not running here: nas's leftover of
+# the same name must not land in the command, which names no host.
+for _how in ("a kept note", "the start's marker"):
+    d_n = tempfile.mkdtemp()
+    cfg_n = _config(d_n)
+    if _how == "a kept note":
+        write_note(cfg_n, "web", id="sha-orig")
+    else:
+        recovery._said_both(cfg_n, "local", "web", "web_old")
+    page = render(cfg_n, Daemon(["nginx", "web_old"]), ["nginx"],
+                  remote=("nas", Daemon(["web", "web_old"]), ["web"]))
+    _cmds = [l for l in page.split("\n") if "docker rm " in l]
+    checks[f"{_how} for web here, web not running here, a leftover web_old "
+           f"on nas: no command names web_old"] = (
+        not any("web_old" in l for l in _cmds))
+    checks[f"…the nas one is named with its host ({_how})"] = (
+        "<code>web_old @nas</code>" in page)
+
 # ── A1: the list view shows the same cards ───────────────────────────
 class _MajorStore(_Store):
     def get_pending_major(self):

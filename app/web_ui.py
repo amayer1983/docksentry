@@ -5591,7 +5591,14 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # be the only copy that worked (`_kept_originals`). Those
                 # are named on a card of their own, without a command.
                 _host = _v.get("host") or LOCAL_HOST
-                _held = self._kept_originals(_host, _found)
+                _olds = [n for n in _all if n.endswith("_old")]
+                _held = self._kept_originals(_host, _olds)
+                # …also where `<name>` is not running here: the kept
+                # original is on this host all the same, and another
+                # host's leftover of the same name must not land in the
+                # command, which names no host.
+                kept_bare.update(n for n in _olds
+                                 if n in _held and n not in _found)
                 _own = _v.get("own_name") if _host == LOCAL_HOST else ""
                 for n in _found:
                     if _own and n == f"{_own}_old":

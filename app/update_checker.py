@@ -2772,9 +2772,19 @@ class UpdateChecker:
         """`_kept_backup` for a kept note: why it holds `old_name`, or ""."""
         try:
             from recovery import kept_path, read_inflight
-            path = kept_path(self.config, getattr(
-                getattr(self, "backend", None), "name", None), name)
+            _host = getattr(getattr(self, "backend", None), "name", None)
+            path = kept_path(self.config, _host, name)
             rec = read_inflight(self.config, path=path) if path else None
+            if not isinstance(rec, dict):
+                # The host's journal too, as the Status page reads it: a
+                # start that found the host silent leaves the note there
+                # (`recovery`), and it is a kept original just the same.
+                rec = read_inflight(self.config, path=self._inflight_path())
+                if (isinstance(rec, dict) and (
+                        rec.get("name") != name
+                        or (rec.get("old_name") or f"{name}_old") != old_name
+                        or (rec.get("host") or _host) != _host)):
+                    rec = None
         except Exception as e:                              # noqa: BLE001
             self._debug(f"  Could not read the kept note: {e}")
             return ""

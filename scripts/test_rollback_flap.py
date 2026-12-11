@@ -3067,6 +3067,32 @@ try:
 finally:
     shutil.rmtree(data, ignore_errors=True)
 
+# A host journal the start left behind because the host did not answer
+# holds the update too (the Status page counts it as kept).
+data = tempfile.mkdtemp(prefix="a1-journal-")
+try:
+    _cfg = CFG_A1(data)
+    with open(recovery.inflight_path(_cfg, "nas"), "w",
+              encoding="utf-8") as f:
+        json.dump({"name": "web", "old_name": "web_old", "host": "nas",
+                   "id": STALE, "ts": __import__("time").time()}, f)
+    d = Flaky(stale=True)
+    held_check("an update, the host's journal names web_old", update_on,
+               data, d)
+    check("…and the journal is still there",
+          os.path.exists(recovery.inflight_path(_cfg, "nas")))
+    # a journal for another container does not hold this one
+    with open(recovery.inflight_path(_cfg, "nas"), "w",
+              encoding="utf-8") as f:
+        json.dump({"name": "db", "old_name": "web_old", "host": "nas",
+                   "id": STALE, "ts": __import__("time").time()}, f)
+    d = Flaky(stale=True)
+    _ok, _msg = update_on(d, data)
+    check("…a journal of another container does not", _ok is True,
+          f"ok {_ok}, msg {str(_msg)!r}")
+finally:
+    shutil.rmtree(data, ignore_errors=True)
+
 # Every language says it, with the same placeholders as English.
 import re                                                   # noqa: E402
 _langs = sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
