@@ -92,7 +92,7 @@ for code in sorted(loaded):
 # count per language that may go DOWN and never up. A new key left in
 # English pushes its language over the line and names it.
 LEFTOVER_CAP = {
-    "ar": 15, "de": 43, "es": 27, "fr": 40, "hi": 26, "it": 40,
+    "ar": 15, "de": 42, "es": 27, "fr": 40, "hi": 26, "it": 40,
     "ja": 27, "ko": 17, "nl": 48, "pl": 30, "pt": 36, "ru": 20,
     "tr": 20, "uk": 17, "zh": 26,
 }

@@ -2,6 +2,54 @@
 
 All notable changes to Docksentry (formerly Docker Telegram Updater) are documented here.
 
+## [3.0.0-beta.2] - 2026-12-12
+
+Mostly what beta.1 left rough. Docksentry no longer pulls the rug out from
+under its own connection to a host, a kept `<name>_old` stays until you
+remove it, and an allowed-users list means the same in Telegram and
+Discord. Images are signed with cosign from 3.0.0-beta.2 on.
+
+### Upgrading from beta.1
+
+Still on `:beta` only, `:latest` stays on 2.19.x.
+
+- **Docksentry leaves the container that carries its connection alone.** When Docksentry reaches a Docker host over `tcp://`, usually through a socket proxy, it no longer stops, restarts, recreates or updates the container behind that endpoint, whichever way it's asked: an update, "Update all", `/stop`, `/restart`, a group's dependents. Containers in that container's network namespace (`network_mode: container:…` or `service:…`) are held back too. Their updates are reported with the command to run on the host yourself, and "Update all" counts them as reported, not failed. If the host doesn't answer that lookup in time, the stop waits and the message says why. A proxy Docksentry can't recognise by itself, one with `network_mode: host` or behind a TCP forwarder, gets the new label `docksentry.connection=true` and is held the same way. `monitor-only` keeps its meaning. You're affected if Docksentry used to update the socket proxy it talks through.
+- **A kept original stays until you remove it.** When an interrupted or failed update kept `<name>_old`, or the start named it beside `<name>`, the next update of `<name>` leaves it where it is. It stops with "Not updated", says the kept original is still there and gives the `docker rm` line. Only you remove it, and until you do, every update of `<name>` says so again. Before, the next update removed it, and the start told you to rename it first; it doesn't any more. The Status page lists kept originals and Docksentry's own previous version on a card of their own, without `docker rm`, in the list view too.
+- **An allowed-users list without a usable entry lets nobody in.** A hand-edited `telegram_allowed_users` or `discord_allowed_users` in `settings.json` like `""`, `[""]` or `null` used to let everyone in. Now it lets nobody in, in Telegram and Discord alike. An empty list `[]` still means everyone. The Connections page shows a warning under that field with a "Clear list (allow everyone)" button, and the log names the key in `settings.json` and both ways out: that button, or `[]` there and a restart. Saving the page with the field left blank keeps the list as it is. If your bot stopped answering after this update, that's the first place to look.
+- **A saved empty list no longer beats `TELEGRAM_ALLOWED_USERS` / `DISCORD_ALLOWED_USERS`.** With names in the variable and `[]` in `settings.json`, the `[]` used to let everyone in. Now the names apply. A saved list with names still wins over the environment, as before. With names in the environment, the clear button and a blank field give you the environment's list, so to let everyone in, remove the variable. The Connections page says which list is in force.
+- **`WEB_FRAME_ANCESTORS` lets a dashboard show the Web UI in a frame.** Since beta.1 the pages refuse every frame, so a Homarr, Organizr or Home Assistant panel stays empty. Set it to the dashboard's origin, e.g. `https://dash.lan`, copied from the address bar works too, or `'self'`. Anything else in the value refuses the whole value and the log names the token. Unset, nothing changes. I haven't tried signing in inside a frame in a browser; `docs/configuration.md` says where I'd expect it to fail.
+- **A schedule value outside its field is refused.** Minute 61, hour 25 or a backwards range like `5-1` used to save and then never fire. Saving refuses it now, and such a value already in `settings.json` is no longer applied at the start; the value from the environment applies instead.
+
+### Known limits
+
+Still open from beta.1, not fixed here: more than 98 updates in one Telegram message, a host that answers at first and then hangs holding up the scheduled run, and how much memory the crash alert's log excerpt can take on a very large log.
+
+### Changed
+- **When the last container of a batch fails, you get two messages, not three.** The failure line comes with the closing message instead of ahead of it. In a scheduled run over several hosts, a failure goes out at the end of that host's part, under that host's own closing line.
+- **Update results are in the instance's language.** Failed stops, pulls, recreates, health checks, rollbacks and refusals, the reason a host wasn't tried included. Raw Docker output stays as it is. The CLI's "Flag --time has been deprecated" note no longer ends up in them; stop and restart pass `-t`.
+- **The yellow update badge names the target version**, "update to 1.26.1", where it's known (@LeeNX).
+- **The Stop button under `/status` asks first**, like a typed `/stop`. "I'll do it myself" under an update message dismisses exactly that message's entries.
+- **In a group, buttons under someone's command answer only to that person.** That's the buttons under `/status <name>`, `/groups <name>`, a stop offer and a restore result. Update offers stay open to every allowed user. Someone else's tap no longer takes the buttons away.
+- **The Web UI says why a Stop or Restart was refused**, and shows a container that's only reported without an Update button.
+- **Changing the host of a saved notification address asks for the whole address again**, for ntfy, Gotify, Matrix and Apprise.
+- **German says "Host" instead of "Wirt"** in the load and memory lines.
+- **`:beta` follows a final release.** Once a final is out, `:beta` points at it too, and a later pre-release below it doesn't pull it back.
+
+### Fixed
+- **Crash alerts show the log lines up to the death** (#66, @NotRetarded). After a restart by policy, "Last logs" showed the fresh start-up instead of what led to the crash. The excerpt now ends when the container died, on Docker and Podman. Where it can't be cut there, the label says the lines may be from after the restart. A log with broken bytes in it no longer costs the whole section.
+- **Cron lists with leading zeros fire.** `0 9 * * 01,05` or `0 08,20 * * *` never matched.
+- **Telegram no longer sends a host's closing line twice** when its last container failed and the next host had nothing to do.
+- **`/restart` with a host but no container no longer restarts Docksentry** on Discord. Both bots ask which container.
+- **One failing scheduled check no longer ends the scheduler.** It's logged and the next one runs. A host list that fails right at the start doesn't stop it either; monitoring comes up once it works.
+- **After a compose update that stayed on the old image, the message gives the whole command** to run by hand, with its compose files and project.
+- **Messages no longer promise a second look they can't keep.** Where a host went quiet mid-update, they said it would be looked at again within a day; now they say that only helps if the host answers by then. A note older than a day on a host that doesn't answer no longer promises a retry at the next start.
+- **The translations of the "rollback unknown" line say "run" in their own language.**
+- **`/api/test_webhook` reports a failed send as failed.** It runs the same test as `/api/test_channel` now. It's deprecated, and I plan to remove it in 3.1.
+- **Tightened a couple of checks around links and addresses.**
+
+### New
+- **Images are signed with cosign**, keyless, from 3.0.0-beta.2 on. Older images aren't. The `cosign verify` line is in `docs/security.md`. Dependabot now proposes updates for the GitHub Actions and the base image digest.
+
 ## [3.0.0-beta.1] - 2026-12-05
 
 The core rework, second half. Telegram, Discord and the Web UI now ask one
