@@ -13,7 +13,8 @@ the 16 languages: `/lang <code>` first, through the command itself, then
 the host alone. Each answer has to be that language's own sentence, and
 nothing may arm a restart: no `selfrestart.go_down`, no
 `restart_request.json`. An unknown host says so on both, before the
-question.
+question (in all 16 languages on Discord; Telegram's line for it is
+English only, which the T2 matrix holds, not this procedure).
 
 `--app DIR` runs it against another tree's app/ (that is how it was seen
 red: on 63536fc every Discord row restarted Docksentry).

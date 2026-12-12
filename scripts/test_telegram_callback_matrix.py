@@ -336,8 +336,8 @@ BRANCH_NOTES = {
     "unauthorised chat": "`_handle_callback`: `_check_auth` refuses before "
         "the audit seam and answers the toast only.",
     "stop_cancel": "`_cb_stop_cancel`: owner gate before the buttons come "
-        "off, then drops only its own token; the bare legacy form clears "
-        "the (restart-empty) table.",
+        "off, then drops only its own token; the bare legacy form only "
+        "takes its buttons off and leaves the table to the live offers.",
     "stop_go": "`_cb_stop_go`: the owner gate (fail closed), the TTL and the "
         "pop come first, the buttons come off after; the press re-runs "
         "`lifecycle.act` with the offer's own @token.",
@@ -362,8 +362,9 @@ BRANCH_NOTES = {
         "gets the tap's sentence, several a heading (naming what is being "
         "updated, if anything) and a line each. Released through the door, "
         "the drainer runs them.",
-    "update_skip": "`_cb_update_skip`: multi keeps the other hosts' entries, "
-        "single deletes the file.",
+    "update_skip": "`_cb_update_skip`: a token removes exactly the entries "
+        "of the message it sits under; the bare legacy form, on multi, "
+        "keeps the other hosts' entries, on single deletes the file.",
     "update_one": "`_cb_update_one` rebuilds the keyboard without the tapped "
         "button (`noop`), `_run_single_update` on a thread; it reassigns "
         "`checker` to the tapped key's host (in `_run_single_update`). Until "
@@ -1105,6 +1106,14 @@ def b3_checks():
     return results
 
 
+def _stopped(hosts):
+    """Did a stop go to the daemon? Any `stop` verb in what the host was
+    asked, whatever flag spelling it carried (`stop -t` as recorded now,
+    `stop --time` as beta.1 sent it): matching one spelling would stay
+    green on a tree that sends the other (beta.1 audit, M18)."""
+    return re.search(r"(?<![\w-])stop(?![\w-])", str(hosts)) is not None
+
+
 def b6_checks():
     results = []
     for setup in m.SETUPS:
@@ -1113,7 +1122,7 @@ def b6_checks():
         results.append((
             f"B6 [{setup}] the Stop button asks and stops nothing",
             rec["state"]["stops"] == 1
-            and "stop -t" not in str(st["hosts"]),
+            and not _stopped(st["hosts"]),
             f"hosts {st['hosts']!r}, stops {rec['state']['stops']}"))
         results.append((
             f"B6 [{setup}] the question has the typed /stop's buttons",
@@ -1130,10 +1139,13 @@ def b6_checks():
         rec, esc = run_scenario(setup, _STEPS["lifecycle:stop:web confirmed"])
         results.append((
             f"B6 [{setup}] the answer stops it, once",
-            "stop -t" in str(rec["steps"][1]["hosts"].get("local"))
-            and "stop -t" not in str(rec["steps"][0]["hosts"]),
+            _stopped(rec["steps"][1]["hosts"].get("local"))
+            and not _stopped(rec["steps"][0]["hosts"]),
             f"{rec['steps'][1]['hosts']!r}"))
         rec, esc = run_scenario(setup, _STEPS["lifecycle:stop:web confirmed"])
+        # Only [multi] can go red here: the "Local host only" hint is said
+        # only where several hosts are managed, so on [none] and [one]
+        # this holds whatever the code does (ratchet mutation, M19).
         results.append((
             f"B6 [{setup}] the button's answer carries no typed-command hint",
             "Local host only" not in " ".join(rec["steps"][1]["out"])
@@ -1142,13 +1154,13 @@ def b6_checks():
         rec, esc = run_scenario(setup, _STEPS["lifecycle:stop:web cancelled"])
         results.append((
             f"B6 [{setup}] Cancel stops nothing",
-            all("stop -t" not in str(s["hosts"]) for s in rec["steps"]),
+            not any(_stopped(s["hosts"]) for s in rec["steps"]),
             f"{[s['hosts'] for s in rec['steps']]!r}"))
         rec, esc = run_scenario(setup, _STEPS["lifecycle:stop:web foreign"])
         results.append((
             f"B6 [{setup}] somebody else's answer stops nothing; the asker's does",
-            "stop -t" not in str(rec["steps"][1]["hosts"])
-            and "stop -t" in str(rec["steps"][2]["hosts"].get("local")),
+            not _stopped(rec["steps"][1]["hosts"])
+            and _stopped(rec["steps"][2]["hosts"].get("local")),
             f"{[s['hosts'] for s in rec['steps']]!r}"))
         rec, esc = run_scenario(setup, _STEPS["lifecycle:restart:web"])
         results.append((
@@ -1293,8 +1305,9 @@ EXPECTED = {
                'locked': False}},
     # ── stop_cancel ─────────────────────────────────────────────────
     # `_cb_stop_cancel`: owner gate before the buttons come off, then drops
-    # only its own token; the bare legacy form clears the (restart-empty)
-    # table.
+    # only its own token; the bare legacy form only takes its buttons off
+    # and leaves the table to the live offers (the `stop_cancel bare`
+    # rows: `stops` stays 1).
     ('multi', 'stop_cancel'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
                         '\n'
@@ -3247,8 +3260,10 @@ EXPECTED = {
                'majors': {},
                'locked': False}},
     # ── update_skip ─────────────────────────────────────────────────
-    # `_cb_update_skip`: multi keeps the other hosts' entries, single
-    # deletes the file.
+    # `_cb_update_skip`: a token removes exactly the entries of the
+    # message it sits under (the `token` rows); the bare form, which this
+    # block shows, keeps the other hosts' entries on multi and deletes the
+    # file on single.
     ('multi', 'update_skip'): {'steps': [{'do': 'notify None',
                 'out': ['🔄 *2 updates*\n'
                         '\n'

@@ -235,7 +235,8 @@ checks["the old run printed nothing: empty, not new lines"] = (text == "")
 
 # The cut must not read the whole log: a json-file log has no size limit
 # by default, and reading 3 million lines up to the death took 10 s and
-# 532 MB (measured). The stand-in records every tail it is asked for.
+# 532 MB (my measurement by hand, not repeated here). The stand-in
+# records every tail it is asked for.
 def docker_sized(old_lines, new_lines):
     asked = []
     inner = docker_like(old_lines, new_lines)

@@ -1287,7 +1287,7 @@
   "upd_refused_monitor_short": "مرفوض: هذه الحاوية للمراقبة فقط",
   "upd_compose_pull_failed": "فشل سحب Compose: {err}",
   "upd_compose_up_failed": "فشل تشغيل Compose up: {err}",
-  "upd_compose_try": "{mismatch}. جرّب `docker compose -p {project} up -d --force-recreate {service}` يدوياً.",
+  "upd_compose_try": "{mismatch}. جرّب `{cmd}` يدوياً.",
   "upd_crashloop_compose": "أنتج التحديث حلقة تعطّل وإعادة تشغيل ({state}) — تُرك كما هو (compose)",
   "upd_health_compose": "فشل فحص السلامة ({state}) — تُركت الحاوية كما هي (compose)",
   "upd_health_said": "قال فحص السلامة:",

@@ -406,6 +406,9 @@ for label, r, want in RENDERED:
             off.append(f"{lang}: {got[:100]!r}")
     check(f"the result line for {label} is in the instance's language",
           not off, "; ".join(off[:3]))
+    # Where `r.counted` is None (the rollback note) the right side of the
+    # `or` makes this true whatever the line says: the check holds the
+    # count only for the kinds that have one.
     check(f"…and still counts as {r.kind}",
           update_result.outcome(result_render.telegram(
               r, get_translator("ja"))) == r.counted or r.counted is None)

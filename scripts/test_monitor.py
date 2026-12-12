@@ -42,7 +42,7 @@ def make_monitor(update_running=False, exclude=None):
         _tail_logs=lambda name, lines=10: "",
     )
     # The death alerts read the tail through this; the stand-in hands back
-    # whatever `_tail_logs` is currently set to, as an uncut-free tail.
+    # whatever `_tail_logs` is currently set to, as a tail that is cut at the death (`bounded` True).
     m.checker._tail_logs_before_death = (
         lambda name, lines=10, none_on_error=False:
         (m.checker._tail_logs(name, lines=lines), True))

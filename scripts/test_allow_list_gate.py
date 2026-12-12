@@ -3,11 +3,12 @@
 
 settings.json is a file a person can edit and a restore can fill. A load
 leaves a damaged allow list as saved (config.ACCESS_KEYS), so the gates
-see None, {}, 0, False, 12345, true, "" or [""] — and used to read most
-of those as "not configured": Telegram let everyone in on None/{}/0/
-False/[""], Discord on None/{}/0/False, and 12345 / true raised a
-TypeError in both. Now all of them refuse everybody with one log line,
-and only an empty list (nothing configured) keeps meaning "everyone".
+see None, {}, 0, False, 12345, true, "", [""] or ["", " "] — and used
+to read most of those as "not configured": Telegram let everyone in on
+None/{}/0/False/""/[""]/["", " "], Discord on None/{}/0/False/"" (measured
+against beta.1), and 12345 / true raised a TypeError in both. Now all of
+them refuse everybody with one log line, and only an empty list (nothing
+configured) keeps meaning "everyone".
 """
 import io
 import os

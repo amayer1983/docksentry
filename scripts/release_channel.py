@@ -13,9 +13,11 @@ hyphen (the workflow's own pre-release rule). A release also moves
 `:beta` follows the final instead of staying on 3.0.0-beta.N, so someone
 who runs `:beta` is not left on a build older than `:latest`. A hotfix
 for an older line (2.19.x) ranks below the 3.0 betas and moves neither
-tag. Without this, a 2.19.x
-hotfix tagged after 3.0.0 moved `latest` back to 2.19, and every
-`:latest` install with AUTO_SELFUPDATE would have followed it. The
+tag once 3.0.0 is out; until then 2.19.x is the newest release, so a
+2.19.x hotfix moves `latest` (measured: 2.19.6 against 2.19.5 and the
+3.0.0 betas gives `latest`). Without this rule, a 2.19.x hotfix tagged after
+3.0.0 moved `latest` back to 2.19, and every `:latest` install with
+AUTO_SELFUPDATE would have followed it. The
 order is the changelog's (`changelog.version_key`), so the app and the
 pipeline cannot disagree about which version is newer.
 

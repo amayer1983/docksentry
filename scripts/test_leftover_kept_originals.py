@@ -19,7 +19,8 @@ they are and no command. A leftover nothing points to keeps the
 `docker rm` advice.
 
 Rendered for real, as in test_leftover_not_during_update.py: the page
-handler with only the daemon stood in for, the kept notes written where
+handler with the daemon, the container store, the checker's two getters,
+the page frame and the container list stood in for, the kept notes written where
 the update writes them, and the start's own recovery driven through the
 branches that keep both containers.
 """
@@ -366,7 +367,9 @@ checks["…and a web_old found there later is a leftover again"] = (
 
 # What the start remembered, read only for the host and name it is
 # about (two hosts can map to one file name, `kept_path`).
-# Before B1 there is no such thing: red, not a traceback.
+# Before B1 there is no such thing: these two read as red; a tree that old
+# still raises further down, at the first check that needs the new
+# recovery code (measured against beta.1: AttributeError).
 _said_path = getattr(recovery, "said_path", lambda *a: "")
 _said_orig = getattr(recovery, "said_original", lambda *a: "")
 _sp = _said_path(cfg_both, "local", "web")

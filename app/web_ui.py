@@ -3397,7 +3397,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # The addresses of ntfy, Gotify, Matrix and Apprise get
                 # the check the two webhooks have had: http(s) only and no
                 # cloud metadata or link-local target (Apprise: the
-                # metadata block only, its address is no ordinary link).
+                # metadata block and the link-local range only, its
+                # address is no ordinary link).
                 # The names are looked up when a message goes out, not
                 # here, so saving never waits for DNS.
                 for _plain, _field in (("ntfy_url", "ntfy URL"),

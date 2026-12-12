@@ -449,6 +449,8 @@ checks["…and says what CHAT_ID means in a group"] = (
     "TELEGRAM_ALLOWED_USERS" in _sec)
 checks["…and says the images are signed and Dependabot proposes updates"] = (
     "cosign verify" in _sec and "Dependabot" in _sec)
+checks["…and says signing starts with 3.0.0-beta.2 and earlier images have none"] = (
+    "published from 3.0.0-beta.2 on" in _sec and "earlier images have none" in _sec)
 checks["…and that ssh connections stay open for five minutes"] = (
     "ControlPersist" in _sec)
 

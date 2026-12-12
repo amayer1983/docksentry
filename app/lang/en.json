@@ -1287,7 +1287,7 @@
   "upd_refused_monitor_short": "Refused: this container is monitor-only",
   "upd_compose_pull_failed": "Compose pull failed: {err}",
   "upd_compose_up_failed": "Compose up failed: {err}",
-  "upd_compose_try": "{mismatch}. Try `docker compose -p {project} up -d --force-recreate {service}` manually.",
+  "upd_compose_try": "{mismatch}. Try `{cmd}` manually.",
   "upd_crashloop_compose": "Update produced a crash-restart loop ({state}) — left in place (compose)",
   "upd_health_compose": "Health check failed ({state}) — container left in place (compose)",
   "upd_health_said": "Health check said:",

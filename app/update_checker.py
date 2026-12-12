@@ -471,7 +471,9 @@ def merge_pending(prev, updates, failed_checks, host_name, host_of):
 class UpdateChecker:
     @property
     def _stop_forced(self):
-        """Whether the stop THIS thread last made had to be killed. A
+        """Whether the stop THIS thread last made ended in a kill: exit
+        code 137 after a stop that answered 0 (`_stopped_how`) — a stop
+        that timed out and was then killed is not counted. A
         thread's own, because the restart-dependents button stops another
         container on the same checker in parallel; a shared flag let that
         stop clear this one's note or add one that was not true."""
@@ -3746,8 +3748,9 @@ class UpdateChecker:
         `2026-12-08 16:37:21.060577822 +0100 CET` (measured; Podman
         refuses its own string as --until). 50 ms are added: Podman stamps
         the last line a fraction of a millisecond after FinishedAt
-        (measured 0.6 to 1.2 ms over six runs), and a restart takes longer
-        than that to print anything. None for a container that never died
+        (0.6 to 1.2 ms over six runs, by hand; nothing in the suite repeats
+        it), and I assume a restart takes longer than 50 ms to print
+        anything (not measured). None for a container that never died
         (year 1) or a string I cannot read.
         """
         from datetime import timezone
@@ -3777,9 +3780,10 @@ class UpdateChecker:
         A crash-restart alert is built after the restart, so an unbounded
         `docker logs --tail` shows the fresh start instead of what led to
         the death (#66, measured on a throwaway container). `bounded` is
-        False when the death time could not be read or the backend refused
-        `--until` — the caller then says the lines may be from after the
-        restart. The text is what `_tail_logs` returns for the same
+        False when the death time could not be read, the backend refused
+        `--until`, the fetch failed, or the death is outside the biggest
+        window (`_CUT_WINDOW_CAP` lines) — the caller then says the lines
+        may be from after the restart. The text is what `_tail_logs` returns for the same
         arguments (None on a failed fetch with none_on_error).
         """
         until = None
@@ -3862,7 +3866,8 @@ class UpdateChecker:
                 # returns nothing once the restarted run has printed that
                 # many lines (measured, Docker 29.5.3) — and no tail reads
                 # the whole history, which for a big json-file log took
-                # 10 s and 532 MB (measured). So the window grows tenfold
+                # 10 s and 532 MB (my measurement by hand, not repeated by
+                # the suite). So the window grows tenfold
                 # until the old lines show up, up to a cap; the last
                 # lines are kept here.
                 r = self._logs_up_to(name, lines, until)
@@ -4082,7 +4087,7 @@ class UpdateChecker:
         if not image:
             return False, self._t("upd_dep_no_image")
         # Never the container that carries our connection to this host
-        # (`endpoint_carries`): the stop below would go through it.
+        # (`endpoint_refusal`): the stop below would go through it.
         msg = self.endpoint_refusal(name, "recreate")
         if msg:
             self._save_history(name, image, False, msg)
@@ -4691,8 +4696,9 @@ class UpdateChecker:
         for u in updates:
             u["host"] = host_name
             # The container carrying our connection to this host is only
-            # reported: the line goes with the entry into every offer and
-            # keeps it out of the unattended pass (`auto_select`).
+            # reported: the line goes with the entry into the offers of the
+            # chats, the Web UI and the text notifiers (not the webhook's
+            # JSON) and keeps it out of the unattended pass (`auto_select`).
             words = self.endpoint_words(u.get("name", ""), u.get("image"))
             if words:
                 u["endpoint_guard"] = words
@@ -4856,9 +4862,10 @@ class UpdateChecker:
     def endpoint_carries(self, name):
         """Whether stopping `name` should be refused because it would cut
         our own connection to its host, or because that cannot be ruled
-        out in time. Asked before every stop, restart and recreate a
-        person or a pass can start: an update, a dependent, /stop and
-        /restart."""
+        out in time. The yes/no form of `endpoint_check`, which is what
+        the stop, restart and recreate paths ask (an update, a dependent,
+        /stop and /restart, through `endpoint_refusal` and `lifecycle`);
+        nothing but the tests calls this one."""
         return self.endpoint_check(name) is not None
 
     def endpoint_refusal(self, name, action):
@@ -4888,8 +4895,9 @@ class UpdateChecker:
         """Why `name` is only reported and how to update it on its host,
         in the reader's language, or "" when it carries nothing.
 
-        One line: the scan puts it under the update in every offer, and
-        the update's refusal says the same. A lookup that timed out says
+        One line: the scan puts it under the update in the offers (the
+        webhook's JSON has no field for it), and the update's refusal
+        says the same. A lookup that timed out says
         nothing in the scan, but with `strict` (the update itself, which
         is about to stop something) it is the refusal of `endpoint_check`."""
         c, unsure = self._endpoint_probe(name, strict=strict)
@@ -5228,8 +5236,12 @@ class UpdateChecker:
         # previous image (#35) — report that honestly instead of a phantom OK.
         ok, mismatch = self._verify_running_image(name, image)
         if not ok:
+            import endpoint_guard
             msg = self._t("upd_compose_try", mismatch=mismatch,
-                          project=project, service=service)
+                          cmd=endpoint_guard.manual_up(
+                              project, service, config_file, working_dir,
+                              getattr(self.backend, "cli_binary", None)
+                              or "docker"))
             self._save_history(name, image, False, msg)
             return False, msg
 

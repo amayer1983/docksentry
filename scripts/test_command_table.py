@@ -474,7 +474,9 @@ FROZEN_DISCORD = [{'name': 'status',
 #: (10607 bytes) and of the `commands` parameter Telegram's
 #: `_register_commands_with_telegram` hands to setMyCommands (3086 bytes),
 #: both measured on 421b326. Discord's again after D14 added /audit's
-#: `host` option (10713 bytes); Telegram's is untouched by it.
+#: `host` option (10713 bytes then; 10726 now, the new /restart
+#: description changed the payload and with it the SHA); Telegram's is
+#: untouched by it.
 DISCORD_PAYLOAD_SHA = (
     "d578971eee11c1be89479d64f8cf267c47481b513ba0cb9443bbe545d014a88d")
 TELEGRAM_PAYLOAD_SHA = (

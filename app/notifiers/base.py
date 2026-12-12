@@ -35,7 +35,7 @@ def open_url(req, timeout=15, schemes=("http", "https")):
     Raises `link_guard.LinkRefused` for an address a notification must
     not go to; a channel logs that as a refusal and does not retry.
     `schemes=None` is for Apprise, whose address is not an ordinary link
-    and gets the metadata block only."""
+    and gets the metadata and link-local blocks only."""
     link_guard.check(req.full_url, schemes=schemes)
     return urllib.request.urlopen(req, timeout=timeout)
 

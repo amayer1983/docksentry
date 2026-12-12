@@ -179,7 +179,8 @@ jobs:
             # that is the newest one, `latest beta` when that release also
             # ranks above every pre-release (3.0.0 after its betas: `:beta`
             # follows the final), empty when a newer tag of that channel
-            # exists.
+            # exists, and for a beta also when a newer final exists
+            # (3.0.0-beta.3 after 3.0.0: the final ranks above it).
             if [[ "$DOCKERHUB_ENABLED" == "true" ]]; then
               for R in $ROLLING; do
                 echo "${{ env.DOCKERHUB_IMAGE }}:$R" >> $GITHUB_OUTPUT
@@ -229,7 +230,8 @@ jobs:
       # repository (the tags are only names for that digest). The identity
       # is this workflow on this tag, recorded in the public Rekor log;
       # `cosign verify` with the workflow's identity and GitHub's OIDC
-      # issuer checks it. Only a tag run gets here with something to sign.
+      # issuer checks it. Only a tag run signs: a manual run on a branch
+      # pushes `:dev`, and that one stays unsigned.
       - name: Install cosign
         if: startsWith(github.ref, 'refs/tags/v')
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4

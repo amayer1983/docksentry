@@ -54,8 +54,9 @@ def script_json(obj):
         json.dumps({"lang": "</scr" "ipt><b>x</b>"})
 
     produces a perfectly valid JSON document that closes the block and
-    opens a new one. Measured 18.10.2026; `<` and `/` come through
-    untouched.
+    opens a new one. Measured on 18.10.2026 with the earlier spelling of
+    this example (`</script>…`), not re-run with this one; `<` and `/`
+    come through untouched.
 
     Escaping `<` and `>` as `\\u003c` / `\\u003e` is enough on its own —
     `</script` cannot survive it — and the escape is invisible to

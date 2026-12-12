@@ -26,7 +26,10 @@ and answers EOF, and every call after that is refused. What it holds:
     once the note is older than a day, that it needs a look by hand, not
     that the next start tries again.
 
-`--app DIR` runs it against another tree's app/.
+`--app DIR` runs it against another tree's app/. A tree from before the
+guard (beta.1, b14842c, c40014e) does not end in red checks but in a
+traceback (the `strict=` call, the import): that is a run that did not
+finish, not a measurement.
 """
 import contextlib
 import io
@@ -737,6 +740,39 @@ with quiet():
         cfg8, [types.SimpleNamespace(name="srv30", backend=dead)], en)
 checks["fresh note, dead host: still the next start tries again"] = (
     "tries again" in out)
+
+
+class _NoInspect:
+    """The listing answers, the inspect of `web` does not (a link that
+    fails at that very call): the kept note's own path, not the one for
+    a host that does not list."""
+    name = "srv30"
+
+    def run(self, args, timeout=None, **kw):
+        return types.SimpleNamespace(
+            returncode=1, stdout="",
+            stderr="ssh: connect to host srv30 port 22: Connection timed "
+                   "out (255)")
+
+    def ps(self, **kw):
+        return types.SimpleNamespace(returncode=0, stdout="web\n", stderr="")
+
+
+for age, old in ((60, False), (3 * 86400, True)):
+    with open(note, "w") as f:
+        json.dump({"name": "web", "old_name": "web_old", "image": "x",
+                   "host": "srv30", "rename_sent": False, "ran": True,
+                   "ts": time.time() - age}, f)
+    with quiet():
+        out = recovery.recover_interrupted_updates(
+            cfg8, [types.SimpleNamespace(name="srv30",
+                                         backend=_NoInspect())], en)
+    checks[f"a {'day-old' if old else 'fresh'} kept note whose inspect gets "
+           f"no answer: {'a hand is needed' if old else 'the next start tries again'}"] = (
+        bool(out) and ("tries again" not in out if old
+                       else "tries again" in out)
+        and ("by hand" in out) is old)
+os.remove(note)
 
 # So an update that keeps a note promises the restart's look only if the
 # host answers by then (B17: no "within a day" for a host it can't reach).

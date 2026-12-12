@@ -5,19 +5,26 @@ one) is a container on the very host it serves. Stopping it from here
 goes through it: the daemon stops it, the answer to the stop dies with
 it, and every call after that is refused. On a remote host nothing from
 here can reach that host again; locally Docksentry loses its daemon
-altogether. I measured that with a stand-in for the srv30 case
-(tcp://ADDR:2375 published by `socket-proxy`): the update sent the stop,
-the proxy ended exited, and every later start only said the host did not
-answer.
+altogether. The stand-in for the srv30 case (tcp://ADDR:2375 published
+by `socket-proxy`) has the proxy end exited and refuse every later call
+once the stop arrives; what I measured with it is that the code before
+this module sent that stop.
 
 So this finds that container, and the callers that would stop, recreate
 or restart a container ask here first and leave a match alone.
 
-Only `tcp://` endpoints can be carried by a container this way. `ssh://`
-goes through sshd, `unix://` is a socket file, and a `context://` name is
+Only `tcp://` endpoints are looked at. `ssh://` goes through sshd and
+`unix://` is a socket file, and a container can stand behind either (a
+proxy that serves a socket through a volume, an sshd in a container):
+that is not recognised and not said anywhere else. A `context://` name is
 resolved to the endpoint it stores first.
 
-What counts as a match, on that host's own container list:
+What counts as a match, on that host's own container list. Remote hosts
+use the port and the address rules; a local endpoint takes the name and
+address rules first and falls back to the port only when they find
+nothing. The name rule counts every network of the container, not only
+the ones it shares with Docksentry's, when that container is not in the
+list or has no network (no `own_id`):
 
   * a container that publishes the endpoint's port on the endpoint's
     address or on every address (`0.0.0.0`, `::`, empty);
@@ -65,7 +72,7 @@ refused or unreachable host fails the update at its first call the same
 way, before anything is stopped. A host that is only slow does not: the
 update's own calls run with longer timeouts and could still succeed. So
 a lookup that TIMES OUT raises `subprocess.TimeoutExpired` out of
-`carriers`, and the checker (`endpoint_carries`) reads that as a refusal
+`carriers`, and the checker (`endpoint_check`) reads that as a refusal
 where something would be stopped. A container that is gone
 between the `ps` and the `inspect` (a `--rm` job, one another tool
 removes) is no failed lookup: the host answered, and docker and podman
@@ -340,6 +347,23 @@ def carriers(backend, *, own_id="", now=None):
     except Exception:                                       # noqa: BLE001
         pass
     return found
+
+
+def manual_up(project, service, config_file, working_dir, cli="docker"):
+    """The command that recreates `service` by hand on its host, the way
+    Docksentry runs it: the project's files with -f, the project name,
+    from its directory. `config_file` is the label's value (a comma
+    separates several files). Quoted for a shell. Without the files and
+    the directory a bare `compose -p` fails anywhere but in the project
+    folder ("no configuration file provided")."""
+    quote = shlex.quote
+    files = [f.strip() for f in (config_file or "").split(",") if f.strip()]
+    argv = [f"{cli} compose"]
+    for f in files:
+        argv.append(f"-f {quote(f)}")
+    argv.append(f"-p {quote(project)}")
+    chdir = f"cd {quote(working_dir)} && " if working_dir else ""
+    return f"{chdir}{' '.join(argv)} up -d --force-recreate {quote(service)}"
 
 
 def howto(c, cli="docker"):

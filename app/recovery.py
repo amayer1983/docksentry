@@ -631,6 +631,10 @@ def _kept_alone(config, backend, rec, age, label, _t, host, path,
     if runs is None:
         print(f"Recovery of {label}: the host did not say whether it runs, "
               f"the note stays for the next start")
+        # Past a day the next start tries nothing on this note (see the
+        # same choice at the listing above), so it is not promised.
+        if age > INFLIGHT_TRUST_SECONDS:
+            return _t("recovery_host_unreachable_old", name=label)
         return _t("recovery_host_unreachable", name=label)
     if rec.get("ran") is True and age <= INFLIGHT_TRUST_SECONDS:
         try:

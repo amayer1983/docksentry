@@ -332,7 +332,9 @@ class ContainerMonitor:
             # increase fires. (OOM keeps precedence over crash_restart.)
             if now["restarts"] > before["restarts"]:
                 if now["oom"]:
-                    # Running again: a log tail cannot be cut cleanly.
+                    # Running again: the tail is cut at the death where the
+                    # backend takes `--until` (`_tail_logs_before_death`),
+                    # and says so where it cannot.
                     events.append(("oom", name, {"code": now["exit_code"],
                                                  "restarted": True}))
                 else:
