@@ -5707,7 +5707,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     _names = " ".join("<code>" + _e(n) + "</code>"
                                       for n in kept_old)
                     _kept_p += (f'<p class="card-intro">{_intro}</p>\n'
-                                f"<p>{_names}</p>\n")
+                                f'<p style="margin-bottom:12px">{_names}</p>\n')
                 if own_old:
                     _self = t("web_kept_old_self",
                               name="<code>" + _e(own_old) + "</code>")
@@ -8139,7 +8139,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'padding:10px 12px;background:var(--bg);'
                     f'border-left:3px solid var(--warn);'
                     f'border-radius:var(--radius-sm)">'
-                    f'<div>{text}</div>'
+                    f'<div style="font-size:13px">'
+                    f'{text}</div>'
                     f'<button type="submit" class="btn-sm btn-outline" '
                     f'name="{key}_clear" value="1" form="conn-form" '
                     f'style="margin-top:8px">{label}</button>'

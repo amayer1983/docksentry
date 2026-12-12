@@ -113,7 +113,14 @@ checks["a very long version is cut"] = (
     "9" * 40 not in long_v and "…</span>" in long_v)
 de = render_status([entry("1.26.1")], language="de")
 checks["the wording follows the language"] = (
-    ">update auf 1.26.1</span>" in de)
+    ">Update auf 1.26.1</span>" in de)
+_de = i18n.get_translator("de")
+checks["German: the legend and the button say the same word"] = (
+    _de("web_update") == _de("web_bulk_update") == "Aktualisieren")
+checks["German: the badges are capitalised like 'Update verfügbar'"] = (
+    _de("web_badge_update")[:1] == "U"
+    and _de("web_badge_update_to")[:1] == "U"
+    and _de("web_check_one_found", name="x") == "x: Update verfügbar")
 
 # ── the V2 list ──────────────────────────────────────────────────────
 view = {
@@ -217,6 +224,9 @@ def v2_client_rows(document):
 
 
 _with = v2_client_rows(v2_document([entry("1.26.1")]))
+_held = dict(entry("0.3.0"), endpoint_guard="`nginx` carries the connection. "
+             "On that host: `docker compose pull nginx`")
+_held_list = v2_client_rows(v2_document([_held]))
 _p1 = _gjs_problem
 _without = v2_client_rows(v2_document([entry()]))
 _p2 = _gjs_problem
@@ -225,6 +235,14 @@ if _with is not None:
         not _p1 and not _p2)
     checks["run in gjs: the list shows 'update to 1.26.1' on the row"] = (
         '<span class="v2-pending">update to 1.26.1</span>' in _with)
+    _cell = (_held_list or "").split('<span class="v2-update">')[-1].split(
+        'class="v2-more"')[0]
+    checks["run in gjs: a held-back row keeps its badge alone in the cell"] = (
+        _cell.startswith('<span class="v2-pending">update to 0.3.0</span>')
+        and "carries the connection" not in _cell)
+    checks["run in gjs: the held-back line has `code` as <code>"] = (
+        "<code>docker compose pull nginx</code>" in (_held_list or "")
+        and "`" not in (_held_list or ""))
     checks["run in gjs: with no version the row keeps the client's words"] = (
         '<span class="v2-pending">update available</span>' in (_without or "")
         and "update to" not in (_without or ""))

@@ -111,6 +111,16 @@
 .ui-v2 .v2-uptodate { font-size: 13px; color: var(--text-muted); }
 .ui-v2 .v2-pending {
     font-size: 13px; font-weight: 550; color: var(--accent);
+    white-space: nowrap;
+}
+/* What the row only reports (the line under name and image), wide. */
+.ui-v2 .v2-note {
+    grid-column: 2 / 4; font-size: 12.5px; color: var(--text-muted);
+    margin-top: -4px; overflow-wrap: anywhere;
+}
+.ui-v2 .v2-note code, .ui-v2 .v2-hint code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px; overflow-wrap: anywhere;
 }
 /* Same treatment as the classic table's badge — see app.css. */
 .ui-v2 .v2-pending.is-updating {
@@ -188,6 +198,7 @@
     .ui-v2 .v2-row > .v2-name  { grid-area: name; }
     .ui-v2 .v2-row > .v2-update{ grid-area: update; justify-content: flex-start; }
     .ui-v2 .v2-row > .v2-more  { grid-area: more; }
+    .ui-v2 .v2-row > .v2-note  { grid-area: auto / 2 / auto / 4; margin-top: 0; }
     .ui-v2 .v2-search { min-width: 0; flex: 1; }
     .ui-v2 .v2-tools { width: 100%; }
     .ui-v2 .v2-panel-sheet { width: 100%; }

@@ -236,6 +236,30 @@ if _list is not None:
         "<b>x</b>" not in _proxy)
     checks["run in gjs: nginx keeps its Update button"] = (
         'data-act="update"' in _nginx)
+    # The line is long: in the badge's cell it pushed name and image out
+    # of the row and wrapped the badge over three lines. It sits in a
+    # cell of its own, under name and image.
+    _cell = _proxy.split('<span class="v2-update">')[-1].split(
+        'class="v2-more"')[0]
+    _before = _proxy.split('<span class="v2-update">')[0]
+    checks["run in gjs: the line is not in the badge's cell"] = (
+        'class="v2-update"' in _proxy
+        and "only reports the update" not in _cell
+        and "v2-hint" not in _cell)
+    checks["run in gjs: the line has its own cell after the badge's"] = (
+        'class="v2-note"' in _proxy
+        and _proxy.index("only reports the update")
+        > _proxy.index('class="v2-update"'))
+    checks["run in gjs: name and image stay in the name cell, alone"] = (
+        '<span class="v2-name"><b>socket-proxy</b>' in _proxy
+        and "docker-socket-proxy:latest" in _before
+        and "only reports" not in _before)
+    checks["run in gjs: backticks in the line become <code>"] = (
+        "<code>socket-proxy</code>" in _proxy
+        and "<code>cd /opt/sp &amp;&amp; docker compose pull proxy"
+        in _proxy and "`" not in _proxy)
+    checks["run in gjs: the escape holds beside the <code>"] = (
+        "&lt;b&gt;x&lt;/b&gt;" in _proxy)
 
     def v2_panel(document, key):
         import shutil as _sh

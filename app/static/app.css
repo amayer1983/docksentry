@@ -296,10 +296,13 @@ hr.section-divider {
     padding: 3px 10px;
     border-radius: 4px;
     font-size: 12px;
-    border: none;
     cursor: pointer;
     font-family: inherit;
 }
+/* An outline button keeps the border .btn-outline gives it; the others
+   have none. (A plain `border: none` here came after .btn-outline and
+   took the border off every outline button that is also small.) */
+.btn-sm:not(.btn-outline) { border: none; }
 /* Icon-only button — square-ish, just an emoji/glyph inside */
 .btn-icon {
     background: transparent;

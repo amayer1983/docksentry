@@ -178,6 +178,12 @@
         if (S.open) renderPanel();
     }
 
+    // A chat sentence as HTML: escaped, with the `code` it prints in
+    // backticks as <code> (the table view does the same).
+    function words(s) {
+        return esc(s).replace(/`([^`]*)`/g, '<code>$1</code>');
+    }
+
     function stat(n, label, alert) {
         return '<div class="v2-stat' + (alert ? ' is-alert' : '') + '">' +
             '<b>' + esc(n == null ? '—' : n) + '</b><span>' + esc(label) + '</span></div>';
@@ -197,8 +203,7 @@
             : r.update
             ? '<span class="v2-pending">' + esc(r.update_label || L.pending) + '</span>' +
               (r.reported
-                ? '<span class="v2-hint" title="' + esc(r.reported) + '">' +
-                  esc(r.reported) + '</span>'
+                ? ''
                 : S.can.update
                 ? '<button type="button" class="v2-btn v2-btn-primary v2-btn-sm" ' +
                   'data-act="update" data-key="' + esc(r.key) + '">' +
@@ -216,6 +221,12 @@
             '<span class="v2-update">' + right + '</span>' +
             '<button type="button" class="v2-more" data-act="panel" ' +
             'data-key="' + esc(r.key) + '" aria-label="' + esc(L.details) + '">⋯</button>' +
+            // The line of an update that is only reported sits under name
+            // and image, across the wide cells: in the badge's cell it
+            // pushed the name out of the row.
+            (r.reported && r.update && !r.updating
+                ? '<span class="v2-note">' + words(r.reported) + '</span>'
+                : '') +
             '</div>';
     }
 
@@ -251,7 +262,7 @@
                   esc(r.updating_label || L.pending) + '</p>'
                 : '') +
             (r.reported && r.update && !r.updating
-                ? '<p class="v2-hint">' + esc(r.reported) + '</p>'
+                ? '<p class="v2-hint">' + words(r.reported) + '</p>'
                 : '') +
             (r.update && !r.updating && !r.reported && S.can.update
                 ? '<div class="v2-actions">' +

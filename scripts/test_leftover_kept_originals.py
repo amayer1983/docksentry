@@ -213,6 +213,8 @@ checks["a <name>_old a kept note points to is not offered docker rm"] = (
 checks["…it is named on the kept card instead"] = (
     KEPT in page and "<code>web_old</code>" in page
     and en("web_kept_old_intro", count=1) in page)
+checks["…the kept names have a gap before the next sentence"] = (
+    '<p style="margin-bottom:12px"><code>web_old</code></p>' in page)
 checks["…the real leftover beside it keeps the advice"] = (
     offers_rm(page, "nginx_old"))
 checks["the kept card offers no command at all"] = (
