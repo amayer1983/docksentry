@@ -301,12 +301,26 @@ def all_rows():
     return rows
 
 
+def _no_version(v):
+    """The pages carry the running version (footer link, ?v= on app.js).
+    A version bump is not a change of what a readout says, so the table
+    holds <VERSION> where the version stands."""
+    from version import VERSION
+    if isinstance(v, str):
+        return v.replace(VERSION, "<VERSION>")
+    if isinstance(v, dict):
+        return {k: _no_version(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return type(v)(_no_version(x) for x in v)
+    return v
+
+
 def _run_all():
     out = {}
     sink = io.StringIO()
     for key, fn in all_rows():
         with contextlib.redirect_stderr(sink):
-            out[key] = fn()
+            out[key] = _no_version(fn())
     return out
 
 
@@ -1052,9 +1066,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -1063,7 +1077,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -1082,9 +1096,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -1093,7 +1107,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -2159,9 +2173,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -2170,7 +2184,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -2283,9 +2297,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -2294,7 +2308,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -2889,9 +2903,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -2900,7 +2914,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -2935,9 +2949,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -2946,7 +2960,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3004,9 +3018,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3015,7 +3029,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3034,9 +3048,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3045,7 +3059,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3100,9 +3114,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3111,7 +3125,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3130,9 +3144,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3141,7 +3155,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3199,9 +3213,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3210,7 +3224,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3229,9 +3243,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3240,7 +3254,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3298,9 +3312,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3309,7 +3323,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3328,9 +3342,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3339,7 +3353,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3394,9 +3408,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3405,7 +3419,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3424,9 +3438,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3435,7 +3449,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3490,9 +3504,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3501,7 +3515,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3520,9 +3534,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3531,7 +3545,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3589,9 +3603,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3600,7 +3614,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3619,9 +3633,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3630,7 +3644,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3782,9 +3796,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3793,7 +3807,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],
@@ -3812,9 +3826,9 @@ GOLDEN = {
                  '</div>\n'
                  '<div class="footer">\n'
                  '<a '
-                 'href="https://github.com/amayer1983/docksentry/releases/tag/v3.0.0-beta.1" '
+                 'href="https://github.com/amayer1983/docksentry/releases/tag/v<VERSION>" '
                  'target="_blank" rel="noopener noreferrer">Docksentry '
-                 'v3.0.0-beta.1</a>\n'
+                 'v<VERSION></a>\n'
                  ' · <a href="https://github.com/amayer1983/docksentry" '
                  'target="_blank" rel="noopener noreferrer">GitHub</a>\n'
                  ' · <a '
@@ -3823,7 +3837,7 @@ GOLDEN = {
                  ' · <a href="https://github.com/sponsors/amayer1983" '
                  'target="_blank" rel="noopener noreferrer">❤ Sponsor</a>\n'
                  '</div>\n'
-                 '<script src="/static/app.js?v=3.0.0-beta.1"></script>\n'
+                 '<script src="/static/app.js?v=<VERSION>"></script>\n'
                  '</body>\n'
                  '</html>',
          'escapes': [],

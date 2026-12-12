@@ -266,15 +266,16 @@ def main():
     # The warning is a hint, not body text; its button is an outline
     # button with its border (`.btn-sm` used to take it off).
     _page = _rendered_page(FakeConfig(telegram_allowed_users=[""]))
-    _box = _page.split('data-allow-nobody="telegram_allowed_users"')[1]
+    # partition, not split()[1]: without the warning this is red, not a crash
+    _box = _page.partition('data-allow-nobody="telegram_allowed_users"')[2]
     checks["the nobody warning is set at hint size"] = (
-        '<div style="font-size:13px">' in _box.split("<button")[0])
+        bool(_box) and '<div style="font-size:13px">' in _box.split("<button")[0])
     _css = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                              "..", "app", "static", "app.css"),
                 encoding="utf-8").read()
-    _sm = _css.split(".btn-sm {")[1].split("}")[0]
+    _sm = _css.partition(".btn-sm {")[2].split("}")[0]
     checks["`.btn-sm` does not strip the border of `.btn-outline`"] = (
-        "border:" not in _sm and "border-width" not in _sm
+        ".btn-sm {" in _css and "border:" not in _sm and "border-width" not in _sm
         and ".btn-sm:not(.btn-outline) { border: none; }" in _css)
     # The warning belongs to its own list.
     page = _rendered_page(FakeConfig(telegram_allowed_users=[""],
