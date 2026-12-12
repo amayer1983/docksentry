@@ -212,7 +212,10 @@ def v2_client_rows(document):
              os.path.join(HERE, "..", "app", "static", "v2.js"), f.name],
             capture_output=True, text=True, timeout=60)
         out = json.loads(r.stdout.strip().splitlines()[-1])
-        return out.get("list") if not out.get("error") else ""
+        lst = out.get("list")
+        # gjs present but no list (v2.js threw, or never wrote it) is red,
+        # not a skip; only a missing gjs skips.
+        return lst if isinstance(lst, str) and not out.get("error") else ""
     except Exception:                                       # noqa: BLE001
         return ""
     finally:

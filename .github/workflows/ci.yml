@@ -47,7 +47,7 @@ jobs:
       # version as the one I run here (1.80.2); I have not run this step
       # on a runner.
       - name: Install gjs for the JavaScript checks
-        run: sudo apt-get install -y --no-install-recommends gjs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gjs
 
       # The suite, not the report. `verify.py --check` compares
       # VERIFICATION.md against a freshly generated one; that stays a

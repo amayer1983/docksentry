@@ -350,9 +350,10 @@ def carriers(backend, *, own_id="", now=None):
 
 
 def manual_up(project, service, config_file, working_dir, cli="docker"):
-    """The command that recreates `service` by hand on its host, the way
-    Docksentry runs it: the project's files with -f, the project name,
-    from its directory. `config_file` is the label's value (a comma
+    """The command that recreates `service` by hand on its host, found the
+    way Docksentry finds the project: its files with -f, the project name,
+    from its directory, then `up -d --force-recreate`. Docksentry's own
+    recreate also passes --no-deps and its stop timeout. `config_file` is the label's value (a comma
     separates several files). Quoted for a shell. Without the files and
     the directory a bare `compose -p` fails anywhere but in the project
     folder ("no configuration file provided")."""
