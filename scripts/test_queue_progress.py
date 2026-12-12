@@ -929,6 +929,44 @@ checks["a failure on a host that another host follows is said once, "
        "even when that host has nothing to update"] = (
     ok and sum(f"❌ `{SIX[-1][1]}`" in t for _i, t, _l in x.tg.sends()) == 1)
 
+# The same pass, counted by closing lines: the held failure went out
+# under the host's closing line, and the pass's own closing line at its
+# end is the same line again when no other host had anything to do
+# (measured on 974813e: two messages that notify, word for word).
+_closing = "⚡ Auto-update complete · `local`: 5 updated · 1 failed"
+x = build(NINE)
+x.cfg.cron_schedule = "* * * * *"
+x.cfg.auto_update_all = True
+x.cfg.auto_selfupdate = False
+x.cfg.auto_cleanup = False
+x.cfg.monitor_enabled = False
+x.w.found = {"local": entries(SIX), "nas": []}
+x.w.fail[SIX[-1][1]] = "pull failed"
+ok = run_pass(x)
+_final = x.tg.text_of(x.tg.sends()[0][0]) if x.tg.sends() else ""
+checks["a host's closing line already said with its failure is not "
+       "sent a second time at the end of the pass"] = (
+    ok and sum(t.startswith(_closing) for t in x.tg.loud()) == 1)
+checks["…and the status message still ends with the whole result"] = (
+    _final.startswith(_closing + "\n\n✅ `web`: updated")
+    and f"❌ `{SIX[-1][1]}`: pull failed" in _final)
+
+# The other direction: nothing was said for the host before its closing
+# (no failure), so the pass's closing line is the only one.
+x = build(NINE)
+x.cfg.cron_schedule = "* * * * *"
+x.cfg.auto_update_all = True
+x.cfg.auto_selfupdate = False
+x.cfg.auto_cleanup = False
+x.cfg.monitor_enabled = False
+x.w.found = {"local": entries(SIX), "nas": []}
+ok = run_pass(x)
+checks["…with no failure to say before it, the pass's closing line is "
+       "still sent, once"] = (
+    ok and x.tg.loud()[-1:] == [
+        "⚡ Auto-update complete · `local`: 6 updated"]
+    and sum("Auto-update complete" in t for t in x.tg.loud()) == 1)
+
 # The deferred check after a self-update restart walks the hosts too.
 x = build(NINE)
 x.cfg.auto_update_all = True

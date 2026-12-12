@@ -969,7 +969,8 @@ class TelegramBot:
         """Empty snapshot store with a fresh run prefix. The counter
         starts at 1 on every start, so the prefix is what keeps a token
         from a message sent before a restart from naming a different
-        message after it."""
+        message after it. It is 16 bits: one chance in 65536 per restart
+        that an old token still fits."""
         self._update_snapshots = {}
         self._snapshot_seq = 0
         self._snapshot_boot = secrets.token_hex(2)
@@ -2106,7 +2107,11 @@ class TelegramBot:
         # The count in the heading, as each host's batch has it (#56).
         _head = _UE.summarize(self.t, _head, raw)
         if status.settle(_head, p.sections):
-            self.announce(_head, detail=status.carried(), others=False)
+            # The same line as the one a host's failure went out under:
+            # the status message has the whole result now, a second
+            # message that notifies would only repeat it.
+            if _head != p.box.get("said_closing"):
+                self.announce(_head, detail=status.carried(), others=False)
         else:
             self.announce(_head, detail="\n\n" + "\n".join(
                 shape(p.sections)[0]), others=False)
@@ -2883,9 +2888,15 @@ class TelegramBot:
                         # host's check, which can take a long time: a
                         # failure held back for it is said now, under
                         # this host's own closing line.
-                        status.release(_UE.summarize(
+                        # Said under that closing line, the pass's own
+                        # one at the end must not say it again when it
+                        # is the same words (no other host had anything
+                        # to update).
+                        _said = _UE.summarize(
                             self.t, self.t("autoupdate_done_on", host=_here),
-                            results))
+                            results)
+                        if status.release(_said):
+                            _pass.box["said_closing"] = _said
                     self.announce(_head, telegram=False)
                 elif _one:
                     from live_status import shape

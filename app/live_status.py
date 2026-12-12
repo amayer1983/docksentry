@@ -335,7 +335,9 @@ class BatchStatus:
         under it in one message that notifies, as they would have under
         the pass's closing line; without, each in a message of its own.
         Nothing when no line is held, and nothing when the status is not
-        live (the pass's closing result then lists them)."""
+        live (the pass's closing result then lists them). True when the
+        lines went out under `head`, so the caller knows that closing
+        line is said."""
         try:
             lines, self.unsaid = self.unsaid, []
             if head and lines:
@@ -343,11 +345,13 @@ class BatchStatus:
                     self.live.sender.send_message(
                         head + "\n" + "\n".join(lines),
                         auto=self.auto, once=True)
-                return
+                    return True
+                return False
             for line in lines:
                 self.alert(line)
         except Exception as e:                              # noqa: BLE001
             self.log(f"Update status could not say the held lines: {e}")
+        return False
 
     def alert(self, line):
         """A failure, said at once in a message that notifies, while the
