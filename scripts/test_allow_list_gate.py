@@ -88,6 +88,50 @@ for label, val in BAD:
         any("Clear list (allow everyone)" in l for l in logs)
         and not any("clear it" in l for l in logs))
 
+# The log names where the value lives (settings.json, the key) and gives
+# both ways out: the button, and the exact edit that lets everyone in.
+for label, val in BAD:
+    r, out = tg_auth(val)
+    r2, logs = dc_auth(val)
+    dline = " ".join(logs)
+    for who_, text, key in (("telegram", out, "telegram_allowed_users"),
+                            ("discord", dline, "discord_allowed_users")):
+        checks[f"{who_} {label}: the log names settings.json and the key"] = (
+            "settings.json" in text and f'"{key}"' in text)
+        checks[f"{who_} {label}: the log shows the value that allows everyone"] = (
+            f'"{key}": []' in text)
+        checks[f"{who_} {label}: the log still offers the button"] = (
+            "Clear list (allow everyone)" in text)
+        checks[f"{who_} {label}: no env names, no word about the environment's list"] = (
+            "environment's list" not in text)
+
+# With names in the environment, [] does not let everyone in: the line says so.
+def tg_env(val):
+    b = tg(val)
+    b.config._env_seeded = {"telegram_allowed_users": ["111"]}
+    out = io.StringIO()
+    with redirect_stdout(out):
+        b._check_auth("-52123456", "9999")
+    return out.getvalue()
+
+
+def dc_env(val):
+    b, logs = dc(val)
+    b.config._env_seeded = {"discord_allowed_users": ["111"]}
+    b._authorized({"guild_id": "g", "type": 2,
+                   "member": {"user": {"id": "9999"}}, "data": {}})
+    return " ".join(logs)
+
+
+for label, val in BAD[:2]:
+    t_, d_ = tg_env(val), dc_env(val)
+    checks[f"telegram {label} + env: the line says the environment's list then applies"] = (
+        "environment's list" in t_ and "TELEGRAM_ALLOWED_USERS" in t_
+        and "settings.json" in t_)
+    checks[f"discord {label} + env: the line says the environment's list then applies"] = (
+        "environment's list" in d_ and "DISCORD_ALLOWED_USERS" in d_
+        and "settings.json" in d_)
+
 # what is not configured keeps meaning everyone
 r, _ = tg_auth([])
 checks["telegram []: not configured, everyone in the chat"] = r == (True, True)

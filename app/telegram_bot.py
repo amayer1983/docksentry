@@ -25,7 +25,7 @@ import selfupdate
 import commands
 import confirm
 import readouts
-from config import allow_list
+from config import allow_list, allow_nobody_text
 from broadcast import Broadcast
 
 
@@ -686,11 +686,10 @@ class TelegramBot:
                       f"TELEGRAM_ALLOWED_USERS {_why}")
             self._warn_rejected_once(
                 "allowlist",
-                f"Ignoring every command: TELEGRAM_ALLOWED_USERS {_why}, "
-                f"so nobody is let in. Set it to the user IDs that may, or "
-                f"use the 'Clear list (allow everyone)' button under "
-                f"Connections in the web UI. (Said once; further ones are "
-                f"silent.)")
+                "Ignoring every command: "
+                + allow_nobody_text("telegram_allowed_users", _why,
+                                    self.config)
+                + " (Said once; further ones are silent.)")
             return False
         if allowed_strs and user_id not in allowed_strs:
             if self.config.debug:

@@ -473,7 +473,7 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
     planned = False   # True from the first write on
     try:
         # ── plan ────────────────────────────────────────────────────
-        settings_plan = None   # (values to set, signin_kept, open_choice)
+        settings_plan = None   # (values, signin_kept, open_choice, from_env)
         if isinstance(bundle.get("settings"), dict):
             from config import check_restored, env_allow_kept, UNUSABLE
             # While a password is set, the sign-in stays as it is on all
@@ -485,6 +485,7 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
             values = {}
             unusable = []
             as_is = []
+            from_env = []   # (key, value) where the environment's names stand in
             for key, value in bundle["settings"].items():
                 if key in persistent_keys:
                     if keep_signin and key in SIGNIN_KEYS:
@@ -501,10 +502,13 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
                         continue
                     # A saved empty allow list does not override the
                     # environment's names (config.env_allow_kept).
+                    # The mark is put on the config when the values are
+                    # applied below, and taken back with them on a rollback.
                     values[key] = env_allow_kept(
                         key, got,
-                        (getattr(config, "_env_seeded", None) or {}).get(key),
-                        config)
+                        (getattr(config, "_env_seeded", None) or {}).get(key))
+                    if values[key] is not got:
+                        from_env.append((key, got))
             if unusable:
                 errors.append(_say("restore_settings_unusable",
                                    keys=", ".join(sorted(unusable))))
@@ -513,7 +517,7 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
                                    keys=", ".join(sorted(as_is))))
             settings_plan = (values, signin_kept,
                              open_choice and bundle["settings"].get(
-                                 "web_auth_disabled") is True)
+                                 "web_auth_disabled") is True, from_env)
 
         writes = []   # (label, path, save) in the order they are written
         if isinstance(bundle.get("pinned"), list):
@@ -688,7 +692,11 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
         planned = True
         failed = None
         if settings_plan is not None:
-            values, signin_kept, opened = settings_plan
+            values, signin_kept, opened, from_env = settings_plan
+            marks_before = set(getattr(config, "_allow_from_env", ()))
+            for key, got in from_env:
+                env_allow_kept(key, got, (getattr(config, "_env_seeded", None)
+                                          or {}).get(key), config)
             # web_auth_disabled always: save_persistent turns it off as
             # soon as a password is in force, so a bundle with a password
             # changes it even when it does not carry it.
@@ -728,6 +736,8 @@ def restore(bundle, config, store, persistent_keys, open_choice=False,
             restored.append(label)
 
         if failed is not None:
+            if settings_plan is not None:
+                config._allow_from_env = marks_before
             for key, value in attrs.items():
                 if value is _MISSING:
                     try:

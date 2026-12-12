@@ -326,6 +326,59 @@ for key, var in KEYS:
         en("web_allow_clear") in p
         and en("web_allow_nobody_env", var=var) not in p)
 
+# The field hint does not promise "empty = everyone" while the environment
+# has names: a blank field then gives the environment's list.
+for key, var in KEYS:
+    helpkey = {"telegram_allowed_users": "web_allowed_users_help",
+               "discord_allowed_users": "web_discord_allowed_users_help"}[key]
+    for saved in ([], ["222"]):
+        c = load({key: saved}, "111")
+        p = page(c)
+        def on_page(text, p=p):
+            return text in p or text.replace("'", "&#x27;") in p
+        checks[f"{key} {saved}: with env names the hint is not 'leave empty to allow anyone'"] = (
+            not on_page(en(helpkey))
+            and on_page(en(helpkey + "_env", var=var)))
+    c = load({key: ["222"]}, None)
+    p = page(c)
+    checks[f"{key}: without env names the hint is the old one"] = (
+        en(helpkey) in p or en(helpkey).replace("'", "&#x27;") in p)
+
+# A save that is refused for another reason leaves no mark behind: the next
+# unrelated save keeps the saved list in settings.json.
+for key, var in KEYS:
+    c = load({key: ["111"], "bot_label": "x"}, "111")
+    post(c, f"{key}=&webhook_url=ftp://bad&discord_webhook=ftp://bad")
+    checks[f"{key}: a refused save does not mark the list as the environment's"] = (
+        key not in getattr(c, "_allow_from_env", set()))
+    post(c, "bot_label=y")
+    checks[f"{key}: ... so the next unrelated save keeps the saved list"] = (
+        on_disk(c, key) == ["111"])
+    # a restore that fails after the settings were applied is rolled back
+    # with its mark
+    c = load({key: ["111"], "bot_label": "x"}, "111")
+    st = store()
+    st.save_pinned = lambda names: False
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            backup.restore({"settings": {key: []}, "pinned": ["a"]}, c, st,
+                           cm.PERSISTENT_KEYS)
+    except backup.RestoreFailed:
+        pass
+    checks[f"{key}: a restore rolled back leaves no mark behind"] = (
+        key not in getattr(c, "_allow_from_env", set()))
+    c.bot_label = "y"
+    c.save_persistent()
+    checks[f"{key}: ... so the next save keeps the saved list"] = (
+        on_disk(c, key) == ["111"])
+    # a restore that goes through still marks (the names stand in for [])
+    c = load({key: ["222"]}, "111")
+    with contextlib.redirect_stdout(io.StringIO()):
+        backup.restore({"settings": {key: []}}, c, store(),
+                       cm.PERSISTENT_KEYS)
+    checks[f"{key}: a restore that goes through marks the list"] = (
+        key in getattr(c, "_allow_from_env", set()))
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}")

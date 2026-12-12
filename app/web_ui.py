@@ -3460,10 +3460,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 if "discord_allowed_users_clear" in params:
                     _users = []
                 # An empty list does not override the environment's names.
-                _users = env_allow_kept(
-                    "discord_allowed_users", _users,
-                    (getattr(config, "_env_seeded", None) or {}).get(
-                        "discord_allowed_users"), config)
+                # Noted on the config only once the save is not refused
+                # (below): a refused save must leave no mark behind.
+                _discord_env = (getattr(config, "_env_seeded", None)
+                                or {}).get("discord_allowed_users")
+                _users_asked = _users
+                _users = env_allow_kept("discord_allowed_users", _users,
+                                        _discord_env)
                 _discord_after = (
                     _token,
                     (params["discord_app_id"][0].strip()
@@ -3478,6 +3481,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     self._send_redirect(
                         "/connections?error=" + quote(" | ".join(errors)))
                     return
+                env_allow_kept("discord_allowed_users", _users_asked,
+                               _discord_env, config)
 
                 for _hook in ("discord_webhook", "webhook_url"):
                     if _hook in params and params[_hook][0].strip():
@@ -8100,6 +8105,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 to allow anyone", which is not true of that list."""
                 if allow_list(getattr(config, key))[1]:
                     return ""
+                # With names in the environment a blank field gives that
+                # list back (`env_allow_kept`), not "anyone".
+                if allow_list((getattr(config, "_env_seeded", None)
+                               or {}).get(key))[0]:
+                    from config import PERSISTENT_ENV_VARS
+                    return help_(t(help_key + "_env",
+                                   var=PERSISTENT_ENV_VARS[key]))
                 return help_(t(help_key))
 
             def allow_nobody_row(key):

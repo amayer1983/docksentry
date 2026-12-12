@@ -36,7 +36,7 @@ import collections
 import threading
 import time
 
-from config import allow_list
+from config import allow_list, allow_nobody_text
 from discord_gateway import DiscordGateway
 from discord_rest import DiscordREST, DiscordRESTError
 from errfmt import clip
@@ -646,11 +646,9 @@ class DiscordBot:
         if _why:
             if not getattr(self, "_allowlist_said", False):
                 self._allowlist_said = True
-                self.log(f"Discord: refusing every interaction: "
-                         f"DISCORD_ALLOWED_USERS {_why}, so nobody is let "
-                         f"in. Set it to the user IDs that may, or use the "
-                         f"'Clear list (allow everyone)' button under "
-                         f"Connections in the web UI.")
+                self.log("Discord: refusing every interaction: "
+                         + allow_nobody_text("discord_allowed_users", _why,
+                                             self.config))
             return False
         if allowed is None:
             return True

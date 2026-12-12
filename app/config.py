@@ -651,6 +651,26 @@ def env_allow_kept(key, value, env_value, owner=None):
     return value
 
 
+def allow_nobody_text(key, why, owner=None):
+    """The sentence the Telegram and Discord gates log when an allowed-users
+    list lets nobody in. It names where the value lives (a saved value in
+    settings.json outranks the environment variable) and gives both ways
+    out: the button on the Connections page, and the edit that lets everyone
+    in. With names in the environment, `[]` hands the gate to that list
+    instead (`env_allow_kept`), and the sentence says so."""
+    var = PERSISTENT_ENV_VARS[key]
+    text = (f'the allowed-users list {why}, so nobody is let in. It comes '
+            f'from "{key}" in settings.json (a saved value outranks {var}). '
+            f'Set it to the user IDs that may, or to [] to let everyone in: '
+            f'edit "{key}": [] there and restart, or use the \'Clear list '
+            f'(allow everyone)\' button under Connections in the web UI.')
+    if allow_list((getattr(owner, "_env_seeded", None) or {}).get(key))[0]:
+        text += (f" With names in {var}, [] gives the environment's list "
+                 f"instead of letting everyone in; to allow everyone, "
+                 f"remove {var} as well.")
+    return text
+
+
 def _blank(entry):
     """An entry that is text with nothing in it: no name, and no entry
     either. Telegram skips it, so it cannot be what restricts a list."""
