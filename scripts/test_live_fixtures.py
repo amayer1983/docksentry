@@ -467,6 +467,22 @@ for _proc in ("test_glob.py", "test_protect_stop.py"):
     if _rc != 0 or not _line.startswith("SKIP"):
         print(f"      → rc={_rc} first line: {_line!r}")
 
+# The other kind: procedures that stand in for the daemon and have to
+# PASS without one. Six of them asked the real CLI through a path nobody
+# had stubbed (the link lookup behind a batch, the image defaults, the
+# image id, the settings page's container list) and went red on a
+# machine with no docker, while verify.py counts them as offline.
+# Measured on 974813e with docker off PATH: 2 red checks, 13 red checks
+# and four tracebacks; here they have to come back 0 with PASS.
+for _proc in ("test_backup_secrets.py", "test_check_diag.py",
+              "test_host_state_wiring.py", "test_image_ref.py",
+              "test_self_kill_backstop.py", "test_updating_label.py"):
+    _rc, _line = _without_docker(_proc)
+    checks[f"{_proc} passes with docker off PATH, it does not need one"] = (
+        _rc == 0 and _line.startswith("PASS"))
+    if _rc != 0 or not _line.startswith("PASS"):
+        print(f"      → rc={_rc} first line: {_line!r}")
+
 # The counter-direction. Without it a procedure that always skipped —
 # or a `daemon_available` hardwired to False — would pass the two above,
 # and the suite would be green because it measures nothing. Asked

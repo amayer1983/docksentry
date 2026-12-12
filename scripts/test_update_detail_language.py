@@ -514,8 +514,18 @@ def _english_left(path):
                 s = "".join(v.value if isinstance(v, ast.Constant) else "{}"
                             for v in n.values)
             elif isinstance(n, ast.Constant) and isinstance(n.value, str):
-                if isinstance(parents.get(n), (ast.JoinedStr, ast.Expr,
-                                               ast.Compare, ast.Tuple)):
+                # A tuple is skipped (a list of words to compare with),
+                # except the one a `return` hands back: `return False,
+                # "sentence"` is exactly the shape of an update's detail
+                # line, and the scan used to look past it (replacing
+                # `_t("upd_dep_no_image")` by an English literal in
+                # `recreate_dependent` stayed green, 974813e).
+                _p = parents.get(n)
+                _tuple_skipped = (isinstance(_p, ast.Tuple)
+                                  and not isinstance(parents.get(_p),
+                                                     ast.Return))
+                if _tuple_skipped or isinstance(_p, (ast.JoinedStr, ast.Expr,
+                                                     ast.Compare)):
                     continue      # part of an f-string; docstring; what
                     #               the CLI answered (`<no value>`)
                 s = n.value

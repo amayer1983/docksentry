@@ -89,6 +89,34 @@ import urllib.request
 
 import test_telegram_dispatch_matrix as m
 
+
+# The /selfupdate worker and the main thread's `<edit>` race for the
+# order of the recorded lines: the worker's direct message and channel
+# post come first when it wins, after the `<edit>` when it does not. The
+# table expects the first. On 11.12.2026 the lock row went red 1 time in
+# 84 as it was and 2 of 8 with the interpreter forced to switch threads
+# every microsecond (`sys.setswitchinterval(1e-6)`), which would put an
+# entry of the ratchet at `[cannot run]` on a busy machine. The worker is
+# run to the end inside `start()`, which is the order the table was
+# recorded in; `_join` still waits for every other thread as before.
+import selfupdate  # noqa: E402
+
+_start_tracked = m._TrackedThread.start
+
+
+def _start_selfupdate_first(self):
+    _start_tracked(self)
+    # Only the worker the Discord command starts (it passes `reply`): other
+    # procedures import this file and start their own `selfupdate.start`
+    # threads, which wait for the main thread, and a join here deadlocks
+    # them for its whole timeout.
+    if (getattr(self, "_target", None) is selfupdate.start
+            and "reply" in (getattr(self, "_kwargs", None) or {})):
+        self.join(20)
+
+
+m._TrackedThread.start = _start_selfupdate_first
+
 GUILD = "555"
 CHANNEL = "chan-1"
 APP_ID = "app-1"

@@ -1252,7 +1252,11 @@ checks["a cleanup queued during a scheduled pass does not prune between "
     _o16[0] and keys_of(_o16[1]) == ["cleanup_queued"]
     and _mid16 == [] and _mid16b == [])
 checks["…so the next host's batch gets its claim"] = (
-    _claim16 is True and all(_gap16))
+    # `_gap16` is empty when the hold works: the prune never runs in the
+    # gap, so `_batch_mid_prune` is never asked to claim. `all(_gap16)`
+    # said the same by being true of nothing (measured empty, 974813e);
+    # an empty list is what is meant, and any entry is a prune in the gap.
+    _claim16 is True and _gap16 == [])
 quiet(eng.let_drain_go)                     # the pass ends
 done16 = settle(eng, got)
 checks["…and the end of the pass starts it"] = (

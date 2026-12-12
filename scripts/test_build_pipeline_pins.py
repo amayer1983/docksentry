@@ -249,6 +249,17 @@ checks["ci.yml: on main every commit gets its own run"] = any(
     re.match(r"^\s+group:.*\bgithub\.sha\b", l) for l in _ci_body) or any(
     re.match(r"^\s+queue:\s*max\s*$", l) for l in _ci_body)
 
+# The suite's JavaScript checks run in gjs and skip without it. A run on a
+# machine without gjs is a run with fewer checks, so both suites install
+# it, in the `suite` job of each workflow.
+for _wf in ("ci.yml", "docker-publish.yml"):
+    _suite = jobs_of(_read(os.path.join(WORKFLOWS, _wf)) or "").get(
+        "suite", [])
+    checks[f"{_wf}: the suite job installs gjs before it runs the suite"] = (
+        any("apt-get install" in l and "gjs" in l for l in _suite)
+        and "".join(_suite).find("apt-get install")
+        < "".join(_suite).find("verify.py"))
+
 # The job that pushes is the one place with a write, and it says so
 # itself rather than inheriting it.
 _pub = _read(os.path.join(WORKFLOWS, "docker-publish.yml")) or ""

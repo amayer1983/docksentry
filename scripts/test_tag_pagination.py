@@ -68,6 +68,120 @@ def main():
     checks["a failed page keeps what was fetched"] = (
         src is not None and "pagination stopped" in src)
 
+    # ── the crawl itself, run ────────────────────────────────────
+    # Everything above reads the source or tests the helper. A crawl that
+    # never follows the link (`_next_tag_page(...)` replaced by `None`,
+    # rolled back by hand on 974813e) kept this file green and brought
+    # back the home-assistant truncation. So drive `_list_remote_tags`
+    # over a stand-in registry: urlopen is the only thing replaced.
+    import json
+    import types
+    import urllib.error
+    import urllib.request
+    import update_checker as uc
+
+    class Resp:
+        def __init__(self, body, link=None):
+            self._b = json.dumps(body).encode()
+            self.headers = _H(link)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return self._b
+
+    def make_checker():
+        c = UpdateChecker.__new__(UpdateChecker)
+        c.config = types.SimpleNamespace(
+            insecure_registries=[], registry_mirrors={}, debug=False)
+        return c
+
+    def crawl(handler, repo="o/r", checker=None):
+        seen = []
+
+        def fake(req, timeout=None):
+            seen.append((req.full_url, req.get_header("Authorization")))
+            return handler(req)
+
+        real = uc.urllib.request.urlopen
+        uc.urllib.request.urlopen = fake
+        try:
+            c = checker or make_checker()
+            return c._list_remote_tags("ghcr.io", repo), seen, c
+        finally:
+            uc.urllib.request.urlopen = real
+
+    base = "https://ghcr.io/v2/o/r/tags/list"
+
+    def three_pages(req):
+        u = req.full_url
+        if u == base:
+            return Resp({"tags": ["2021.1", "2021.2"]},
+                        '</v2/o/r/tags/list?last=2021.2&n=2>; rel="next"')
+        if "last=2021.2" in u:
+            return Resp({"tags": ["2023.1"]},
+                        '</v2/o/r/tags/list?last=2023.1&n=2>; rel="next"')
+        return Resp({"tags": ["2026.7.4"]})
+
+    tags, seen, chk = crawl(three_pages)
+    checks["the crawl follows the Link header to the last page"] = (
+        tags == ["2021.1", "2021.2", "2023.1", "2026.7.4"] and len(seen) == 3)
+    again = []
+    real_open = uc.urllib.request.urlopen
+    uc.urllib.request.urlopen = lambda *a, **k: again.append(a) or None
+    try:
+        cached = chk._list_remote_tags("ghcr.io", "o/r")
+    finally:
+        uc.urllib.request.urlopen = real_open
+    checks["a second ask in the same run is answered from the cache"] = (
+        cached == tags and again == [])
+
+    def looping(req):
+        return Resp({"tags": ["a"]}, '</v2/o/r/tags/list?last=a>; rel="next"')
+
+    tags, seen, _ = crawl(looping)
+    checks["a registry that points back at itself ends the crawl"] = (
+        len(seen) == 2 and tags == ["a", "a"])
+
+    counter = {"n": 0}
+
+    def endless(req):
+        counter["n"] += 1
+        return Resp({"tags": [str(counter["n"])]},
+                    f'</v2/o/r/tags/list?last={counter["n"]}>; rel="next"')
+
+    tags, seen, _ = crawl(endless)
+    checks["a registry that never stops is cut at 60 pages after the first"] = (
+        len(seen) == 61)
+
+    def breaks_on_two(req):
+        if "last=" in req.full_url:
+            raise urllib.error.URLError("reset")
+        return Resp({"tags": ["x", "y"]},
+                    '</v2/o/r/tags/list?last=y>; rel="next"')
+
+    tags, _, _ = crawl(breaks_on_two)
+    checks["a page that fails keeps the tags already read"] = tags == ["x", "y"]
+
+    def with_auth(req):
+        if req.get_header("Authorization") != "Bearer T":
+            raise urllib.error.HTTPError(
+                req.full_url, 401, "Unauthorized",
+                {"WWW-Authenticate": 'Bearer realm="r"'}, None)
+        if "last=" in req.full_url:
+            return Resp({"tags": ["b"]})
+        return Resp({"tags": ["a"]}, '</v2/o/r/tags/list?last=a>; rel="next"')
+
+    c = make_checker()
+    c._negotiate_token = lambda *a, **k: "Bearer T"
+    tags, seen, _ = crawl(with_auth, checker=c)
+    checks["the token from the 401 goes along to the later pages"] = (
+        tags == ["a", "b"] and seen[-1][1] == "Bearer T")
+
     failed = [k for k, v in checks.items() if not v]
     for k, v in checks.items():
         print(f"  {'PASS' if v else 'FAIL'} {k}")

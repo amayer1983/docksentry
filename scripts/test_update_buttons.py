@@ -206,6 +206,25 @@ try:
            "message's token names nothing"] = (
         len(_old) == 1 and len(_new) == 1 and _old != _new
         and _old[0] not in bot._update_snapshots)
+    # And the start itself, not `_reset_snapshots` called by hand: two
+    # bots built the way a restart builds one, each with the same first
+    # message, must not hand out the same token. Replacing the call in
+    # `__init__` by the old inline start (prefix "") left the check above
+    # green (rolled back by hand on 974813e).
+    _boots2 = iter(["aa11", "bb22"])
+    _secrets.token_hex = lambda n=None: next(_boots2)
+    try:
+        _b1, _s1 = _bot("multi")
+        _b2, _s2 = _bot("multi")
+        _notify(_b1, _s1, [_u("web", "local", 1)])
+        _notify(_b2, _s2, [_u("web", "local", 1)])
+        _t1 = list(getattr(_b1, "_update_snapshots", {}))
+        _t2 = list(getattr(_b2, "_update_snapshots", {}))
+    finally:
+        _secrets.token_hex = _real_hex
+    checks["two starts hand the same first message different tokens"] = (
+        len(_t1) == 1 and len(_t2) == 1 and _t1 != _t2
+        and _t1[0] not in _b2._update_snapshots)
     bot, sent = _bot("multi")
     # A prefix with letters in it, as token_hex gives most of the time.
     # Left to chance, an all-digit prefix (about 1 start in 7) lets a

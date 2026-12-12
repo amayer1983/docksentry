@@ -37,6 +37,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The suite runs v2.js and app.js in a JavaScript engine where it
+      # finds one, and without gjs it skips those checks silently and is
+      # left with text greps that a comment can satisfy (measured on
+      # 974813e by taking the guarded lines out of both files: green
+      # without gjs, red with it). The runner's package has the same
+      # version as the one I run here (1.80.2); I have not run this step
+      # on a runner.
+      - name: Install gjs for the JavaScript checks
+        run: sudo apt-get install -y --no-install-recommends gjs
+
       - name: Run the verification suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"

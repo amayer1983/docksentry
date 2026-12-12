@@ -93,7 +93,12 @@ def single_update(name):
     daemon = Daemon()
     checker = UpdateChecker(cfg, backend=daemon)
     checker._own_id_cache = OWN
+    # The image's own defaults come from the default backend, i.e. a real
+    # CLI, which this procedure does not stand in for and does not test.
+    checker._image_config = lambda image: {}
     engine = UpdateEngine(cfg, ContainerStore(cfg))
+    # The link lookup behind this asks a real CLI; not what this checks.
+    engine._enrich_with_source_url = lambda updates: None
     with contextlib.redirect_stdout(io.StringIO()):
         results, ok_count, _major = engine._process_update_batch(
             [{"name": name, "image": "img:1", "host": "local"}],

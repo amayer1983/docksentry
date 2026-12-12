@@ -131,6 +131,9 @@ def make_bot(d, host_names=()):
     bot.send_message = lambda text, reply_markup=None, auto=False: bot.sent.append(text)
     bot._check_auth = lambda *a, **k: True
     bot._enrich_with_source_url = lambda ups: None
+    # The engine's own copy: the link lookup behind it asks a real CLI,
+    # which is not what these procedures check.
+    bot.engine._enrich_with_source_url = lambda ups: None
     if not checkers:
         checkers[LOCAL_HOST] = FakeChecker(LOCAL_HOST)
     return bot, store, checkers

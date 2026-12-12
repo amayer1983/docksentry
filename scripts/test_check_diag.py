@@ -20,6 +20,7 @@ import sys, os, io, json, types, tempfile, contextlib, email.message
 import urllib.error
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
+import container_backend
 import update_checker
 from update_checker import UpdateChecker
 
@@ -55,6 +56,22 @@ def http_error(code, headers=None):
     return urllib.error.HTTPError("https://x/", code, "Unauthorized", hdrs, None)
 
 
+class _NoDaemon(container_backend.DockerBackend):
+    """What `docker` answers for a container or image it does not know:
+    a refusal. `check_all` asks it for the running image's id before the
+    fakes below take over, and the real CLI used to be asked, so the
+    procedure went red on a machine without docker (measured on 974813e)
+    and depended on the daemon's state on one with it."""
+
+    def __init__(self):
+        self.calls = []
+
+    def run(self, args, **kw):
+        self.calls.append(list(args))
+        return types.SimpleNamespace(returncode=1, stdout="",
+                                     stderr="Error: No such object")
+
+
 def make_checker(debug, outdated=False, remote_version="2.3.0"):
     """Fake single-container checker. Returns (checker, calls) where `calls`
     counts the remote metadata lookups — the expensive part that must stay
@@ -62,7 +79,7 @@ def make_checker(debug, outdated=False, remote_version="2.3.0"):
     tmp = tempfile.mkdtemp()
     cfg = types.SimpleNamespace(debug=debug,
                                 pending_file=os.path.join(tmp, "pending.json"))
-    chk = UpdateChecker(cfg)
+    chk = UpdateChecker(cfg, backend=_NoDaemon())
     calls = []
 
     chk.get_running_containers = lambda: [

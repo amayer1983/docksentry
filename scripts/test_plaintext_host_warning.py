@@ -83,6 +83,47 @@ checks["…and what to do instead"] = (
 checks["it is emitted where the hosts are built, not per check"] = (
     src.count("WARNING: host") == 1)
 
+# ── the warning, driven: what a start with these hosts prints ────────
+# The slice above reads the source. A `plaintext.append(...)` turned into
+# `pass` (rolled back by hand on 974813e) left every check here green,
+# with no warning for anybody. So build the registry the way the start
+# does and read what it says.
+import contextlib
+import io
+import tempfile
+from container_store import ContainerStore   # noqa: E402
+from config import parse_docker_hosts        # noqa: E402
+from hosts import build_hosts                # noqa: E402
+
+
+def _said(docker_hosts):
+    with tempfile.TemporaryDirectory() as d:
+        cfg = types.SimpleNamespace(
+            debug=False, container_cli="docker",
+            docker_hosts=parse_docker_hosts(docker_hosts))
+        for n in ("pinned", "autoupdate", "update_windows",
+                  "ask_before_major", "trust_running", "cooldown",
+                  "protect_stop", "major_pending", "groups", "notes",
+                  "links"):
+            setattr(cfg, f"{n}_file", os.path.join(d, f"{n}.json"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            build_hosts(cfg, ContainerStore(cfg))
+        return out.getvalue()
+
+
+_warn = _said("pve1:ssh://root@pve1, nas:tcp://nas:2375, "
+              "lab:tcp://10.0.0.9:2375, here:tcp://localhost:2375")
+checks["a start with tcp:// hosts prints the warning for each, by name"] = (
+    "WARNING: host 'nas' uses tcp://nas:2375" in _warn
+    and "WARNING: host 'lab' uses tcp://10.0.0.9:2375" in _warn)
+checks["…and not for an ssh:// host or one on loopback"] = (
+    "'pve1'" not in _warn and "'here'" not in _warn)
+checks["…with the advice, once per start"] = (
+    _warn.count("Use ssh://") == 1 and "security.md" in _warn)
+checks["a start without a tcp:// host prints no warning"] = (
+    _said("pve1:ssh://root@pve1") == "" and _said("") == "")
+
 # ── the documentation gap that caused the misunderstanding ───────────
 sec = open(os.path.join(ROOT, "docs", "security.md"), encoding="utf-8").read()
 checks["the security doc now covers multi-host"] = (

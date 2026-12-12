@@ -82,6 +82,8 @@ with tempfile.TemporaryDirectory() as tmp:
     config = Config.from_env()
     os.environ.pop("DATA_DIR", None)
     engine = UpdateEngine(config, ContainerStore(config))
+    # The link lookup behind this asks a real CLI; not what this checks.
+    engine._enrich_with_source_url = lambda updates: None
 
     checks["a fresh engine is updating nothing"] = engine.updating == {}
 

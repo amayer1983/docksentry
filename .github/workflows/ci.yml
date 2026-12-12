@@ -39,6 +39,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # The suite runs v2.js and app.js in a JavaScript engine where it
+      # finds one, and without gjs it skips those checks silently and is
+      # left with text greps that a comment can satisfy (measured on
+      # 974813e by taking the guarded lines out of both files: green
+      # without gjs, red with it). The runner's package has the same
+      # version as the one I run here (1.80.2); I have not run this step
+      # on a runner.
+      - name: Install gjs for the JavaScript checks
+        run: sudo apt-get install -y --no-install-recommends gjs
+
       # The suite, not the report. `verify.py --check` compares
       # VERIFICATION.md against a freshly generated one; that stays a
       # local step, because pass and skip depend on the machine.

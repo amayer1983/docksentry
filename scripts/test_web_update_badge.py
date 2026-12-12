@@ -205,7 +205,7 @@ def v2_client_rows(document):
              os.path.join(HERE, "..", "app", "static", "v2.js"), f.name],
             capture_output=True, text=True, timeout=60)
         out = json.loads(r.stdout.strip().splitlines()[-1])
-        if out.get("error") or "list" not in out:
+        if out.get("error") or not isinstance(out.get("list"), str):
             _gjs_problem = str(out.get("error") or "no 'list' in output")
             return ""
         return out["list"]

@@ -13,7 +13,7 @@
 Pure logic plus one `docker version` call (skipped without a daemon).
 Exits non-zero on any failure.
 """
-import sys, os, subprocess
+import sys, os, subprocess, types
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 from update_checker import UpdateChecker

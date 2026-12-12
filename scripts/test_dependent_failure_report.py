@@ -124,6 +124,33 @@ plain = run(["bad-one"], netns=False)
 checks["a plain restart failure also carries its reason"] = (
     "no such container" in plain)
 
+# ── a head that is not healthy does not stop the repair ─────────────
+# docs/updates.md: the dependents are fixed anyway. Every other stand-in
+# in the suite answers "healthy", so a `return` after the "not healthy"
+# line (rolled back by hand on 974813e) left everything green.
+class UnhealthyChecker(FakeChecker):
+    def _wait_healthy(self, name, wait):
+        return ("unhealthy", "running", "unhealthy")
+
+
+class RaisingChecker(FakeChecker):
+    def _wait_healthy(self, name, wait):
+        raise TimeoutError("host stopped answering")
+
+
+for label, cls in (("not healthy", UnhealthyChecker),
+                   ("a health check that raises", RaisingChecker)):
+    _eng = UpdateEngine.__new__(UpdateEngine)
+    _be = FakeBackend(netns=True)
+    try:                                  # red, not a crash, when it raises
+        _out = _eng._restart_group_dependents(
+            "gluetun", ["gluetun-a", "gluetun-b"], cls(_be), max_wait=1)
+    except Exception as _e:               # noqa: BLE001
+        _out = f"RAISED {_e!r}"
+    checks[f"{label}: the dependents are still recreated"] = (
+        "`gluetun-a`" in _out and "`gluetun-b`" in _out
+        and "FAILED" not in _out)
+
 # ── the 15-second constant is gone ──────────────────────────────────
 c = UpdateChecker.__new__(UpdateChecker)
 c.config = types.SimpleNamespace(docker_stop_timeout=60)

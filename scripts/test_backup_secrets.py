@@ -101,6 +101,10 @@ def instance(cfg):
     inst.cls = web_ui.create_handler(
         cfg, checker=None, bot=types.SimpleNamespace(t=None, enabled=False),
         store=store_of(cfg), restart_discord=lambda *_a, **_k: (True, "", ""))
+    # The seam the render tests replace: the settings page asks the real
+    # CLI for the running containers, and a machine without docker made
+    # the two import checks below go red (measured on 974813e).
+    inst.cls._get_containers = lambda self: []
     inst.guard = getattr(inst.cls, "signin_guard", None)
     if inst.guard is not None:
         inst.guard._now = lambda: inst.clock[0]
