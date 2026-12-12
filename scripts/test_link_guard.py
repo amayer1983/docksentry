@@ -108,6 +108,32 @@ for label, url in (
         ("an ordinary public name", "https://ntfy.sh/alerts"),
 ):
     checks[f"allowed: {label}"] = R(url) is None
+# A zone index (`%1`, `%eth0`) is part of how an IPv6 address is written,
+# and str() of the parsed address keeps it, so the metadata address with a
+# zone no longer equalled its entry. Measured on 974813e, before this change: the first
+# URL below was let through, the link-local one with a zone was not.
+for label, url in (
+        ("the AWS IPv6 metadata address with a zone index",
+         "http://[fd00:ec2::254%251]/"),
+        ("…with an interface name as the zone",
+         "http://[fd00:ec2::254%25eth0]/"),
+        ("…in capitals", "http://[FD00:EC2::254%251]/"),
+        ("an IPv6 link-local address with a zone index",
+         "http://[fe80::1%251]/"),
+        ("a mapped metadata address with a zone index",
+         "http://[::ffff:169.254.169.254%251]/"),
+):
+    checks[f"refused: {label}"] = bool(R(url, resolve=False)) and bool(R(url))
+checks["allowed: an ordinary IPv6 address with a zone index"] = (
+    R("http://[fd00::5%251]/") is None)
+# A name that resolves to the AWS IPv6 address (not link-local, so only
+# the entry in the list catches it); the resolver may give a zone too.
+TABLE["aws6.example"] = "fd00:ec2::254"
+TABLE["aws6zone.example"] = "fd00:ec2::254%2"
+checks["refused: a name that resolves to the AWS IPv6 metadata address"] = (
+    bool(R("https://aws6.example/")))
+checks["refused: …also when the resolver hands the address back with a zone"] = (
+    bool(R("https://aws6zone.example/")))
 checks["a scheme other than http(s) is refused when asked to be"] = bool(
     R("ftp://lan.example/"))
 checks["…and not when the address is Apprise's, which is no ordinary link"] = (

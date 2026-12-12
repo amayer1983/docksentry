@@ -606,6 +606,20 @@ if ss is not None:
     checks["…nor a changed port"] = ss.credential_lost(_moved["port"], _g)
     checks["…nor a changed scheme"] = ss.credential_lost(
         _moved["scheme"], _g)
+    # The default ports differ, so the check above is decided by the port
+    # when none is written. With the same explicit port on both sides only
+    # the scheme is left to tell them apart (measured: with the scheme
+    # taken out of the comparison, https://…:8443 sent back as http://…:8443
+    # kept the password).
+    _g8 = "https://alice:pw@ntfy.example:8443/t"
+    checks["…nor a changed scheme with the same explicit port"] = (
+        ss.credential_lost(ss.mask_url(_g8).replace("https://", "http://"),
+                           _g8)
+        and ss.MASK in ss.unmask_url(
+            ss.mask_url(_g8).replace("https://", "http://"), _g8))
+    checks["…and the scheme in another case is the same scheme"] = (
+        not ss.credential_lost(
+            ss.mask_url(_g8).replace("https://", "HTTPS://"), _g8))
     checks["…but the same host written another way is the same host"] = (
         not ss.credential_lost(
             _moved["host in another case, same host"], _g)

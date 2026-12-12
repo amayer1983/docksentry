@@ -55,6 +55,27 @@ def main():
     checks["the 'Weekly (Mondays)' preset fires on Monday"] = (
         fires_on("0 9 * * 1") == ["Mon"])
 
+    # A list written with a leading zero is the same schedule as without
+    # one: validate_cron takes it (int()), so cron_matches has to as well.
+    # Measured on 974813e, before this change: "0 9 * * 01,05" and "0 08,20 * * *" were
+    # saved and never fired, the list was compared as text.
+    checks["a day list with a leading zero fires on those days"] = (
+        fires_on("0 9 * * 01,05") == ["Mon", "Fri"])
+    checks["…also with Sunday written 07"] = (
+        fires_on("0 9 * * 05,07") == ["Fri", "Sun"])
+    _at = lambda h, m=0: datetime(2026, 8, 3, h, m)  # noqa: E731
+    checks["an hour list with a leading zero fires at those hours"] = (
+        [h for h in range(24) if cron_matches("0 08,20 * * *", _at(h))]
+        == [8, 20])
+    checks["a minute list with a leading zero fires at those minutes"] = (
+        [m for m in range(60) if cron_matches("05,30 9 * * *", _at(9, m))]
+        == [5, 30])
+    checks["a list still does not fire at a value it does not name"] = (
+        not cron_matches("0 08,20 * * *", _at(9)))
+    checks["a list element that is not a number is skipped, the numbers beside it fire"] = (
+        cron_matches("0 8,x * * *", _at(8))
+        and not cron_matches("0 8,x * * *", _at(9)))
+
     # ── SMTP: the password must not go to an unverified server ────
     # Measured: smtplib with no explicit context falls back to
     # ssl._create_stdlib_context(), which on this Python IS

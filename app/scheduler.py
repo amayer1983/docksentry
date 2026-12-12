@@ -36,7 +36,7 @@ def _dow_matches_seven(pattern):
         return False
     for piece in pattern.split(","):
         piece = piece.strip().split("/")[0]
-        if piece == "7":
+        if piece.isdigit() and int(piece) == 7:
             return True
         if "-" in piece:
             try:
@@ -99,7 +99,13 @@ def cron_matches(expr, now):
                     return False
                 continue
             if "," in pattern:
-                if str(value) not in pattern.split(","):
+                # By number, not as text: `01,05` and `08,20` are what
+                # validate_cron takes (int()), so they have to fire.
+                # An element that is not a number is skipped, the numbers
+                # next to it still count (as before; the environment path
+                # does not run validate_cron).
+                nums = [int(v) for v in pattern.split(",") if v.strip().isdigit()]
+                if value not in nums:
                     return False
                 continue
             if "-" in pattern:

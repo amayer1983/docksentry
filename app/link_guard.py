@@ -77,6 +77,10 @@ def literal_ip(host):
 
 def _bad_ip(ip):
     """Why an address is off limits, or None."""
+    if ip.version == 6 and ip.scope_id is not None:
+        # `fd00:ec2::254%1` is the same address as without the zone, but
+        # str() keeps the zone and then it is not in the list.
+        ip = ipaddress.ip_address(str(ip).partition("%")[0])
     if ip.version == 6 and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
     if str(ip) in CLOUD_METADATA_HOSTS:
