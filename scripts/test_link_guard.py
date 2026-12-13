@@ -134,6 +134,18 @@ checks["refused: a name that resolves to the AWS IPv6 metadata address"] = (
     bool(R("https://aws6.example/")))
 checks["refused: …also when the resolver hands the address back with a zone"] = (
     bool(R("https://aws6zone.example/")))
+# Written as an IPv4-mapped address it is the same address, so it is
+# refused as the metadata address, not only as some link-local one.
+# Python from 3.12.4 on counts `::ffff:169.254.x.x` as link-local by
+# itself, so "refused" alone held there without the unmapping: the
+# ratchet's mutation survived on the ubuntu-26.04 runner (13.12.2026).
+for label, url in (
+        ("the mapped metadata address", "http://[::ffff:169.254.169.254]/"),
+        ("…with a zone index", "http://[::ffff:169.254.169.254%251]/"),
+        ("…behind a name", "https://mapped.example/"),
+):
+    checks[f"refused as the metadata address: {label}"] = (
+        "metadata" in (R(url) or ""))
 checks["a scheme other than http(s) is refused when asked to be"] = bool(
     R("ftp://lan.example/"))
 checks["…and not when the address is Apprise's, which is no ordinary link"] = (
