@@ -1700,12 +1700,12 @@ EXPECTED = {
                         '"https://github.com/example/web/releases/latest"}, {"compose": '
                         'false, "created": "2026-01-01", "image": "nginx:1.25", '
                         '"na…#56a7491d0c'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=5',
-                          'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                 'inspect --format ×2, inspect --format t=10, inspect '
-                                 '--format t=5',
+                'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect t=60, inspect --format ×2, '
+                                   'inspect --format --type t=5, inspect --format t=10, '
+                                   'inspect --format t=5',
+                          'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect '
+                                 '--format ×2, inspect --format t=10, inspect --format t=5',
                           'dead': 'ps --format',
                           'refused': 'ps --format'},
                 'events': ['check_all@local',
@@ -1729,9 +1729,9 @@ EXPECTED = {
                         'MB", "source_url": '
                         '"https://github.com/example/web/releases/latest"}], "count": 1, '
                         '"event": "updates_available"}'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=10, inspect '
-                                   '--format t=5'},
+                'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect t=60, inspect --format ×2, '
+                                   'inspect --format t=10, inspect --format t=5'},
                 'events': ['check_all@local']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
@@ -1744,9 +1744,9 @@ EXPECTED = {
                         'MB", "source_url": '
                         '"https://github.com/example/web/releases/latest"}], "count": 1, '
                         '"event": "updates_available"}'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=10, inspect '
-                                   '--format t=5'},
+                'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect t=60, inspect --format ×2, '
+                                   'inspect --format t=10, inspect --format t=5'},
                 'events': ['check_all@local']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
@@ -3112,7 +3112,8 @@ EXPECTED = {
                 'http': '303 | Location: /settings?saved=1',
                 'out': ['<telegram> ⏳ Container updates in progress — self-update queued, '
                         'it will start automatically once they finish.'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
+                                   'inspect --format t=10'}},
                {'do': 'unlock'},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=started',
@@ -3141,7 +3142,8 @@ EXPECTED = {
                 'http': '303 | Location: /settings?saved=1',
                 'out': ['<telegram> ⏳ Container updates in progress — self-update queued, '
                         'it will start automatically once they finish.'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
+                                   'inspect --format t=10'}},
                {'do': 'unlock'},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=started',
@@ -3171,7 +3173,8 @@ EXPECTED = {
                 'out': ['<log> Selfupdate check: skipped — another update flow is running.',
                         '<log> Web UI selfupdate (headless): no update applied — see lines '
                         'above for the reason'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
+                                   'inspect --format t=10'}},
                {'do': 'unlock'},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=started',
@@ -3252,7 +3255,7 @@ EXPECTED = {
     ('multi', 'bulk: autoupdate_on web,nas/web,zzz/web'): {'steps': [{'do': 'POST /api/bulk action=autoupdate_on&names=web,nas/web,zzz/web',
                 'http': '303 | Location: /',
                 'out': ["<log> Web UI bulk: unknown host 'zzz' — skipped"],
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
                          '"autoupdate_on", "names": "web,nas/web,zzz/web"}, "source": '
@@ -3263,7 +3266,7 @@ EXPECTED = {
                 'http': '303 | Location: /',
                 'out': ["<log> Web UI bulk: unknown host 'nas' — skipped",
                         "<log> Web UI bulk: unknown host 'zzz' — skipped"],
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
                          '"autoupdate_on", "names": "web,nas/web,zzz/web"}, "source": '
@@ -3274,7 +3277,7 @@ EXPECTED = {
                 'http': '303 | Location: /',
                 'out': ["<log> Web UI bulk: unknown host 'nas' — skipped",
                         "<log> Web UI bulk: unknown host 'zzz' — skipped"],
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
                          '"autoupdate_on", "names": "web,nas/web,zzz/web"}, "source": '
@@ -3312,7 +3315,7 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'bulk: autoupdate_on docksentry,nas/docksentry'): {'steps': [{'do': 'POST /api/bulk action=autoupdate_on&names=docksentry,nas/docksentry',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
                          '"autoupdate_on", "names": "docksentry,nas/docksentry"}, '
@@ -3322,7 +3325,7 @@ EXPECTED = {
     ('one', 'bulk: autoupdate_on docksentry,nas/docksentry'): {'steps': [{'do': 'POST /api/bulk action=autoupdate_on&names=docksentry,nas/docksentry',
                 'http': '303 | Location: /',
                 'out': ["<log> Web UI bulk: unknown host 'nas' — skipped"],
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
                          '"autoupdate_on", "names": "docksentry,nas/docksentry"}, '
@@ -3332,7 +3335,7 @@ EXPECTED = {
     ('headless', 'bulk: autoupdate_on docksentry,nas/docksentry'): {'steps': [{'do': 'POST /api/bulk action=autoupdate_on&names=docksentry,nas/docksentry',
                 'http': '303 | Location: /',
                 'out': ["<log> Web UI bulk: unknown host 'nas' — skipped"],
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/bulk", "actor": "admin", "detail": {"action": '
                          '"autoupdate_on", "names": "docksentry,nas/docksentry"}, '
@@ -3395,7 +3398,7 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'bulk: autoupdate_on, then off for one'): {'steps': [{'do': 'POST /api/bulk action=autoupdate_on&names=web,db',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}},
                {'do': 'POST /api/bulk action=autoupdate_off&names=db',
                 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -3407,7 +3410,7 @@ EXPECTED = {
                'backups': 1}},
     ('one', 'bulk: autoupdate_on, then off for one'): {'steps': [{'do': 'POST /api/bulk action=autoupdate_on&names=web,db',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}},
                {'do': 'POST /api/bulk action=autoupdate_off&names=db',
                 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local'],
@@ -3419,7 +3422,7 @@ EXPECTED = {
                'backups': 1}},
     ('headless', 'bulk: autoupdate_on, then off for one'): {'steps': [{'do': 'POST /api/bulk action=autoupdate_on&names=web,db',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}},
                {'do': 'POST /api/bulk action=autoupdate_off&names=db',
                 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local'],
@@ -4167,8 +4170,8 @@ EXPECTED = {
     ('multi', 'check_one: name=web'): {'steps': [{'do': 'POST /api/check_one name=web',
                 'http': '200 | Content-Type: application/json | body: {"found": true, '
                         '"name": "web", "ok": true, "selfupdate": false}',
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60, '
-                                   'inspect --format ×2'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60, inspect --format ×2'},
                 'events': ["check_all@local only=['web']"]}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4177,8 +4180,8 @@ EXPECTED = {
     ('one', 'check_one: name=web'): {'steps': [{'do': 'POST /api/check_one name=web',
                 'http': '200 | Content-Type: application/json | body: {"found": true, '
                         '"name": "web", "ok": true, "selfupdate": false}',
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60, '
-                                   'inspect --format ×2'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60, inspect --format ×2'},
                 'events': ["check_all@local only=['web']"]}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4187,8 +4190,8 @@ EXPECTED = {
     ('headless', 'check_one: name=web'): {'steps': [{'do': 'POST /api/check_one name=web',
                 'http': '200 | Content-Type: application/json | body: {"found": true, '
                         '"name": "web", "ok": true, "selfupdate": false}',
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60, '
-                                   'inspect --format ×2'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60, inspect --format ×2'},
                 'events': ["check_all@local only=['web']"]}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4197,9 +4200,9 @@ EXPECTED = {
     ('multi', 'check_one: name=nas/web'): {'steps': [{'do': 'POST /api/check_one name=nas/web',
                 'http': '200 | Content-Type: application/json | body: {"found": true, '
                         '"name": "web", "ok": true, "selfupdate": false}',
-                'hosts': {'local': 'inspect --format t=5',
-                          'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                 'inspect --format ×2'},
+                'hosts': {'local': 'inspect --format --type t=5',
+                          'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect '
+                                 '--format ×2'},
                 'events': ["check_all@nas only=['web']"]}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4222,7 +4225,7 @@ EXPECTED = {
     ('multi', 'check_one: name=docksentry'): {'steps': [{'do': 'POST /api/check_one name=docksentry',
                 'http': '200 | Content-Type: application/json | body: {"found": false, '
                         '"name": "docksentry", "ok": true, "selfupdate": true}',
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
                          '{"name": "docksentry"}, "source": "web", "target": '
@@ -4231,7 +4234,7 @@ EXPECTED = {
     ('one', 'check_one: name=docksentry'): {'steps': [{'do': 'POST /api/check_one name=docksentry',
                 'http': '200 | Content-Type: application/json | body: {"found": false, '
                         '"name": "docksentry", "ok": true, "selfupdate": true}',
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
                          '{"name": "docksentry"}, "source": "web", "target": '
@@ -4240,7 +4243,7 @@ EXPECTED = {
     ('headless', 'check_one: name=docksentry'): {'steps': [{'do': 'POST /api/check_one name=docksentry',
                 'http': '200 | Content-Type: application/json | body: {"found": false, '
                         '"name": "docksentry", "ok": true, "selfupdate": true}',
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
                          '{"name": "docksentry"}, "source": "web", "target": '
@@ -4374,8 +4377,8 @@ EXPECTED = {
     ('multi', 'check_one: name=nosuch'): {'steps': [{'do': 'POST /api/check_one name=nosuch',
                 'http': '200 | Content-Type: application/json | body: {"found": false, '
                         '"name": "nosuch", "ok": true, "selfupdate": false}',
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60, '
-                                   'inspect --format ×2'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60, inspect --format ×2'},
                 'events': ["check_all@local only=['nosuch']"]}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4384,8 +4387,8 @@ EXPECTED = {
     ('one', 'check_one: name=nosuch'): {'steps': [{'do': 'POST /api/check_one name=nosuch',
                 'http': '200 | Content-Type: application/json | body: {"found": false, '
                         '"name": "nosuch", "ok": true, "selfupdate": false}',
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60, '
-                                   'inspect --format ×2'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60, inspect --format ×2'},
                 'events': ["check_all@local only=['nosuch']"]}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4394,8 +4397,8 @@ EXPECTED = {
     ('headless', 'check_one: name=nosuch'): {'steps': [{'do': 'POST /api/check_one name=nosuch',
                 'http': '200 | Content-Type: application/json | body: {"found": false, '
                         '"name": "nosuch", "ok": true, "selfupdate": false}',
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60, '
-                                   'inspect --format ×2'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60, inspect --format ×2'},
                 'events': ["check_all@local only=['nosuch']"]}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4465,7 +4468,8 @@ EXPECTED = {
                         "(Expecting ',' delimiter: line 1 column 6 (char 5)).",
                         '<log> ERROR: treating every container as pinned, so no update '
                         'will run on this host until the file is repaired or removed.'],
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60'},
                 'events': ["check_all@local only=['web']"]}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4482,7 +4486,8 @@ EXPECTED = {
                         "(Expecting ',' delimiter: line 1 column 6 (char 5)).",
                         '<log> ERROR: treating every container as pinned, so no update '
                         'will run on this host until the file is repaired or removed.'],
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60'},
                 'events': ["check_all@local only=['web']"]}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4499,7 +4504,8 @@ EXPECTED = {
                         "(Expecting ',' delimiter: line 1 column 6 (char 5)).",
                         '<log> ERROR: treating every container as pinned, so no update '
                         'will run on this host until the file is repaired or removed.'],
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60'},
                 'events': ["check_all@local only=['web']"]}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4512,8 +4518,8 @@ EXPECTED = {
                         'Skipped (self): docksentry"], "found": true, "name": "web", "ok": '
                         'true, "selfupdate": false}',
                 'out': ['<log>   Skipped (self): docksentry'],
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60, '
-                                   'inspect --format ×2'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60, inspect --format ×2'},
                 'events': ["check_all@local only=['web']"]}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4525,8 +4531,8 @@ EXPECTED = {
                         'Skipped (self): docksentry"], "found": true, "name": "web", "ok": '
                         'true, "selfupdate": false}',
                 'out': ['<log>   Skipped (self): docksentry'],
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60, '
-                                   'inspect --format ×2'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60, inspect --format ×2'},
                 'events': ["check_all@local only=['web']"]}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4538,8 +4544,8 @@ EXPECTED = {
                         'Skipped (self): docksentry"], "found": true, "name": "web", "ok": '
                         'true, "selfupdate": false}',
                 'out': ['<log>   Skipped (self): docksentry'],
-                'hosts': {'local': 'inspect --format t=5 ×2, ps --format, inspect t=60, '
-                                   'inspect --format ×2'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, ps '
+                                   '--format, inspect t=60, inspect --format ×2'},
                 'events': ["check_all@local only=['web']"]}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
@@ -4718,7 +4724,7 @@ EXPECTED = {
     # only.
     ('multi', 'autoupdate: name=web'): {'steps': [{'do': 'POST /api/autoupdate name=web',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/autoupdate", "actor": "admin", "detail": '
                          '{"name": "web"}, "source": "web", "target": "web"}'],
@@ -4726,7 +4732,7 @@ EXPECTED = {
                'backups': 1}},
     ('one', 'autoupdate: name=web'): {'steps': [{'do': 'POST /api/autoupdate name=web',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/autoupdate", "actor": "admin", "detail": '
                          '{"name": "web"}, "source": "web", "target": "web"}'],
@@ -4734,7 +4740,7 @@ EXPECTED = {
                'backups': 1}},
     ('headless', 'autoupdate: name=web'): {'steps': [{'do': 'POST /api/autoupdate name=web',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/autoupdate", "actor": "admin", "detail": '
                          '{"name": "web"}, "source": "web", "target": "web"}'],
@@ -4788,7 +4794,7 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'autoupdate: twice'): {'steps': [{'do': 'POST /api/autoupdate name=web',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}},
                {'do': 'POST /api/autoupdate name=web', 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/autoupdate", "actor": "admin", "detail": '
@@ -4799,7 +4805,7 @@ EXPECTED = {
                'backups': 1}},
     ('one', 'autoupdate: twice'): {'steps': [{'do': 'POST /api/autoupdate name=web',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}},
                {'do': 'POST /api/autoupdate name=web', 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/autoupdate", "actor": "admin", "detail": '
@@ -4810,7 +4816,7 @@ EXPECTED = {
                'backups': 1}},
     ('headless', 'autoupdate: twice'): {'steps': [{'do': 'POST /api/autoupdate name=web',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}},
                {'do': 'POST /api/autoupdate name=web', 'http': '303 | Location: /'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/autoupdate", "actor": "admin", "detail": '
@@ -4821,7 +4827,7 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'autoupdate: name=docksentry'): {'steps': [{'do': 'POST /api/autoupdate name=docksentry',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/autoupdate", "actor": "admin", "detail": '
                          '{"name": "docksentry"}, "source": "web", "target": '
@@ -4829,7 +4835,7 @@ EXPECTED = {
                'backups': 1}},
     ('one', 'autoupdate: name=docksentry'): {'steps': [{'do': 'POST /api/autoupdate name=docksentry',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/autoupdate", "actor": "admin", "detail": '
                          '{"name": "docksentry"}, "source": "web", "target": '
@@ -4837,7 +4843,7 @@ EXPECTED = {
                'backups': 1}},
     ('headless', 'autoupdate: name=docksentry'): {'steps': [{'do': 'POST /api/autoupdate name=docksentry',
                 'http': '303 | Location: /',
-                'hosts': {'local': 'inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/autoupdate", "actor": "admin", "detail": '
                          '{"name": "docksentry"}, "source": "web", "target": '
@@ -5629,9 +5635,9 @@ EXPECTED = {
                 'http': '303 | Location: /container/web',
                 'out': ['<log>   Stop web: effective_stop=60s, subprocess=90s',
                         '<log> Lifecycle stop web: 🟥 `web` stopped.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10, inspect --format t=5, stop -t t=90, '
-                                   'inspect --format t=5'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect --format t=10, inspect --format '
+                                   't=5, stop -t t=90, inspect --format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -5641,9 +5647,9 @@ EXPECTED = {
                 'http': '303 | Location: /container/web',
                 'out': ['<log>   Stop web: effective_stop=60s, subprocess=90s',
                         '<log> Lifecycle stop web: 🟥 `web` stopped.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10, inspect --format t=5, stop -t t=90, '
-                                   'inspect --format t=5'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect --format t=10, inspect --format '
+                                   't=5, stop -t t=90, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -5653,9 +5659,9 @@ EXPECTED = {
                 'http': '303 | Location: /container/web',
                 'out': ['<log>   Stop web: effective_stop=60s, subprocess=90s',
                         '<log> Lifecycle stop web: 🟥 `web` stopped.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10, inspect --format t=5, stop -t t=90, '
-                                   'inspect --format t=5'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect --format t=10, inspect --format '
+                                   't=5, stop -t t=90, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -5665,8 +5671,8 @@ EXPECTED = {
                       "referer='/container/web'",
                 'http': '303 | Location: /container/web',
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '-t t=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, restart -t t=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "web"}, "source": "web", "target": '
@@ -5676,8 +5682,8 @@ EXPECTED = {
                       "referer='/container/web'",
                 'http': '303 | Location: /container/web',
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '-t t=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "web"}, "source": "web", "target": '
@@ -5687,8 +5693,8 @@ EXPECTED = {
                       "referer='/container/web'",
                 'http': '303 | Location: /container/web',
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, restart '
-                                   '-t t=120'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "web"}, "source": "web", "target": '
@@ -5698,7 +5704,8 @@ EXPECTED = {
                 'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop docksentry: 🛡 Refused to stop `docksentry` — '
                         "that's me. Use /selfupdate for self-updates."],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "docksentry"}, "source": "web", '
@@ -5708,7 +5715,8 @@ EXPECTED = {
                 'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop docksentry: 🛡 Refused to stop `docksentry` — '
                         "that's me. Use /selfupdate for self-updates."],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "docksentry"}, "source": "web", '
@@ -5718,7 +5726,8 @@ EXPECTED = {
                 'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle stop docksentry: 🛡 Refused to stop `docksentry` — '
                         "that's me. Use /selfupdate for self-updates."],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "docksentry"}, "source": "web", '
@@ -5728,7 +5737,8 @@ EXPECTED = {
                 'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle restart docksentry: 🛡 Refused to restart '
                         "`docksentry` — that's me. Use /selfupdate for self-updates."],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "docksentry"}, "source": "web", '
@@ -5738,7 +5748,8 @@ EXPECTED = {
                 'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle restart docksentry: 🛡 Refused to restart '
                         "`docksentry` — that's me. Use /selfupdate for self-updates."],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "docksentry"}, "source": "web", '
@@ -5748,7 +5759,8 @@ EXPECTED = {
                 'http': '303 | Location: /?update=refused',
                 'out': ['<log> Lifecycle restart docksentry: 🛡 Refused to restart '
                         "`docksentry` — that's me. Use /selfupdate for self-updates."],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "docksentry"}, "source": "web", '
@@ -5757,7 +5769,7 @@ EXPECTED = {
     ('multi', 'lifecycle: restart nas/web'): {'steps': [{'do': 'POST /api/lifecycle name=nas/web&action=restart',
                 'http': '303 | Location: /',
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
-                'hosts': {'local': 'inspect --format t=5',
+                'hosts': {'local': 'inspect --format --type t=5',
                           'nas': 'ps -a --format, inspect --format t=5, restart -t '
                                  't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -5974,8 +5986,8 @@ EXPECTED = {
                 'out': ['<log> Lifecycle stop web: 🛡 `web` is protected from Stop. Remove '
                         'the protection first (container detail page in the Web UI, or '
                         '`/protect web`). Restart still works.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect --format t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -5988,8 +6000,8 @@ EXPECTED = {
                 'out': ['<log> Lifecycle stop web: 🛡 `web` is protected from Stop. Remove '
                         'the protection first (container detail page in the Web UI, or '
                         '`/protect web`). Restart still works.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -6002,8 +6014,8 @@ EXPECTED = {
                 'out': ['<log> Lifecycle stop web: 🛡 `web` is protected from Stop. Remove '
                         'the protection first (container detail page in the Web UI, or '
                         '`/protect web`). Restart still works.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2, inspect '
-                                   '--format t=10'}}],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -6016,7 +6028,8 @@ EXPECTED = {
                 'out': ['<log> Lifecycle stop web: ⏳ Updates in progress — stop refused so '
                         "it can't interfere with a running update. Try again once they "
                         'finish.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}},
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
@@ -6029,7 +6042,8 @@ EXPECTED = {
                 'out': ['<log> Lifecycle stop web: ⏳ Updates in progress — stop refused so '
                         "it can't interfere with a running update. Try again once they "
                         'finish.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}},
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
@@ -6042,7 +6056,8 @@ EXPECTED = {
                 'out': ['<log> Lifecycle stop web: ⏳ Updates in progress — stop refused so '
                         "it can't interfere with a running update. Try again once they "
                         'finish.'],
-                'hosts': {'local': 'ps -a --format, inspect --format t=5 ×2'}},
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                                   '--format t=5'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
@@ -6293,7 +6308,8 @@ EXPECTED = {
     # `check_selfupdate_auto` without.
     ('multi', 'selfupdate'): {'steps': [{'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
+                                   'inspect --format t=10'},
                 'events': ['selfupdate.run target=None']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": '
@@ -6301,7 +6317,8 @@ EXPECTED = {
                'backups': 1}},
     ('one', 'selfupdate'): {'steps': [{'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
+                                   'inspect --format t=10'},
                 'events': ['selfupdate.run target=None']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": '
@@ -6314,9 +6331,9 @@ EXPECTED = {
                         '<log> Selfupdate check: already up to date (sha256:df7fd47fc51e).',
                         '<log> Web UI selfupdate (headless): no update applied — see lines '
                         'above for the reason'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10, '
-                                   'inspect --format t=5, inspect t=10, inspect --format '
-                                   't=10'},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
+                                   'inspect --format t=10, inspect --format --type t=5, '
+                                   'inspect t=10, inspect --format t=10'},
                 'events': ['docker pull ghcr.io/example/docksentry:latest',
                            'docker inspect ghcr.io/example/docksentry:latest']}],
      'state': {'pending': ['web@local'],
@@ -6328,7 +6345,8 @@ EXPECTED = {
                 'http': '303 | Location: /settings?saved=1',
                 'out': ['<telegram> ⏳ Container updates in progress — self-update queued, '
                         'it will start automatically once they finish.'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
+                                   'inspect --format t=10'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'queued_selfupdate': (None,),
@@ -6340,7 +6358,8 @@ EXPECTED = {
                 'http': '303 | Location: /settings?saved=1',
                 'out': ['<telegram> ⏳ Container updates in progress — self-update queued, '
                         'it will start automatically once they finish.'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
+                                   'inspect --format t=10'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'queued_selfupdate': (None,),
@@ -6353,7 +6372,8 @@ EXPECTED = {
                 'out': ['<log> Selfupdate check: skipped — another update flow is running.',
                         '<log> Web UI selfupdate (headless): no update applied — see lines '
                         'above for the reason'],
-                'hosts': {'local': 'inspect --format t=5 ×2, inspect --format t=10'}},
+                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
+                                   'inspect --format t=10'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": '
@@ -7922,9 +7942,9 @@ EXPECTED = {
     ('multi', 'backup_import: a backup'): {'steps': [{'do': "POST /api/backup_import <308 bytes> ctype='multipart/form-data; "
                       "boundary=matrixboundary'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
-                        '"ok": true, "restored": '
-                        '["pinned", "notes"], "schema_version": 1}'}],
+                        '"from_version": "x", "links_dropped": 0, "locked": false, '
+                        '"notice": "", "ok": true, "restored": ["pinned", "notes"], '
+                        '"schema_version": 1}'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '
                          '{"bytes": "308", "content_type": "multipart/form-data"}, '
@@ -7935,9 +7955,9 @@ EXPECTED = {
     ('one', 'backup_import: a backup'): {'steps': [{'do': "POST /api/backup_import <308 bytes> ctype='multipart/form-data; "
                       "boundary=matrixboundary'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
-                        '"ok": true, "restored": '
-                        '["pinned", "notes"], "schema_version": 1}'}],
+                        '"from_version": "x", "links_dropped": 0, "locked": false, '
+                        '"notice": "", "ok": true, "restored": ["pinned", "notes"], '
+                        '"schema_version": 1}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '
                          '{"bytes": "308", "content_type": "multipart/form-data"}, '
@@ -7948,9 +7968,9 @@ EXPECTED = {
     ('headless', 'backup_import: a backup'): {'steps': [{'do': "POST /api/backup_import <308 bytes> ctype='multipart/form-data; "
                       "boundary=matrixboundary'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
-                        '"ok": true, "restored": '
-                        '["pinned", "notes"], "schema_version": 1}'}],
+                        '"from_version": "x", "links_dropped": 0, "locked": false, '
+                        '"notice": "", "ok": true, "restored": ["pinned", "notes"], '
+                        '"schema_version": 1}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '
                          '{"bytes": "308", "content_type": "multipart/form-data"}, '
@@ -7960,9 +7980,9 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'backup_import: plain JSON body'): {'steps': [{'do': "POST /api/backup_import <154 bytes> ctype='application/json'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
-                        '"ok": true, "restored": '
-                        '["pinned", "notes"], "schema_version": 1}'}],
+                        '"from_version": "x", "links_dropped": 0, "locked": false, '
+                        '"notice": "", "ok": true, "restored": ["pinned", "notes"], '
+                        '"schema_version": 1}'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '
                          '{"bytes": "154", "content_type": "application/json"}, "source": '
@@ -7972,9 +7992,9 @@ EXPECTED = {
                'backups': 1}},
     ('one', 'backup_import: plain JSON body'): {'steps': [{'do': "POST /api/backup_import <154 bytes> ctype='application/json'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
-                        '"ok": true, "restored": '
-                        '["pinned", "notes"], "schema_version": 1}'}],
+                        '"from_version": "x", "links_dropped": 0, "locked": false, '
+                        '"notice": "", "ok": true, "restored": ["pinned", "notes"], '
+                        '"schema_version": 1}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '
                          '{"bytes": "154", "content_type": "application/json"}, "source": '
@@ -7984,9 +8004,9 @@ EXPECTED = {
                'backups': 1}},
     ('headless', 'backup_import: plain JSON body'): {'steps': [{'do': "POST /api/backup_import <154 bytes> ctype='application/json'",
                 'http': '200 | Content-Type: application/json | body: {"errors": [], '
-                        '"from_version": "x", "links_dropped": 0, "locked": false, "notice": "", '
-                        '"ok": true, "restored": '
-                        '["pinned", "notes"], "schema_version": 1}'}],
+                        '"from_version": "x", "links_dropped": 0, "locked": false, '
+                        '"notice": "", "ok": true, "restored": ["pinned", "notes"], '
+                        '"schema_version": 1}'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/backup_import", "actor": "admin", "detail": '
                          '{"bytes": "154", "content_type": "application/json"}, "source": '
@@ -8536,12 +8556,12 @@ EXPECTED = {
                         '"https://github.com/example/web/releases/latest"}, {"compose": '
                         'false, "created": "2026-01-01", "image": "nginx:1.25", '
                         '"na…#56a7491d0c'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=5',
-                          'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                 'inspect --format ×2, inspect --format t=10, inspect '
-                                 '--format t=5',
+                'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect t=60, inspect --format ×2, '
+                                   'inspect --format --type t=5, inspect --format t=10, '
+                                   'inspect --format t=5',
+                          'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect '
+                                 '--format ×2, inspect --format t=10, inspect --format t=5',
                           'dead': 'ps --format',
                           'refused': 'ps --format'},
                 'events': ['check_all@local',
@@ -8597,9 +8617,9 @@ EXPECTED = {
                         'MB", "source_url": '
                         '"https://github.com/example/web/releases/latest"}], "count": 1, '
                         '"event": "updates_available"}'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=10, inspect '
-                                   '--format t=5'},
+                'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect t=60, inspect --format ×2, '
+                                   'inspect --format t=10, inspect --format t=5'},
                 'events': ['check_all@local']},
                {'do': 'POST /api/check',
                 'http': '303 | Location: /',
@@ -8629,9 +8649,9 @@ EXPECTED = {
                         'MB", "source_url": '
                         '"https://github.com/example/web/releases/latest"}], "count": 1, '
                         '"event": "updates_available"}'],
-                'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
-                                   'inspect --format ×2, inspect --format t=10, inspect '
-                                   '--format t=5'},
+                'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                                   '--format t=5, inspect t=60, inspect --format ×2, '
+                                   'inspect --format t=10, inspect --format t=5'},
                 'events': ['check_all@local']},
                {'do': 'POST /api/check',
                 'http': '303 | Location: /',
