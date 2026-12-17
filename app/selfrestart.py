@@ -92,6 +92,20 @@ def selfupdate_watching(config, backend=None, checker=None):
         config, own, getattr(backend, "run", None))
 
 
+def selfupdate_beside_name(bot, checker):
+    """My own name when I am `<n>_old` and `<n>` runs (a self-update from
+    here is refused), else "". False on every doubt, as
+    `selfupdate.old_beside_running`."""
+    import selfupdate
+    try:
+        own = checker._own_container_name() if checker else ""
+        run = (getattr(getattr(bot, "backend", None), "run", None)
+               or selfupdate._local_run())
+        return own if selfupdate.old_beside_running(run, own) else ""
+    except Exception:                                       # noqa: BLE001
+        return ""
+
+
 def record_request(config, by=""):
     """Leave a marker so the next boot knows this stop was asked for.
 

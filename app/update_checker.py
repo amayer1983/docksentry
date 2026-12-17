@@ -735,10 +735,10 @@ class UpdateChecker:
             err = clip(getattr(result, "stderr", "") or "")
             raise ContainerListUnavailable(
                 f"could not list containers (rc={result.returncode}): {err}")
-        # Get own container name to exclude self. Robust detection: tries
-        # HOSTNAME env first, falls back to /proc/self/cgroup if that's
-        # missing or doesn't resolve. The old HOSTNAME-only path silently
-        # missed self-detection in some compose / orchestrator setups,
+        # Get own container name to exclude self. Robust detection through
+        # the resolver (`resolve_own`: mountinfo, /etc/hostname, then
+        # $HOSTNAME checked against the real hostname). The old
+        # HOSTNAME-only path silently missed self-detection in some compose / orchestrator setups,
         # leading to the bot updating itself via the regular flow and
         # killing PID 1 (#16).
         own_name = self._own_container_name()
@@ -3046,6 +3046,27 @@ class UpdateChecker:
         return "", False
 
     @staticmethod
+    def own_env_hostname():
+        """$HOSTNAME as the last resort for my own name, or "" where it
+        is doubtful: a value that looks like an id (12 or 64 hex) is only
+        believed when it is my real hostname or the id mountinfo names.
+        Podman keeps the id of the container I was created from there,
+        and that one is `<n>_old` while it exists. A plain name stays."""
+        h = os.environ.get("HOSTNAME", "").strip()
+        if not h or not _HEX_ID.match(h):
+            return h
+        try:
+            if _real_hostname().strip() == h:
+                return h
+        except OSError:
+            pass
+        try:
+            mine = _mountinfo_container_id(_read_file("/proc/self/mountinfo"))
+        except (OSError, ValueError):
+            mine = ""
+        return h if mine and mine.startswith(h) else ""
+
+    @staticmethod
     def inspect_self():
         """Full docker-inspect dict of the running Docksentry container, or
         None. Routes through resolve_own_id() so it works even where
@@ -3072,9 +3093,17 @@ class UpdateChecker:
         is "us", regardless of its current docker Name)."""
         if hasattr(self, "_own_id_cache"):
             return self._own_id_cache
+        failed = getattr(self, "_own_id_failed_at", None)
+        if failed is not None and time.monotonic() - failed < 30:
+            return ""
         own_id, ambiguous = self.resolve_own()
-        self._own_id_cache = own_id
         self._own_ambiguous = ambiguous
+        if own_id or ambiguous:
+            self._own_id_cache = own_id
+        else:
+            # No answer is not an answer: a daemon that stalled once may
+            # be there a moment later. Asked again after 30 s.
+            self._own_id_failed_at = time.monotonic()
         return own_id
 
     def _own_mounts(self):
@@ -3115,13 +3144,16 @@ class UpdateChecker:
         several containers that fit. Cached after first call."""
         if hasattr(self, "_own_name_cache"):
             return self._own_name_cache
+        failed = getattr(self, "_own_name_failed_at", None)
+        if failed is not None and time.monotonic() - failed < 30:
+            return ""
         name = ""
         candidates = []
         cid = self._own_container_id()
         if cid:
             candidates.append(cid)
         elif not getattr(self, "_own_ambiguous", False):
-            h = os.environ.get("HOSTNAME", "").strip()
+            h = self.own_env_hostname()
             if h:
                 candidates.append(h)
         for c in candidates:
@@ -3135,7 +3167,10 @@ class UpdateChecker:
                         break
             except subprocess.SubprocessError:
                 continue
-        self._own_name_cache = name
+        if name or getattr(self, "_own_ambiguous", False):
+            self._own_name_cache = name
+        else:
+            self._own_name_failed_at = time.monotonic()
         return name
 
     def _would_kill_self(self, target_name):
@@ -5616,15 +5651,15 @@ class UpdateChecker:
         # container carries the id of the one it was created from, and
         # asks for that one when it wants to know who it is. Dropped when
         # the hostname is the container's own short id, a hostname nobody
-        # chose; a HOSTNAME somebody set stays.
+        # chose: then every HOSTNAME=<12 hex> goes, the stale id of an
+        # earlier recreate included (measured on Podman 4.9.3: it was
+        # carried on for ever). A HOSTNAME somebody set stays.
         own_short = (config.get("Id") or "")[:12]
-        generated = (f"HOSTNAME={own_short}"
-                     if own_short and cfg.get("Hostname") == own_short
-                     else None)
+        drop_ids = bool(own_short) and cfg.get("Hostname") == own_short
         for env in (cfg.get("Env") or []):
             if env in inherited_env:
                 continue
-            if generated and env == generated:
+            if drop_ids and re.fullmatch(r"HOSTNAME=[0-9a-f]{12}", env):
                 continue
             args.extend(["-e", env])
 
@@ -6244,8 +6279,9 @@ class UpdateChecker:
 
     def _attach_extra_networks(self, container_name, config):
         """Connect a container to its additional (non-primary) networks
-        after ``docker run``. The primary network (HostConfig.NetworkMode)
-        is handled by --network on `docker run`; anything else in
+        after ``docker run``. The primary network (`_network_plan`: the
+        NetworkMode, or on Podman the first named network) is handled by
+        --network on `docker run`; anything else in
         NetworkSettings.Networks needs an explicit
         ``docker network connect`` call to re-attach with the correct
         aliases / IPs / links.
@@ -6284,7 +6320,9 @@ class UpdateChecker:
         primary then, so it is always the same one.
 
         `bridge` under mode `default`, and `podman` under `bridge` or
-        `default`, are the primary itself and not an extra network. The
+        `default` (only where `bridge` is not listed too: then it is Docker
+        and `podman` an ordinary network), are the primary itself and not
+        an extra network. The
         others come in the order the daemon lists them; with one network
         or none there are none (as `_attach_extra_networks` always read
         it)."""
@@ -6303,7 +6341,8 @@ class UpdateChecker:
                     continue
                 if mode == "default" and name == "bridge":
                     continue
-                if mode in ("bridge", "default") and name == "podman":
+                if (mode in ("bridge", "default") and name == "podman"
+                        and "bridge" not in networks):
                     continue
                 others.append((name, info))
         return primary, settings, others

@@ -25,6 +25,8 @@ import os
 import re
 import sys
 import tempfile
+import subprocess
+import time
 import types
 
 APP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app")
@@ -202,6 +204,20 @@ def quiet(fn, *a, **kw):
     return r, buf.getvalue()
 
 
+class Stalled(Daemon):
+    """A daemon that does not answer its first `n` calls (timeouts)."""
+    def __init__(self, n, *containers):
+        super().__init__(*containers)
+        self.stall = n
+
+    def run(self, args, *, timeout=None, **kw):
+        if self.stall > 0:
+            self.stall -= 1
+            self.calls.append(list(args))
+            raise subprocess.TimeoutExpired(args, timeout or 1)
+        return super().run(args, timeout=timeout, **kw)
+
+
 def podman_pair(old_running=True):
     """Podman after a self-update: `ds` (me) created from `ds_old`, and
     the HOSTNAME in my environment is still the short id of `ds_old`."""
@@ -296,6 +312,27 @@ def main():
     with World(d, env_host=OLD_ID[:12], real_host=NEW_ID[:12]):
         got = UpdateChecker.resolve_own_id()
     checks["stale HOSTNAME without mountinfo: not ds_old"] = got == NEW_ID
+
+    # 7b. The daemon stalls through the resolver (5+5+5+10 s of timeouts)
+    #     and is back later: a stale $HOSTNAME must not name `ds_old`,
+    #     and a no-answer must not stay cached.
+    d = Stalled(4, *podman_pair().c.values())
+    with World(d, mount=NEW_ID, etc_hostname=NEW_ID[:12],
+               env_host=OLD_ID[:12], real_host=NEW_ID[:12]):
+        c = checker_for(d)
+        first, _ = quiet(c._own_container_name)
+        blind = c._would_kill_self("ds")
+        d2 = Stalled(4, *podman_pair().c.values())
+        local = selfupdate._own_name_local(d2.run)
+        d.stall = 0
+        c._own_id_failed_at = time.monotonic() - 31
+        c._own_name_failed_at = time.monotonic() - 31
+        later, _ = quiet(c._own_container_name)
+        guard = c._would_kill_self("ds")
+    checks["stalled daemon + stale HOSTNAME: not ds_old"] = (
+        first in ("", None) and local in ("", None))
+    checks["stalled daemon: the no-answer is not kept, ds when back"] = (
+        later == "ds" and guard is True and blind is False)
 
     # 8. Odd or unreadable mountinfo falls through, no exception.
     d = podman_pair()
@@ -411,6 +448,12 @@ def main():
         "A=1" in env_of([f"HOSTNAME={short}", "A=1"], short))
     checks["_build_run_args keeps HOSTNAME=myhost"] = (
         "HOSTNAME=myhost" in env_of(["HOSTNAME=myhost"], "myhost"))
+    checks["_build_run_args drops a stale 12-hex HOSTNAME when the "
+           "hostname is my own short id"] = (
+        f"HOSTNAME={OLD_ID[:12]}" not in env_of(
+            [f"HOSTNAME={OLD_ID[:12]}", "A=1"], short))
+    checks["_build_run_args keeps the other env next to a stale id"] = (
+        "A=1" in env_of([f"HOSTNAME={OLD_ID[:12]}", "A=1"], short))
     checks["_build_run_args keeps a 12-hex HOSTNAME that is not mine"] = (
         f"HOSTNAME={OLD_ID[:12]}" in env_of([f"HOSTNAME={OLD_ID[:12]}"],
                                            "elsewhere"))

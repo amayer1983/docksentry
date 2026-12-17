@@ -1025,7 +1025,7 @@ _post = srcslice.section(
     label="web_ui.py: the self-update button")
 
 
-def _press(helper):
+def _press(helper, bot=None, checker=None):
     """The real POST branch for the button. (where it sent the page,
     whether the self-update was started)."""
     if _post is None:
@@ -1035,8 +1035,9 @@ def _press(helper):
               _send_redirect=went.append,
               _api_selfupdate=lambda: None),
           "config": _cfg(),
-          "bot": types.SimpleNamespace(enabled=False, backend=Daemon(helper)),
-          "checker": Checker(),
+          "bot": bot or types.SimpleNamespace(enabled=False,
+                                              backend=Daemon(helper)),
+          "checker": checker or Checker(),
           "threading": types.SimpleNamespace(
               Thread=lambda target: types.SimpleNamespace(
                   start=lambda: started.append(target)))}
@@ -1077,6 +1078,54 @@ checks["F9 P17: Settings shows the sentence after such a press"] = (
 checks["…and not otherwise"] = (
     _hint not in _settings_page("?saved=1")
     and _hint not in _settings_page("?selfupdate=other"))
+
+# C1: `<n>_old` beside a running `<n>` (a refused self-update must not be
+# a log line and "saved" with Telegram off, as the helper case before it).
+class OldChecker:
+    def _own_container_name(self):
+        return "ds_old"
+
+
+def _beside_bot(base_running):
+    def run(args, timeout=None, **kw):
+        if args[-1] != "ds":
+            return types.SimpleNamespace(
+                returncode=1, stdout="", stderr="Error: No such object\n")
+        out = "true\n" if base_running else "false\n"
+        return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+    return types.SimpleNamespace(
+        enabled=False, backend=types.SimpleNamespace(run=run))
+
+
+checks["C1: the Web UI button as ds_old beside a running ds starts "
+       "nothing and sends the page to the hint"] = (
+    _press("gone", _beside_bot(True), OldChecker())
+    == ("/settings?selfupdate=beside", False))
+checks["C1, other way: ds_old with no ds running — started, 'saved'"] = (
+    _press("gone", _beside_bot(False), OldChecker())
+    == ("/settings?saved=1", True))
+
+def _beside_page(query):
+    import selfrestart
+    missing = object()
+    saved = getattr(selfrestart, "selfupdate_beside_name", missing)
+    selfrestart.selfupdate_beside_name = lambda b, c: "ds_old"
+    try:
+        return _settings_page(query)
+    finally:
+        if saved is missing:
+            del selfrestart.selfupdate_beside_name
+        else:
+            selfrestart.selfupdate_beside_name = saved
+
+
+checks["C1: Settings shows the sentence after such a press"] = (
+    "ds_old" in _beside_page("?selfupdate=beside")
+    and _html.escape(EN("selfupdate_beside_running", old="ds_old",
+                        name="ds")) in _beside_page("?selfupdate=beside"))
+checks["C1: …and not otherwise"] = (
+    _html.escape(EN("selfupdate_beside_running", old="ds_old",
+                    name="ds")) not in _beside_page("?saved=1"))
 
 shutil.rmtree(WDIR, ignore_errors=True)
 

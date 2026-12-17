@@ -188,9 +188,15 @@ def main():
     p3d = ins("default", {"bridge": net(), "front": net()})
     checks["Docker default + bridge + named: bridge is no extra"] = (
         connects(p3d) == [["network", "connect", "front", "app"]])
-    p3e = ins("bridge", {"podman": net(), "bridge": net()})
-    checks["bridge + podman + bridge listed: no extra at all"] = (
-        connects(p3e) == [])
+    # Docker, where `podman` is an ordinary network: `bridge` listed too
+    # shows it, and the network is connected again.
+    p3e = ins("default", {"bridge": net(), "podman": net(aliases=["web"])})
+    checks["Docker default + bridge + a network called podman: kept"] = (
+        connects(p3e) == [["network", "connect", "--alias", "web",
+                           "podman", "app"]])
+    p3f = ins("bridge", {"bridge": net(), "podman": net()})
+    checks["Docker bridge + bridge + a network called podman: kept"] = (
+        connects(p3f) == [["network", "connect", "podman", "app"]])
 
     # ── Docker: taken off the default bridge by hand ─────────────────
     d1 = ins("default", {"mynet": net(aliases=["svc"])})

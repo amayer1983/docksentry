@@ -3822,6 +3822,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     print("Web UI selfupdate: not started — a self-update "
                           "helper still watches the new version")
                     self._send_redirect("/settings?selfupdate=watching")
+                elif selfrestart.selfupdate_beside_name(bot, checker):
+                    print("Web UI selfupdate: not started — I run as "
+                          "<name>_old beside <name>, which runs too")
+                    self._send_redirect("/settings?selfupdate=beside")
                 else:
                     threading.Thread(target=self._api_selfupdate).start()
                     self._send_redirect("/settings?saved=1")
@@ -7479,11 +7483,24 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     f'<p>{_e(text)}</p></div>\n')
 
         def _selfupdate_banner(self, t):
-            """The box on Settings after a self-update press that found a
-            helper still watching (`?selfupdate=watching`); "" otherwise.
-            Only the fixed sentence, as for `_save_failed_html`."""
+            """The box on Settings after a self-update press that was
+            refused: a helper still watching (`?selfupdate=watching`) or
+            `<n>_old` beside a running `<n>` (`?selfupdate=beside`); ""
+            otherwise. Only fixed sentences, as for `_save_failed_html`."""
             query = urlparse(getattr(self, "path", "") or "").query
-            if parse_qs(query).get("selfupdate", [""])[0] != "watching":
+            what = parse_qs(query).get("selfupdate", [""])[0]
+            if what == "beside":
+                try:
+                    import selfrestart
+                    own = selfrestart.selfupdate_beside_name(bot, checker)
+                except Exception:                           # noqa: BLE001
+                    own = ""
+                if not own:
+                    return ""
+                return (f'<div class="card card-warn" role="status">'
+                        f'<p>{_e(t("selfupdate_beside_running", old=own, name=own[:-4]))}'
+                        f'</p></div>\n')
+            if what != "watching":
                 return ""
             return (f'<div class="card card-warn" role="status">'
                     f'<p>{_e(t("selfupdate_helper_watching"))}</p></div>\n')

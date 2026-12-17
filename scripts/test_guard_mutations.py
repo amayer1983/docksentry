@@ -17277,7 +17277,7 @@ GUARDED = [
      'test_selfupdate_window.py'),
     ('…and Settings says why',
      'app/web_ui.py',
-     '            if parse_qs(query).get("selfupdate", [""])[0] != "watching":\n',
+     '            if what != "watching":\n',
      '            if True:\n',
      'test_selfupdate_window.py'),
     ('…in a box rendered with the page',
@@ -20332,9 +20332,46 @@ GUARDED = [
 
     ("a hostname that is the container's own short id is not passed on",
      "app/update_checker.py",
-     "            if generated and env == generated:\n                continue\n",
+     "            if drop_ids and re.fullmatch(r\"HOSTNAME=[0-9a-f]{12}\", env):\n"
+     "                continue\n",
      "            if False:\n                continue\n",
      "test_own_identity.py"),
+
+    ("a stale id of an earlier recreate is dropped too, not only my own",
+     "app/update_checker.py",
+     "            if drop_ids and re.fullmatch(r\"HOSTNAME=[0-9a-f]{12}\", env):\n",
+     "            if drop_ids and env == f\"HOSTNAME={own_short}\":\n",
+     "test_own_identity.py"),
+
+    ("a $HOSTNAME that looks like an id but is not mine is no last resort",
+     "app/update_checker.py",
+     "        if not h or not _HEX_ID.match(h):\n            return h\n",
+     "        return h\n        if not h or not _HEX_ID.match(h):\n            return h\n",
+     "test_own_identity.py"),
+
+    ("a no-answer for my id is not kept for the life of the process",
+     "app/update_checker.py",
+     "        if own_id or ambiguous:\n            self._own_id_cache = own_id\n",
+     "        if True:\n            self._own_id_cache = own_id\n",
+     "test_own_identity.py"),
+
+    ("a no-answer for my name is not kept for the life of the process",
+     "app/update_checker.py",
+     "        if name or getattr(self, \"_own_ambiguous\", False):\n",
+     "        if True:\n",
+     "test_own_identity.py"),
+
+    ("the Web UI button refuses a self-update from <n>_old beside <n>",
+     "app/web_ui.py",
+     "                elif selfrestart.selfupdate_beside_name(bot, checker):\n",
+     "                elif False:\n",
+     "test_selfupdate_window.py"),
+
+    ("Settings says why after such a refused press",
+     "app/web_ui.py",
+     "            if what == \"beside\":\n",
+     "            if False:\n",
+     "test_selfupdate_window.py"),
 
     ("/selfupdate from <n>_old beside a running <n> pulls nothing",
      "app/selfupdate.py",
@@ -20376,10 +20413,17 @@ GUARDED = [
 
     ("a network that is the primary under bridge/default is no extra one",
      "app/update_checker.py",
-     '                if mode in ("bridge", "default") and name == "podman":\n'
+     '                if (mode in ("bridge", "default") and name == "podman"\n'
+     '                        and "bridge" not in networks):\n'
      "                    continue\n",
      '                if False:\n'
      "                    continue\n",
+     "test_recreate_networks.py"),
+
+    ("a network called podman beside `bridge` (Docker) is connected again",
+     "app/update_checker.py",
+     '                        and "bridge" not in networks):\n',
+     '                        and True):\n',
      "test_recreate_networks.py"),
 
     ("`bridge` under mode default is no extra network",

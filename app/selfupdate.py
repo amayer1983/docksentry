@@ -1718,7 +1718,11 @@ def _own_name_local(run=None):
     except Exception:                                       # noqa: BLE001
         ambiguous = False
     if not ref and not ambiguous:
-        ref = os.environ.get("HOSTNAME", "").strip()
+        try:
+            from update_checker import UpdateChecker
+            ref = UpdateChecker.own_env_hostname()
+        except Exception:                                   # noqa: BLE001
+            ref = ""
     if not ref:
         return None
     try:
