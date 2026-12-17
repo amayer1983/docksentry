@@ -263,6 +263,7 @@
   "selfupdate_not_alive_log": "What the helper saw before it removed the new container:\n```\n{detail}\n```",
   "selfupdate_not_alive_skip": "The automatic self-update leaves exactly this image out until a newer one comes; /selfupdate or the maintenance button in the Web UI tries it again if you want it.",
   "selfupdate_helper_watching": "⏳ Not now: a self-update is still checking that this version stays up, and starting another one would cut that check off. Try again in a few minutes.",
+  "selfupdate_beside_running": "⏳ Not now: I run as {old} beside {name}, and {name} is up. Sort that out first (stop one of the two), then update.",
   "startup_message": "🚀 *Docksentry started* (v{version})",
   "check_scoped_uptodate": "✅ {count} container(s) matching `{pattern}` are up to date.",
   "update_scoped_none": "✅ No pending updates among containers matching `{pattern}`.",

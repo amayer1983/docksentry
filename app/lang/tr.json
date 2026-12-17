@@ -166,6 +166,7 @@
   "selfupdate_not_alive_log": "Yardımcının yeni konteyneri kaldırmadan önce gördükleri:\n```\n{detail}\n```",
   "selfupdate_not_alive_skip": "Otomatik kendini güncelleme, daha yenisi gelene kadar tam olarak bu imajı atlar; istersen /selfupdate ya da web arayüzündeki bakım düğmesi onu yeniden dener.",
   "selfupdate_helper_watching": "⏳ Şimdi olmaz: bir kendini güncelleme bu sürümün ayakta kaldığını hâlâ kontrol ediyor ve bir yenisini başlatmak bu kontrolü yarıda keser. Birkaç dakika sonra tekrar deneyin.",
+  "selfupdate_beside_running": "⏳ Şimdi değil: {old} adıyla {name} yanında çalışıyorum ve {name} de çalışıyor. Önce bunu çözün (ikisinden birini durdurun), sonra güncelleyin.",
   "startup_message": "🚀 *Docksentry başlatıldı* (v{version})",
   "check_scoped_uptodate": "✅ `{pattern}` ile eşleşen {count} konteyner güncel.",
   "update_scoped_none": "✅ `{pattern}` ile eşleşen konteynerler arasında bekleyen güncelleme yok.",

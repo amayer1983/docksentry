@@ -166,6 +166,7 @@
   "selfupdate_not_alive_log": "헬퍼가 새 컨테이너를 제거하기 전에 본 내용:\n```\n{detail}\n```",
   "selfupdate_not_alive_skip": "자동 자체 업데이트는 더 새로운 이미지가 나올 때까지 바로 이 이미지를 건너뜁니다. 원하면 /selfupdate나 Web UI의 유지 보수 버튼으로 다시 시도할 수 있습니다.",
   "selfupdate_helper_watching": "⏳ 지금은 안 됩니다: 자체 업데이트가 아직 이 버전이 계속 실행되는지 확인 중이며, 다른 업데이트를 시작하면 그 확인이 끊깁니다. 몇 분 후에 다시 시도하세요.",
+  "selfupdate_beside_running": "⏳ 지금은 안 됩니다: 저는 {old} 이름으로 {name} 옆에서 실행 중이고 {name}도 실행 중입니다. 먼저 정리한 뒤(둘 중 하나를 중지) 업데이트하세요.",
   "startup_message": "🚀 *Docksentry 시작됨* (v{version})",
   "check_scoped_uptodate": "✅ `{pattern}`과(와) 일치하는 컨테이너 {count}개가 최신 상태입니다.",
   "update_scoped_none": "✅ `{pattern}`과(와) 일치하는 컨테이너 중에 대기 중인 업데이트가 없습니다.",

@@ -407,6 +407,12 @@ def run(ctx, target=None, reply_to=None):
               "watches the new version")
         ctx.send_message(ctx.t("selfupdate_helper_watching"))
         return
+    if old_beside_running(_local_run(), own_name):
+        print(f"Selfupdate: not started — I run as {own_name} beside "
+              f"{own_name[:-4]}, which runs too")
+        ctx.send_message(ctx.t("selfupdate_beside_running",
+                               old=own_name, name=own_name[:-4]))
+        return
     current_image = config["Config"]["Image"]
     own_image, err = resolve_target(ctx, current_image, target)
     if err:
@@ -1697,21 +1703,52 @@ WATCH_POLL = 5
 
 
 def _own_name_local(run=None):
-    """Our own container's name, asked of the local backend by HOSTNAME;
-    None where that does not answer."""
-    host = os.environ.get("HOSTNAME", "").strip()
-    if not host:
-        return None
+    """Our own container's name, asked of the local backend; None where
+    that does not answer. Through the same resolver as everything else
+    (`UpdateChecker.resolve_own`); $HOSTNAME by itself only as the last
+    resort, and not when the resolver found several that fit."""
     if run is None:
         import container_backend
         local = container_backend.default_backend()
         run = local.run
+    ref = ""
     try:
-        r = run(["inspect", "--format", "{{.Name}}", host], timeout=10)
+        from update_checker import UpdateChecker
+        ref, ambiguous = UpdateChecker.resolve_own(run)
+    except Exception:                                       # noqa: BLE001
+        ambiguous = False
+    if not ref and not ambiguous:
+        ref = os.environ.get("HOSTNAME", "").strip()
+    if not ref:
+        return None
+    try:
+        r = run(["inspect", "--format", "{{.Name}}", ref], timeout=10)
     except Exception:                                       # noqa: BLE001
         return None
     name = (getattr(r, "stdout", "") or "").strip().lstrip("/")
     return name if getattr(r, "returncode", 1) == 0 and name else None
+
+
+def _local_run():
+    import container_backend
+    return container_backend.default_backend().run
+
+
+def old_beside_running(run, own_name):
+    """True when I am `<n>_old` and `<n>` runs: two Docksentry on one
+    data, and a self-update from here would pull and swap beside it.
+    False for everything else, the daemon not answering included: nothing
+    is refused on a guess."""
+    if not own_name or not own_name.endswith("_old") or len(own_name) <= 4:
+        return False
+    base = own_name[:-4]
+    try:
+        r = run(["inspect", "--format", "{{.State.Running}}", base],
+                timeout=10)
+    except Exception:                                       # noqa: BLE001
+        return False
+    return (getattr(r, "returncode", 1) == 0
+            and (getattr(r, "stdout", "") or "").strip().lower() == "true")
 
 
 #: The watch `wait_while_watching` holds for, across its calls: the

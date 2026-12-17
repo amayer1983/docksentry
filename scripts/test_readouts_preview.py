@@ -326,9 +326,10 @@ GOLDEN = {
     ('telegram', 'multi', 'plain', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect t=10, ps -a -q '
-                            't=15, inspect t=30, inspect --format ×2'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect t=10, ps -a -q t=15, inspect t=30, '
+                            'inspect --format ×2'},
          'out': ['🔍 *Docksentry, looking at itself*\n'
                  '0 Compose container(s): 0 readable, 0 behind a wrong mount, '
                  '0 with nothing mounted.\n'
@@ -534,10 +535,11 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect --format t=10, '
-                            'inspect --format t=5 ×2',
-                   'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect --format t=10, inspect --format t=5, '
+                            'inspect --format --type t=5',
+                   'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5',
                    'refused': 'ps --format'},
@@ -613,8 +615,8 @@ GOLDEN = {
     ('telegram', 'multi', 'plain', '/dryrun @nas'):
         {'escapes': [],
          'events': ['check_all@nas', 'tags@nas:library/nginx'],
-         'hosts': {'local': 'inspect --format t=5',
-                   'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+         'hosts': {'local': 'inspect --format --type t=5',
+                   'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5'},
          'out': ['🔍 Checking for updates · 0/1\n\n⏳ `nas`',
@@ -640,10 +642,11 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect --format t=10, '
-                            'inspect --format t=5 ×2',
-                   'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect --format t=10, inspect --format t=5, '
+                            'inspect --format --type t=5',
+                   'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5',
                    'refused': 'ps --format'},
@@ -726,10 +729,11 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect --format t=10, '
-                            'inspect --format t=5 ×2',
-                   'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect --format t=10, inspect --format t=5, '
+                            'inspect --format --type t=5',
+                   'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5',
                    'refused': 'ps --format'},
@@ -825,9 +829,10 @@ GOLDEN = {
     ('telegram', 'one', 'plain', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect t=10, ps -a -q '
-                            't=15, inspect t=30, inspect --format ×2'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect t=10, ps -a -q t=15, inspect t=30, '
+                            'inspect --format ×2'},
          'out': ['🔍 *Docksentry, looking at itself*\n'
                  '0 Compose container(s): 0 readable, 0 behind a wrong mount, '
                  '0 with nothing mounted.\n'
@@ -954,9 +959,9 @@ GOLDEN = {
     ('telegram', 'one', 'plain', '/dryrun'):
         {'escapes': [],
          'events': ['check_all@local', 'tags@local:library/nginx'],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect --format t=10, '
-                            'inspect --format t=5'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect --format t=10, inspect --format t=5'},
          'out': ['🔍 Checking for updates...',
                  '🧪 *Dry run — what an update would do*\n'
                  '_Nothing is changed below._\n'
@@ -1012,9 +1017,9 @@ GOLDEN = {
     ('telegram', 'one', 'plain', '/check --dry-run'):
         {'escapes': [],
          'events': ['check_all@local', 'tags@local:library/nginx'],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect --format t=10, '
-                            'inspect --format t=5'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect --format t=10, inspect --format t=5'},
          'out': ['🔍 Checking for updates...',
                  '🧪 *Dry run — what an update would do*\n'
                  '_Nothing is changed below._\n'
@@ -1050,9 +1055,10 @@ GOLDEN = {
     ('telegram', 'none', 'plain', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect t=10, ps -a -q '
-                            't=15, inspect t=30, inspect --format ×2'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect t=10, ps -a -q t=15, inspect t=30, '
+                            'inspect --format ×2'},
          'out': ['🔍 *Docksentry, looking at itself*\n'
                  '0 Compose container(s): 0 readable, 0 behind a wrong mount, '
                  '0 with nothing mounted.\n'
@@ -1179,9 +1185,9 @@ GOLDEN = {
     ('telegram', 'none', 'plain', '/dryrun'):
         {'escapes': [],
          'events': ['check_all@local', 'tags@local:library/nginx'],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect --format t=10, '
-                            'inspect --format t=5'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect --format t=10, inspect --format t=5'},
          'out': ['🔍 Checking for updates...',
                  '🧪 *Dry run — what an update would do*\n'
                  '_Nothing is changed below._\n'
@@ -1237,9 +1243,9 @@ GOLDEN = {
     ('telegram', 'none', 'plain', '/check --dry-run'):
         {'escapes': [],
          'events': ['check_all@local', 'tags@local:library/nginx'],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect --format t=10, '
-                            'inspect --format t=5'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect --format t=10, inspect --format t=5'},
          'out': ['🔍 Checking for updates...',
                  '🧪 *Dry run — what an update would do*\n'
                  '_Nothing is changed below._\n'
@@ -1275,9 +1281,10 @@ GOLDEN = {
     ('discord', 'multi', 'plain', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect t=10, ps -a -q '
-                            't=15, inspect t=30, inspect --format ×2'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect t=10, ps -a -q t=15, inspect t=30, '
+                            'inspect --format ×2'},
          'out': ['<ack deferred ephemeral>',
                  '<edit> 🔍 **Docksentry, looking at itself**\n'
                  '0 Compose container(s): 0 readable, 0 behind a wrong mount, '
@@ -1464,9 +1471,10 @@ GOLDEN = {
     ('discord', 'one', 'plain', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×2, inspect t=10, ps -a -q '
-                            't=15, inspect t=30, inspect --format ×2'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×2, '
+                            'inspect t=10, ps -a -q t=15, inspect t=30, '
+                            'inspect --format ×2'},
          'out': ['<ack deferred ephemeral>',
                  '<edit> 🔍 **Docksentry, looking at itself**\n'
                  '0 Compose container(s): 0 readable, 0 behind a wrong mount, '
@@ -1585,9 +1593,10 @@ GOLDEN = {
     ('telegram', 'multi', 'rich', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect t=10, ps -a -q '
-                            't=15, inspect t=30, inspect --format ×8'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect t=10, ps -a -q t=15, inspect t=30, '
+                            'inspect --format ×8'},
          'out': ['🔍 *Docksentry, looking at itself*\n'
                  '3 Compose container(s): 1 readable, 0 behind a wrong mount, '
                  '2 with nothing mounted.\n'
@@ -1879,12 +1888,13 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect --format t=10, '
-                            'inspect --format t=5, inspect --format t=10, '
-                            'inspect --format t=5 ×2, inspect --format t=10, '
-                            'inspect --format t=5 ×3',
-                   'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect --format t=10, inspect --format t=5, '
+                            'inspect --format t=10, inspect --format t=5 ×2, '
+                            'inspect --format t=10, inspect --format t=5 ×2, '
+                            'inspect --format --type t=5',
+                   'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5, inspect --format t=10, inspect '
                           '--format t=5 ×2',
@@ -1981,8 +1991,8 @@ GOLDEN = {
          'events': ['check_all@nas',
                     'tags@nas:library/nginx',
                     'tags@nas:jellyfin/jellyfin'],
-         'hosts': {'local': 'inspect --format t=5',
-                   'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+         'hosts': {'local': 'inspect --format --type t=5',
+                   'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5, inspect --format t=10, inspect '
                           '--format t=5 ×2'},
@@ -2018,12 +2028,13 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect --format t=10, '
-                            'inspect --format t=5, inspect --format t=10, '
-                            'inspect --format t=5 ×2, inspect --format t=10, '
-                            'inspect --format t=5 ×3',
-                   'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect --format t=10, inspect --format t=5, '
+                            'inspect --format t=10, inspect --format t=5 ×2, '
+                            'inspect --format t=10, inspect --format t=5 ×2, '
+                            'inspect --format --type t=5',
+                   'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5, inspect --format t=10, inspect '
                           '--format t=5 ×2',
@@ -2128,12 +2139,13 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect --format t=10, '
-                            'inspect --format t=5, inspect --format t=10, '
-                            'inspect --format t=5 ×2, inspect --format t=10, '
-                            'inspect --format t=5 ×3',
-                   'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, '
+                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect --format t=10, inspect --format t=5, '
+                            'inspect --format t=10, inspect --format t=5 ×2, '
+                            'inspect --format t=10, inspect --format t=5 ×2, '
+                            'inspect --format --type t=5',
+                   'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5, inspect --format t=10, inspect '
                           '--format t=5 ×2',
@@ -2248,9 +2260,10 @@ GOLDEN = {
     ('telegram', 'one', 'rich', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect t=10, ps -a -q '
-                            't=15, inspect t=30, inspect --format ×8'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect t=10, ps -a -q t=15, inspect t=30, '
+                            'inspect --format ×8'},
          'out': ['🔍 *Docksentry, looking at itself*\n'
                  '3 Compose container(s): 1 readable, 0 behind a wrong mount, '
                  '2 with nothing mounted.\n'
@@ -2502,11 +2515,11 @@ GOLDEN = {
                     'tags@local:library/nginx',
                     'tags@local:nvidia/cuda',
                     'tags@local:library/postgres'],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect --format t=10, '
-                            'inspect --format t=5, inspect --format t=10, '
-                            'inspect --format t=5 ×2, inspect --format t=10, '
-                            'inspect --format t=5 ×2'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect --format t=10, inspect --format t=5, '
+                            'inspect --format t=10, inspect --format t=5 ×2, '
+                            'inspect --format t=10, inspect --format t=5 ×2'},
          'out': ['🔍 Checking for updates...',
                  '🧪 *Dry run — what an update would do*\n'
                  '_Nothing is changed below._\n'
@@ -2577,11 +2590,11 @@ GOLDEN = {
                     'tags@local:library/nginx',
                     'tags@local:nvidia/cuda',
                     'tags@local:library/postgres'],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect --format t=10, '
-                            'inspect --format t=5, inspect --format t=10, '
-                            'inspect --format t=5 ×2, inspect --format t=10, '
-                            'inspect --format t=5 ×2'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect --format t=10, inspect --format t=5, '
+                            'inspect --format t=10, inspect --format t=5 ×2, '
+                            'inspect --format t=10, inspect --format t=5 ×2'},
          'out': ['🔍 Checking for updates...',
                  '🧪 *Dry run — what an update would do*\n'
                  '_Nothing is changed below._\n'
@@ -2629,9 +2642,10 @@ GOLDEN = {
     ('telegram', 'none', 'rich', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect t=10, ps -a -q '
-                            't=15, inspect t=30, inspect --format ×8'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect t=10, ps -a -q t=15, inspect t=30, '
+                            'inspect --format ×8'},
          'out': ['🔍 *Docksentry, looking at itself*\n'
                  '3 Compose container(s): 1 readable, 0 behind a wrong mount, '
                  '2 with nothing mounted.\n'
@@ -2883,11 +2897,11 @@ GOLDEN = {
                     'tags@local:library/nginx',
                     'tags@local:nvidia/cuda',
                     'tags@local:library/postgres'],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect --format t=10, '
-                            'inspect --format t=5, inspect --format t=10, '
-                            'inspect --format t=5 ×2, inspect --format t=10, '
-                            'inspect --format t=5 ×2'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect --format t=10, inspect --format t=5, '
+                            'inspect --format t=10, inspect --format t=5 ×2, '
+                            'inspect --format t=10, inspect --format t=5 ×2'},
          'out': ['🔍 Checking for updates...',
                  '🧪 *Dry run — what an update would do*\n'
                  '_Nothing is changed below._\n'
@@ -2958,11 +2972,11 @@ GOLDEN = {
                     'tags@local:library/nginx',
                     'tags@local:nvidia/cuda',
                     'tags@local:library/postgres'],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect --format t=10, '
-                            'inspect --format t=5, inspect --format t=10, '
-                            'inspect --format t=5 ×2, inspect --format t=10, '
-                            'inspect --format t=5 ×2'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect --format t=10, inspect --format t=5, '
+                            'inspect --format t=10, inspect --format t=5 ×2, '
+                            'inspect --format t=10, inspect --format t=5 ×2'},
          'out': ['🔍 Checking for updates...',
                  '🧪 *Dry run — what an update would do*\n'
                  '_Nothing is changed below._\n'
@@ -3010,9 +3024,10 @@ GOLDEN = {
     ('discord', 'multi', 'rich', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect t=10, ps -a -q '
-                            't=15, inspect t=30, inspect --format ×8'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect t=10, ps -a -q t=15, inspect t=30, '
+                            'inspect --format ×8'},
          'out': ['<ack deferred ephemeral>',
                  '<edit> 🔍 **Docksentry, looking at itself**\n'
                  '3 Compose container(s): 1 readable, 0 behind a wrong mount, '
@@ -3205,9 +3220,10 @@ GOLDEN = {
     ('discord', 'one', 'rich', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format t=5 ×2, inspect '
-                            't=60, inspect --format ×8, inspect t=10, ps -a -q '
-                            't=15, inspect t=30, inspect --format ×8'},
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+                            '--format t=5, inspect t=60, inspect --format ×8, '
+                            'inspect t=10, ps -a -q t=15, inspect t=30, '
+                            'inspect --format ×8'},
          'out': ['<ack deferred ephemeral>',
                  '<edit> 🔍 **Docksentry, looking at itself**\n'
                  '3 Compose container(s): 1 readable, 0 behind a wrong mount, '

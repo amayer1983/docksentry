@@ -48,8 +48,9 @@ Environment stand-ins, and only these:
   * `container_backend.RemoteBackend` and `hostcheck.preflight` as
     `_hostcheck_text` uses them (`/hosts check …` would dial out);
   * `changelog.fetch` (GitHub) answers "offline";
-  * `UpdateChecker._own_id_candidates` returns HOSTNAME only (the real
-    one also reads /etc/hostname, which is this machine's name);
+  * `update_checker._read_file` reads nothing and `_real_hostname`
+    answers HOSTNAME (the real ones read /proc/self/mountinfo and
+    /etc/hostname, which are this machine's);
   * on the checker: `check_all` lists through the real
     `get_running_containers` and reports a fixed set as outdated instead
     of asking a registry, `update_container` records instead of
@@ -329,7 +330,8 @@ class MatrixBackend(ContainerBackend):
                                 for v in view))
         if verb == "inspect":
             refs = [x for i, x in enumerate(a[1:], 1)
-                    if not x.startswith("-") and a[i - 1] != "--format"]
+                    if not x.startswith("-")
+                    and a[i - 1] not in ("--format", "--type")]
             found = [self._find(r) for r in refs]
             if not refs or any(f is None for f in found):
                 missing = [r for r, f in zip(refs, found) if f is None]
@@ -473,8 +475,11 @@ def _patch_environment():
         EVENTS.append(f"hostcheck.preflight({endpoint!r})"),
         [("unreachable", {"endpoint": endpoint,
                           "error": "stand-in: not dialled"})])[1]
-    UpdateChecker._own_id_candidates = staticmethod(
-        lambda: [os.environ.get("HOSTNAME", "")])
+    def _no_file(path):
+        raise OSError(path)
+    import update_checker
+    update_checker._read_file = _no_file
+    update_checker._real_hostname = lambda: os.environ.get("HOSTNAME", "")
 
 
 EVENTS = []
@@ -2289,8 +2294,8 @@ EXPECTED = {
              '<edit> 🔍 Checking for updates · 3/5\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⏳ `refused`\n· `flaky`',
              '<edit> 🔍 Checking for updates · 4/5\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n⏳ `flaky`',
              '<edit> 🔍 *Check complete*\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
-               'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format --type t=5',
+               'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
                'dead': 'ps --format',
                'refused': 'ps --format'},
         events=['check_all@local', 'check_all@nas', 'check_all@dead', 'check_all@refused', 'check_all@flaky'],
@@ -2298,7 +2303,7 @@ EXPECTED = {
     ('single', '/check'): dict(
         out=['🔍 Checking for updates...',
              '🔄 *1 update*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local'],
         raised=None),
     ('multi', '/check web'): dict(
@@ -2308,8 +2313,8 @@ EXPECTED = {
              '<edit> 🔍 Checking for updates · 4/5\n\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⏳ `flaky`',
              '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '<edit> 🔍 *Check complete*\n\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
-               'nas': 'ps -a --format t=10, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format --type t=5',
+               'nas': 'ps -a --format t=10, ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
                'dead': 'ps -a --format t=10',
                'refused': 'ps -a --format t=10',
                'flaky': 'ps -a --format t=10'},
@@ -2318,7 +2323,7 @@ EXPECTED = {
     ('single', '/check web'): dict(
         out=['🔍 Checking for updates...',
              '🔄 *1 update*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=["check_all@local only=['web']"],
         raised=None),
     ('multi', '/check web*'): dict(
@@ -2328,8 +2333,8 @@ EXPECTED = {
              '<edit> 🔍 Checking for updates · 4/5\n\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⏳ `flaky`',
              '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '<edit> 🔍 *Check complete*\n\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
-               'nas': 'ps -a --format t=10, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format --type t=5',
+               'nas': 'ps -a --format t=10, ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
                'dead': 'ps -a --format t=10',
                'refused': 'ps -a --format t=10',
                'flaky': 'ps -a --format t=10'},
@@ -2338,15 +2343,15 @@ EXPECTED = {
     ('single', '/check web*'): dict(
         out=['🔍 Checking for updates...',
              '🔄 *1 update*\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=["check_all@local only=['web', 'webdav']"],
         raised=None),
     ('multi', '/check web @nas'): dict(
         out=['🔍 Checking for updates · 0/1\n\n⏳ `nas`',
              '<edit> 🔍 *Check complete*\n\n🔄 `nas`: 1 update',
              '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
-        hosts={'local': 'inspect --format t=5',
-               'nas': 'ps -a --format t=10, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'inspect --format --type t=5',
+               'nas': 'ps -a --format t=10, ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=["check_all@nas only=['web']"],
         raised=None),
     ('single', '/check web @nas'): dict(
@@ -2361,8 +2366,8 @@ EXPECTED = {
              '<edit> 🔍 Checking for updates · 4/5\n\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⏳ `flaky`',
              '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]',
              '<edit> 🔍 *Check complete*\n\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
-               'nas': 'ps -a --format t=10, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format --type t=5',
+               'nas': 'ps -a --format t=10, ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
                'dead': 'ps -a --format t=10',
                'refused': 'ps -a --format t=10',
                'flaky': 'ps -a --format t=10'},
@@ -2392,8 +2397,8 @@ EXPECTED = {
              '<edit> 🔍 Checking for updates · 3/5\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⏳ `refused`\n· `flaky`',
              '<edit> 🔍 Checking for updates · 4/5\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n⏳ `flaky`',
              '<edit> 🔍 *Check complete*\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
-               'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format --type t=5',
+               'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
                'dead': 'ps --format',
                'refused': 'ps --format'},
         events=['check_all@local', 'tags@local:library/nginx', 'check_all@nas', 'tags@nas:library/nginx', 'check_all@dead', 'check_all@refused', 'check_all@flaky'],
@@ -2401,7 +2406,7 @@ EXPECTED = {
     ('single', '/check --dry-run'): dict(
         out=['🔍 Checking for updates...',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local', 'tags@local:library/nginx'],
         raised=None),
     ('multi', '/check dry-run'): dict(
@@ -2413,8 +2418,8 @@ EXPECTED = {
              '<edit> 🔍 Checking for updates · 3/5\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⏳ `refused`\n· `flaky`',
              '<edit> 🔍 Checking for updates · 4/5\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n⏳ `flaky`',
              '<edit> 🔍 *Check complete*\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
-               'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format --type t=5',
+               'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
                'dead': 'ps --format',
                'refused': 'ps --format'},
         events=['check_all@local', 'tags@local:library/nginx', 'check_all@nas', 'tags@nas:library/nginx', 'check_all@dead', 'check_all@refused', 'check_all@flaky'],
@@ -2422,7 +2427,7 @@ EXPECTED = {
     ('single', '/check dry-run'): dict(
         out=['🔍 Checking for updates...',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local', 'tags@local:library/nginx'],
         raised=None),
     ('multi', '/check --dry-run @nas'): dict(
@@ -2479,8 +2484,8 @@ EXPECTED = {
         out=['🔍 Checking for updates · 0/1\n\n⏳ `nas`',
              '<edit> 🔍 *Check complete*\n\n🔄 `nas`: 1 update',
              '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
-        hosts={'local': 'inspect --format t=5',
-               'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'inspect --format --type t=5',
+               'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@nas'],
         raised=None),
     ('single', '/check @nas'): dict(
@@ -2497,8 +2502,8 @@ EXPECTED = {
              '<edit> 🔍 Checking for updates · 3/5\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⏳ `refused`\n· `flaky`',
              '<edit> 🔍 Checking for updates · 4/5\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n⏳ `flaky`',
              '<edit> 🔍 *Check complete*\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
-               'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format --type t=5',
+               'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
                'dead': 'ps --format',
                'refused': 'ps --format'},
         events=['check_all@local', 'check_all@nas', 'check_all@dead', 'check_all@refused', 'check_all@flaky'],
@@ -2522,7 +2527,7 @@ EXPECTED = {
         out=['🔍 Checking for updates · 0/1\n\n⏳ `local`',
              '<edit> 🔍 *Check complete*\n\n🔄 `local`: 1 update',
              '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local'],
         raised=None),
     ('single', '/check @local'): dict(
@@ -2534,8 +2539,8 @@ EXPECTED = {
         out=['🔍 Checking for updates · 0/1\n\n⏳ `nas`',
              '<edit> 🔍 *Check complete*\n\n🔄 `nas`: 1 update',
              '🔄 *1 update* · `nas`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
-        hosts={'local': 'inspect --format t=5',
-               'nas': 'ps -a --format t=10, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'inspect --format --type t=5',
+               'nas': 'ps -a --format t=10, ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=["check_all@nas only=['web']"],
         raised=None),
     ('single', '/check @NAS web'): dict(
@@ -2547,7 +2552,7 @@ EXPECTED = {
         out=['🔍 Checking for updates · 0/1\n\n⏳ `local`',
              '<edit> 🔍 *Check complete*\n\n🔄 `local`: 1 update',
              '🔄 *1 update* · `local`\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25) 🔖 v1.25.0 → v1.26.0\n  📦 10 MB | 🗓️ Image from 2026-01-01  [3 buttons]'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=["check_all@local only=['web']"],
         raised=None),
     ('single', '/check web\t @local  '): dict(
@@ -2576,7 +2581,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1 · `local`\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result* · `local`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `local`: 1 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@local only=['web']", 'update_container@local:web'],
         raised=None),
     ('single', '/update web'): dict(
@@ -2587,7 +2592,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result:* 1 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@local only=['web']", 'update_container@local:web'],
         raised=None),
     ('multi', '/update web*'): dict(
@@ -2598,7 +2603,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1 · `local`\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result* · `local`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `local`: 1 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@local only=['web', 'webdav']", 'update_container@local:web'],
         raised=None),
     ('single', '/update web*'): dict(
@@ -2609,7 +2614,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result:*\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result:* 1 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@local only=['web', 'webdav']", 'update_container@local:web'],
         raised=None),
     ('multi', '/update web @nas'): dict(
@@ -2620,8 +2625,8 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1 · `nas`\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result* · `nas`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `nas`: 1 updated'],
-        hosts={'local': 'inspect --format t=5',
-               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'inspect --format --type t=5',
+               'nas': 'ps -a --format, ps --format, inspect --format t=5, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@nas only=['web']", 'update_container@nas:web'],
         raised=None),
     ('single', '/update web @nas'): dict(
@@ -2641,8 +2646,8 @@ EXPECTED = {
              '<edit> ⏳ Updating · 2/2\n\n🖥 `local`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n🖥 `nas`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result:*\n\n🖥 `local`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n🖥 `nas`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result:* 2 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=5, inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10',
-               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10',
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format --type t=5, inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10',
+               'nas': 'ps -a --format, ps --format, inspect --format t=5, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10',
                'dead': 'ps -a --format',
                'refused': 'ps -a --format',
                'flaky': 'ps -a --format'},
@@ -2715,8 +2720,8 @@ EXPECTED = {
              '<edit> ⏳ Updating · 2/2\n\n🖥 `local`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n🖥 `nas`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result:*\n\n🖥 `local`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)\n🖥 `nas`\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result:* 2 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=5, inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10',
-               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10',
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format --type t=5, inspect --format, inspect --format t=10, inspect --format t=5, inspect --format t=10',
+               'nas': 'ps -a --format, ps --format, inspect --format t=5, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10',
                'dead': 'ps -a --format',
                'refused': 'ps -a --format',
                'flaky': 'ps -a --format'},
@@ -2775,8 +2780,8 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1 · `nas`\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result* · `nas`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `nas`: 1 updated'],
-        hosts={'local': 'inspect --format t=5',
-               'nas': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'inspect --format --type t=5',
+               'nas': 'ps -a --format, ps --format, inspect --format t=5, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@nas only=['web']", 'update_container@nas:web'],
         raised=None),
     ('single', '/update @NAS web'): dict(
@@ -2792,7 +2797,7 @@ EXPECTED = {
              '<edit> ⏳ Updating · 1/1 · `local`\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '<edit> *Update Result* · `local`:\n\n✅ [web](https://github.com/example/web/releases/latest): updated (stand-in)',
              '*Update Result* · `local`: 1 updated'],
-        hosts={'local': 'ps -a --format, ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×3, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=["check_all@local only=['web']", 'update_container@local:web'],
         raised=None),
     ('single', '/update web\t @local  '): dict(
@@ -3435,27 +3440,27 @@ EXPECTED = {
         raised=None),
     ('multi', '/stop web'): dict(
         out=['⚠ Stop `web`? It stays down until something starts it again.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, inspect --format t=10'},
         events=[],
         raised=None),
     ('single', '/stop web'): dict(
         out=['⚠ Stop `web`? It stays down until something starts it again.  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, inspect --format t=10'},
         events=[],
         raised=None),
     ('multi', '/stop web*'): dict(
         out=['⚠ Stop 2 containers matching `web*`?\nThey stay down until something starts them again.\n`web`, `webdav`\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=[],
         raised=None),
     ('single', '/stop web*'): dict(
         out=['⚠ Stop 2 containers matching `web*`?\nThey stay down until something starts them again.\n`web`, `webdav`  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=[],
         raised=None),
     ('multi', '/stop web @nas'): dict(
         out=['⚠ Stop `web`? It stays down until something starts it again.  [2 buttons]'],
-        hosts={'local': 'inspect --format t=5',
+        hosts={'local': 'inspect --format --type t=5',
                'nas': 'ps -a --format, inspect --format t=5, inspect --format t=10'},
         events=[],
         raised=None),
@@ -3466,7 +3471,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/stop web @all'): dict(
         out=['⚠ Stop 3 containers matching `web`?\nThey stay down until something starts them again.\n`web`, `web`, `web`  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, inspect --format t=10, inspect --format t=5 ×2',
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, inspect --format t=10, inspect --format --type t=5 ×2',
                'nas': 'ps -a --format, inspect --format t=5, inspect --format t=10',
                'dead': 'ps -a --format',
                'refused': 'ps -a --format',
@@ -3530,7 +3535,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/stop @NAS web'): dict(
         out=['⚠ Stop `web`? It stays down until something starts it again.  [2 buttons]'],
-        hosts={'local': 'inspect --format t=5',
+        hosts={'local': 'inspect --format --type t=5',
                'nas': 'ps -a --format, inspect --format t=5, inspect --format t=10'},
         events=[],
         raised=None),
@@ -3541,7 +3546,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/stop web\t @local  '): dict(
         out=['⚠ Stop `web`? It stays down until something starts it again.  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, inspect --format t=10'},
         events=[],
         raised=None),
     ('single', '/stop web\t @local  '): dict(
@@ -3554,37 +3559,37 @@ EXPECTED = {
     # :4454, which takes every other '/restart…'.
     ('multi', '/restart'): dict(
         out=['🔄 Restarting — back in a moment. (restart policy: `unless-stopped`)'],
-        hosts={'local': 'inspect --format t=5 ×2, inspect --format t=10, inspect --format t=15'},
+        hosts={'local': 'inspect --format --type t=5, inspect --format t=5, inspect --format t=10, inspect --format t=15'},
         events=['selfrestart.go_down'],
         raised=None),
     ('single', '/restart'): dict(
         out=['🔄 Restarting — back in a moment. (restart policy: `unless-stopped`)'],
-        hosts={'local': 'inspect --format t=5 ×2, inspect --format t=10, inspect --format t=15'},
+        hosts={'local': 'inspect --format --type t=5, inspect --format t=5, inspect --format t=10, inspect --format t=15'},
         events=['selfrestart.go_down'],
         raised=None),
     ('multi', '/restart web'): dict(
         out=['🔁 `web` restarted.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web'): dict(
         out=['🔁 `web` restarted.'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('multi', '/restart web*'): dict(
         out=['*restart — 2 match(es) for* `web*`*:*\n🔁 `web` restarted.\n🔁 `webdav` restarted.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120, inspect --format t=5, restart -t t=120'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, restart -t t=120, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web*'): dict(
         out=['*restart — 2 match(es) for* `web*`*:*\n🔁 `web` restarted.\n🔁 `webdav` restarted.'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120, inspect --format t=5, restart -t t=120'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, restart -t t=120, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('multi', '/restart web @nas'): dict(
         out=['🔁 `web` restarted. @nas'],
-        hosts={'local': 'inspect --format t=5',
+        hosts={'local': 'inspect --format --type t=5',
                'nas': 'ps -a --format, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
@@ -3597,7 +3602,7 @@ EXPECTED = {
         out=['🔁 `web` restarted.',
              '🔁 `web` restarted. @nas',
              '🔁 `web` restarted. @flaky'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120, inspect --format t=5 ×2',
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, restart -t t=120, inspect --format --type t=5 ×2',
                'nas': 'ps -a --format, inspect --format t=5, restart -t t=120',
                'dead': 'ps -a --format',
                'refused': 'ps -a --format',
@@ -3661,7 +3666,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/restart @NAS web'): dict(
         out=['🔁 `web` restarted. @nas'],
-        hosts={'local': 'inspect --format t=5',
+        hosts={'local': 'inspect --format --type t=5',
                'nas': 'ps -a --format, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
@@ -3672,7 +3677,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/restart web\t @local  '): dict(
         out=['🔁 `web` restarted.'],
-        hosts={'local': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web\t @local  '): dict(
@@ -4804,12 +4809,12 @@ EXPECTED = {
     # hosts (first match wins).
     ('multi', '/audit'): dict(
         out=['🔍 *Docksentry, looking at itself*\n0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 with nothing mounted.\n• I am container `docksentry`\n• 0 mount(s) of my own'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect t=10, ps -a -q t=15, inspect t=30, inspect --format ×2'},
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect t=10, ps -a -q t=15, inspect t=30, inspect --format ×2'},
         events=[],
         raised=None),
     ('single', '/audit'): dict(
         out=['🔍 *Docksentry, looking at itself*\n0 Compose container(s): 0 readable, 0 behind a wrong mount, 0 with nothing mounted.\n• I am container `docksentry`\n• 0 mount(s) of my own'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect t=10, ps -a -q t=15, inspect t=30, inspect --format ×2'},
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect t=10, ps -a -q t=15, inspect t=30, inspect --format ×2'},
         events=[],
         raised=None),
     ('multi', '/audit web'): dict(
@@ -6278,8 +6283,8 @@ EXPECTED = {
              '<edit> 🔍 Checking for updates · 3/5\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⏳ `refused`\n· `flaky`',
              '<edit> 🔍 Checking for updates · 4/5\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n⏳ `flaky`',
              '<edit> 🔍 *Check complete*\n\n🔄 `local`: 1 update\n🔄 `nas`: 1 update\n⚠️ `dead` unreachable (Docker is not answering) · next try in 60 s\n⚠️ `refused` unreachable (connection refused) · next try in 60 s\n⚠️ Host `flaky` could not be checked: registry did not answer in 15s'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5 ×2',
-               'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5, inspect --format --type t=5',
+               'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5',
                'dead': 'ps --format',
                'refused': 'ps --format'},
         events=['check_all@local', 'tags@local:library/nginx', 'check_all@nas', 'tags@nas:library/nginx', 'check_all@dead', 'check_all@refused', 'check_all@flaky'],
@@ -6287,7 +6292,7 @@ EXPECTED = {
     ('single', '/dryrun'): dict(
         out=['🔍 Checking for updates...',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local', 'tags@local:library/nginx'],
         raised=None),
     ('multi', '/stopx'): dict(
@@ -6424,8 +6429,8 @@ EXPECTED = {
         out=['🔍 Checking for updates · 0/1\n\n⏳ `nas`',
              '<edit> 🔍 *Check complete*\n\n🔄 `nas`: 1 update',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) @nas (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
-        hosts={'local': 'inspect --format t=5',
-               'nas': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'inspect --format --type t=5',
+               'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@nas', 'tags@nas:library/nginx'],
         raised=None),
     ('single', '/dryrun @nas'): dict(
@@ -6437,7 +6442,7 @@ EXPECTED = {
         out=['🔍 Checking for updates · 0/1\n\n⏳ `local`',
              '<edit> 🔍 *Check complete*\n\n🔄 `local`: 1 update',
              '🧪 *Dry run — what an update would do*\n_Nothing is changed below._\n\n• [web](https://github.com/example/web/releases/latest) (nginx:1.25)\n  📦 10 MB | 🗓️ Image from 2026-01-01\n  ↪ via standalone recreate (rebuilt from `docker inspect`)\n\n\n_Nothing was changed. Run /check and tap Update to apply._'],
-        hosts={'local': 'ps --format, inspect --format t=5 ×2, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
+        hosts={'local': 'ps --format, inspect --format --type t=5, inspect --format t=5, inspect t=60, inspect --format ×2, inspect --format t=10, inspect --format t=5'},
         events=['check_all@local', 'tags@local:library/nginx'],
         raised=None),
     ('single', '/dryrun @local'): dict(

@@ -468,6 +468,44 @@ def merge_pending(prev, updates, failed_checks, host_name, host_of):
     return others + list(updates or []) + carried, len(carried)
 
 
+
+#: Hostnames for which "the own container could not be told apart" was
+#: logged already: once per hostname, not at every look.
+_OWN_AMBIGUOUS_LOGGED = set()
+#: What a container's short or full id looks like.
+_HEX_ID = re.compile(r"^(?:[0-9a-f]{12}|[0-9a-f]{64})$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _read_file(path):
+    """The text of a file; OSError where it cannot be read. One place, so
+    a check can put its own files in."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def _real_hostname():
+    """The hostname this process runs under (what the kernel says, not
+    what the environment kept)."""
+    import socket
+    return socket.gethostname()
+
+
+def _mountinfo_container_id(text):
+    """The container id from /proc/self/mountinfo: the root (4th) field
+    of the line whose mount point (5th field) is exactly /etc/hostname,
+    and in it the one path part that is 64 hex. "" when there is none,
+    or more than one."""
+    found = ""
+    for line in (text or "").splitlines():
+        fields = line.split()
+        if len(fields) < 5 or fields[4] != "/etc/hostname":
+            continue
+        parts = [x for x in fields[3].split("/") if _HEX64.match(x)]
+        found = parts[0] if len(parts) == 1 else ""
+    return found
+
+
 class UpdateChecker:
     @property
     def _stop_forced(self):
@@ -2898,68 +2936,114 @@ class UpdateChecker:
                   f"(non-fatal): {e}")
 
     @staticmethod
-    def _own_id_candidates():
-        """$HOSTNAME + /etc/hostname — the conventional self-reference
-        values Docker writes into the container."""
-        cands = []
-        h = os.environ.get("HOSTNAME", "").strip()
-        if h:
-            cands.append(h)
-        try:
-            with open("/etc/hostname", encoding="utf-8") as f:
-                hf = f.read().strip()
-                if hf and hf not in cands:
-                    cands.append(hf)
-        except (OSError, IOError):
-            pass
-        return cands
-
-    @staticmethod
-    def resolve_own_id():
+    def resolve_own_id(run=None):
         """Best-effort full 64-char container ID of the running Docksentry,
         or "". Source-of-truth for self-detection AND the self-update paths.
+        `run` is a backend's runner (default: the local backend)."""
+        return UpdateChecker.resolve_own(run)[0]
 
-        1. Inspect by $HOSTNAME / /etc/hostname — Docker's default sets
-           HOSTNAME to the short container ID, so this normally resolves.
-        2. Fallback: scan running containers for one whose
-           `Config.Hostname` equals $HOSTNAME. Needed where $HOSTNAME is
-           NOT an inspect-resolvable reference — e.g. QNAP Container
-           Station hands out a hostname that `docker inspect` reports as
-           "no such object" (#41, @NotRetarded). The container's own
-           Config.Hostname still carries that value, so we can match on it.
+    @staticmethod
+    def resolve_own(run=None):
+        """`(id, ambiguous)`: the full id of the running Docksentry, or ""
+        when it cannot be told. `ambiguous` is True where several
+        containers fit and none was picked.
+
+        The order (measured on Docker and on Podman 4.9.4 / 5.8.9):
+
+        1. The id in /proc/self/mountinfo: the line whose mount point is
+           /etc/hostname, and from it only the root field, the one path
+           part that is 64 hex. The rest of the line is not read: its
+           options can hold the storage driver's own 64-hex ids. Taken
+           when the daemon confirms it.
+        2. /etc/hostname, then $HOSTNAME, but only a value that looks like
+           an id (12 or 64 hex) and that the Id the daemon gives back
+           starts with. $HOSTNAME also only when that container's
+           Config.Hostname is my real hostname: Podman keeps the id of
+           the container I was created from in the environment, and that
+           one is `<n>_old` while it exists.
+        3. A scan over Config.Hostname (QNAP hands out a hostname that
+           `inspect` does not know, #41): my real hostname first,
+           $HOSTNAME only when nothing matched the real one. Only
+           EXACTLY ONE match counts; with more (host network) I do not
+           know, and say so once.
 
         Cgroup parsing is deliberately avoided: unreliable on cgroups v2
-        (often just `0::/`), and the mountinfo overlay path is the
-        storage-driver ID, not the container ID."""
-        for c in UpdateChecker._own_id_candidates():
+        (often just `0::/`)."""
+        if run is None:
+            run = _cb.default_backend().run
+
+        def ask(ref):
+            """`(id, Config.Hostname)` of the container `ref`, or
+            ("", "")."""
             try:
-                r = _cb.default_backend().run(
-                    ["inspect", "--format", "{{.Id}}", c], timeout=5)
-                if r.returncode == 0:
-                    fid = r.stdout.strip()
-                    if fid.startswith("sha256:"):
-                        fid = fid[len("sha256:"):]
-                    if len(fid) == 64:
-                        return fid
-            except subprocess.SubprocessError:
+                r = run(["inspect", "--format",
+                         "{{.Id}}|{{.Config.Hostname}}", "--type",
+                         "container", ref], timeout=5)
+            except (subprocess.SubprocessError, OSError):
+                return "", ""
+            if getattr(r, "returncode", 1) != 0:
+                return "", ""
+            fid, _, hn = (getattr(r, "stdout", "") or "").strip().partition(
+                "|")
+            if fid.startswith("sha256:"):
+                fid = fid[len("sha256:"):]
+            return fid.strip(), hn.strip()
+
+        try:
+            mine = _mountinfo_container_id(_read_file("/proc/self/mountinfo"))
+        except (OSError, ValueError):
+            mine = ""
+        if mine and ask(mine)[0] == mine:
+            return mine, False
+        env_host = os.environ.get("HOSTNAME", "").strip()
+        try:
+            real = _real_hostname().strip()
+        except OSError:
+            real = ""
+        try:
+            file_host = _read_file("/etc/hostname").strip()
+        except (OSError, ValueError):
+            file_host = ""
+        tried = set()
+        for source, value in (("file", file_host), ("env", env_host)):
+            if not value or value in tried or not _HEX_ID.match(value):
                 continue
-        h = os.environ.get("HOSTNAME", "").strip()
-        if h:
-            try:
-                ps = _cb.default_backend().run(
-                    ["ps", "-q", "--no-trunc"], timeout=10)
-                ids = [x for x in ps.stdout.split() if x]
-                if ids:
-                    r = _cb.default_backend().run(
-                        ["inspect", "--format",
-                         "{{.Id}}|{{.Config.Hostname}}", *ids], timeout=20)
-                    for line in r.stdout.splitlines():
-                        fid, _, hn = line.partition("|")
-                        if hn.strip() == h and len(fid.strip()) == 64:
-                            return fid.strip()
-            except subprocess.SubprocessError:
-                pass
-        return ""
+            tried.add(value)
+            fid, hostname = ask(value)
+            if len(fid) != 64 or not fid.startswith(value):
+                continue
+            if source == "env" and (not real or hostname != real):
+                continue
+            return fid, False
+        hosts = [h for h in (real, env_host) if h]
+        if not hosts:
+            return "", False
+        try:
+            ps = run(["ps", "-q", "--no-trunc"], timeout=10)
+            ids = [x for x in (ps.stdout or "").split() if x]
+            if not ids:
+                return "", False
+            r = run(["inspect", "--format", "{{.Id}}|{{.Config.Hostname}}",
+                     *ids], timeout=20)
+        except (subprocess.SubprocessError, OSError):
+            return "", False
+        rows = []
+        for line in (r.stdout or "").splitlines():
+            fid, _, hn = line.partition("|")
+            if len(fid.strip()) == 64:
+                rows.append((fid.strip(), hn.strip()))
+        for host in dict.fromkeys(hosts):
+            found = [fid for fid, hn in rows if hn == host]
+            if len(found) == 1:
+                return found[0], False
+            if len(found) > 1:
+                if host not in _OWN_AMBIGUOUS_LOGGED:
+                    _OWN_AMBIGUOUS_LOGGED.add(host)
+                    print(f"Own container: {len(found)} containers have the "
+                          f"hostname {host!r} and mine could not be told "
+                          f"apart from them — treating it as unknown.")
+                return "", True
+        return "", False
 
     @staticmethod
     def inspect_self():
@@ -2988,8 +3072,9 @@ class UpdateChecker:
         is "us", regardless of its current docker Name)."""
         if hasattr(self, "_own_id_cache"):
             return self._own_id_cache
-        own_id = self.resolve_own_id()
+        own_id, ambiguous = self.resolve_own()
         self._own_id_cache = own_id
+        self._own_ambiguous = ambiguous
         return own_id
 
     def _own_mounts(self):
@@ -3024,18 +3109,21 @@ class UpdateChecker:
         """Return the running Docksentry container's docker name (without
         the leading slash), or empty if we can't figure it out.
 
-        Tries HOSTNAME env first (cheapest), falls back to the
-        cgroup-based container ID. Cached after first call."""
+        Through the same resolver as the id (`resolve_own`), so a stale
+        $HOSTNAME cannot make this container `<n>_old`. $HOSTNAME by
+        itself is only the last resort, and not after the resolver found
+        several containers that fit. Cached after first call."""
         if hasattr(self, "_own_name_cache"):
             return self._own_name_cache
         name = ""
         candidates = []
-        h = os.environ.get("HOSTNAME", "").strip()
-        if h:
-            candidates.append(h)
         cid = self._own_container_id()
         if cid:
             candidates.append(cid)
+        elif not getattr(self, "_own_ambiguous", False):
+            h = os.environ.get("HOSTNAME", "").strip()
+            if h:
+                candidates.append(h)
         for c in candidates:
             try:
                 r = self.backend.run(
@@ -5519,8 +5607,20 @@ class UpdateChecker:
         # inherited is None when the old image is no longer inspectable —
         # then replicate everything (pre-v1.42.0 behaviour).
         inherited_env = set((inherited or {}).get("Env") or ())
+        # Podman writes HOSTNAME=<short id> into Config.Env of every
+        # container (measured on 4.9.4 and 5.8.9). Passed on, the new
+        # container carries the id of the one it was created from, and
+        # asks for that one when it wants to know who it is. Dropped when
+        # the hostname is the container's own short id, a hostname nobody
+        # chose; a HOSTNAME somebody set stays.
+        own_short = (config.get("Id") or "")[:12]
+        generated = (f"HOSTNAME={own_short}"
+                     if own_short and cfg.get("Hostname") == own_short
+                     else None)
         for env in (cfg.get("Env") or []):
             if env in inherited_env:
+                continue
+            if generated and env == generated:
                 continue
             args.extend(["-e", env])
 

@@ -20282,6 +20282,83 @@ GUARDED = [
      '"web_update": "Aktualisieren"',
      '"web_update": "Updaten"',
      "test_web_update_badge.py"),
+
+    # Own identity (beta.3): who I am is read from the /etc/hostname
+    # mount first, never from a $HOSTNAME that Podman keeps stale.
+    ("the id in the root field of the /etc/hostname mount is taken",
+     "app/update_checker.py",
+     "        if mine and ask(mine)[0] == mine:\n",
+     "        if False and ask(mine)[0] == mine:\n",
+     "test_own_identity.py"),
+
+    ("only the root field of that mount line is read, not its options",
+     "app/update_checker.py",
+     '        parts = [x for x in fields[3].split("/") if _HEX64.match(x)]\n',
+     '        parts = [x for x in line.replace("=", "/").replace(",", "/")'
+     '.split("/") if _HEX64.match(x)]\n',
+     "test_own_identity.py"),
+
+    ("$HOSTNAME counts only when that container has my real hostname",
+     "app/update_checker.py",
+     '            if source == "env" and (not real or hostname != real):\n',
+     '            if False:\n',
+     "test_own_identity.py"),
+
+    ("a name in /etc/hostname or $HOSTNAME is no id",
+     "app/update_checker.py",
+     "            if not value or value in tried or not _HEX_ID.match(value):\n"
+     "                continue\n"
+     "            tried.add(value)\n"
+     "            fid, hostname = ask(value)\n"
+     "            if len(fid) != 64 or not fid.startswith(value):\n",
+     "            if not value or value in tried:\n"
+     "                continue\n"
+     "            tried.add(value)\n"
+     "            fid, hostname = ask(value)\n"
+     "            if len(fid) != 64:\n",
+     "test_own_identity.py"),
+
+    ("the hostname scan takes my real hostname before $HOSTNAME",
+     "app/update_checker.py",
+     "        hosts = [h for h in (real, env_host) if h]\n",
+     "        hosts = [h for h in (env_host, real) if h]\n",
+     "test_own_identity.py"),
+
+    ("two containers with my hostname are unknown, not the first",
+     "app/update_checker.py",
+     "            if len(found) == 1:\n                return found[0], False\n",
+     "            if found:\n                return found[0], False\n",
+     "test_own_identity.py"),
+
+    ("a hostname that is the container's own short id is not passed on",
+     "app/update_checker.py",
+     "            if generated and env == generated:\n                continue\n",
+     "            if False:\n                continue\n",
+     "test_own_identity.py"),
+
+    ("/selfupdate from <n>_old beside a running <n> pulls nothing",
+     "app/selfupdate.py",
+     "    if old_beside_running(_local_run(), own_name):\n",
+     "    if False and old_beside_running(_local_run(), own_name):\n",
+     "test_own_identity.py"),
+
+    ("the automatic self-update check does not run from <n>_old beside <n>",
+     "app/telegram_bot.py",
+     "        if selfupdate.old_beside_running(\n",
+     "        if False and selfupdate.old_beside_running(\n",
+     "test_own_identity.py"),
+
+    ("_own_name_local asks the resolver, not $HOSTNAME first",
+     "app/selfupdate.py",
+     "        ref, ambiguous = UpdateChecker.resolve_own(run)\n",
+     "        ref, ambiguous = '', False\n",
+     "test_own_identity.py"),
+
+    ("my own container's name comes from the resolved id, not $HOSTNAME",
+     "app/update_checker.py",
+     "        cid = self._own_container_id()\n        if cid:\n            candidates.append(cid)\n",
+     "        cid = ''\n        if cid:\n            candidates.append(cid)\n",
+     "test_own_identity.py"),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

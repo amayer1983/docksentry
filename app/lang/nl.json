@@ -166,6 +166,7 @@
   "selfupdate_not_alive_log": "Wat de helper zag voordat hij de nieuwe container verwijderde:\n```\n{detail}\n```",
   "selfupdate_not_alive_skip": "De automatische zelfupdate slaat precies deze image over tot er een nieuwere komt; /selfupdate of de onderhoudsknop in de webinterface probeert hem opnieuw als je dat wilt.",
   "selfupdate_helper_watching": "⏳ Nu niet: een zelfupdate controleert nog of deze versie blijft draaien, en een tweede starten zou die controle afbreken. Probeer het over een paar minuten opnieuw.",
+  "selfupdate_beside_running": "⏳ Nu niet: ik draai als {old} naast {name}, en {name} draait ook. Los dat eerst op (stop een van de twee) en update daarna.",
   "startup_message": "🚀 *Docksentry gestart* (v{version})",
   "check_scoped_uptodate": "✅ {count} container(s) die overeenkomen met `{pattern}` zijn up-to-date.",
   "update_scoped_none": "✅ Geen openstaande updates onder de containers die overeenkomen met `{pattern}`.",

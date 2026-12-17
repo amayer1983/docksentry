@@ -3478,6 +3478,13 @@ class TelegramBot:
             print("Selfupdate check: skipped — a self-update helper is "
                   "still watching the new version.")
             return False
+        if selfupdate.old_beside_running(
+                getattr(getattr(self, "backend", None), "run", None)
+                or selfupdate._local_run(), config["Name"].lstrip("/")):
+            print(f"Selfupdate check: skipped — I run as "
+                  f"{config['Name'].lstrip('/')} beside "
+                  f"{config['Name'].lstrip('/')[:-4]}, which runs too.")
+            return False
         # The image a rollback left out, running now with no watch on it:
         # a /selfupdate took it again and it stayed (F8 review).
         selfupdate.forget_refused(self.config, old_id)

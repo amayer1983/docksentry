@@ -15,8 +15,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 import update_checker
 from update_checker import UpdateChecker
 
-FULL = "a" * 64           # our container's real full id
 HOST = "e936e5995aac"     # $HOSTNAME — NOT inspect-resolvable in the QNAP case
+FULL = HOST + "0" * 52    # our container's real full id (starts with it, as a daemon's does)
 
 
 class _Res:
@@ -25,17 +25,24 @@ class _Res:
 
 
 def _is_id_inspect(cmd):
-    return cmd[:3] == ["docker", "inspect", "--format"] and cmd[3] == "{{.Id}}"
+    # The question "is this reference me": id and hostname of one container.
+    return (cmd[:3] == ["docker", "inspect", "--format"]
+            and "--type" in cmd and "Config.Hostname" in cmd[3])
 
 
 def _is_scan_inspect(cmd):
     return (cmd[:3] == ["docker", "inspect", "--format"]
-            and "Config.Hostname" in cmd[3])
+            and "Config.Hostname" in cmd[3] and "--type" not in cmd)
 
 
 def main():
     os.environ["HOSTNAME"] = HOST
     orig = update_checker.subprocess.run
+    # This machine's own files and name are not part of the scenario.
+    def _no_file(path):
+        raise OSError(path)
+    update_checker._read_file = _no_file
+    update_checker._real_hostname = lambda: HOST
     checks = {}
 
     # ── Scenario A: QNAP — inspect-by-$HOSTNAME fails; fall back to scan ──
@@ -53,7 +60,7 @@ def main():
     # ── Scenario B: normal host — inspect-by-$HOSTNAME resolves directly ──
     def fake_normal(cmd, **kw):
         if _is_id_inspect(cmd):
-            return _Res(0, FULL + "\n")
+            return _Res(0, f"{FULL}|{HOST}\n")
         raise AssertionError("normal host must not need the fallback scan")
     update_checker.subprocess.run = fake_normal
     checks["normal: resolves directly (no scan)"] = UpdateChecker.resolve_own_id() == FULL

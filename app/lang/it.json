@@ -166,6 +166,7 @@
   "selfupdate_not_alive_log": "Cosa ha visto l'helper prima di rimuovere il nuovo container:\n```\n{detail}\n```",
   "selfupdate_not_alive_skip": "L'auto-aggiornamento automatico salta proprio questa immagine finché non ne arriva una più nuova; /selfupdate o il pulsante di manutenzione nell'interfaccia web la riprovano se vuoi.",
   "selfupdate_helper_watching": "⏳ Non ora: un auto-aggiornamento sta ancora verificando che questa versione resti attiva, e avviarne un altro interromperebbe quella verifica. Riprova tra qualche minuto.",
+  "selfupdate_beside_running": "⏳ Non ora: sto girando come {old} accanto a {name}, e {name} è attivo. Risolvi prima questo (ferma uno dei due), poi aggiorna.",
   "startup_message": "🚀 *Docksentry avviato* (v{version})",
   "check_scoped_uptodate": "✅ {count} container corrispondenti a `{pattern}` sono aggiornati.",
   "update_scoped_none": "✅ Nessun aggiornamento in sospeso tra i container corrispondenti a `{pattern}`.",

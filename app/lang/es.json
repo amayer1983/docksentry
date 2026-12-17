@@ -166,6 +166,7 @@
   "selfupdate_not_alive_log": "Lo que vio el ayudante antes de eliminar el contenedor nuevo:\n```\n{detail}\n```",
   "selfupdate_not_alive_skip": "La autoactualización automática deja fuera justo esta imagen hasta que llegue una más nueva; /selfupdate o el botón de mantenimiento de la interfaz web la vuelven a intentar si la quieres.",
   "selfupdate_helper_watching": "⏳ Ahora no: una autoactualización todavía está comprobando que esta versión se mantiene en marcha, y empezar otra cortaría esa comprobación. Vuelve a intentarlo dentro de unos minutos.",
+  "selfupdate_beside_running": "⏳ Ahora no: me ejecuto como {old} junto a {name}, y {name} está en marcha. Resuelve eso primero (detén uno de los dos) y luego actualiza.",
   "startup_message": "🚀 *Docksentry iniciado* (v{version})",
   "check_scoped_uptodate": "✅ {count} contenedor(es) que coinciden con `{pattern}` están al día.",
   "update_scoped_none": "✅ No hay actualizaciones pendientes entre los contenedores que coinciden con `{pattern}`.",
