@@ -458,6 +458,93 @@ def main():
         f"HOSTNAME={OLD_ID[:12]}" in env_of([f"HOSTNAME={OLD_ID[:12]}"],
                                            "elsewhere"))
 
+    # 12. Docksentry shares another container's network (a VPN
+    #     container): Docker mounts the OWNER's /etc/hostname, so
+    #     mountinfo names the owner. The owner has a chosen hostname, or
+    #     the default one; either way I am the joiner.
+    VPN_ID = "7a" * 32
+    for label, vpn_host, mode in (
+            ("owner hostname chosen, joined by id", "vpnhost",
+             "container:" + VPN_ID),
+            ("owner hostname chosen, joined by name", "vpnhost",
+             "container:vpn"),
+            ("owner hostname is its short id", VPN_ID[:12],
+             "container:" + VPN_ID[:12])):
+        vpn = ins("vpn", VPN_ID, hostname=vpn_host)
+        me = ins("ds", NEW_ID)
+        me["HostConfig"]["NetworkMode"] = mode
+        d = Daemon(vpn, me)
+        with World(d, mount=VPN_ID, etc_hostname=vpn_host,
+                   env_host=NEW_ID[:12], real_host=NEW_ID[:12]):
+            c = checker_for(d)
+            got = UpdateChecker.resolve_own_id()
+            name = c._own_container_name()
+            kill_me = c._would_kill_self("ds")
+            kill_vpn = c._would_kill_self("vpn")
+        checks[f"shared network, {label}: I am ds"] = (
+            got == NEW_ID and name == "ds")
+        checks[f"shared network, {label}: the guard refuses ds, not vpn"] = (
+            kill_me is True and kill_vpn is False)
+    # The owner itself (a Docksentry that others join) and an ordinary
+    # container: the mountinfo id is taken, with no extra question.
+    me = ins("ds", NEW_ID, hostname="mine")
+    other = ins("app", "8b" * 32)
+    other["HostConfig"]["NetworkMode"] = "container:ds"
+    d = Daemon(me, other)
+    with World(d, mount=NEW_ID, etc_hostname="mine", real_host="mine"):
+        got = UpdateChecker.resolve_own_id()
+    checks["owner of a shared network: I am the mountinfo id"] = (
+        got == NEW_ID and not [a for a in d.calls if a[0] == "ps"])
+    # A hostname the daemon does not agree with and nobody joined (QNAP):
+    # the mountinfo id still counts.
+    me = ins("ds", NEW_ID, hostname="qnap-name")
+    d = Daemon(me, ins("app", "8b" * 32))
+    with World(d, mount=NEW_ID, real_host="elsewhere"):
+        got = UpdateChecker.resolve_own_id()
+    checks["hostname differs, nobody joined: the mountinfo id counts"] = (
+        got == NEW_ID)
+
+    # 13. One stalled question must not blind me for good: the scan
+    #     finds several with my hostname (host network), but the first
+    #     call was a timeout, so the next one asks again.
+    ds = ins("ds", NEW_ID, hostname="box")
+    reg = ins("reg", "9c" * 32, hostname="box")
+    d = Stalled(1, ds, reg)
+    real_mono = time.monotonic
+    clock = [0.0]
+    time.monotonic = lambda: real_mono() + clock[0]
+    try:
+        with World(d, mount=NEW_ID, real_host="box"):
+            c = checker_for(d)
+            first, _ = quiet(c._own_container_name)
+            blind = c._would_kill_self("ds")
+            clock[0] = 3600
+            later, _ = quiet(c._own_container_name)
+            guard = c._would_kill_self("ds")
+    finally:
+        time.monotonic = real_mono
+    checks["ambiguous after a stalled question: not kept for good"] = (
+        first == "" and blind is False and later == "ds" and guard is True)
+
+    # 14. A clear "no such container" is an answer and is kept: a daemon
+    #     without me (a remote host) is not asked again every pass.
+    d = Daemon(ins("app", "8b" * 32, hostname="app"))
+    clock = [0.0]
+    time.monotonic = lambda: real_mono() + clock[0]
+    try:
+        with World(d, mount=NEW_ID, real_host="zz"):
+            c = checker_for(d)
+            c._own_container_name()
+            n1 = len(d.calls)
+            for hours in (1, 2, 3):
+                clock[0] = hours * 3600
+                c._own_container_name()
+                c._own_container_id()
+    finally:
+        time.monotonic = real_mono
+    checks["a clear 'no such container' is not asked again"] = (
+        len(d.calls) == n1)
+
     for k, v in checks.items():
         print(("  ✅" if v else "  ❌"), k)
     bad = [k for k, v in checks.items() if not v]

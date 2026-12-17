@@ -2944,9 +2944,17 @@ class UpdateChecker:
 
     @staticmethod
     def resolve_own(run=None):
-        """`(id, ambiguous)`: the full id of the running Docksentry, or ""
-        when it cannot be told. `ambiguous` is True where several
-        containers fit and none was picked.
+        """`(id, ambiguous)` of `_resolve_own_full`."""
+        return UpdateChecker._resolve_own_full(run)[:2]
+
+    @staticmethod
+    def _resolve_own_full(run=None):
+        """`(id, ambiguous, definitive)`: the full id of the running
+        Docksentry, or "" when it cannot be told. `ambiguous` is True
+        where several containers fit and none was picked. `definitive`
+        is False where a question to the daemon timed out or broke off
+        on the way, so that the answer may be different next time; a
+        clear "no such container" is an answer.
 
         The order (measured on Docker and on Podman 4.9.4 / 5.8.9):
 
@@ -2954,7 +2962,11 @@ class UpdateChecker:
            /etc/hostname, and from it only the root field, the one path
            part that is 64 hex. The rest of the line is not read: its
            options can hold the storage driver's own 64-hex ids. Taken
-           when the daemon confirms it.
+           when the daemon confirms it. Where that container's hostname
+           is not mine and another container has joined its network
+           (`network_mode: container:<it>`), the file is the network
+           owner's, not mine: then it is not taken (Docker mounts the
+           owner's /etc/hostname into a container that shares its network).
         2. /etc/hostname, then $HOSTNAME, but only a value that looks like
            an id (12 or 64 hex) and that the Id the daemon gives back
            starts with. $HOSTNAME also only when that container's
@@ -2972,6 +2984,8 @@ class UpdateChecker:
         if run is None:
             run = _cb.default_backend().run
 
+        unanswered = []
+
         def ask(ref):
             """`(id, Config.Hostname)` of the container `ref`, or
             ("", "")."""
@@ -2980,8 +2994,11 @@ class UpdateChecker:
                          "{{.Id}}|{{.Config.Hostname}}", "--type",
                          "container", ref], timeout=5)
             except (subprocess.SubprocessError, OSError):
+                unanswered.append(ref)
                 return "", ""
             if getattr(r, "returncode", 1) != 0:
+                if "no such" not in (getattr(r, "stderr", "") or "").lower():
+                    unanswered.append(ref)
                 return "", ""
             fid, _, hn = (getattr(r, "stdout", "") or "").strip().partition(
                 "|")
@@ -2989,17 +3006,49 @@ class UpdateChecker:
                 fid = fid[len("sha256:"):]
             return fid.strip(), hn.strip()
 
-        try:
-            mine = _mountinfo_container_id(_read_file("/proc/self/mountinfo"))
-        except (OSError, ValueError):
-            mine = ""
-        if mine and ask(mine)[0] == mine:
-            return mine, False
-        env_host = os.environ.get("HOSTNAME", "").strip()
+        def joined(cid):
+            """Whether a running container has joined the network of
+            `cid`. True where that cannot be told: the id is not trusted
+            on a guess."""
+            try:
+                ps = run(["ps", "-q", "--no-trunc"], timeout=10)
+                ids = [x for x in (ps.stdout or "").split() if x]
+                if not ids:
+                    return False
+                r = run(["inspect", "--format",
+                         "{{.Id}}|{{.Name}}|{{.HostConfig.NetworkMode}}",
+                         *ids], timeout=20)
+            except (subprocess.SubprocessError, OSError):
+                unanswered.append("joined")
+                return True
+            if getattr(r, "returncode", 1) != 0 and not (r.stdout or ""):
+                unanswered.append("joined")
+                return True
+            rows = [ln.split("|") for ln in (r.stdout or "").splitlines()]
+            rows = [x for x in rows if len(x) == 3]
+            refs = {cid, cid[:12]}
+            refs.update(x[1].strip().lstrip("/") for x in rows
+                        if x[0].strip() == cid)
+            return any(x[2].strip().startswith("container:")
+                       and x[2].strip()[len("container:"):] in refs
+                       for x in rows)
+
         try:
             real = _real_hostname().strip()
         except OSError:
             real = ""
+        try:
+            mine = _mountinfo_container_id(_read_file("/proc/self/mountinfo"))
+        except (OSError, ValueError):
+            mine = ""
+        rejected = ""
+        if mine:
+            fid, mhost = ask(mine)
+            if fid == mine:
+                if not real or mhost == real or not joined(mine):
+                    return mine, False, True
+                rejected = mine
+        env_host = os.environ.get("HOSTNAME", "").strip()
         try:
             file_host = _read_file("/etc/hostname").strip()
         except (OSError, ValueError):
@@ -3012,21 +3061,23 @@ class UpdateChecker:
             fid, hostname = ask(value)
             if len(fid) != 64 or not fid.startswith(value):
                 continue
+            if rejected and fid == rejected:
+                continue
             if source == "env" and (not real or hostname != real):
                 continue
-            return fid, False
+            return fid, False, True
         hosts = [h for h in (real, env_host) if h]
         if not hosts:
-            return "", False
+            return "", False, not unanswered
         try:
             ps = run(["ps", "-q", "--no-trunc"], timeout=10)
             ids = [x for x in (ps.stdout or "").split() if x]
             if not ids:
-                return "", False
+                return "", False, not unanswered
             r = run(["inspect", "--format", "{{.Id}}|{{.Config.Hostname}}",
                      *ids], timeout=20)
         except (subprocess.SubprocessError, OSError):
-            return "", False
+            return "", False, False
         rows = []
         for line in (r.stdout or "").splitlines():
             fid, _, hn = line.partition("|")
@@ -3035,15 +3086,15 @@ class UpdateChecker:
         for host in dict.fromkeys(hosts):
             found = [fid for fid, hn in rows if hn == host]
             if len(found) == 1:
-                return found[0], False
+                return found[0], False, True
             if len(found) > 1:
                 if host not in _OWN_AMBIGUOUS_LOGGED:
                     _OWN_AMBIGUOUS_LOGGED.add(host)
                     print(f"Own container: {len(found)} containers have the "
                           f"hostname {host!r} and mine could not be told "
                           f"apart from them — treating it as unknown.")
-                return "", True
-        return "", False
+                return "", True, not unanswered
+        return "", False, not unanswered
 
     @staticmethod
     def own_env_hostname():
@@ -3096,13 +3147,15 @@ class UpdateChecker:
         failed = getattr(self, "_own_id_failed_at", None)
         if failed is not None and time.monotonic() - failed < 30:
             return ""
-        own_id, ambiguous = self.resolve_own()
+        own_id, ambiguous, definitive = self._resolve_own_full()
         self._own_ambiguous = ambiguous
-        if own_id or ambiguous:
+        self._own_definitive = bool(own_id or definitive)
+        if own_id or definitive:
             self._own_id_cache = own_id
         else:
             # No answer is not an answer: a daemon that stalled once may
-            # be there a moment later. Asked again after 30 s.
+            # be there a moment later. Asked again after 30 s. A clear
+            # "not found" is an answer and stays.
             self._own_id_failed_at = time.monotonic()
         return own_id
 
@@ -3156,6 +3209,7 @@ class UpdateChecker:
             h = self.own_env_hostname()
             if h:
                 candidates.append(h)
+        unanswered = not getattr(self, "_own_definitive", True)
         for c in candidates:
             try:
                 r = self.backend.run(
@@ -3165,9 +3219,13 @@ class UpdateChecker:
                     if n:
                         name = n
                         break
+                elif "no such" not in (getattr(r, "stderr", "")
+                                       or "").lower():
+                    unanswered = True
             except subprocess.SubprocessError:
+                unanswered = True
                 continue
-        if name or getattr(self, "_own_ambiguous", False):
+        if name or not unanswered:
             self._own_name_cache = name
         else:
             self._own_name_failed_at = time.monotonic()
@@ -4325,7 +4383,8 @@ class UpdateChecker:
                                    self._get_image_defaults(image),
                                    netns_name=netns_name,
                                    inherited=self._image_config(config.get("Image")),
-                                   cgroup_version=self._cgroup_version(self.backend))
+                                   cgroup_version=self._cgroup_version(self.backend),
+                                   cli=self._cli_name())
         # _build_run_args keeps returning argv that starts with the CLI name
         # (tests assert on it directly); the backend prepends its own → [1:].
         run = self.backend.run(cmd[1:], timeout=120)
@@ -5418,7 +5477,7 @@ class UpdateChecker:
 
     @staticmethod
     def _build_run_args(config, image, name, image_defaults=None, netns_name=None,
-                        inherited=None, cgroup_version=None):
+                        inherited=None, cgroup_version=None, cli="docker"):
         """Reconstruct the full `docker run` argument list from a
         container's inspect dump. Single source of truth for both the
         standalone update path here and the self-update helper in
@@ -5549,12 +5608,8 @@ class UpdateChecker:
             networks = (config.get("NetworkSettings") or {}).get("Networks") or {}
             primary = networks.get(network_mode) or {}
             short_id = (config.get("Id") or "")[:12]
-            for alias in (primary.get("Aliases") or []):
-                # Docker re-adds the auto-generated short-id alias and
-                # the container name automatically — emitting them
-                # explicitly is harmless but noisy.
-                if not alias or alias == short_id or alias == name:
-                    continue
+            for alias in UpdateChecker._alias_list(
+                    primary, short_id, name, config, cli):
                 args.extend(["--network-alias", alias])
             ipam = primary.get("IPAMConfig") or {}
             if ipam.get("IPv4Address"):
@@ -6277,6 +6332,9 @@ class UpdateChecker:
         except (subprocess.SubprocessError, json.JSONDecodeError, ValueError):
             return None
 
+    def _cli_name(self):
+        return getattr(self.backend, "cli_binary", None) or "docker"
+
     def _attach_extra_networks(self, container_name, config):
         """Connect a container to its additional (non-primary) networks
         after ``docker run``. The primary network (`_network_plan`: the
@@ -6294,7 +6352,8 @@ class UpdateChecker:
         short_id = (config.get("Id") or "")[:12]
         for net_name, net_info in self._network_plan(config)[2]:
             cmd = self._network_connect_args(
-                net_name, net_info, container_name, short_id)
+                net_name, net_info, container_name, short_id,
+                config=config, cli=self._cli_name())
             try:
                 r = self.backend.run(cmd, timeout=15)
                 if r.returncode != 0:
@@ -6348,16 +6407,37 @@ class UpdateChecker:
         return primary, settings, others
 
     @staticmethod
-    def _network_connect_args(net_name, net_info, container_name, short_id):
+    def _alias_list(net_info, short_id, container_name, config=None,
+                    cli="docker"):
+        """The aliases of one endpoint worth passing on, each once. Docker
+        re-adds the short-id alias and the container name by itself, so
+        they are left out. Podman also lists the container's hostname in
+        Aliases on its own (measured on 4.9.3), and passing it back
+        added one more copy with every recreate: there it is left out
+        too. On Docker an alias equal to the hostname was asked for, and
+        stays."""
+        host = ""
+        if cli == "podman":
+            host = ((config or {}).get("Config") or {}).get("Hostname") or ""
+        out = []
+        for alias in (net_info.get("Aliases") or []):
+            if (not alias or alias == short_id or alias == container_name
+                    or alias == host or alias in out):
+                continue
+            out.append(alias)
+        return out
+
+    @staticmethod
+    def _network_connect_args(net_name, net_info, container_name, short_id,
+                              config=None, cli="docker"):
         """The arguments of one `network connect` (without the CLI name):
         aliases, fixed addresses and links of the endpoint, the network,
         the container. A fixed address comes from IPAMConfig only: on
         Podman that is null even for a fixed IP (measured), and the
         assigned IPAddress pinned would break the next start."""
         cmd = ["network", "connect"]
-        for alias in (net_info.get("Aliases") or []):
-            if not alias or alias == short_id or alias == container_name:
-                continue
+        for alias in UpdateChecker._alias_list(
+                net_info, short_id, container_name, config, cli):
             cmd.extend(["--alias", alias])
         ipam = net_info.get("IPAMConfig") or {}
         if ipam.get("IPv4Address"):
@@ -6769,6 +6849,7 @@ class UpdateChecker:
                     netns_name=netns_name,
                     inherited=self._image_config(config.get("Image")),
                     cgroup_version=self._cgroup_version(self.backend),
+                    cli=self._cli_name(),
                 )
                 built = True
                 run = self.backend.run(cmd[1:], timeout=120)
@@ -6922,7 +7003,8 @@ class UpdateChecker:
             cmd = self._build_run_args(config, image, name, image_defaults,
                                        netns_name=netns_name,
                                        inherited=self._image_config(config.get("Image")),
-                                       cgroup_version=self._cgroup_version(self.backend))
+                                       cgroup_version=self._cgroup_version(self.backend),
+                                       cli=self._cli_name())
             self._debug(f"  Run cmd: docker run -d --name {name} ... {image}")
 
             # Create and start new container

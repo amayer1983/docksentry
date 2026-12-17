@@ -2961,23 +2961,29 @@ GUARDED = [
     ('a dependent recreate is built for the host\'s cgroup version',
      'app/update_checker.py',
      '                                   inherited=self._image_config(config.get("Image")),\n'
-     '                                   cgroup_version=self._cgroup_version(self.backend))',
+     '                                   cgroup_version=self._cgroup_version(self.backend),\n'
+     '                                   cli=self._cli_name())',
      '                                   inherited=self._image_config(config.get("Image")),\n'
-     '                                   cgroup_version=None)',
+     '                                   cgroup_version=None,\n'
+     '                                   cli=self._cli_name())',
      'test_cgroup_probe.py'),
 
     ('…and so is a standalone recreate',
      'app/update_checker.py',
      '                                       inherited=self._image_config(config.get("Image")),\n'
-     '                                       cgroup_version=self._cgroup_version(self.backend))',
+     '                                       cgroup_version=self._cgroup_version(self.backend),\n'
+     '                                       cli=self._cli_name())',
      '                                       inherited=self._image_config(config.get("Image")),\n'
-     '                                       cgroup_version=None)',
+     '                                       cgroup_version=None,\n'
+     '                                       cli=self._cli_name())',
      'test_cgroup_probe.py'),
 
     ('…and one whose container vanished when it stopped',
      'app/update_checker.py',
-     '                    cgroup_version=self._cgroup_version(self.backend),\n',
-     '                    cgroup_version=None,\n',
+     '                    cgroup_version=self._cgroup_version(self.backend),\n'
+     '                    cli=self._cli_name(),\n',
+     '                    cgroup_version=None,\n'
+     '                    cli=self._cli_name(),\n',
      'test_cgroup_probe.py'),
 
     ('a backend that raises during the cgroup probe does not take the '
@@ -20287,8 +20293,8 @@ GUARDED = [
     # mount first, never from a $HOSTNAME that Podman keeps stale.
     ("the id in the root field of the /etc/hostname mount is taken",
      "app/update_checker.py",
-     "        if mine and ask(mine)[0] == mine:\n",
-     "        if False and ask(mine)[0] == mine:\n",
+     "            if fid == mine:\n",
+     "            if False and fid == mine:\n",
      "test_own_identity.py"),
 
     ("only the root field of that mount line is read, not its options",
@@ -20326,8 +20332,8 @@ GUARDED = [
 
     ("two containers with my hostname are unknown, not the first",
      "app/update_checker.py",
-     "            if len(found) == 1:\n                return found[0], False\n",
-     "            if found:\n                return found[0], False\n",
+     "            if len(found) == 1:\n                return found[0], False, True\n",
+     "            if found:\n                return found[0], False, True\n",
      "test_own_identity.py"),
 
     ("a hostname that is the container's own short id is not passed on",
@@ -20351,13 +20357,13 @@ GUARDED = [
 
     ("a no-answer for my id is not kept for the life of the process",
      "app/update_checker.py",
-     "        if own_id or ambiguous:\n            self._own_id_cache = own_id\n",
+     "        if own_id or definitive:\n            self._own_id_cache = own_id\n",
      "        if True:\n            self._own_id_cache = own_id\n",
      "test_own_identity.py"),
 
     ("a no-answer for my name is not kept for the life of the process",
      "app/update_checker.py",
-     "        if name or getattr(self, \"_own_ambiguous\", False):\n",
+     "        if name or not unanswered:\n",
      "        if True:\n",
      "test_own_identity.py"),
 
@@ -20447,8 +20453,9 @@ GUARDED = [
     ("the extra networks are connected through the one shared builder",
      "app/update_checker.py",
      "            cmd = self._network_connect_args(\n"
-     "                net_name, net_info, container_name, short_id)\n",
-     "            cmd = [\"network\", \"connect\", net_name, container_name]\n",
+     "                net_name, net_info, container_name, short_id,\n",
+     "            cmd = [\"network\", \"connect\", net_name, container_name]\n"
+     "            _x = dict(a=(net_name, net_info, container_name, short_id),\n",
      "test_recreate_networks.py"),
 
     ("HEALTHCHECK NONE comes back as --no-healthcheck alone",
@@ -20456,6 +20463,70 @@ GUARDED = [
      "                args.append(\"--no-healthcheck\")\n                hc = {}\n",
      "                args.append(\"--no-healthcheck\")\n",
      "test_recreate_networks.py"),
+
+    ("a mountinfo id whose hostname is not mine is checked for joiners",
+     "app/update_checker.py",
+     "                if not real or mhost == real or not joined(mine):\n",
+     "                if True:\n",
+     "test_own_identity.py"),
+
+    ("the network owner's id, once refused, is not taken from /etc/hostname",
+     "app/update_checker.py",
+     "            if rejected and fid == rejected:\n",
+     "            if False:\n",
+     "test_own_identity.py"),
+
+    ("a joiner is told from the owner by the NetworkMode of the others",
+     "app/update_checker.py",
+     "            return any(x[2].strip().startswith(\"container:\")\n",
+     "            return any(False and x[2].strip().startswith(\"container:\")\n",
+     "test_own_identity.py"),
+
+    ("a clear no-such-container is an answer, not a reason to ask again",
+     "app/update_checker.py",
+     "                if \"no such\" not in (getattr(r, \"stderr\", \"\") or \"\").lower():\n"
+     "                    unanswered.append(ref)\n",
+     "                if True:\n"
+     "                    unanswered.append(ref)\n",
+     "test_own_identity.py"),
+
+    ("an ambiguous scan after a stalled question is asked again",
+     "app/update_checker.py",
+     "        self._own_definitive = bool(own_id or definitive)\n",
+     "        self._own_definitive = True\n        definitive = True\n",
+     "test_own_identity.py"),
+
+    ("Podman: the hostname it lists itself is not passed back as an alias",
+     "app/update_checker.py",
+     "                    or alias == host or alias in out):\n",
+     "                    or alias in out):\n",
+     "test_recreate_networks.py"),
+
+    ("an alias listed twice is passed once",
+     "app/update_checker.py",
+     "                    or alias == host or alias in out):\n",
+     "                    or alias == host):\n",
+     "test_recreate_networks.py"),
+
+    ("the extra networks hear which engine this is",
+     "app/update_checker.py",
+     "                config=config, cli=self._cli_name())\n",
+     "                config=config)\n",
+     "test_recreate_networks.py"),
+
+    ("a recreate hands the engine's name to the run-argument builder",
+     "app/update_checker.py",
+     "                    cgroup_version=self._cgroup_version(self.backend),\n"
+     "                    cli=self._cli_name(),\n",
+     "                    cgroup_version=self._cgroup_version(self.backend),\n",
+     "test_cgroup_probe.py"),
+
+    ("the second recreate path hands the engine's name on too",
+     "app/update_checker.py",
+     "                                       cgroup_version=self._cgroup_version(self.backend),\n"
+     "                                       cli=self._cli_name())\n",
+     "                                       cgroup_version=self._cgroup_version(self.backend))\n",
+     "test_cgroup_probe.py"),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

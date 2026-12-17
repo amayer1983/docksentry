@@ -797,7 +797,8 @@ def _prepare_helper(ctx, config, own_name, own_image, reply_to=None):
     config = _forget_legacy_entrypoint(config, image_defaults)
     full = _UC._build_run_args(config, own_image, own_name, image_defaults,
                                inherited=inherited,
-                               cgroup_version=_UC._cgroup_version())
+                               cgroup_version=_UC._cgroup_version(),
+                               cli=_local_cli())
     # full = ["docker", "run", "-d", "--name", own_name, ...flags..., own_image, ...cmd...]
     # We need just the flags between "-d" and own_image:
     try:
@@ -1731,6 +1732,16 @@ def _own_name_local(run=None):
         return None
     name = (getattr(r, "stdout", "") or "").strip().lstrip("/")
     return name if getattr(r, "returncode", 1) == 0 and name else None
+
+
+def _local_cli():
+    """The local backend's CLI name ("docker" where it cannot be told)."""
+    try:
+        import container_backend
+        return getattr(container_backend.default_backend(), "cli_binary",
+                       None) or "docker"
+    except Exception:                                       # noqa: BLE001
+        return "docker"
 
 
 def _local_run():

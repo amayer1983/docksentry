@@ -255,6 +255,8 @@ class _Daemon(_Engine):
     """A podman that answers `info` like `_Engine`, `inspect` with one
     container, and records each `run`. Every other verb succeeds."""
 
+    inspect_json = _INSPECT
+
     def __init__(self, name, answers):
         super().__init__(name, answers)
         self.runs = []
@@ -264,7 +266,7 @@ class _Daemon(_Engine):
             return super().run(args, timeout=timeout, **kw)
         if args[:1] == ["run"]:
             self.runs.append(list(args))
-        out = _INSPECT if args == ["inspect", "web"] else ""
+        out = self.inspect_json if args == ["inspect", "web"] else ""
         return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
 
     def __getattr__(self, verb):
@@ -333,6 +335,38 @@ for _path in ("the dependent recreate", "standalone, container still there",
         checks[f"…and --memory-swappiness is "
                f"{'kept' if _want else 'left out'} ({_path}, {_label})"] = (
             bool(_runs) and _has is _want)
+
+# The recreate hands the engine's name to the run-argument builder: on
+# Podman the hostname Podman lists among the aliases itself is not passed
+# on (it grew one copy with every update), on Docker it stays.
+_NET_INSPECT = json.dumps([{
+    "Name": "/web", "Config": {"Image": "nginx:1.25", "Env": [],
+                               "Labels": {}, "Hostname": "myhost"},
+    "Id": "ab" * 32,
+    "HostConfig": {"RestartPolicy": {"Name": "no"}, "Binds": [],
+                   "PortBindings": {}, "NetworkMode": "front"},
+    "NetworkSettings": {"Networks": {"front": {
+        "Aliases": ["abababababab", "myhost", "svc"]}}},
+    "Mounts": []}])
+
+
+class _NetDaemon(_Daemon):
+    inspect_json = _NET_INSPECT
+
+    def __init__(self, cli):
+        super().__init__(cli, {_DOCKER_FIELD: (0, "2\n")})
+        self.cli_binary = cli
+
+
+for _path in ("standalone, container still there",
+              "standalone, vanished after stop"):
+    for _cli, _want in (("podman", ["svc"]), ("docker", ["myhost", "svc"])):
+        _d = _NetDaemon(_cli)
+        _runs = _recreate_on(_path, _d)
+        _got = [_runs[0][i + 1] for i, a in enumerate(_runs[0])
+                if a == "--network-alias"] if _runs else None
+        checks[f"{_path} on {_cli}: the aliases passed on are {_want}"] = (
+            _got == _want)
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

@@ -66,7 +66,11 @@ def net(aliases=(), ip=None, ip6=None, links=(), ipam=True):
 
 
 def run_args(config, **kw):
-    return UpdateChecker._build_run_args(config, "app:2", "app", **kw)
+    try:
+        return UpdateChecker._build_run_args(config, "app:2", "app", **kw)
+    except TypeError:       # a tree without the `cli` argument: red, not a crash
+        kw.pop("cli", None)
+        return UpdateChecker._build_run_args(config, "app:2", "app", **kw)
 
 
 class CP:
@@ -230,6 +234,28 @@ def main():
     checks["a real healthcheck keeps its flags"] = (
         only(a2, "--health-cmd") == ["true"]
         and only(a2, "--health-interval") == ["30s"])
+
+    # ── Podman lists the hostname in Aliases itself ──────────────────
+    pa = ins("front", {"front": net(aliases=[SHORT, "myhost", "web"]),
+                       "back": net(aliases=["myhost", "db", "db"])},
+             hostname="myhost")
+    a = run_args(pa, cli="podman")
+    checks["Podman: the hostname is not passed on as an alias"] = (
+        only(a, "--network-alias") == ["web"])
+    rec = Rec()
+    rec.cli_binary = "podman"
+    c = UpdateChecker.__new__(UpdateChecker)
+    c._backend = rec
+    c._debug = lambda *a, **k: None
+    c._attach_extra_networks("app", pa)
+    checks["Podman: no hostname and no doubles on the connect either"] = (
+        [only(x, "--alias") for x in rec.calls] == [["db"]])
+    a = run_args(pa)
+    checks["Docker: an alias equal to the hostname stays"] = (
+        only(a, "--network-alias") == ["myhost", "web"])
+    pb = ins("front", {"front": net(aliases=["web", "web", "x"])})
+    checks["a doubled alias is passed once"] = (
+        only(run_args(pb), "--network-alias") == ["web", "x"])
 
     for k, v in checks.items():
         print(("  ✅" if v else "  ❌"), k)
