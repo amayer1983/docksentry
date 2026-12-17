@@ -56,6 +56,23 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import suitepool  # noqa: E402
 
+
+def _pin_line(rel, action):
+    """The `uses:` line of `action` as the workflow `rel` has it now.
+
+    Dependabot moves these pins. An anchor with the commit copied into it
+    went stale on every bump, so the pull request was red although the
+    new action was fine. What is mutated is "a commit, not a tag", and
+    that does not depend on which commit. A line that is not there gives
+    an anchor that matches nothing, which is reported as stale.
+    """
+    with io.open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+        for line in f:
+            if f"uses: {action}@" in line:
+                return line
+    return f"no `uses: {action}@` in {rel}"
+
+
 #: (promise, file, anchor, replacement, procedure that must go red)
 #:
 #: `anchor` has to occur exactly once, or the entry is stale and this
@@ -13396,17 +13413,20 @@ GUARDED = [
     # S7: the build pipeline and what docs/security.md says about it.
     ('the action handed the Docker Hub token is pinned to a commit',
      '.github/workflows/dockerhub-description.yml',
-     '        uses: peter-evans/dockerhub-description@432a30c9e07499fd01da9f8a49f0faf9e0ca5b77 # v4.0.2\n',
+     _pin_line('.github/workflows/dockerhub-description.yml',
+               'peter-evans/dockerhub-description'),
      '        uses: peter-evans/dockerhub-description@v4\n',
      'test_build_pipeline_pins.py'),
     ('…and so is the action that builds and pushes the image',
      '.github/workflows/docker-publish.yml',
-     '        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0\n',
+     _pin_line('.github/workflows/docker-publish.yml',
+               'docker/build-push-action'),
      '        uses: docker/build-push-action@v7\n',
      'test_build_pipeline_pins.py'),
     ('…and the checkout in CI',
      '.github/workflows/ci.yml',
-     '    # 5 s on 29.11.2026.\n    timeout-minutes: 10\n    steps:\n      - name: Checkout\n        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n',
+     '    # 5 s on 29.11.2026.\n    timeout-minutes: 10\n    steps:\n      - name: Checkout\n'
+     + _pin_line('.github/workflows/ci.yml', 'actions/checkout'),
      '    # 5 s on 29.11.2026.\n    timeout-minutes: 10\n    steps:\n      - name: Checkout\n        uses: actions/checkout@v4\n',
      'test_build_pipeline_pins.py'),
     ('CI runs with a read-only token',
@@ -14754,7 +14774,8 @@ GUARDED = [
      "test_build_pipeline_pins.py"),
     ("…with a cosign installer pinned to a commit",
      ".github/workflows/docker-publish.yml",
-     "        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4\n",
+     _pin_line(".github/workflows/docker-publish.yml",
+               "sigstore/cosign-installer"),
      "        uses: sigstore/cosign-installer@v4\n",
      "test_build_pipeline_pins.py"),
     ("…and refuses to sign without a digest",
