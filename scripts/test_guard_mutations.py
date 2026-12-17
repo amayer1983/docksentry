@@ -20359,6 +20359,59 @@ GUARDED = [
      "        cid = self._own_container_id()\n        if cid:\n            candidates.append(cid)\n",
      "        cid = ''\n        if cid:\n            candidates.append(cid)\n",
      "test_own_identity.py"),
+
+    # Networks of a recreate (beta.3): Podman reads every named network as
+    # NetworkMode=bridge.
+    ("a recreate on Podman keeps the one named network it was on",
+     "app/update_checker.py",
+     "            network_mode = UpdateChecker._network_plan(config)[0]\n",
+     "            network_mode = host.get(\"NetworkMode\") or \"\"\n",
+     "test_recreate_networks.py"),
+
+    ("the primary network of a Podman-shaped inspect is the first by name",
+     "app/update_checker.py",
+     "            primary = sorted(networks)[0]\n",
+     "            primary = sorted(networks, reverse=True)[0]\n",
+     "test_recreate_networks.py"),
+
+    ("a network that is the primary under bridge/default is no extra one",
+     "app/update_checker.py",
+     '                if mode in ("bridge", "default") and name == "podman":\n'
+     "                    continue\n",
+     '                if False:\n'
+     "                    continue\n",
+     "test_recreate_networks.py"),
+
+    ("`bridge` under mode default is no extra network",
+     "app/update_checker.py",
+     '                if mode == "default" and name == "bridge":\n'
+     "                    continue\n",
+     '                if False:\n'
+     "                    continue\n",
+     "test_recreate_networks.py"),
+
+    ("a fixed IP is read from IPAMConfig only, never from the assigned address",
+     "app/update_checker.py",
+     '        ipam = net_info.get("IPAMConfig") or {}\n'
+     '        if ipam.get("IPv4Address"):\n'
+     '            cmd.extend(["--ip", ipam["IPv4Address"]])\n',
+     '        ipam = net_info.get("IPAMConfig") or {}\n'
+     '        if net_info.get("IPAddress"):\n'
+     '            cmd.extend(["--ip", net_info["IPAddress"]])\n',
+     "test_recreate_networks.py"),
+
+    ("the extra networks are connected through the one shared builder",
+     "app/update_checker.py",
+     "            cmd = self._network_connect_args(\n"
+     "                net_name, net_info, container_name, short_id)\n",
+     "            cmd = [\"network\", \"connect\", net_name, container_name]\n",
+     "test_recreate_networks.py"),
+
+    ("HEALTHCHECK NONE comes back as --no-healthcheck alone",
+     "app/update_checker.py",
+     "                args.append(\"--no-healthcheck\")\n                hc = {}\n",
+     "                args.append(\"--no-healthcheck\")\n",
+     "test_recreate_networks.py"),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

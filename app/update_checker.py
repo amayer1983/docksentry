@@ -5456,6 +5456,10 @@ class UpdateChecker:
         # so the sidecar joins the new owner via `container:<name>`.
         if netns_name:
             network_mode = f"container:{netns_name}"
+        else:
+            # Podman reads every named network as NetworkMode=bridge: the
+            # primary network is then the first named one (`_network_plan`).
+            network_mode = UpdateChecker._network_plan(config)[0]
         # A Podman pod member looks exactly like a Gluetun-style sidecar
         # from `NetworkMode` alone — `container:<id>` — but the id is the
         # pod's INFRA container, and Podman refuses to let a container
@@ -5962,7 +5966,11 @@ class UpdateChecker:
         if hc_test:
             head = hc_test[0]
             if head == "NONE":
+                # Nothing else with it: Podman refuses --no-healthcheck
+                # beside --health-* (measured on 4.9.4), and its inspect
+                # shows the default interval and timeout for a NONE.
                 args.append("--no-healthcheck")
+                hc = {}
             elif head == "CMD" and len(hc_test) > 1:
                 # CMD form: docker stores ["CMD", "binary", "arg1", ...].
                 # --health-cmd needs a single shell-quoted string.
@@ -6247,30 +6255,12 @@ class UpdateChecker:
         recreate. Common pattern: app on `frontend` + `backend` nets,
         update would leave it on only `frontend`.
         """
-        host = config.get("HostConfig", {}) or {}
-        primary = host.get("NetworkMode", "") or ""
-        networks = (config.get("NetworkSettings") or {}).get("Networks") or {}
-        if len(networks) <= 1:
-            return
         short_id = (config.get("Id") or "")[:12]
-        for net_name, net_info in networks.items():
-            if net_name == primary:
-                continue
-            cmd = ["docker", "network", "connect"]
-            for alias in (net_info.get("Aliases") or []):
-                if not alias or alias == short_id or alias == container_name:
-                    continue
-                cmd.extend(["--alias", alias])
-            ipam = net_info.get("IPAMConfig") or {}
-            if ipam.get("IPv4Address"):
-                cmd.extend(["--ip", ipam["IPv4Address"]])
-            if ipam.get("IPv6Address"):
-                cmd.extend(["--ip6", ipam["IPv6Address"]])
-            for link in (net_info.get("Links") or []):
-                cmd.extend(["--link", link])
-            cmd.extend([net_name, container_name])
+        for net_name, net_info in self._network_plan(config)[2]:
+            cmd = self._network_connect_args(
+                net_name, net_info, container_name, short_id)
             try:
-                r = self.backend.run(cmd[1:], timeout=15)
+                r = self.backend.run(cmd, timeout=15)
                 if r.returncode != 0:
                     self._debug(f"  Network connect to {net_name} failed: "
                                 f"{clip(r.stderr)}")
@@ -6278,6 +6268,67 @@ class UpdateChecker:
                     self._debug(f"  Attached {container_name} to {net_name}")
             except subprocess.SubprocessError as e:
                 self._debug(f"  Network connect to {net_name} errored: {e}")
+
+    @staticmethod
+    def _network_plan(config):
+        """`(primary name, its endpoint settings, [(name, settings) of the
+        others])` of an inspect. One reading, for `--network`, aliases and
+        addresses in `_build_run_args` and for the connects after the run.
+
+        The primary network is HostConfig.NetworkMode, except where that
+        says bridge, default or nothing while NetworkSettings.Networks
+        holds named networks and neither `bridge` nor `podman`: Podman
+        reads every named network as `bridge` (measured on 4.9.4 and
+        5.8.9), and a container that was taken off Docker's default bridge
+        by hand looks the same. The first named network by name is the
+        primary then, so it is always the same one.
+
+        `bridge` under mode `default`, and `podman` under `bridge` or
+        `default`, are the primary itself and not an extra network. The
+        others come in the order the daemon lists them; with one network
+        or none there are none (as `_attach_extra_networks` always read
+        it)."""
+        host = config.get("HostConfig") or {}
+        mode = host.get("NetworkMode") or ""
+        networks = (config.get("NetworkSettings") or {}).get("Networks") or {}
+        primary = mode
+        if (mode in ("bridge", "default", "") and networks
+                and "bridge" not in networks and "podman" not in networks):
+            primary = sorted(networks)[0]
+        settings = networks.get(primary) or {}
+        others = []
+        if len(networks) > 1:
+            for name, info in networks.items():
+                if name == primary:
+                    continue
+                if mode == "default" and name == "bridge":
+                    continue
+                if mode in ("bridge", "default") and name == "podman":
+                    continue
+                others.append((name, info))
+        return primary, settings, others
+
+    @staticmethod
+    def _network_connect_args(net_name, net_info, container_name, short_id):
+        """The arguments of one `network connect` (without the CLI name):
+        aliases, fixed addresses and links of the endpoint, the network,
+        the container. A fixed address comes from IPAMConfig only: on
+        Podman that is null even for a fixed IP (measured), and the
+        assigned IPAddress pinned would break the next start."""
+        cmd = ["network", "connect"]
+        for alias in (net_info.get("Aliases") or []):
+            if not alias or alias == short_id or alias == container_name:
+                continue
+            cmd.extend(["--alias", alias])
+        ipam = net_info.get("IPAMConfig") or {}
+        if ipam.get("IPv4Address"):
+            cmd.extend(["--ip", ipam["IPv4Address"]])
+        if ipam.get("IPv6Address"):
+            cmd.extend(["--ip6", ipam["IPv6Address"]])
+        for link in (net_info.get("Links") or []):
+            cmd.extend(["--link", link])
+        cmd.extend([net_name, container_name])
+        return cmd
 
     # Static allow-lists for the inspect-coverage auditor. Keep in sync
     # with _build_run_args. Anything outside both sets fires a debug
