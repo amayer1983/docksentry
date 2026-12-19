@@ -58,12 +58,23 @@ def main():
     checks["QNAP: resolves via Config.Hostname fallback"] = UpdateChecker.resolve_own_id() == FULL
 
     # ── Scenario B: normal host — inspect-by-$HOSTNAME resolves directly ──
+    #    The one more question is whether anyone has joined my network
+    #    (`ps` and the NetworkMode of each): nobody has, so no scan.
+    scanned = []
+
     def fake_normal(cmd, **kw):
         if _is_id_inspect(cmd):
             return _Res(0, f"{FULL}|{HOST}\n")
-        raise AssertionError("normal host must not need the fallback scan")
+        if cmd[:2] == ["docker", "ps"]:
+            return _Res(0, FULL + "\n" + ("b" * 64) + "\n")
+        if (cmd[:3] == ["docker", "inspect", "--format"]
+                and "NetworkMode" in cmd[3]):
+            return _Res(0, f"{FULL}|/ds|bridge\n{'b' * 64}|/x|bridge\n")
+        scanned.append(cmd)
+        return _Res(1, "")
     update_checker.subprocess.run = fake_normal
-    checks["normal: resolves directly (no scan)"] = UpdateChecker.resolve_own_id() == FULL
+    checks["normal: resolves directly (no scan)"] = (
+        UpdateChecker.resolve_own_id() == FULL and not scanned)
 
     # ── Scenario C: no container matches → "" ──
     def fake_none(cmd, **kw):

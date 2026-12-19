@@ -167,7 +167,8 @@ class World:
         self.saved = (container_backend.default_backend,
                       os.environ.get("HOSTNAME"),
                       getattr(update_checker, "_read_file", None),
-                      getattr(update_checker, "_real_hostname", None))
+                      getattr(update_checker, "_real_hostname", None),
+                      getattr(update_checker, "_realpath", None))
         container_backend.default_backend = lambda: self.daemon
         update_checker._cb.default_backend = lambda: self.daemon
         if self.env_host is None:
@@ -181,6 +182,9 @@ class World:
             return self.files[path]
         update_checker._read_file = read_file
         update_checker._real_hostname = lambda: self.real_host or ""
+        # /var/run is a link to /run in the image, as in Alpine.
+        update_checker._realpath = lambda p: (
+            "/run" + p[len("/var/run"):] if p.startswith("/var/run/") else p)
         getattr(update_checker, "_OWN_AMBIGUOUS_LOGGED", set()).clear()
         return self
 
@@ -195,6 +199,8 @@ class World:
             update_checker._read_file = self.saved[2]
         if self.saved[3] is not None:
             update_checker._real_hostname = self.saved[3]
+        if self.saved[4] is not None:
+            update_checker._realpath = self.saved[4]
 
 
 def quiet(fn, *a, **kw):
@@ -459,42 +465,143 @@ def main():
                                            "elsewhere"))
 
     # 12. Docksentry shares another container's network (a VPN
-    #     container): Docker mounts the OWNER's /etc/hostname, so
-    #     mountinfo names the owner. The owner has a chosen hostname, or
-    #     the default one; either way I am the joiner.
+    #     container). Measured on Docker 29.5.3 (containerd image store
+    #     and overlay2, data root on a tmpfs and in a volume): the joiner
+    #     gets the OWNER's hostname everywhere - kernel hostname,
+    #     /etc/hostname, $HOSTNAME and its own Config.Hostname - and the
+    #     owner's /etc/hostname mount, so mountinfo names the owner. What
+    #     only the joiner has are its own mounts (/data, /docksentry, the
+    #     socket), and they are in its mountinfo.
     VPN_ID = "7a" * 32
-    for label, vpn_host, mode in (
-            ("owner hostname chosen, joined by id", "vpnhost",
-             "container:" + VPN_ID),
-            ("owner hostname chosen, joined by name", "vpnhost",
-             "container:vpn"),
-            ("owner hostname is its short id", VPN_ID[:12],
-             "container:" + VPN_ID[:12])):
+    ANON = "5e" * 32          # the anonymous /docksentry volume of `ds`
+    VPN_ANON = "6f" * 32      # ... and of an owner built from an image
+                              #     that declares a volume too
+
+    def vol(name, dest):
+        return {"Type": "volume", "Name": name, "Destination": dest,
+                "Source": f"/var/lib/docker/volumes/{name}/_data"}
+
+    def bind(src, dest):
+        return {"Type": "bind", "Source": src, "Destination": dest}
+
+    def shared(vpn_host, owner_mounts, my_mounts, root="", ds_host=None):
+        """`vpn` and `ds` joined to it, as `docker inspect` showed them;
+        my mountinfo as `ds` read it. `root` is what stands before the
+        data root's own paths (a data root inside a volume)."""
         vpn = ins("vpn", VPN_ID, hostname=vpn_host)
-        me = ins("ds", NEW_ID)
-        me["HostConfig"]["NetworkMode"] = mode
+        vpn["Mounts"] = owner_mounts
+        me = ins("ds", NEW_ID, hostname=ds_host or vpn_host)
+        me["HostConfig"]["NetworkMode"] = "container:" + VPN_ID
+        me["Mounts"] = my_mounts
+        lines = [f"1100 1000 0:50 / / rw - overlay overlay rw,upperdir=/v/"
+                 f"snapshots/19/fs,workdir=/v/snapshots/19/work"]
+        for m in my_mounts:
+            src = (f"{root}/volumes/{m['Name']}/_data"
+                   if m["Type"] == "volume" else m["Source"])
+            point = ("/run/docker.sock"
+                     if m["Destination"] == "/var/run/docker.sock"
+                     else m["Destination"])
+            lines.append(f"1110 1100 0:44 {src} {point} rw - tmpfs tmpfs rw")
+        for f in ("hostname", "hosts", "resolv.conf"):
+            lines.append(f"1120 1100 0:44 {root}/containers/{VPN_ID}/{f} "
+                         f"/etc/{f} rw - tmpfs tmpfs rw")
+        return vpn, me, "\n".join(lines) + "\n"
+
+    SOCK = bind("/var/run/docker.sock", "/var/run/docker.sock")
+    mine_std = [vol("ds2data", "/data"), vol(ANON, "/docksentry"), SOCK]
+    owner_std = [vol(VPN_ANON, "/docksentry"), SOCK]
+    nested = "/var/lib/docker/volumes/" + "9d" * 32 + "/_data"
+    for label, vpn_host, owner_m, my_m, root in (
+            ("owner hostname chosen", "vpnhost", owner_std, mine_std, ""),
+            ("owner hostname is its short id", VPN_ID[:12], owner_std,
+             mine_std, ""),
+            ("data root in a named volume", "vpnhost", owner_std, mine_std,
+             "/var/lib/docker/volumes/dind-root/_data"),
+            ("data root in an anonymous volume, chosen hostname", "vpnhost",
+             owner_std, mine_std, nested),
+            ("data root in an anonymous volume, default hostname",
+             VPN_ID[:12], owner_std, mine_std, nested),
+            ("owner without mounts, /docksentry a bind", "gw", [],
+             [bind("/srv/ds", "/docksentry"), SOCK], ""),
+            ("owner without mounts, default hostname", VPN_ID[:12], [],
+             [vol("ds4data", "/docksentry"), SOCK], ""),
+            ("owner with the same mount points, its own volume", "vpnhost",
+             owner_std, [vol(ANON, "/docksentry"), SOCK], "")):
+        vpn, me, mi = shared(vpn_host, owner_m, my_m, root)
         d = Daemon(vpn, me)
-        with World(d, mount=VPN_ID, etc_hostname=vpn_host,
-                   env_host=NEW_ID[:12], real_host=NEW_ID[:12]):
+        with World(d, mount=mi, etc_hostname=vpn_host, env_host=vpn_host,
+                   real_host=vpn_host):
             c = checker_for(d)
-            got = UpdateChecker.resolve_own_id()
-            name = c._own_container_name()
+            got, _ = quiet(UpdateChecker.resolve_own_id)
+            name, _ = quiet(c._own_container_name)
             kill_me = c._would_kill_self("ds")
             kill_vpn = c._would_kill_self("vpn")
+            local, _ = quiet(selfupdate._own_name_local, d.run)
         checks[f"shared network, {label}: I am ds"] = (
-            got == NEW_ID and name == "ds")
+            got == NEW_ID and name == "ds" and local == "ds")
         checks[f"shared network, {label}: the guard refuses ds, not vpn"] = (
             kill_me is True and kill_vpn is False)
-    # The owner itself (a Docksentry that others join) and an ordinary
-    # container: the mountinfo id is taken, with no extra question.
+
+    # The owner itself: a Docksentry that another container has joined.
+    # The joiner's mounts are not mine, so I am still the mountinfo id.
     me = ins("ds", NEW_ID, hostname="mine")
-    other = ins("app", "8b" * 32)
-    other["HostConfig"]["NetworkMode"] = "container:ds"
-    d = Daemon(me, other)
-    with World(d, mount=NEW_ID, etc_hostname="mine", real_host="mine"):
-        got = UpdateChecker.resolve_own_id()
+    me["Mounts"] = [vol(ANON, "/docksentry"), SOCK]
+    app = ins("app", "8b" * 32, hostname="mine")
+    app["HostConfig"]["NetworkMode"] = "container:" + NEW_ID
+    app["Mounts"] = [vol("appconf", "/config")]
+    mi = (f"1100 1000 0:50 / / rw - overlay overlay rw\n"
+          f"1110 1100 0:44 /volumes/{ANON}/_data /docksentry rw - tmpfs t rw\n"
+          f"1111 1100 0:44 /run/docker.sock /run/docker.sock rw - tmpfs t rw\n"
+          + mountinfo(NEW_ID))
+    d = Daemon(me, app)
+    with World(d, mount=mi, etc_hostname="mine", env_host="mine",
+               real_host="mine"):
+        got, _ = quiet(UpdateChecker.resolve_own_id)
+        c = checker_for(d)
+        guard = (c._would_kill_self("ds"), c._would_kill_self("app"))
     checks["owner of a shared network: I am the mountinfo id"] = (
-        got == NEW_ID and not [a for a in d.calls if a[0] == "ps"])
+        got == NEW_ID and guard == (True, False))
+
+    # ... and a joiner that mounts my data and the socket too, plus its
+    # own: still me (a backup container next to me, say).
+    me = ins("ds", NEW_ID, hostname="mine")
+    me["Mounts"] = [bind("/srv/ds", "/docksentry"), SOCK]
+    bak = ins("backup", "8c" * 32, hostname="mine")
+    bak["HostConfig"]["NetworkMode"] = "container:" + NEW_ID
+    bak["Mounts"] = [bind("/srv/ds", "/docksentry"), SOCK,
+                     vol("bakconf", "/config")]
+    mi = ("1100 1000 0:50 / / rw - overlay overlay rw\n"
+          "1110 1100 8:1 /srv/ds /docksentry rw - ext4 /dev/sda1 rw\n"
+          "1111 1100 0:44 /run/docker.sock /run/docker.sock rw - tmpfs t rw\n"
+          + mountinfo(NEW_ID))
+    d = Daemon(me, bak)
+    with World(d, mount=mi, etc_hostname="mine", env_host="mine",
+               real_host="mine"):
+        got, _ = quiet(UpdateChecker.resolve_own_id)
+    checks["owner, joiner mounts my data and more: I am the owner"] = (
+        got == NEW_ID)
+
+    # Owner and joiner that nothing tells apart: the same mounts, the same
+    # named volume. Then nobody is taken: no name, no self-update of the
+    # owner, and no $HOSTNAME fallback that would name the owner either
+    # (4e4bcfb took the owner here when its hostname was the default).
+    twin = [vol("shared", "/docksentry"), SOCK]
+    vpn, me, mi = shared(VPN_ID[:12], twin, twin)
+    d = Daemon(vpn, me)
+    with World(d, mount=mi, etc_hostname=VPN_ID[:12], env_host=VPN_ID[:12],
+               real_host=VPN_ID[:12]):
+        c = checker_for(d)
+        full, out = quiet(UpdateChecker._resolve_own_full)
+        name, _ = quiet(c._own_container_name)
+        local, _ = quiet(selfupdate._own_name_local, d.run)
+        insp, _ = quiet(UpdateChecker.inspect_self)
+        kill_vpn = c._would_kill_self("vpn")
+    checks["shared network, nothing tells them apart: unknown, not vpn"] = (
+        full[0] == "" and full[1] is True and name == "" and local is None
+        and insp is None and kill_vpn is False)
+    checks["shared network, nothing tells them apart: one log line"] = (
+        out.count("apart") == 1)
+
     # A hostname the daemon does not agree with and nobody joined (QNAP):
     # the mountinfo id still counts.
     me = ins("ds", NEW_ID, hostname="qnap-name")
@@ -503,6 +610,33 @@ def main():
         got = UpdateChecker.resolve_own_id()
     checks["hostname differs, nobody joined: the mountinfo id counts"] = (
         got == NEW_ID)
+
+    # 12b. The question "has anyone joined this network?" is answered by
+    #      `ps`. A `ps` that fails (non-zero, nothing on stdout) is no
+    #      answer: the id is not taken on it, and not kept.
+    class PsDown(Daemon):
+        def run(self, args, *, timeout=None, **kw):
+            if args and args[0] == "ps":
+                self.calls.append(list(args))
+                return CP(1, "", "Cannot connect to the Docker daemon")
+            return super().run(args, timeout=timeout, **kw)
+    vpn, me, mi = shared("vpnhost", owner_std, mine_std)
+    d = PsDown(vpn, me)
+    with World(d, mount=mi, etc_hostname="vpnhost", env_host="vpnhost",
+               real_host="vpnhost"):
+        full, _ = quiet(UpdateChecker._resolve_own_full)
+    checks["ps fails: the mountinfo id is not taken on it"] = (
+        full[0] == "" and full[2] is False)
+    d = PsDown(ins("ds", NEW_ID, hostname="myhost"))
+    with World(d, mount=NEW_ID, real_host="myhost"):
+        full, _ = quiet(UpdateChecker._resolve_own_full)
+    checks["ps fails, ordinary container: not definitive, asked again"] = (
+        full[2] is False)
+    d = PsDown(ins("ds", NEW_ID, hostname="box"))
+    with World(d, real_host="box"):
+        full, _ = quiet(UpdateChecker._resolve_own_full)
+    checks["ps fails during the hostname scan: not definitive"] = (
+        full[0] == "" and full[2] is False)
 
     # 13. One stalled question must not blind me for good: the scan
     #     finds several with my hostname (host network), but the first

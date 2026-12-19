@@ -506,6 +506,83 @@ def _mountinfo_container_id(text):
     return found
 
 
+_VOLUME_ROOT = re.compile(r"/volumes/([^/]+)/_data(?=/|$)")
+
+
+def _realpath(path):
+    """Where `path` leads inside this container (/var/run/docker.sock is
+    /run/docker.sock in mountinfo where /var/run is a link). One place, so
+    a check can stand it in."""
+    return os.path.realpath(path)
+
+
+def _mountinfo_points(text):
+    """`{mount point: root}` of /proc/self/mountinfo (5th and 4th field,
+    the kernel's octal escapes undone). Empty where nothing is readable."""
+    def unescape(s):
+        return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), s)
+    points = {}
+    for line in (text or "").splitlines():
+        fields = line.split()
+        if len(fields) >= 5:
+            points[unescape(fields[4])] = unescape(fields[3])
+    return points
+
+
+def _own_by_mounts(candidates, points):
+    """The Id of the one container in `candidates` (inspect dicts) whose
+    mounts are the ones in my mountinfo (`points`, `_mountinfo_points`),
+    or "" when none or several fit.
+
+    For containers that share one network, Docker hands every one of
+    them the owner's hostname and the owner's /etc/hostname (measured on
+    Docker 29.5.3); what still differs are the container's own mounts.
+    A candidate fits when every destination of its mounts is a mount
+    point of mine, when it has a mount at every one of my mount points
+    where any of the candidates has one, and when a volume's name is the
+    one in the path my mountinfo shows for that point."""
+    def where(dest):
+        if dest in points:
+            return dest
+        real = _realpath(dest)
+        return real if real in points else None
+
+    mapped = []
+    for c in candidates:
+        mine = {}
+        for m in c.get("Mounts") or []:
+            dest = m.get("Destination") or ""
+            if not dest:
+                continue
+            p = where(dest)
+            if p is None:
+                mine = None
+                break
+            mine[p] = m
+        mapped.append((c, mine))
+    used = set()
+    for _, mine in mapped:
+        if mine:
+            used.update(mine)
+    fit = []
+    for c, mine in mapped:
+        if mine is None or not used <= set(mine):
+            continue
+        ok = True
+        for p, m in mine.items():
+            names = _VOLUME_ROOT.findall(points.get(p, ""))
+            if (m.get("Type") == "volume" and m.get("Name") and names
+                    and names[-1] != m["Name"]):
+                ok = False
+                break
+        if ok:
+            fit.append(c)
+    if len(fit) != 1:
+        return ""
+    fid = str(fit[0].get("Id") or "")
+    return fid[len("sha256:"):] if fid.startswith("sha256:") else fid
+
+
 class UpdateChecker:
     @property
     def _stop_forced(self):
@@ -2962,21 +3039,28 @@ class UpdateChecker:
            /etc/hostname, and from it only the root field, the one path
            part that is 64 hex. The rest of the line is not read: its
            options can hold the storage driver's own 64-hex ids. Taken
-           when the daemon confirms it. Where that container's hostname
-           is not mine and another container has joined its network
-           (`network_mode: container:<it>`), the file is the network
-           owner's, not mine: then it is not taken (Docker mounts the
-           owner's /etc/hostname into a container that shares its network).
+           when the daemon confirms it and no running container has
+           joined its network (`network_mode: container:<it>`).
+           Docker gives a container that joins another one's network the
+           owner's /etc/hostname, kernel hostname, $HOSTNAME and
+           Config.Hostname (measured on Docker 29.5.3), so none of these
+           tells the two apart: with joiners, I am the one of the owner
+           and its joiners whose mounts are the ones in my mountinfo
+           (`_own_by_mounts`), and nobody where that is not exactly one.
+           Where `ps` or that inspect gives no answer, no id is taken.
         2. /etc/hostname, then $HOSTNAME, but only a value that looks like
            an id (12 or 64 hex) and that the Id the daemon gives back
            starts with. $HOSTNAME also only when that container's
            Config.Hostname is my real hostname: Podman keeps the id of
            the container I was created from in the environment, and that
-           one is `<n>_old` while it exists.
+           one is `<n>_old` while it exists. The same check for
+           joiners as in 1.
         3. A scan over Config.Hostname (QNAP hands out a hostname that
            `inspect` does not know, #41): my real hostname first,
            $HOSTNAME only when nothing matched the real one. Only
-           EXACTLY ONE match counts; with more (host network) I do not
+           EXACTLY ONE match counts; with more (host network, or a
+           shared network whose data root hides the id from mountinfo)
+           the mounts decide as in 1, and where they do not, I do not
            know, and say so once.
 
         Cgroup parsing is deliberately avoided: unreliable on cgroups v2
@@ -3006,48 +3090,93 @@ class UpdateChecker:
                 fid = fid[len("sha256:"):]
             return fid.strip(), hn.strip()
 
-        def joined(cid):
-            """Whether a running container has joined the network of
-            `cid`. True where that cannot be told: the id is not trusted
-            on a guess."""
+        def running():
+            """Ids of the running containers, or None where `ps` gives no
+            answer (a timeout, or a non-zero exit)."""
             try:
                 ps = run(["ps", "-q", "--no-trunc"], timeout=10)
-                ids = [x for x in (ps.stdout or "").split() if x]
-                if not ids:
-                    return False
+            except (subprocess.SubprocessError, OSError):
+                return None
+            if getattr(ps, "returncode", 1) != 0:
+                return None
+            return [x for x in (getattr(ps, "stdout", "") or "").split()
+                    if x]
+
+        def by_mounts(ids):
+            """The one of `ids` whose mounts are mine ("" where none or
+            several fit), or None where the daemon gives no answer."""
+            if not points:
+                return ""
+            try:
+                r = run(["inspect", "--type", "container", *ids], timeout=20)
+                data = json.loads(getattr(r, "stdout", "") or "[]")
+            except (subprocess.SubprocessError, OSError, ValueError):
+                return None
+            if getattr(r, "returncode", 1) != 0 or not isinstance(data, list):
+                return None
+            return _own_by_mounts([x for x in data if isinstance(x, dict)],
+                                  points)
+
+        def unknown_among(n, what):
+            if what not in _OWN_AMBIGUOUS_LOGGED:
+                _OWN_AMBIGUOUS_LOGGED.add(what)
+                print(f"Own container: {n} containers share {what} and "
+                      f"mine could not be told apart from them by its "
+                      f"mounts — treating it as unknown.")
+
+        def mine_or_joiner(cid):
+            """`(id, ambiguous, definitive)` for a container that the
+            files or the daemon named as mine. That is the network owner's
+            id when I share its network: then I am the one of it and its
+            joiners whose mounts are mine. Not taken where the question
+            gets no answer."""
+            ids = running()
+            if ids is None:
+                return "", True, False
+            if not ids:
+                return cid, False, True
+            try:
                 r = run(["inspect", "--format",
                          "{{.Id}}|{{.Name}}|{{.HostConfig.NetworkMode}}",
                          *ids], timeout=20)
             except (subprocess.SubprocessError, OSError):
-                unanswered.append("joined")
-                return True
-            if getattr(r, "returncode", 1) != 0 and not (r.stdout or ""):
-                unanswered.append("joined")
-                return True
-            rows = [ln.split("|") for ln in (r.stdout or "").splitlines()]
-            rows = [x for x in rows if len(x) == 3]
+                return "", True, False
+            if getattr(r, "returncode", 1) != 0 and not (
+                    getattr(r, "stdout", "") or ""):
+                return "", True, False
+            rows = [ln.split("|") for ln in
+                    (getattr(r, "stdout", "") or "").splitlines()]
+            rows = [[f.strip() for f in x] for x in rows if len(x) == 3]
             refs = {cid, cid[:12]}
-            refs.update(x[1].strip().lstrip("/") for x in rows
-                        if x[0].strip() == cid)
-            return any(x[2].strip().startswith("container:")
-                       and x[2].strip()[len("container:"):] in refs
-                       for x in rows)
+            refs.update(x[1].lstrip("/") for x in rows if x[0] == cid)
+            joiners = [x[0] for x in rows
+                       if x[2].startswith("container:")
+                       and x[2][len("container:"):] in refs
+                       and x[0] != cid]
+            if not joiners:
+                return cid, False, True
+            got = by_mounts([cid, *joiners])
+            if got is None:
+                return "", True, False
+            if not got:
+                unknown_among(1 + len(joiners), f"the network of {cid[:12]}")
+                return "", True, not unanswered
+            return got, False, True
 
         try:
             real = _real_hostname().strip()
         except OSError:
             real = ""
         try:
-            mine = _mountinfo_container_id(_read_file("/proc/self/mountinfo"))
+            info = _read_file("/proc/self/mountinfo")
         except (OSError, ValueError):
-            mine = ""
-        rejected = ""
+            info = ""
+        mine = _mountinfo_container_id(info)
+        points = _mountinfo_points(info)
         if mine:
-            fid, mhost = ask(mine)
+            fid, _ = ask(mine)
             if fid == mine:
-                if not real or mhost == real or not joined(mine):
-                    return mine, False, True
-                rejected = mine
+                return mine_or_joiner(mine)
         env_host = os.environ.get("HOSTNAME", "").strip()
         try:
             file_host = _read_file("/etc/hostname").strip()
@@ -3061,19 +3190,18 @@ class UpdateChecker:
             fid, hostname = ask(value)
             if len(fid) != 64 or not fid.startswith(value):
                 continue
-            if rejected and fid == rejected:
-                continue
             if source == "env" and (not real or hostname != real):
                 continue
-            return fid, False, True
+            return mine_or_joiner(fid)
         hosts = [h for h in (real, env_host) if h]
         if not hosts:
             return "", False, not unanswered
+        ids = running()
+        if ids is None:
+            return "", False, False
+        if not ids:
+            return "", False, not unanswered
         try:
-            ps = run(["ps", "-q", "--no-trunc"], timeout=10)
-            ids = [x for x in (ps.stdout or "").split() if x]
-            if not ids:
-                return "", False, not unanswered
             r = run(["inspect", "--format", "{{.Id}}|{{.Config.Hostname}}",
                      *ids], timeout=20)
         except (subprocess.SubprocessError, OSError):
@@ -3088,6 +3216,13 @@ class UpdateChecker:
             if len(found) == 1:
                 return found[0], False, True
             if len(found) > 1:
+                # Containers that share one network all carry the
+                # owner's hostname; their mounts still tell them apart.
+                got = by_mounts(found)
+                if got is None:
+                    return "", True, False
+                if got:
+                    return got, False, True
                 if host not in _OWN_AMBIGUOUS_LOGGED:
                     _OWN_AMBIGUOUS_LOGGED.add(host)
                     print(f"Own container: {len(found)} containers have the "

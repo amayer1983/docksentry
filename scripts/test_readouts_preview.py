@@ -326,7 +326,8 @@ GOLDEN = {
     ('telegram', 'multi', 'plain', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect t=10, ps -a -q t=15, inspect t=30, '
                             'inspect --format ×2'},
@@ -535,10 +536,12 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                   'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect --format t=10, inspect --format t=5, '
-                            'inspect --format --type t=5',
+                            'inspect --format --type t=5, ps -q --no-trunc '
+                            't=10, inspect --format t=20',
                    'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5',
@@ -615,7 +618,8 @@ GOLDEN = {
     ('telegram', 'multi', 'plain', '/dryrun @nas'):
         {'escapes': [],
          'events': ['check_all@nas', 'tags@nas:library/nginx'],
-         'hosts': {'local': 'inspect --format --type t=5',
+         'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc '
+                            't=10, inspect --format t=20',
                    'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5'},
@@ -642,10 +646,12 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                   'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect --format t=10, inspect --format t=5, '
-                            'inspect --format --type t=5',
+                            'inspect --format --type t=5, ps -q --no-trunc '
+                            't=10, inspect --format t=20',
                    'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5',
@@ -729,10 +735,12 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                   'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect --format t=10, inspect --format t=5, '
-                            'inspect --format --type t=5',
+                            'inspect --format --type t=5, ps -q --no-trunc '
+                            't=10, inspect --format t=20',
                    'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5',
@@ -829,7 +837,8 @@ GOLDEN = {
     ('telegram', 'one', 'plain', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect t=10, ps -a -q t=15, inspect t=30, '
                             'inspect --format ×2'},
@@ -959,7 +968,8 @@ GOLDEN = {
     ('telegram', 'one', 'plain', '/dryrun'):
         {'escapes': [],
          'events': ['check_all@local', 'tags@local:library/nginx'],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect --format t=10, inspect --format t=5'},
          'out': ['🔍 Checking for updates...',
@@ -1017,7 +1027,8 @@ GOLDEN = {
     ('telegram', 'one', 'plain', '/check --dry-run'):
         {'escapes': [],
          'events': ['check_all@local', 'tags@local:library/nginx'],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect --format t=10, inspect --format t=5'},
          'out': ['🔍 Checking for updates...',
@@ -1055,7 +1066,8 @@ GOLDEN = {
     ('telegram', 'none', 'plain', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect t=10, ps -a -q t=15, inspect t=30, '
                             'inspect --format ×2'},
@@ -1185,7 +1197,8 @@ GOLDEN = {
     ('telegram', 'none', 'plain', '/dryrun'):
         {'escapes': [],
          'events': ['check_all@local', 'tags@local:library/nginx'],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect --format t=10, inspect --format t=5'},
          'out': ['🔍 Checking for updates...',
@@ -1243,7 +1256,8 @@ GOLDEN = {
     ('telegram', 'none', 'plain', '/check --dry-run'):
         {'escapes': [],
          'events': ['check_all@local', 'tags@local:library/nginx'],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect --format t=10, inspect --format t=5'},
          'out': ['🔍 Checking for updates...',
@@ -1281,7 +1295,8 @@ GOLDEN = {
     ('discord', 'multi', 'plain', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect t=10, ps -a -q t=15, inspect t=30, '
                             'inspect --format ×2'},
@@ -1471,7 +1486,8 @@ GOLDEN = {
     ('discord', 'one', 'plain', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×2, '
                             'inspect t=10, ps -a -q t=15, inspect t=30, '
                             'inspect --format ×2'},
@@ -1593,7 +1609,8 @@ GOLDEN = {
     ('telegram', 'multi', 'rich', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect t=10, ps -a -q t=15, inspect t=30, '
                             'inspect --format ×8'},
@@ -1888,12 +1905,14 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                   'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect --format t=10, inspect --format t=5, '
                             'inspect --format t=10, inspect --format t=5 ×2, '
                             'inspect --format t=10, inspect --format t=5 ×2, '
-                            'inspect --format --type t=5',
+                            'inspect --format --type t=5, ps -q --no-trunc '
+                            't=10, inspect --format t=20',
                    'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5, inspect --format t=10, inspect '
@@ -1991,7 +2010,8 @@ GOLDEN = {
          'events': ['check_all@nas',
                     'tags@nas:library/nginx',
                     'tags@nas:jellyfin/jellyfin'],
-         'hosts': {'local': 'inspect --format --type t=5',
+         'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc '
+                            't=10, inspect --format t=20',
                    'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5, inspect --format t=10, inspect '
@@ -2028,12 +2048,14 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                   'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect --format t=10, inspect --format t=5, '
                             'inspect --format t=10, inspect --format t=5 ×2, '
                             'inspect --format t=10, inspect --format t=5 ×2, '
-                            'inspect --format --type t=5',
+                            'inspect --format --type t=5, ps -q --no-trunc '
+                            't=10, inspect --format t=20',
                    'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5, inspect --format t=10, inspect '
@@ -2139,12 +2161,14 @@ GOLDEN = {
                     'check_all@refused',
                     'check_all@flaky'],
          'hosts': {'dead': 'ps --format',
-                   'local': 'ps --format, inspect --format --type t=5, inspect '
+                   'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect --format t=10, inspect --format t=5, '
                             'inspect --format t=10, inspect --format t=5 ×2, '
                             'inspect --format t=10, inspect --format t=5 ×2, '
-                            'inspect --format --type t=5',
+                            'inspect --format --type t=5, ps -q --no-trunc '
+                            't=10, inspect --format t=20',
                    'nas': 'ps --format, inspect --format t=5, inspect t=60, '
                           'inspect --format ×2, inspect --format t=10, inspect '
                           '--format t=5, inspect --format t=10, inspect '
@@ -2260,7 +2284,8 @@ GOLDEN = {
     ('telegram', 'one', 'rich', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect t=10, ps -a -q t=15, inspect t=30, '
                             'inspect --format ×8'},
@@ -2515,7 +2540,8 @@ GOLDEN = {
                     'tags@local:library/nginx',
                     'tags@local:nvidia/cuda',
                     'tags@local:library/postgres'],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect --format t=10, inspect --format t=5, '
                             'inspect --format t=10, inspect --format t=5 ×2, '
@@ -2590,7 +2616,8 @@ GOLDEN = {
                     'tags@local:library/nginx',
                     'tags@local:nvidia/cuda',
                     'tags@local:library/postgres'],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect --format t=10, inspect --format t=5, '
                             'inspect --format t=10, inspect --format t=5 ×2, '
@@ -2642,7 +2669,8 @@ GOLDEN = {
     ('telegram', 'none', 'rich', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect t=10, ps -a -q t=15, inspect t=30, '
                             'inspect --format ×8'},
@@ -2897,7 +2925,8 @@ GOLDEN = {
                     'tags@local:library/nginx',
                     'tags@local:nvidia/cuda',
                     'tags@local:library/postgres'],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect --format t=10, inspect --format t=5, '
                             'inspect --format t=10, inspect --format t=5 ×2, '
@@ -2972,7 +3001,8 @@ GOLDEN = {
                     'tags@local:library/nginx',
                     'tags@local:nvidia/cuda',
                     'tags@local:library/postgres'],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect --format t=10, inspect --format t=5, '
                             'inspect --format t=10, inspect --format t=5 ×2, '
@@ -3024,7 +3054,8 @@ GOLDEN = {
     ('discord', 'multi', 'rich', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect t=10, ps -a -q t=15, inspect t=30, '
                             'inspect --format ×8'},
@@ -3220,7 +3251,8 @@ GOLDEN = {
     ('discord', 'one', 'rich', '/audit'):
         {'escapes': [],
          'events': [],
-         'hosts': {'local': 'ps --format, inspect --format --type t=5, inspect '
+         'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                            '--no-trunc t=10, inspect --format t=20, inspect '
                             '--format t=5, inspect t=60, inspect --format ×8, '
                             'inspect t=10, ps -a -q t=15, inspect t=30, '
                             'inspect --format ×8'},

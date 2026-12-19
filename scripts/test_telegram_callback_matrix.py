@@ -1313,7 +1313,8 @@ EXPECTED = {
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1339,7 +1340,8 @@ EXPECTED = {
     ('single', 'stop_cancel'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1367,7 +1369,8 @@ EXPECTED = {
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1396,7 +1399,8 @@ EXPECTED = {
     ('single', 'stop_cancel foreign'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1423,7 +1427,8 @@ EXPECTED = {
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1441,7 +1446,8 @@ EXPECTED = {
     ('single', 'stop_cancel bare'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1461,7 +1467,8 @@ EXPECTED = {
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1490,7 +1497,8 @@ EXPECTED = {
     ('single', 'stop_cancel bare foreign'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1521,7 +1529,8 @@ EXPECTED = {
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1553,7 +1562,8 @@ EXPECTED = {
     ('single', 'stop_go owner'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1581,7 +1591,8 @@ EXPECTED = {
     ('multi', 'stop_go @nas'): {'steps': [{'do': 'type /stop web @nas',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'inspect --format --type t=5',
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
                           'nas': 'ps -a --format, inspect --format t=5, inspect --format '
                                  't=10'},
                 'events': [],
@@ -1623,7 +1634,8 @@ EXPECTED = {
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1652,7 +1664,8 @@ EXPECTED = {
     ('single', 'stop_go foreign'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1679,7 +1692,8 @@ EXPECTED = {
                         '\n'
                         'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -1701,7 +1715,8 @@ EXPECTED = {
     ('single', 'stop_go expired'): {'steps': [{'do': 'type /stop web',
                 'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -2067,8 +2082,9 @@ EXPECTED = {
                         '<toast> Restarting…',
                         '🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)'],
-                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
-                                   'inspect --format t=10 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20, inspect --format t=5, inspect '
+                                   '--format t=10 ×2, inspect --format t=15'},
                 'events': ['selfrestart.go_down'],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -2082,8 +2098,9 @@ EXPECTED = {
                         '<toast> Restarting…',
                         '🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)'],
-                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
-                                   'inspect --format t=10 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20, inspect --format t=5, inspect '
+                                   '--format t=10 ×2, inspect --format t=15'},
                 'events': ['selfrestart.go_down'],
                 'raised': None}],
      'state': {'pending': ['web@local'],
@@ -2117,8 +2134,9 @@ EXPECTED = {
                         '<toast> Restarting…',
                         '🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)'],
-                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
-                                   'inspect --format t=10 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20, inspect --format t=5, inspect '
+                                   '--format t=10 ×2, inspect --format t=15'},
                 'events': ['selfrestart.go_down'],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -2152,8 +2170,9 @@ EXPECTED = {
                         '<toast> Restarting…',
                         '🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)'],
-                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
-                                   'inspect --format t=10 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20, inspect --format t=5, inspect '
+                                   '--format t=10 ×2, inspect --format t=15'},
                 'events': ['selfrestart.go_down'],
                 'raised': None}],
      'state': {'pending': ['web@local'],
@@ -2192,8 +2211,9 @@ EXPECTED = {
                         '<toast> Restarting…',
                         '🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)'],
-                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
-                                   'inspect --format t=10 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20, inspect --format t=5, inspect '
+                                   '--format t=10 ×2, inspect --format t=15'},
                 'events': ['selfrestart.go_down'],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -2232,8 +2252,9 @@ EXPECTED = {
                         '<toast> Restarting…',
                         '🔄 Restarting — back in a moment. (restart policy: '
                         '`unless-stopped`)'],
-                'hosts': {'local': 'inspect --format --type t=5, inspect --format t=5, '
-                                   'inspect --format t=10 ×2, inspect --format t=15'},
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20, inspect --format t=5, inspect '
+                                   '--format t=10 ×2, inspect --format t=15'},
                 'events': ['selfrestart.go_down'],
                 'raised': None}],
      'state': {'pending': ['web@local'],
@@ -5433,7 +5454,8 @@ EXPECTED = {
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None}],
@@ -5447,7 +5469,8 @@ EXPECTED = {
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None}],
@@ -5461,7 +5484,8 @@ EXPECTED = {
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -5482,7 +5506,8 @@ EXPECTED = {
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -5503,7 +5528,8 @@ EXPECTED = {
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -5530,7 +5556,8 @@ EXPECTED = {
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -5557,7 +5584,8 @@ EXPECTED = {
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -5583,7 +5611,8 @@ EXPECTED = {
                 'out': ['<toast>',
                         '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None},
@@ -5617,7 +5646,8 @@ EXPECTED = {
                         '🛡 `web` is protected from Stop. Remove the protection first '
                         '(container detail page in the Web UI, or `/protect web`). Restart '
                         'still works.'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None}],
@@ -5637,7 +5667,8 @@ EXPECTED = {
                         '🛡 `web` is protected from Stop. Remove the protection first '
                         '(container detail page in the Web UI, or `/protect web`). Restart '
                         'still works.'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, inspect --format t=10'},
                 'events': [],
                 'raised': None}],
@@ -5671,7 +5702,8 @@ EXPECTED = {
                'locked': False}},
     ('multi', 'lifecycle:restart:web'): {'steps': [{'do': 'tap lifecycle:restart:web',
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, restart -t t=120'},
                 'events': [],
                 'raised': None}],
@@ -5683,7 +5715,8 @@ EXPECTED = {
                'locked': False}},
     ('single', 'lifecycle:restart:web'): {'steps': [{'do': 'tap lifecycle:restart:web',
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, restart -t t=120'},
                 'events': [],
                 'raised': None}],
@@ -5942,7 +5975,8 @@ EXPECTED = {
                 'raised': None},
                {'do': 'tap lifecycle:restart:web',
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, restart -t t=120'},
                 'events': [],
                 'raised': None}],
@@ -5970,7 +6004,8 @@ EXPECTED = {
                 'raised': None},
                {'do': 'tap lifecycle:restart:web',
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, restart -t t=120'},
                 'events': [],
                 'raised': None}],
@@ -6031,7 +6066,8 @@ EXPECTED = {
                 'raised': None},
                {'do': 'tap lifecycle:restart:web',
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, restart -t t=120'},
                 'events': [],
                 'raised': None}],
@@ -6064,7 +6100,8 @@ EXPECTED = {
                 'raised': None},
                {'do': 'tap lifecycle:restart:web',
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
-                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, inspect '
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
                                    '--format t=5, restart -t t=120'},
                 'events': [],
                 'raised': None}],
