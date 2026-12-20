@@ -89,8 +89,21 @@ class Daemon(container_backend.ContainerBackend):
     cli_binary = "docker"
 
     def __init__(self, containers, silent=False, refuse=(), on_stop=None,
-                 term_on=None, during_watch=None, images=()):
+                 term_on=None, during_watch=None, images=(), dark_first=None,
+                 helper_gone_after=None, dark_nth=None):
         self.c = containers
+        # `dark_nth`: {name: {k, ...}}, the k-th inspect of that name (from
+        # 1) gets no answer.
+        self.dark_nth = {k: set(v) for k, v in (dark_nth or {}).items()}
+        self.asked_of = {}
+        # `dark_first`: {name: n}, the first n inspects of that name get
+        # no answer, the ones after do (C4: no answer at the boot, an
+        # answer later).
+        self.dark_first = dict(dark_first or {})
+        # The helper is gone (killed, --rm) after that many questions
+        # about it (C4: a helper that dies while the new version runs).
+        self.helper_gone_after = helper_gone_after
+        self.helper_asked = 0
         # Names of images (or volumes) that exist beside the containers:
         # an `inspect` without `--type container` answers for them where
         # no container has the name (measured on Docker 29.10.2).
@@ -148,6 +161,19 @@ class Daemon(container_backend.ContainerBackend):
                 typed, rest = rest[1], rest[2:]
             found = []
             for ref in rest:
+                if (ref.endswith("_updater")
+                        and self.helper_gone_after is not None):
+                    self.helper_asked += 1
+                    if self.helper_asked > self.helper_gone_after:
+                        self.c.pop(ref, None)
+                self.asked_of[ref] = self.asked_of.get(ref, 0) + 1
+                if self.asked_of[ref] in self.dark_nth.get(ref, ()):
+                    return CP(1, "", "Cannot connect to the Docker daemon at "
+                                     "unix:///var/run/docker.sock\n")
+                if self.dark_first.get(ref):
+                    self.dark_first[ref] -= 1
+                    return CP(1, "", "Cannot connect to the Docker daemon at "
+                                     "unix:///var/run/docker.sock\n")
                 if f"inspect:{ref}" in self.refuse:
                     return CP(1, "", "Cannot connect to the Docker daemon at "
                                      "unix:///var/run/docker.sock\n")
@@ -167,7 +193,14 @@ class Daemon(container_backend.ContainerBackend):
                               + f"{ref}\n")
                 found.append((name, c))
             if fmt is None:
-                return CP(0, json.dumps([self._ins(n, c) for n, c in found]))
+                _out = json.dumps([self._ins(n, c) for n, c in found])
+                for _, c in found:
+                    # Started, and dead again after that many looks (C4).
+                    if c.get("dies_in"):
+                        c["dies_in"] -= 1
+                        if not c["dies_in"]:
+                            c["running"] = False
+                return CP(0, _out)
             if fmt == "{{.Id}}":
                 return CP(0, "".join(c["Id"] + "\n" for _, c in found))
             if fmt == "{{.State.Running}}":
@@ -234,6 +267,16 @@ class Daemon(container_backend.ContainerBackend):
             return CP(0, args[-1] + "\n")
         if f"silent:{verb}" in self.refuse:
             raise subprocess.TimeoutExpired(args, timeout or 10)
+        if verb == "start":
+            name, c = self.find(args[-1])
+            if c is None:
+                return CP(1, "", f"Error: No such container: {args[-1]}\n")
+            if "start" in self.refuse:
+                return CP(1, "", "Error response from daemon: cannot start\n")
+            c["running"] = True
+            if c.get("start_dies"):
+                c["dies_in"] = c["start_dies"]
+            return CP(0, args[-1] + "\n")
         if verb == "rename" and "rename" not in self.refuse:
             name, c = self.find(args[1])
             if c is None or args[2] in self.c:
@@ -279,6 +322,9 @@ class Daemon(container_backend.ContainerBackend):
     @staticmethod
     def _ins(name, c):
         return {"Id": c["Id"], "Name": "/" + name,
+                # Top level, as Docker and Podman have it; 0 after every
+                # daemon start (measured for the beta.3 plan).
+                "RestartCount": c.get("restarts", 0),
                 # The Podman CLI gives the image id bare, Docker's with
                 # `sha256:` (measured, Podman 4.9.3 and Docker 29.5.3).
                 "Image": ("" if c.get("bare") else "sha256:") + c["Id"],
@@ -351,13 +397,15 @@ def containers(me, sibling=None, sibling_running=True, sibling_restarting=False,
                sibling_source=SOURCE, helper=False, data=None,
                my_source=SOURCE, sibling_looping=False, sibling_health=None,
                sibling_up_after=0, my_looping=False, my_policy="always",
-               my_health=None, sibling_boot_fail=False):
+               my_health=None, sibling_boot_fail=False, my_restarts=0,
+               sibling_policy="always", sibling_start_dies=0):
     """`me` is "ds" or "ds_old"; the sibling is the other one. A source
     of None is a data directory that is no mount."""
     other = "ds_old" if me == "ds" else "ds"
     out = {me: {"Id": NEW_ID if me == "ds" else OLD_ID, "running": True,
                 "policy": my_policy, "data": data, "source": my_source,
-                "looping": my_looping, "health": my_health or "none"}}
+                "looping": my_looping, "health": my_health or "none",
+                "restarts": my_restarts}}
     if sibling:
         out[other] = {"Id": OLD_ID if me == "ds" else NEW_ID,
                       "running": sibling_running,
@@ -366,7 +414,8 @@ def containers(me, sibling=None, sibling_running=True, sibling_restarting=False,
                       "boot_fail": sibling_boot_fail,
                       "health": sibling_health or "none",
                       "up_after": sibling_up_after,
-                      "policy": "always", "data": data,
+                      "policy": sibling_policy, "data": data,
+                      "start_dies": sibling_start_dies,
                       "source": sibling_source}
     if helper:
         out["ds_updater"] = {"Id": HELPER_ID, "running": True,
@@ -450,8 +499,12 @@ def start(me, full=False, lang="en", prep=None, **kw):
     bare = kw.pop("podman", False)
     term_on = kw.pop("term_on", None)
     images = kw.pop("images", ())
+    dark_first = kw.pop("dark_first", None)
+    helper_gone_after = kw.pop("helper_gone_after", None)
+    dark_nth = kw.pop("dark_nth", None)
     daemon = Daemon(containers(me, data=data, **kw), silent=silent,
-                    refuse=refuse,
+                    refuse=refuse, dark_first=dark_first, dark_nth=dark_nth,
+                    helper_gone_after=helper_gone_after,
                     on_stop=(lambda n: on_stop(data, n)) if on_stop else None,
                     term_on=term_on, images=images,
                     during_watch=(lambda: during_watch(data))
@@ -1386,8 +1439,13 @@ r = start("ds", sibling=True, full=True)
 checks["the start of ds says it stopped and kept ds_old"] = (
     r["error"] is None and said(r, "pair_old_stopped"))
 r = start("ds", sibling=True, full=True, refuse={"update"})
-checks["…and where the policy stayed, that a reboot may bring it back"] = (
-    said(r, "pair_old_stopped_policy") and not said(r, "pair_old_stopped"))
+# C4: the policy is left until ds has stayed up, so the start cannot know
+# yet whether the daemon takes it; the sentence says what holds either
+# way, and a refusal after the watch is a log line.
+checks["…and where the policy stays, the same sentence (it says what a "
+       "reboot does then) and a log line after the watch"] = (
+    said(r, "pair_old_stopped") and not said(r, "pair_old_stopped_policy")
+    and "would not set the restart policy of ds_old" in r["out"])
 r = start("ds", sibling=True, full=True, refuse={"stop"})
 checks["…and where the daemon would not stop it, to stop it by hand"] = (
     said(r, "pair_old_running") and not said(r, "pair_old_stopped"))
@@ -2275,11 +2333,13 @@ try:
 finally:
     shutil.rmtree(_d16b, ignore_errors=True)
 _said16 = [m for m in r["told"] if "`ds_old`" in m and "`ds`" in m]
+# C4: ds still stops ds_old at once, but its policy goes to `no` only
+# once ds has stayed up, and this ds loops.
 checks["F16: a refused take-back, then ds's next life on the same data: ds "
-       "sets ds_old to `no` and stops it"] = (
+       "stops ds_old and, looping, leaves its policy and the proof"] = (
     r["error"] is None and r2["error"] is None
-    and ["update", "--restart=no", "ds_old"] in r2["daemon"].calls
-    and r2["daemon"].verbs("stop") != [])
+    and ["update", "--restart=no", "ds_old"] not in r2["daemon"].calls
+    and r2["daemon"].verbs("stop") != [] and LOG in r2["data"])
 checks["F16: …and the refused advice says how to start it after the rename "
        "and set its policy back"] = (
     len(_said16) == 1 and "`docker start ds`" in _said16[0]
@@ -2370,6 +2430,336 @@ checks["C3: helper_running: an image called ds_updater is no running helper"] = 
 checks["C3: every one of those asks with --type container"] = (
     bool(_d.calls) and all(a[0] != "inspect" or "container" in a
                            for a in _d.calls))
+
+# ── C4: the new version proves itself before it disarms <n>_old ─────
+# A reboot in the watch brought both up; ds set ds_old to `no`, stopped
+# it and threw the proof away at once, then died every 20 s with no way
+# back (measured on Docker, `always`). With `unless-stopped` only ds came
+# up and looped. A helper that died while ds ran on left the proof for
+# ever, and a daemon that gave no answer at the first look was never
+# asked again.
+def _at(d, pred):
+    """Index of the first call that `pred` accepts, or None."""
+    for i, a in enumerate(d.calls):
+        if pred(a):
+            return i
+    return None
+
+
+def _stay_ds(a):
+    return STAY in a and a[-1] == "ds"
+
+
+def _off(name):
+    return lambda a: a == ["update", "--restart=no", name]
+
+
+def _handed_back(r):
+    d = r["daemon"]
+    return (r["exit"] == 0 and not r["reached"]
+            and ["start", "ds_old"] in d.calls
+            and safe(lambda: d.c["ds"]["policy"] == "no"
+                     and d.c["ds_old"]["running"]))
+
+
+_dc4 = tempfile.mkdtemp(prefix="c4s4c_")
+try:
+    r1 = start("ds", sibling=True, my_looping=True, full=True,
+               prep=cut_log(), dir=_dc4)
+    r2 = start("ds", sibling=True, sibling_running=False, my_looping=True,
+               my_restarts=1, dir=_dc4)
+    r3 = start("ds", sibling=True, sibling_running=False, my_looping=True,
+               my_restarts=2, dir=_dc4)
+    r4 = start("ds_old", sibling=True, sibling_looping=True, dir=_dc4)
+finally:
+    shutil.rmtree(_dc4, ignore_errors=True)
+checks["C4 s4c: both up after a reboot, ds dies: ds still stops ds_old at "
+       "once, but leaves its restart policy and the proof alone"] = (
+    r1["error"] is None and r1["reached"]
+    and bool(r1["daemon"].verbs("stop", "ds_old"))
+    and not r1["daemon"].verbs("update", "ds_old")
+    and safe(lambda: r1["daemon"].c["ds_old"]["policy"] == "always")
+    and LOG in r1["data"] and "did not stay up" in r1["out"])
+checks["C4 s4c: …and its start says ds_old is stopped and kept"] = (
+    said(r1, "pair_old_stopped"))
+checks["C4 s4c: …its second life (one death) still runs as ds"] = (
+    r2["error"] is None and r2["reached"] and r2["exit"] is None
+    and ["start", "ds_old"] not in r2["daemon"].calls
+    and LOG in r2["data"])
+checks["C4 s4c: …its third life (two deaths) starts ds_old, sets its own "
+       "policy to `no` and exits 0"] = (
+    _handed_back(r3)
+    and safe(lambda: r3["daemon"].c["ds_old"]["policy"] == "always"))
+_d3 = r3["daemon"]
+_st3 = _at(_d3, lambda a: a == ["start", "ds_old"])
+_looks3 = [i for i, a in enumerate(_d3.calls)
+           if _st3 is not None and i > _st3 and a[:1] == ["inspect"]
+           and a[-1] == "ds_old" and "--format" not in a]
+checks["C4 s4c: …the policy goes last, after ds_old was seen running "
+       "twice"] = safe(lambda: len(_looks3) >= 2
+                       and _looks3[-1] < _at(_d3, _off(NEW_ID)))
+checks["C4 s4c: …and ds_old, started, takes the version back"] = (
+    took_back(r4))
+
+_dc4u = tempfile.mkdtemp(prefix="c4s4d_")
+try:
+    r1 = start("ds", sibling=True, sibling_running=False,
+               sibling_policy="unless-stopped", my_policy="unless-stopped",
+               my_looping=True, prep=cut_log(), dir=_dc4u)
+    r2 = start("ds", sibling=True, sibling_running=False,
+               sibling_policy="unless-stopped", my_policy="unless-stopped",
+               my_looping=True, my_restarts=2, dir=_dc4u)
+finally:
+    shutil.rmtree(_dc4u, ignore_errors=True)
+checks["C4 unless-stopped: only ds came up and loops: at two deaths it "
+       "starts ds_old and exits"] = (
+    r1["reached"] and LOG in r1["data"] and _handed_back(r2)
+    and safe(lambda: r2["daemon"].c["ds_old"]["policy"] == "unless-stopped"))
+
+r = start("ds", sibling=True, sibling_running=False, my_restarts=2,
+          refuse={"start"}, prep=cut_log())
+checks["C4: ds_old cannot be started: ds goes on, keeps its policy, one "
+       "log line"] = (
+    r["error"] is None and r["reached"] and r["exit"] is None
+    and not r["daemon"].verbs("update", NEW_ID)
+    and safe(lambda: r["daemon"].c["ds"]["policy"] == "always")
+    and "ds_old" in r["out"] and "would not start" in r["out"])
+r = start("ds", sibling=True, sibling_running=False, my_restarts=2,
+          sibling_start_dies=1, prep=cut_log())
+checks["C4: ds_old starts and dies within the two looks: ds goes on and "
+       "keeps its policy"] = (
+    r["error"] is None and r["reached"] and r["exit"] is None
+    and ["start", "ds_old"] in r["daemon"].calls
+    and not r["daemon"].verbs("update", NEW_ID)
+    and "did not stay running" in r["out"])
+r = start("ds", sibling=True, my_restarts=2, prep=cut_log())
+checks["C4: two deaths and ds_old already running: it is not stopped, ds "
+       "exits"] = (
+    r["exit"] == 0 and not r["reached"]
+    and not r["daemon"].verbs("stop", "ds_old")
+    and ["start", "ds_old"] not in r["daemon"].calls
+    and safe(lambda: r["daemon"].c["ds_old"]["running"]
+             and r["daemon"].c["ds"]["policy"] == "no"))
+r = start("ds", sibling=True, my_restarts=2, sibling_policy="no",
+          prep=cut_log())
+checks["C4: …a running ds_old on `no` gets ds's policy before ds goes to "
+       "`no`: a reboot never leaves neither"] = (
+    r["exit"] == 0
+    and safe(lambda: r["daemon"].c["ds_old"]["policy"] == "always"
+             and r["daemon"].c["ds"]["policy"] == "no"))
+_slept = []
+single_instance.SLEEP = _slept.append
+try:
+    r = start("ds", sibling=True, sibling_running=False, my_restarts=2,
+              refuse={"update"}, prep=cut_log())
+finally:
+    single_instance.SLEEP = lambda s: None
+checks["C4: the daemon refuses ds's own policy: ds exits anyway, after a "
+       "pause of 5 s"] = (
+    r["exit"] == 0 and ["start", "ds_old"] in r["daemon"].calls
+    and 5 in _slept)
+_slept = []
+single_instance.SLEEP = _slept.append
+try:
+    r = start("ds", sibling=True, sibling_running=False, my_restarts=2,
+              prep=cut_log())
+finally:
+    single_instance.SLEEP = lambda s: None
+checks["C4: …and without a refusal no such pause"] = (
+    r["exit"] == 0 and 5 not in _slept)
+r = start("ds", sibling=True, sibling_running=False, my_restarts=2,
+          refuse={"inspect:ds_updater"}, prep=cut_log())
+checks["C4: no answer whether the helper runs: no hand-back"] = (
+    r["error"] is None and r["reached"]
+    and ["start", "ds_old"] not in r["daemon"].calls
+    and not r["daemon"].verbs("update", NEW_ID))
+r = start("ds", sibling=True, sibling_running=False, my_restarts=2,
+          helper=True, prep=cut_log())
+checks["C4: …nor while the helper runs"] = (
+    r["error"] is None and r["reached"]
+    and ["start", "ds_old"] not in r["daemon"].calls)
+r = start("ds", sibling=True, sibling_running=False, my_restarts=2)
+checks["C4: …nor without the proof"] = (
+    r["error"] is None and r["reached"]
+    and ["start", "ds_old"] not in r["daemon"].calls)
+r = start("ds", sibling=True, sibling_running=False, my_restarts=2,
+          sibling_source="/srv/other", prep=cut_log())
+checks["C4: …nor for a ds_old on other data"] = (
+    r["error"] is None and r["reached"]
+    and ["start", "ds_old"] not in r["daemon"].calls)
+r = start("ds", sibling=True, my_restarts=0, prep=cut_log())
+checks["C4: ds started by hand afterwards (count 0): runs and stops "
+       "ds_old, the way out of the rule"] = (
+    r["error"] is None and r["reached"] and r["exit"] is None
+    and bool(r["daemon"].verbs("stop", "ds_old"))
+    and ["start", "ds_old"] not in r["daemon"].calls)
+
+# A good version: ds_old's policy goes to `no` and the proof goes only
+# after ds has stayed up.
+r = start("ds", sibling=True, prep=cut_log())
+_d = r["daemon"]
+checks["C4: a good version: stop first, then the watch of itself, then "
+       "ds_old's policy `no`, and the proof goes"] = (
+    r["error"] is None and LOG not in r["data"] and safe(
+        lambda: _at(_d, lambda a: a[:1] == ["stop"] and a[-1] == "ds_old")
+        < _at(_d, _stay_ds) < _at(_d, _off("ds_old")))
+    and safe(lambda: _d.c["ds_old"]["policy"] == "no")
+    and "settled" in r["out"])
+r = start("ds", sibling=True)
+_d = r["daemon"]
+checks["C4: …also without a proof the policy waits for the watch"] = (
+    r["error"] is None and safe(
+        lambda: _at(_d, _stay_ds) < _at(_d, _off("ds_old")))
+    and safe(lambda: _d.c["ds_old"]["policy"] == "no"))
+r = start("ds", sibling=True, my_looping=True)
+checks["C4: …and a ds that does not stay up leaves ds_old's policy"] = (
+    r["error"] is None and not r["daemon"].verbs("update", "ds_old")
+    and safe(lambda: r["daemon"].c["ds_old"]["policy"] == "always"))
+
+# The helper killed in the watch, ds healthy: ds settles it itself. Then
+# ds is stopped by hand and ds_old started thirty days later: nothing is
+# taken back, nothing refused.
+_dc4h = tempfile.mkdtemp(prefix="c4helper_")
+try:
+    r1 = start("ds", sibling=True, sibling_running=False, helper=True,
+               helper_gone_after=3, prep=cut_log(), dir=_dc4h)
+    r2 = start("ds_old", sibling=True, sibling_running=False, dir=_dc4h)
+finally:
+    shutil.rmtree(_dc4h, ignore_errors=True)
+checks["C4: a helper killed in the watch while ds runs: ds asks on, finds "
+       "it gone and settles the proof itself"] = (
+    r1["error"] is None and r1["reached"] and LOG not in r1["data"]
+    and "settled" in r1["out"])
+checks["C4: …so ds stopped by hand and ds_old started 30 days later: ds "
+       "stays, nothing refused"] = (
+    r2["error"] is None and "ds" in r2["daemon"].c
+    and r2["daemon"].c["ds"]["Id"] == NEW_ID
+    and not r2["daemon"].verbs("rm") and r2["refused"] is None)
+r = start("ds", sibling=True, sibling_running=False, helper=True,
+          prep=cut_log(tail=selfupdate.HELPER_KEPT_LINE + "\n"),
+          helper_gone_after=3)
+checks["C4: …a helper that finished normally: nothing"] = (
+    r["error"] is None and r["reached"] and "settled" not in r["out"]
+    and not [a for a in r["daemon"].calls if STAY in a])
+r = start("ds", sibling=True, sibling_running=False, helper=True,
+          prep=cut_log())
+checks["C4: …a helper that runs on: asked at most 2 x HEALTH_WAIT_MAX, "
+       "then one log line, the proof left to it"] = (
+    r["error"] is None and r["reached"] and LOG in r["data"]
+    and 2 * selfupdate.HEALTH_WAIT_MAX // selfupdate.WATCH_POLL - 3
+    <= len([a for a in r["daemon"].calls if "ds_updater" in a])
+    <= 2 * selfupdate.HEALTH_WAIT_MAX // selfupdate.WATCH_POLL + 3
+    and "still runs" in r["out"])
+
+# No answer at the first look, an answer later: looked at again.
+r = start("ds", sibling=True, dark_first={"ds_old": 1}, prep=cut_log())
+checks["C4: no answer about ds_old at the boot, an answer later: ds_old "
+       "stopped, ds settles"] = (
+    r["error"] is None and r["reached"]
+    and bool(r["daemon"].verbs("stop", "ds_old"))
+    and safe(lambda: r["daemon"].c["ds_old"]["policy"] == "no")
+    and LOG not in r["data"] and "settled" in r["out"])
+r = start("ds", sibling=True, refuse={"inspect:ds_old"}, prep=cut_log())
+checks["C4: …no answer for good: asked until HEALTH_WAIT_MAX + 120 s, one "
+       "log line, nothing touched"] = (
+    r["error"] is None and r["reached"] and LOG in r["data"]
+    and not r["daemon"].verbs("stop")
+    and (selfupdate.HEALTH_WAIT_MAX + 120) // selfupdate.WATCH_POLL - 3
+    <= len([a for a in r["daemon"].calls
+            if a[:1] == ["inspect"] and a[-1] == "ds_old"])
+    <= (selfupdate.HEALTH_WAIT_MAX + 120) // selfupdate.WATCH_POLL + 3
+    and "gave up" in r["out"])
+
+r = start("ds", sibling=True, my_looping=True, full=True,
+          prep=cut_log(age=2000))
+checks["C4: ds stops ds_old after a host that was off longer than the "
+       "helper's longest watch: the start still leaves the proof"] = (
+    r["error"] is None and r["reached"] and LOG in r["data"]
+    and bool(r["daemon"].verbs("stop", "ds_old")))
+r = start("ds", sibling=True, helper=True, helper_gone_after=3,
+          prep=cut_log())
+checks["C4: ds_old running beside ds while the helper watches: nothing at "
+       "the start, and once the helper is gone ds stops it and settles"] = (
+    r["error"] is None and r["reached"]
+    and bool(r["daemon"].verbs("stop", "ds_old"))
+    and safe(lambda: r["daemon"].c["ds_old"]["policy"] == "no")
+    and LOG not in r["data"])
+r = start("ds", sibling=True, sibling_running=False, my_restarts=2,
+          dark_nth={"ds_old": {2}}, prep=cut_log())
+checks["C4: a hand-back whose look at the started ds_old got no answer: "
+       "ds asks again and stops the ds_old that runs now"] = (
+    r["error"] is None and r["reached"] and r["exit"] is None
+    and ["start", "ds_old"] in r["daemon"].calls
+    and bool(r["daemon"].verbs("stop", "ds_old"))
+    and safe(lambda: not r["daemon"].c["ds_old"]["running"]))
+
+# While ds proves itself, no self-update: the next helper begins with
+# `rm -f ds_old`, the only way back. After a settle that ended unhealthy
+# they go again.
+_held = []
+
+
+def _door():
+    """/selfupdate through the real `selfupdate.run`, up to its gates:
+    the first message it sends, or what it would resolve next."""
+    said = []
+    _cfg = types.SimpleNamespace(
+        selfupdate_helper_log=os.path.join(tempfile.gettempdir(),
+                                           "c4-no-such-log"),
+        data_dir=tempfile.gettempdir())
+    ctx = types.SimpleNamespace(config=_cfg, t=lambda k, **kw: f"<{k}>",
+                                send_message=said.append)
+    from update_checker import UpdateChecker as _UCd
+    saved = (_UCd.__dict__["inspect_self"], selfupdate.resolve_target,
+             container_backend._default_backend)
+    _UCd.inspect_self = staticmethod(lambda *a, **k: {
+        "Name": "/ds", "Image": "sha256:" + NEW_ID,
+        "Config": {"Image": "ghcr.io/x/docksentry:latest"}})
+    selfupdate.resolve_target = lambda *a, **k: (None, "<past the gates>")
+    container_backend._default_backend = Daemon({})
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            selfupdate.run(ctx)
+    finally:
+        (_UCd.inspect_self, selfupdate.resolve_target,
+         container_backend._default_backend) = saved
+    return said
+
+
+single_instance.SPAWN = _held.append
+try:
+    r = start("ds", sibling=True, sibling_running=False,
+              prep=cut_log(h0="none"), my_health="unhealthy")
+    _while = _door()
+    _second = start("ds", sibling=True, sibling_running=False,
+                    prep=cut_log())
+    _n_held = len(_held)
+    for _fn in list(_held):
+        with contextlib.redirect_stdout(io.StringIO()):
+            _fn()
+    _after = _door()
+finally:
+    single_instance.SPAWN = lambda fn: fn()
+checks["C4: /selfupdate while ds still proves itself: refused with "
+       "selfupdate_helper_watching"] = (
+    r["reached"] and _while == ["<selfupdate_helper_watching>"])
+checks["C4: …at most one such watch per process"] = _n_held == 1
+checks["C4: …after a watch that ended unhealthy, allowed again"] = (
+    _after == ["<past the gates>"])
+_during = []
+r = start("ds", sibling=True, sibling_running=False, helper=True,
+          helper_gone_after=3, prep=cut_log(),
+          during_watch=lambda data: _during.append(_door()))
+checks["C4: …also while ds watches itself after a helper that died"] = (
+    r["reached"] and _during == [["<selfupdate_helper_watching>"]])
+
+for lang in LANGS:
+    _t4 = json.load(open(os.path.join(APP, "lang", f"{lang}.json"),
+                         encoding="utf-8")).get("pair_old_stopped", "")
+    checks[f"C4 {lang}: pair_old_stopped no longer claims the policy is set "
+           f"or advises a rename: `no` comes later, keep the image"] = (
+        "`no`" in _t4 and "`docker tag`" in _t4 and "`podman tag`" in _t4
+        and "`{old}`" in _t4 and "`{name}`" in _t4)
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

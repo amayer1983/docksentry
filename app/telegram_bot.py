@@ -3478,6 +3478,11 @@ class TelegramBot:
             print("Selfupdate check: skipped — a self-update helper is "
                   "still watching the new version.")
             return False
+        if selfupdate.settling_now():
+            print("Selfupdate check: skipped — this version still watches "
+                  "itself after a self-update whose watch a restart cut "
+                  "off.")
+            return False
         if selfupdate.old_beside_running(
                 getattr(getattr(self, "backend", None), "run", None)
                 or selfupdate._local_run(), config["Name"].lstrip("/")):

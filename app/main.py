@@ -250,6 +250,10 @@ def main():
     pair = single_instance.check(config)
     if pair.get("step_down"):
         sys.exit(0)
+    # I died twice after a cut-off self-update and `<own>_old` runs again
+    # to take the version back: nothing else of mine starts.
+    if pair.get("handed_back"):
+        sys.exit(0)
     # Wire up Docker registry auth before any subprocess that calls
     # `docker pull` — registry / scheduler / etc. all rely on it.
     try:

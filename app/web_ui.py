@@ -3817,10 +3817,19 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # was a log line and "saved" (pre-tag audit of 3.0, P17);
                 # Discord's /selfupdate answered with the same sentence.
                 import selfrestart
+                import selfupdate as _su
                 if selfrestart.selfupdate_watching(
                         config, getattr(bot, "backend", None), checker):
                     print("Web UI selfupdate: not started — a self-update "
                           "helper still watches the new version")
+                    self._send_redirect("/settings?selfupdate=watching")
+                elif _su.settling_now():
+                    # This version still watches itself after a cut-off
+                    # self-update: the next helper would remove
+                    # `<n>_old`, the only way back.
+                    print("Web UI selfupdate: not started — this version "
+                          "still watches itself after a cut-off "
+                          "self-update")
                     self._send_redirect("/settings?selfupdate=watching")
                 elif selfrestart.selfupdate_beside_name(bot, checker):
                     print("Web UI selfupdate: not started — I run as "

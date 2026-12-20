@@ -407,6 +407,11 @@ def run(ctx, target=None, reply_to=None):
               "watches the new version")
         ctx.send_message(ctx.t("selfupdate_helper_watching"))
         return
+    if settling_now():
+        print("Selfupdate: not started — this version still watches "
+              "itself after a self-update whose watch a restart cut off")
+        ctx.send_message(ctx.t("selfupdate_helper_watching"))
+        return
     if old_beside_running(_local_run(), own_name):
         print(f"Selfupdate: not started — I run as {own_name} beside "
               f"{own_name[:-4]}, which runs too")
@@ -1490,6 +1495,18 @@ def helper_running(own_name, run=None):
         return None
     from hostcheck import _gone
     return False if _gone(f"{getattr(r, 'stderr', '') or ''} {said}") else None
+
+
+def settling_now():
+    """True while this version still watches itself after a start beside
+    a cut-off self-update (`single_instance.settling`). The next
+    helper's script begins with `rm -f <n>_old`, and that is the only
+    way back until this version has stayed up."""
+    try:
+        import single_instance
+        return single_instance.settling()
+    except Exception:                                       # noqa: BLE001
+        return False
 
 
 def helper_watching(config, own_name, run=None):

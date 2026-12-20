@@ -490,6 +490,40 @@ _sw, _c, _p, _ = auto_now("gone", WATCH)
 checks["AUTO_SELFUPDATE with no helper left: pulls and swaps as before"] = (
     _sw and _pulled(_c))
 
+# C4: while this version still watches itself after a start beside a
+# cut-off self-update (`single_instance.settling`), the next helper would
+# begin with `rm -f <n>_old`, the only way back. The settle thread held,
+# not run, so the state is the real one of the pair thread.
+import single_instance  # noqa: E402
+
+_held_c4 = []
+
+
+@contextlib.contextmanager
+def _settling():
+    _saved = single_instance.SPAWN
+    single_instance.SPAWN = _held_c4.append
+    try:
+        # A tree from before C4 has no such thread: the doors then go.
+        _begin = getattr(single_instance, "_start_pair_thread", None)
+        if _begin:
+            _begin(lambda: None, settle=True)
+        yield
+    finally:
+        single_instance.SPAWN = _saved
+        for _fn in list(_held_c4):
+            _fn()
+        _held_c4.clear()
+
+
+with _settling():
+    _sw, _c, _p, _ = auto_now("gone", WATCH)
+checks["C4: AUTO_SELFUPDATE while this version still watches itself: no "
+       "pull, no swap, a log line"] = (
+    not _sw and not _pulled(_c) and "watches itself" in _p)
+_sw, _c, _p, _ = auto_now("gone", WATCH)
+checks["C4: …once that watch is over, it goes again"] = _sw and _pulled(_c)
+
 
 def swap_now(helper):
     """The real `selfupdate.swap`, past the gates (the daemon answered
@@ -1053,6 +1087,11 @@ checks["F9 P17: the Web UI button while the helper watches starts "
     _press("runs") == ("/settings?selfupdate=watching", False))
 checks["F9 P17, other way: no helper watching — started, 'saved'"] = (
     _press("gone") == ("/settings?saved=1", True))
+with _settling():
+    _c4press = _press("gone")
+checks["C4: the Web UI button while this version still watches itself "
+       "starts nothing and sends the page to the hint"] = (
+    _c4press == ("/settings?selfupdate=watching", False))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_settings_fields_render as _sfr  # noqa: E402
 
