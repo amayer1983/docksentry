@@ -1150,10 +1150,14 @@ def main():
         if _missing:
             _cli = selfupdate._local_cli()
             _target = self_name or self_id[:12]
+            # The helper's own arguments (alias, fixed address, links)
+            # where its log has them; else the bare command.
+            _args = selfupdate.network_commands(_log_seen)
             boot_announce("\n".join(
                 t("selfupdate_network_missing", network=_net,
                   error=(_why or "?")[:200],
-                  command=f"{_cli} network connect {_net} {_target}")
+                  command=(f"{_cli} {_args[_net]}" if _net in _args
+                           else f"{_cli} network connect {_net} {_target}"))
                 for _net, _why in _missing), reply=True)
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not report the missing networks (non-fatal): {e}")

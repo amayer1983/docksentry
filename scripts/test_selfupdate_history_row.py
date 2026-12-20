@@ -363,6 +363,36 @@ def _saved():
 
 checks["save_history writes my container id into the row"] = safe(_saved)
 
+
+def _saved_nolog():
+    selfupdate.save_history(_Ctx, "ds", "img", "2026-01-01", "2026-01-02",
+                            own_id=NEW_ID, no_helper_log=True)
+    return json.load(open(_Ctx.config.history_file))[-1].get(
+        "helper_log") is False
+
+
+checks["save_history marks a row whose helper gets no data mount"] = safe(
+    _saved_nolog)
+
+
+def _writers_pass_the_mount():
+    import ast
+    n = 0
+    for rel in ("selfupdate.py", "telegram_bot.py"):
+        tree = ast.parse(open(os.path.join(APP, rel), encoding="utf-8").read())
+        for c in ast.walk(tree):
+            if (isinstance(c, ast.Call)
+                    and getattr(c.func, "attr", getattr(c.func, "id", ""))
+                    == "save_history"):
+                n += 1
+                if not any(k.arg == "no_helper_log" for k in c.keywords):
+                    return False
+    return n == 3
+
+
+checks["every writer of the row says whether the helper has a data mount"] = (
+    safe(_writers_pass_the_mount))
+
 def _writers_pass_the_id():
     import ast
     n = 0
@@ -380,6 +410,52 @@ def _writers_pass_the_id():
 
 checks["every writer of the row (both /selfupdate doors, the automatic "
        "one) passes my id"] = safe(_writers_pass_the_id)
+
+# V: the helper watched, the new container did not stay up, the old one is
+# back (me, with my id in the row). A verdict with no note (it could not be
+# written) is a rollback: no "did not happen", no loud sentence.
+VERDICT = (f"ds\n{selfupdate.HELPER_WATCH_LINE}\n"
+           f"{selfupdate.HELPER_H0_LINE} healthy\n{'f' * 64}\n"
+           f"{selfupdate.HELPER_NOT_UP_LINE} (unhealthy) — reverting to the "
+           "previous one\n")
+r = run("V1", [w(LOG, VERDICT), ver(V), hist(row(V, "?", NEW_ID))])
+checks["V1: a verdict log without a note: the row says rolled back, not "
+       "'did not happen'"] = (
+    r["error"] is None and hrow(r)["success"] is False
+    and hrow(r)["detail"].endswith("— rolled back")
+    and "did not happen" not in hrow(r)["detail"])
+checks["V1: …and no sentence says the swap never took place"] = (
+    not hear(r, NOT_HAPPENED))
+r = run("V2", [ver(V), hist(row(V, "?", NEW_ID) | {"helper_log": False})])
+checks["V2: a helper that had no data mount (no log at all): the row is not "
+       "turned into 'did not happen'"] = (
+    hrow(r)["success"] is True and hrow(r)["detail"].endswith("→ ?)")
+    and not hear(r, NOT_HAPPENED))
+r = run("V3", [ver(V), hist(row(V, "?", NEW_ID))])
+checks["V3: …but a row without that mark and no helper still is (control)"] = (
+    hrow(r)["success"] is False and "did not happen" in hrow(r)["detail"])
+
+
+def _unknown_self():
+    out = []
+    for log in ("Selfupdate recreate failed — rolling back", "", VERDICT):
+        p2 = os.path.join(tempfile.mkdtemp(prefix="c5own-"), "h.json")
+        json.dump([row(V, "?", "a" * 64)], open(p2, "w"))
+        res = selfupdate.settle_history_row(
+            p2, V, own_name="", own_id="", helper_runs=lambda: False,
+            log_text=log)
+        h = json.load(open(p2))[0]
+        out.append(res == "open" and h["detail"].endswith("→ ?)")
+                   and h["success"] is True)
+    # a row from before the rows had an id is still the last row, as before
+    p3 = os.path.join(tempfile.mkdtemp(prefix="c5own-"), "h.json")
+    json.dump([row(V, "?")], open(p3, "w"))
+    out.append(selfupdate.settle_history_row(p3, V) == "filled")
+    return all(out)
+
+
+checks["U: my name and id unknown: a row that has an id is left open, "
+       "whatever the log says"] = safe(_unknown_self)
 
 # The text: one new key, all languages.
 langs = sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))

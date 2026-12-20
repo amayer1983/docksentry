@@ -1110,7 +1110,7 @@
   "selfupdate_not_confirmed": "⚠️ تعذّر تأكيد التحديث الذاتي: لم يستجب تشغيل الحاوية المساعدة خلال {seconds} ثانية. يواصل Docksentry العمل بالإصدار الحالي في الوقت الحالي، ويمكن بدء التحديثات من جديد. إذا بدأت الحاوية المساعدة في النهاية، فسيُعاد تشغيل Docksentry قريبًا.",
   "selfupdate_stopped_instead": "❌ لم يحدث التحديث الذاتي: يجري إيقاف Docksentry، ولم تبدأ الحاوية المساعدة. تبقى الحاوية على الإصدار الحالي.",
   "selfupdate_not_happened_start": "❌ لم يحدث التحديث الذاتي: لم يتم تبديل الحاوية، وما زلت أعمل بالإصدار v{version}. يمكن بدء التحديثات من جديد.",
-  "selfupdate_network_missing": "⚠️ تمّ التحديث الذاتي، لكن الحاوية الجديدة ليست في الشبكة `{network}`: {error}. أضفها بالأمر `{command}`.",
+  "selfupdate_network_missing": "⚠️ الحاوية الجديدة ليست في الشبكة `{network}`: {error}. أضفها بالأمر `{command}`.",
   "selfupdate_refused_stopping": "❌ لم يبدأ التحديث الذاتي: يجري إيقاف Docksentry. ابدأه مجدداً عندما يعمل Docksentry من جديد.",
   "notify_updates_title": "يتوفر {count} تحديث لـ Docker",
   "notify_updates_intro": "عثر Docksentry على تحديثات لـ:",

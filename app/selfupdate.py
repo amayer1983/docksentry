@@ -484,7 +484,8 @@ def run(ctx, target=None, reply_to=None):
                                      old=current_image, new=own_image))
             save_history(ctx, own_name, own_image,
                          old_created, new_created,
-                         own_id=config.get("Id") or "")
+                         own_id=config.get("Id") or "",
+                 no_helper_log=no_data_mount(ctx, config))
             swap(ctx, config, own_name, own_image, reply_to=reply_to)
             return
         # Up to date for the CURRENT image tag. But if the user ran a
@@ -531,7 +532,8 @@ def run(ctx, target=None, reply_to=None):
     # Record in history BEFORE _do_selfupdate kills us — otherwise the
     # entry never gets written (#13).
     save_history(ctx, own_name, own_image, old_created, new_created,
-                 own_id=config.get("Id") or "")
+                 own_id=config.get("Id") or "",
+                 no_helper_log=no_data_mount(ctx, config))
     swap(ctx, config, own_name, own_image, reply_to=reply_to)
 
 
@@ -675,7 +677,7 @@ def not_backwards_line(image, older):
 
 
 def save_history(ctx, container_name, image, old_created, new_created,
-                 own_id=""):
+                 own_id="", no_helper_log=False):
     """Record a Docksentry self-update in update_history.json so it
     shows up in /history and the Web UI history page alongside
     regular container updates. Reported missing by @famewolf in #13.
@@ -697,7 +699,10 @@ def save_history(ctx, container_name, image, old_created, new_created,
 
     `own_id` is the id of the container that writes the row. A start
     that finds its own id in a row still open knows it is the version
-    that wrote it, so the swap did not happen (`fill_in_version`)."""
+    that wrote it, so the swap did not happen (`fill_in_version`).
+    `no_helper_log`: the helper gets no data directory (none is mounted
+    at ours), so nothing it did will be in a log; a start that finds no
+    helper then does not read that as a swap that did not happen."""
     from datetime import datetime as _dt
     from version import VERSION as _CUR_VERSION
     entry = {
@@ -709,6 +714,8 @@ def save_history(ctx, container_name, image, old_created, new_created,
     }
     if own_id:
         entry["container_id"] = str(own_id)
+    if no_helper_log:
+        entry["helper_log"] = False
     try:
         # The one writer of the history, under its lock and its cap.
         from container_store import append_history
@@ -1169,6 +1176,19 @@ def helper_log_failed(text):
         text or "")
 
 
+def helper_verdict_rolled_back(text):
+    """Whether the helper's log, after its watch line, carries the
+    verdict that the new container did not stay up (or that the daemon
+    did not answer while it was checked): both end in the old container
+    started again."""
+    text = text or ""
+    at = text.rfind(HELPER_WATCH_LINE)
+    if at < 0:
+        return False
+    tail = text[at:]
+    return HELPER_NOT_UP_LINE in tail or HELPER_NOANSWER_LINE in tail
+
+
 def settle_history_row(path, version, own_name="", own_id="",
                        helper_runs=None, log_text=""):
     """What a start does with the history row the self-update wrote as
@@ -1181,6 +1201,9 @@ def settle_history_row(path, version, own_name="", own_id="",
       version that wrote it, and either the helper's log says the swap
       failed or the daemon says no helper runs: the swap did not happen.
       The row is marked failed, in `_forget_records`' words.
+    - `"rolled_back"`: the helper's log has the verdict that the new
+      container did not stay up: marked failed, " — rolled back" (no
+      note needed; the note and this say the same).
     - `"open"`: the row carries my id but the helper still runs, or the
       daemon gave no answer about it (`helper_runs()` is not False): the
       swap may be about to happen, and the row stays as it is.
@@ -1221,7 +1244,16 @@ def settle_history_row(path, version, own_name="", own_id="",
         outcome = "filled"
         rid = row.get("container_id")
         mine = bool(own_id and rid and _same_id(rid, own_id))
-        if helper_log_failed(log_text) and (mine or not rid):
+        if rid and not own_id:
+            # The row names a container and I do not know which one I
+            # am (the daemon did not answer): nothing is known, nothing
+            # is written.
+            return "open"
+        if helper_verdict_rolled_back(log_text) and (mine or not rid):
+            # The new container ran and the helper took it back: a
+            # rollback, whatever the note says or whether there is one.
+            outcome = "rolled_back"
+        elif helper_log_failed(log_text) and (mine or not rid):
             # The helper's own words that the swap failed: they say it
             # for a row from before the rows had an id too.
             outcome = "not_happened"
@@ -1232,9 +1264,17 @@ def settle_history_row(path, version, own_name="", own_id="",
                 runs = None
             if runs is not False:
                 return "open"
+            if row.get("helper_log") is False and not (log_text or "").strip():
+                # The helper had no data directory to write to: no log
+                # says what it did, and it is gone. Not known that the
+                # swap did not happen; the row stays as it is.
+                return "open"
             outcome = "not_happened"
         if outcome == "not_happened":
             _mark_not_happened(row)
+        elif outcome == "rolled_back":
+            row["success"] = False
+            row["detail"] = detail + " — rolled back"
         else:
             row["detail"] = detail[:-len("?)")] + f"v{version})"
         atomic_write_json(path, history[-HISTORY_KEEP:], indent=2)
@@ -1601,6 +1641,27 @@ HELPER_NOANSWER_LINE = ("Selfupdate: the daemon did not answer while the "
 #: the new version says it (`network_lines`).
 HELPER_NETWORK_LINE = ("Selfupdate: the new container could not be "
                        "connected to the network")
+
+
+#: …and the line after it with the arguments the helper used for that
+#: `network connect` (aliases, addresses, links), followed by
+#: ` <network>: <arguments>`: the command the new version names has them.
+HELPER_NETWORK_CMD_LINE = ("Selfupdate: the arguments of the network "
+                           "connect that failed for")
+
+
+def network_commands(text):
+    """`{network: arguments}` from `HELPER_NETWORK_CMD_LINE`: what the
+    helper passed to `docker network connect`, ready to paste after the
+    CLI name."""
+    out = {}
+    for ln in (text or "").splitlines():
+        if ln.startswith(HELPER_NETWORK_CMD_LINE + " "):
+            net, sep, args = ln[len(HELPER_NETWORK_CMD_LINE) + 1:].partition(
+                ": ")
+            if sep and net and args.strip():
+                out[net] = args.strip()
+    return out
 
 
 def network_lines(text):
@@ -2552,8 +2613,11 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     _line_q = shlex.quote(HELPER_NETWORK_LINE)
     _connect = "".join(
         f"nc=$(docker {' '.join(shlex.quote(a) for a in args)} 2>&1) || "
-        f"printf '%s %s: %s\\n' {_line_q} {shlex.quote(net)} "
+        f"{{ printf '%s %s: %s\\n' {_line_q} {shlex.quote(net)} "
         f"\"$(printf %s \"$nc\" | tr '\\n' ' ')\"; "
+        f"printf '%s %s: %s\\n' {shlex.quote(HELPER_NETWORK_CMD_LINE)} "
+        f"{shlex.quote(net)} "
+        f"{shlex.quote(' '.join(shlex.quote(a) for a in args))}; }}; "
         for net, args in (connects or ()))
     rollback = (
         f"docker rm -f {qname} 2>/dev/null; "
@@ -2649,6 +2713,14 @@ def host_docker_socket(config):
         if m.get("Destination") in ("/var/run/docker.sock", "/run/docker.sock") and m.get("Source"):
             return m["Source"]
     return "/var/run/docker.sock"
+
+
+def no_data_mount(ctx, inspect_config):
+    """True where nothing is mounted at our data directory: the helper
+    gets no place for its log then (`save_history`'s `no_helper_log`).
+    A context with no data directory counts as none."""
+    return not host_mount_source(
+        inspect_config, getattr(ctx.config, "data_dir", "") or "")
 
 
 def host_mount_source(inspect_config, dest):

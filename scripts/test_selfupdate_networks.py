@@ -256,6 +256,27 @@ checks["…the same without a helper: said once, and the log is taken as "
 r = start("ds", full=True, helper=True, prep=log_of(NEW_ID))
 checks["no network line, nothing said"] = not said(r)
 
+# the command keeps what the helper had (alias, fixed address)
+ARGS = ["network", "connect", "--alias", "web", "--ip", "10.0.0.5",
+        "backend", "ds"]
+CMDLINE = (f"{selfupdate.HELPER_NETWORK_CMD_LINE} backend: "
+           + " ".join(ARGS))
+r = start("ds", full=True, helper=True,
+          prep=log_of(NEW_ID, LINE, CMDLINE))
+checks["the command in the sentence carries the helper's own arguments"] = (
+    len(said(r)) == 1 and "network connect --alias web --ip 10.0.0.5 "
+    "backend ds" in said(r)[0])
+_sc = selfupdate.build_script(
+    "ds", "--name ds", "img", connects=[("backend", ARGS)])
+checks["the helper's script logs those arguments next to the failed connect"] = (
+    selfupdate.HELPER_NETWORK_CMD_LINE in _sc and "--alias web" in _sc
+    and selfupdate.network_commands(
+        CMDLINE + "\n") == {"backend": " ".join(ARGS)})
+checks["the sentence does not claim the self-update went through (it is "
+       "said before the verdict)"] = (
+    "went through" not in _en["selfupdate_network_missing"]
+    and "ist durch" not in _de["selfupdate_network_missing"])
+
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'✅' if v else '❌'} {k}")
