@@ -50,7 +50,8 @@ So the start looks at its own pair first, before anything else runs:
   later can still go back.
 - I am `<n>`, the proof of a cut-off watch of me is open, no helper runs
   (the daemon says so), I have died twice in this life (RestartCount 2
-  or more; a daemon start sets it to 0) and `<n>_old` is there on my
+  or more; a daemon start sets it to 0; a `/restart` raises it too and
+  is taken off, `_asked_deaths`) and `<n>_old` is there on my
   data: I hand back (`_hand_back`). `<n>_old` is started if it does not
   run, seen running twice over about 3 s, then my own policy goes to
   `no` and I exit 0. `<n>_old` finds a `<n>` that is not up, with proof,
@@ -88,6 +89,10 @@ import types
 #: The note a stepped-down `<n>_old` leaves for `<n>`, in the data
 #: directory: the only thing it writes there.
 NOTE_NAME = "pair_stepped_down.json"
+
+#: My starts while the proof of a cut-off watch of me is open: which one
+#: came after a `/restart` (`_asked_deaths`).
+ASKED_NAME = "pair_asked_restarts.json"
 
 #: How old a note may be and still be said at the start of `<n>`.
 NOTE_TRUST_SECONDS = 24 * 3600
@@ -409,9 +414,11 @@ def _as_new(config, run, me, mine, same_data, watching, clock,
     # The proof of a cut-off watch of me (`selfupdate.cut_off_watch`).
     proof = selfupdate.same_container(selfupdate.cut_off_watch(config),
                                       my_id)
+    asked = _asked_deaths(config, me) if (proof and not thread) else 0
     if (not thread and proof and other and same_data(other)
-            and _restarts(me) >= 2):
-        handed = _hand_back(config, run, mine, old, other, me)
+            and _restarts(me) - asked >= 2):
+        handed = _hand_back(config, run, mine, old, other, me,
+                            _restarts(me) - asked)
         if handed:
             return handed
         # Not handed back: what `<n>_old` is now, which my start may
@@ -633,15 +640,75 @@ def _watch_on(config, run, me, mine, same_data, watching, clock):
 
 def _restarts(ins):
     """RestartCount of an inspect dict (top level on Docker and Podman);
-    0 where it cannot be read. 0 again after every daemon start, so 2 is
-    two deaths in this life (measured for the beta.3 plan)."""
+    0 where it cannot be read. 0 again after every daemon start (measured
+    for the beta.3 plan). It counts every exit the restart policy answered,
+    `/restart` too (`_asked_deaths`)."""
     try:
         return int((ins or {}).get("RestartCount") or 0)
     except (TypeError, ValueError):
         return 0
 
 
-def _hand_back(config, run, mine, old, other, me):
+def asked_path(config):
+    return os.path.join(getattr(config, "data_dir", "") or ".", ASKED_NAME)
+
+
+def _asked_deaths(config, me):
+    """How many of my exits in this daemon life were a restart somebody
+    asked for. `/restart` leaves its marker (`selfrestart.record_request`)
+    and then ends me with my own SIGTERM; the restart policy brings me
+    back and RestartCount goes up as for a death (measured on Docker
+    29.5.3 and 29.10.2: a container on `always` or `unless-stopped` that
+    SIGTERMs itself and exits 0).
+    Every start with an open proof writes down its RestartCount and the
+    marker it found there, if that is younger than an hour, as `main`
+    reads it, and no earlier start of mine counted it already: a life
+    that died before `main` read it leaves it lying. Entries at or above
+    my count are from an earlier daemon life and go. 0 where nothing can
+    be read: then every exit counts, as before. Never raises."""
+    try:
+        my_id = me.get("Id") or ""
+        count = _restarts(me)
+        try:
+            with open(asked_path(config), encoding="utf-8") as f:
+                kept = json.load(f)
+        except (OSError, ValueError):
+            kept = {}
+        lives = {}
+        if isinstance(kept, dict) and kept.get("id") == my_id:
+            for k, v in (kept.get("lives") or {}).items():
+                try:
+                    if int(k) < count:
+                        lives[str(int(k))] = v
+                except (TypeError, ValueError):
+                    pass
+        ts = None
+        try:
+            with open(getattr(config, "restart_request_file", ""),
+                      encoding="utf-8") as f:
+                ts = float((json.load(f) or {}).get("ts") or 0) or None
+        except (OSError, ValueError, TypeError, AttributeError):
+            ts = None
+        if ts is not None and (time.time() - ts >= 3600
+                               or ts in lives.values()):
+            ts = None
+        lives[str(count)] = ts
+        try:
+            from container_store import atomic_write_json
+            atomic_write_json(asked_path(config),
+                              {"id": my_id, "lives": lives})
+        except Exception as e:                              # noqa: BLE001
+            print(f"Single-instance check: could not write down this "
+                  f"start (non-fatal): {e}")
+        return sum(1 for k, v in lives.items()
+                   if v is not None and 1 <= int(k) <= count)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: could not tell asked restarts "
+              f"from deaths (non-fatal): {e}")
+        return 0
+
+
+def _hand_back(config, run, mine, old, other, me, count=None):
     """I am `<n>`, the proof of a cut-off watch of me is open and I died
     twice in this life: give `<n>_old` the way back. Only where the
     daemon says no helper runs (no answer is not "no"). `<n>_old` is
@@ -652,10 +719,12 @@ def _hand_back(config, run, mine, old, other, me):
     is `no` by then. A `<n>_old` on `no` gets mine first, or a reboot
     would bring up neither. The result for the caller to exit 0 on, or
     None to go on as before, my policy as it was: no Docksentry at all
-    would be worse than one that loops. Never raises."""
+    would be worse than one that loops. `count`: my deaths, the
+    restarts somebody asked for taken off. Never raises."""
     import selfupdate
     my_id = me.get("Id")
-    count = _restarts(me)
+    if count is None:
+        count = _restarts(me)
     try:
         helper = selfupdate.helper_running(mine, run)
         if helper is not False:

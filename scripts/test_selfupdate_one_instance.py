@@ -2594,6 +2594,140 @@ checks["C4: ds started by hand afterwards (count 0): runs and stops "
     and bool(r["daemon"].verbs("stop", "ds_old"))
     and ["start", "ds_old"] not in r["daemon"].calls)
 
+
+def restart_asked(age=0, ts=None):
+    """The marker `/restart` leaves before its own SIGTERM
+    (`selfrestart.record_request`)."""
+    def prep(data):
+        with open(os.path.join(data, "restart_request.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"ts": ts if ts is not None else time.time() - age,
+                       "by": "telegram"}, f)
+    return prep
+
+
+def _not_handed(r):
+    d = r["daemon"]
+    return (r["error"] is None and r["reached"] and r["exit"] is None
+            and ["start", "ds_old"] not in d.calls
+            and not d.verbs("update", NEW_ID)
+            and safe(lambda: d.c["ds"]["policy"] == "always"))
+
+
+# `/restart` is Docksentry's own SIGTERM, and the restart policy brings it
+# back: RestartCount goes up as for a death (measured on Docker 29.5.3 and
+# 29.10.2: a container on `always` or `unless-stopped` that SIGTERMs
+# itself and exits 0 went 1, 2, 3...).
+# Two of them while ds still proved itself handed a good version back.
+# The settle is held here: still running, as for 30 s up to 900 s.
+_held_r = []
+single_instance.SPAWN = _held_r.append
+_dr = tempfile.mkdtemp(prefix="c4rs_")
+_drb = tempfile.mkdtemp(prefix="c4rb_")
+try:
+    r1 = start("ds", sibling=True, full=True, prep=cut_log(h0="healthy"),
+               dir=_dr)
+    r2 = start("ds", sibling=True, sibling_running=False, my_restarts=1,
+               full=True, prep=restart_asked(), dir=_dr)
+    r3 = start("ds", sibling=True, sibling_running=False, my_restarts=2,
+               full=True, prep=restart_asked(), dir=_dr)
+    r4 = start("ds", sibling=True, sibling_running=False, my_restarts=3,
+               full=True, dir=_dr)
+    r5 = start("ds", sibling=True, sibling_running=False, my_restarts=4,
+               full=True, dir=_dr)
+    # The same two restarts, then a reboot: RestartCount starts at 0
+    # again, and two deaths in the new daemon life are two deaths, also
+    # where the life between them wrote nothing down (the daemon gave
+    # no answer at its start).
+    b = [start("ds", sibling=True, full=True, prep=cut_log(h0="healthy"),
+               dir=_drb)]
+    b.append(start("ds", sibling=True, sibling_running=False, my_restarts=1,
+                   full=True, prep=restart_asked(), dir=_drb))
+    b.append(start("ds", sibling=True, sibling_running=False, my_restarts=2,
+                   full=True, prep=restart_asked(), dir=_drb))
+    b.append(start("ds", sibling=True, full=True, dir=_drb))
+    b.append(start("ds", sibling=True, sibling_running=False, my_restarts=2,
+                   full=True, dir=_drb))
+finally:
+    single_instance.SPAWN = lambda fn: fn()
+    single_instance._PAIR["on"] = False
+    single_instance._SETTLING.clear()
+    shutil.rmtree(_dr, ignore_errors=True)
+    shutil.rmtree(_drb, ignore_errors=True)
+checks["C4 /restart: two of them while ds still proves itself are no two "
+       "deaths: ds runs on, ds_old stays stopped, the proof stays"] = (
+    r1["reached"] and _not_handed(r2) and _not_handed(r3)
+    and LOG in r3["data"])
+checks["C4 /restart: …a death after them counts, one is not two"] = (
+    _not_handed(r4))
+checks["C4 /restart: …and the second death hands back"] = _handed_back(r5)
+checks["C4 /restart: …after a reboot the restarts before it no longer "
+       "count: two deaths in the new daemon life hand back"] = (
+    _not_handed(b[2]) and b[3]["reached"] and _handed_back(b[4]))
+
+# A version that dies before the start reads the marker leaves it lying:
+# it counts for one life only.
+_dl = tempfile.mkdtemp(prefix="c4rl_")
+try:
+    r1 = start("ds", sibling=True, sibling_running=False, my_looping=True,
+               prep=cut_log(), dir=_dl)
+    r2 = start("ds", sibling=True, sibling_running=False, my_looping=True,
+               my_restarts=1, prep=restart_asked(age=60), dir=_dl)
+    r3 = start("ds", sibling=True, sibling_running=False, my_looping=True,
+               my_restarts=2, dir=_dl)
+    r4 = start("ds", sibling=True, sibling_running=False, my_looping=True,
+               my_restarts=3, dir=_dl)
+finally:
+    shutil.rmtree(_dl, ignore_errors=True)
+checks["C4 /restart: a marker no start read counts once: the deaths after "
+       "it are deaths"] = (
+    "restart_request.json" in r3["before"]
+    and _not_handed(r3) and _handed_back(r4))
+_ds = tempfile.mkdtemp(prefix="c4rx_")
+try:
+    r1 = start("ds", sibling=True, sibling_running=False, my_looping=True,
+               prep=cut_log(), dir=_ds)
+    r2 = start("ds", sibling=True, sibling_running=False, my_looping=True,
+               my_restarts=1, full=True, prep=restart_asked(age=7200),
+               dir=_ds)
+    r3 = start("ds", sibling=True, sibling_running=False, my_looping=True,
+               my_restarts=2, dir=_ds)
+finally:
+    shutil.rmtree(_ds, ignore_errors=True)
+checks["C4 /restart: …and a marker older than an hour is no restart "
+       "asked for"] = _handed_back(r3)
+# A `/restart` the daemon's own restart cut across: the first start of
+# the new daemon life (count 0) finds the marker, and no death went with it.
+_d0 = tempfile.mkdtemp(prefix="c4r0_")
+try:
+    r1 = start("ds", sibling=True, my_looping=True, full=True,
+               prep=(cut_log(), restart_asked()), dir=_d0)
+    r2 = start("ds", sibling=True, sibling_running=False, my_looping=True,
+               my_restarts=1, dir=_d0)
+    r3 = start("ds", sibling=True, sibling_running=False, my_looping=True,
+               my_restarts=2, dir=_d0)
+finally:
+    shutil.rmtree(_d0, ignore_errors=True)
+checks["C4 /restart: …and one found at count 0 takes no death off"] = (
+    r1["reached"] and _not_handed(r2) and _handed_back(r3))
+
+r = start("ds", sibling=True, sibling_restarting=True, my_restarts=2,
+          prep=cut_log())
+checks["C4: ds_old reads running and restarting together in the looks: no "
+       "hand-back, ds keeps its policy"] = (
+    r["error"] is None and r["reached"] and r["exit"] is None
+    and not r["daemon"].verbs("update", NEW_ID)
+    and safe(lambda: r["daemon"].c["ds"]["policy"] == "always")
+    and "did not stay running" in r["out"])
+r = start("ds", sibling=True, sibling_running=False, helper=True,
+          helper_gone_after=3, my_restarts=2, prep=cut_log())
+checks["C4: the helper dies in the watch of a ds that died twice before: "
+       "the pair thread does not hand back while the whole start runs"] = (
+    r["error"] is None and r["reached"] and r["exit"] is None
+    and ["start", "ds_old"] not in r["daemon"].calls
+    and not r["daemon"].verbs("update", NEW_ID)
+    and safe(lambda: r["daemon"].c["ds"]["policy"] == "always"))
+
 # A good version: ds_old's policy goes to `no` and the proof goes only
 # after ds has stayed up.
 r = start("ds", sibling=True, prep=cut_log())
