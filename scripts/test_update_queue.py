@@ -824,6 +824,34 @@ checks["engine: a say that raises after an entry leaves the lock free"] = (
     and not e._update_lock.locked()
     and e._queued_selfupdate == ("2.9.0",))
 
+# …and where the swap is already under way while the entry runs (the flag
+# is up when it ends), the entry is given back first (its `after` has run)
+# and only then is the queue named: a say that raises there must not take
+# the release with it.
+e = engine()
+for k in ("first", "second"):
+    e.enqueue_update(k)
+_afters = []
+_raised = []
+
+
+def _runs_then_swaps(key):
+    if key == "first":
+        e._queued_selfupdate = ("2.9.0",)
+        e._swap_in_flight = True
+
+
+_fn2 = getattr(e, "drain_queue", None)
+try:
+    if _fn2 is not None:
+        _fn2(_runs_then_swaps, group_of=lambda k: None, say=_say_breaks,
+             after=lambda: _afters.append("after"))
+except RuntimeError as _e:
+    _raised.append(str(_e))
+checks["engine: a swap that is up when an entry ends: the entry is given "
+       "back (its after has run) before the queue is named"] = (
+    _fn2 is not None and _raised == ["send broke"] and _afters == ["after"])
+
 # An entry that raises is given back inside the handler, so `after`
 # still sees the crash: `selfupdate.run_queued` cancels a queued
 # self-update after one instead of restarting on top of it.

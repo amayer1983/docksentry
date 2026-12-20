@@ -8457,27 +8457,11 @@ GUARDED = [
      '            ctx._queued_selfupdate = None',
      'test_parallel_hosts.py'),
 
-    ('…while the queue behind it waits instead of being dropped',
-     'app/update_engine.py',
-     '                if self.update_claimed:\n'
-     '                    # Another host is still updating (P1).',
-     '                if False:\n'
-     '                    # Another host is still updating (P1).',
-     'test_parallel_hosts.py'),
 
     # P1 review: a drainer that had handed one self-update on skipped the
     # "another host is busy" look for the rest of its run, and dropped
     # its queue as "restarts now" for a second self-update that was only
     # waiting (measured on 0351e8f). The mutation puts the old gate back.
-    ('…also for a second self-update queued after the drainer handed one on',
-     'app/update_engine.py',
-     '            if (self._queued_selfupdate\n'
-     '                    and not getattr(self, "_swap_in_flight", False)):\n'
-     '                if not handed_on:\n',
-     '            if (not handed_on and self._queued_selfupdate\n'
-     '                    and not getattr(self, "_swap_in_flight", False)):\n'
-     '                if not handed_on:\n',
-     'test_parallel_hosts.py'),
 
     # P1 review: a crash on one host while another still updated left
     # the queued self-update waiting, and the other host's ordinary

@@ -1597,20 +1597,16 @@ class UpdateEngine:
                     if self.claim_update():
                         self.release_update(after=after, kick=False)
                         continue
-                # Asked on every turn, not only before the first hand-on:
-                # a second self-update queued later in the same run
-                # waits for another host just the same, and the queue
-                # was dropped under "restarts now" for it (P1 review,
-                # measured).
-                if self.update_claimed:
-                    # Another host is still updating (P1). The self-update
-                    # waits for it and then takes every host; so does
-                    # this queue, which stays as it is. That host's
-                    # release starts the self-update and kicks the
-                    # drainers again. Dropped here, the queue was named
-                    # "a self-update restarts first" for a self-update
-                    # that had not even run.
-                    return
+                # Another host still updating (P1) is no reason to do
+                # anything here: the self-update waits for it and then
+                # takes every host, and `claim_update` below refuses this
+                # queue's next entry while it waits, so the queue stays as
+                # it is; that host's release starts the self-update and
+                # kicks the drainers again. Until C8 a waiting self-update
+                # dropped the queue as "restarts now", and a check here
+                # (`update_claimed`) held that back; the drop is gone, the
+                # claim refusal is the one rule (measured with the
+                # parallel-hosts procedure on both).
             if self._drop_for_selfupdate(say):
                 return
             # A failed container takes its group-mates with it: the group
