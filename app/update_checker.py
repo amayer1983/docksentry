@@ -539,7 +539,8 @@ def _own_by_mounts(candidates, points):
     Docker 29.5.3); what still differs are the container's own mounts.
     A candidate fits when every destination of its mounts is a mount
     point of mine, when it has a mount at every one of my mount points
-    where any of the candidates has one, and when a volume's name is the
+    where any of the candidates has one or where my mountinfo shows a
+    volume, and when a volume's name is the
     one in the path my mountinfo shows for that point."""
     def where(dest):
         if dest in points:
@@ -560,7 +561,12 @@ def _own_by_mounts(candidates, points):
                 break
             mine[p] = m
         mapped.append((c, mine))
-    used = set()
+    # A volume in my mountinfo (a root that ends in /volumes/<x>/_data) is
+    # a mount of my own container, so the one that is me has a mount
+    # there, even where no other candidate has one: a mount-less network
+    # owner must not fit just because the others fell out.
+    used = {p for p, root in points.items()
+            if re.search(r"/volumes/[^/]+/_data$", root)}
     for _, mine in mapped:
         if mine:
             used.update(mine)
@@ -3041,7 +3047,8 @@ class UpdateChecker:
            options can hold the storage driver's own 64-hex ids. Taken
            when the daemon confirms it and no running container has
            joined its network (`network_mode: container:<it>`), directly
-           or through another joiner.
+           or through another joiner, and none joins a container that no
+           longer runs (such a one may be in any network, mine included).
            Docker gives a container that joins another one's network the
            owner's /etc/hostname, kernel hostname, $HOSTNAME and
            Config.Hostname (measured on Docker 29.5.3), so none of these
@@ -3152,7 +3159,19 @@ class UpdateChecker:
             # joins `mid`, which joins `cid`, cid's /etc/hostname, but
             # writes container:<mid> as its NetworkMode (measured on
             # Docker 29.10.2).
-            group, joiners = {cid}, []
+            # A joiner whose NetworkMode names a container that no longer
+            # runs (the middle of a chain stopped, or removed and run again
+            # under a new id) keeps running in that network, and mountinfo
+            # still names the owner (measured on Docker 29.5.3). Nothing
+            # says whose network that is, so it counts as one of the group:
+            # without it a mount-less owner fits and I take it for myself.
+            def runs(ref):
+                return any(ref in (x[0], x[1].lstrip("/")) or (
+                    len(ref) >= 12 and x[0].startswith(ref)) for x in rows)
+            strays = [x[0] for x in rows
+                      if x[0] != cid and x[2].startswith("container:")
+                      and not runs(x[2][len("container:"):])]
+            group, joiners = {cid, *strays}, list(strays)
             while True:
                 refs = set()
                 for x in rows:
@@ -3174,7 +3193,10 @@ class UpdateChecker:
             if got is None:
                 return "", True, False
             if not got:
-                unknown_among(1 + len(joiners), f"the network of {cid[:12]}")
+                unknown_among(1 + len(joiners), f"the network of {cid[:12]}"
+                              + (f" ({len(strays)} of them joined a "
+                                 f"container that no longer runs)"
+                                 if strays else ""))
                 return "", True, not unanswered
             return got, False, True
 

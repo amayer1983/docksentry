@@ -20514,9 +20514,9 @@ GUARDED = [
 
     ("a shared network nothing tells apart leaves no $HOSTNAME fallback",
      "app/update_checker.py",
-     "                unknown_among(1 + len(joiners), f\"the network of {cid[:12]}\")\n"
+     "                                 if strays else \"\"))\n"
      "                return \"\", True, not unanswered\n",
-     "                unknown_among(1 + len(joiners), f\"the network of {cid[:12]}\")\n"
+     "                                 if strays else \"\"))\n"
      "                return \"\", False, not unanswered\n",
      "test_own_identity.py"),
 
@@ -20562,6 +20562,39 @@ GUARDED = [
      "app/update_checker.py",
      "                    if x[0] in group:\n",
      "                    if x[0] == cid:\n",
+     "test_own_identity.py"),
+
+    ("a joiner of a container that no longer runs counts as one of the group",
+     "app/update_checker.py",
+     "            group, joiners = {cid, *strays}, list(strays)\n",
+     "            group, joiners = {cid}, []\n",
+     "test_own_identity.py"),
+
+    ("a candidate without a volume my mountinfo shows does not fit",
+     "app/update_checker.py",
+     "    used = {p for p, root in points.items()\n"
+     "            if re.search(r\"/volumes/[^/]+/_data$\", root)}\n",
+     "    used = set()\n",
+     "test_own_identity.py"),
+
+    ("no answer to the mount question among joiners is no pick",
+     "app/update_checker.py",
+     "            got = by_mounts([cid, *joiners])\n"
+     "            if got is None:\n"
+     "                return \"\", True, False\n",
+     "            got = by_mounts([cid, *joiners])\n"
+     "            if got is None:\n"
+     "                return cid, False, True\n",
+     "test_own_identity.py"),
+
+    ("no answer to the mount question in the hostname scan is no pick",
+     "app/update_checker.py",
+     "                got = by_mounts(found)\n"
+     "                if got is None:\n"
+     "                    return \"\", True, False\n",
+     "                got = by_mounts(found)\n"
+     "                if got is None:\n"
+     "                    return found[0], False, True\n",
      "test_own_identity.py"),
 
     ("Podman: the hostname it lists itself is not passed back as an alias",

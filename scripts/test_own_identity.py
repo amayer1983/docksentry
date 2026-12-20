@@ -647,6 +647,105 @@ def main():
     checks["chained join with a twin: unknown, 3 counted"] = (
         full[:2] == ("", True) and "3 containers share" in out)
 
+    # 12e. The middle of a chain is gone: stopped, or removed and run
+    #      again under a new id. Measured on Docker 29.5.3: ds keeps
+    #      running in vpn's network, mountinfo still names vpn, and its
+    #      NetworkMode still names mid's OLD id, which no running container
+    #      has. Such a joiner of nobody may be in anyone's network, so it
+    #      counts as one of the group; otherwise vpn fits by its empty
+    #      mounts and I take it for myself.
+    for label, vpn_host in (("chosen hostname", "vpnhost"),
+                            ("default hostname", VPN_ID[:12])):
+        for how in ("stopped", "recreated"):
+            vpn, me, mi = shared(vpn_host, [], mine_std)
+            mid = ins("mid", MID_ID, hostname=vpn_host,
+                      running=how != "recreated")
+            mid["HostConfig"]["NetworkMode"] = "container:" + VPN_ID
+            mid["Mounts"] = midconf
+            me["HostConfig"]["NetworkMode"] = "container:" + MID_ID
+            if how == "stopped":
+                mid["State"]["Running"] = False
+                d = Daemon(vpn, mid, me)
+            else:
+                mid2 = ins("mid", "3c" * 32, hostname=vpn_host)
+                mid2["HostConfig"]["NetworkMode"] = "container:" + VPN_ID
+                mid2["Mounts"] = midconf
+                d = Daemon(vpn, mid2, me)
+            with World(d, mount=mi, etc_hostname=vpn_host,
+                       env_host=vpn_host, real_host=vpn_host):
+                c = checker_for(d)
+                full, _ = quiet(UpdateChecker._resolve_own_full)
+                name, _ = quiet(c._own_container_name)
+                insp, _ = quiet(UpdateChecker.inspect_self)
+                guard = (c._would_kill_self("ds"),
+                         c._would_kill_self("vpn"))
+            checks[f"chain, middle {how}, {label}: I am ds"] = (
+                full == (NEW_ID, False, True) and name == "ds"
+                and (insp or {}).get("Name") == "/ds")
+            checks[f"chain, middle {how}, {label}: the guard refuses ds "
+                   f"only"] = (guard == (True, False))
+
+    # ... and a joiner of nobody that is not me does not take my place: I
+    #     am still the owner (it has mounts that are not mine).
+    me = ins("ds", NEW_ID, hostname="mine")
+    me["Mounts"] = [vol(ANON, "/docksentry"), SOCK]
+    stray = ins("stray", "8d" * 32, hostname="mine")
+    stray["HostConfig"]["NetworkMode"] = "container:" + "2e" * 32
+    stray["Mounts"] = [vol("strayconf", "/config")]
+    mi = (f"1100 1000 0:50 / / rw - overlay overlay rw\n"
+          f"1110 1100 0:44 /volumes/{ANON}/_data /docksentry rw - tmpfs t rw\n"
+          f"1111 1100 0:44 /run/docker.sock /run/docker.sock rw - tmpfs t rw\n"
+          + mountinfo(NEW_ID))
+    d = Daemon(me, stray)
+    with World(d, mount=mi, etc_hostname="mine", env_host="mine",
+               real_host="mine"):
+        full, _ = quiet(UpdateChecker._resolve_own_full)
+    checks["a joiner of nobody elsewhere: I am still the owner"] = (
+        full == (NEW_ID, False, True))
+
+    # 12f. A container that is not in my mountinfo's group at all cannot
+    #      be me when my mountinfo shows a volume it does not have: a
+    #      mount-less owner never fits a Docksentry, which always has the
+    #      /docksentry volume.
+    pts = {"/docksentry": f"/var/lib/docker/volumes/{ANON}/_data",
+           "/etc/hostname": f"/var/lib/docker/containers/{VPN_ID}/hostname",
+           "/run/docker.sock": "/run/docker.sock"}
+    bare = {"Id": VPN_ID, "Mounts": []}
+    other = {"Id": MID_ID, "Mounts": [vol("midconf", "/config")]}
+    checks["a candidate without my volume does not fit by empty mounts"] = (
+        update_checker._own_by_mounts([bare, other], pts) == "")
+
+    # 12g. The mount question gets no answer: a container of the group is
+    #      gone between `ps` and the inspect (ds_old removed in the swap).
+    #      That is no answer, not a pick: "", asked again.
+    class Vanishing(Daemon):
+        def run(self, args, *, timeout=None, **kw):
+            if (args[:1] == ["inspect"] and "--format" not in args
+                    and len(args) > 4):
+                self.c.pop("ds_old", None)
+            return super().run(args, timeout=timeout, **kw)
+
+    vpn, me, mi = shared("vpnhost", owner_std, mine_std)
+    old = ins("ds_old", OLD_ID, hostname="vpnhost")
+    old["HostConfig"]["NetworkMode"] = "container:" + VPN_ID
+    old["Mounts"] = mine_std
+    d = Vanishing(vpn, me, old)
+    with World(d, mount=mi, etc_hostname="vpnhost", env_host="vpnhost",
+               real_host="vpnhost"):
+        full, _ = quiet(UpdateChecker._resolve_own_full)
+    checks["joiner gone before the mount question: no id, asked again"] = (
+        full == ("", True, False))
+    vpn, me, mi = shared("vpnhost", owner_std, mine_std, nested)
+    old = ins("ds_old", OLD_ID, hostname="vpnhost")
+    old["HostConfig"]["NetworkMode"] = "container:" + VPN_ID
+    old["Mounts"] = mine_std
+    d = Vanishing(vpn, me, old)
+    with World(d, mount=mi, etc_hostname="vpnhost", env_host="vpnhost",
+               real_host="vpnhost"):
+        full, _ = quiet(UpdateChecker._resolve_own_full)
+    checks["hostname scan, one gone before the mount question: no id"] = (
+        full == ("", True, False))
+
     # 12d. <n> and <n>_old both up behind one VPN, the same data: nothing
     #      tells them apart, so "" - but that must not stick for the life
     #      of the process. Once the other one is gone, I find myself again.
