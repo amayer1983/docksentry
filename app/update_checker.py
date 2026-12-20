@@ -3040,7 +3040,8 @@ class UpdateChecker:
            part that is 64 hex. The rest of the line is not read: its
            options can hold the storage driver's own 64-hex ids. Taken
            when the daemon confirms it and no running container has
-           joined its network (`network_mode: container:<it>`).
+           joined its network (`network_mode: container:<it>`), directly
+           or through another joiner.
            Docker gives a container that joins another one's network the
            owner's /etc/hostname, kernel hostname, $HOSTNAME and
            Config.Hostname (measured on Docker 29.5.3), so none of these
@@ -3147,12 +3148,26 @@ class UpdateChecker:
             rows = [ln.split("|") for ln in
                     (getattr(r, "stdout", "") or "").splitlines()]
             rows = [[f.strip() for f in x] for x in rows if len(x) == 3]
-            refs = {cid, cid[:12]}
-            refs.update(x[1].lstrip("/") for x in rows if x[0] == cid)
-            joiners = [x[0] for x in rows
-                       if x[2].startswith("container:")
-                       and x[2][len("container:"):] in refs
-                       and x[0] != cid]
+            # Joiners of joiners count too: Docker gives a container that
+            # joins `mid`, which joins `cid`, cid's /etc/hostname, but
+            # writes container:<mid> as its NetworkMode (measured on
+            # Docker 29.10.2).
+            group, joiners = {cid}, []
+            while True:
+                refs = set()
+                for x in rows:
+                    if x[0] in group:
+                        refs.update((x[0], x[0][:12], x[1].lstrip("/")))
+                refs.update((cid, cid[:12]))
+                more = list(dict.fromkeys(
+                    x[0] for x in rows
+                    if x[2].startswith("container:")
+                    and x[2][len("container:"):] in refs
+                    and x[0] not in group))
+                if not more:
+                    break
+                group.update(more)
+                joiners += more
             if not joiners:
                 return cid, False, True
             got = by_mounts([cid, *joiners])
@@ -3284,13 +3299,16 @@ class UpdateChecker:
             return ""
         own_id, ambiguous, definitive = self._resolve_own_full()
         self._own_ambiguous = ambiguous
-        self._own_definitive = bool(own_id or definitive)
-        if own_id or definitive:
+        keep = bool(own_id or (definitive and not ambiguous))
+        self._own_definitive = keep
+        if keep:
             self._own_id_cache = own_id
         else:
             # No answer is not an answer: a daemon that stalled once may
             # be there a moment later. Asked again after 30 s. A clear
-            # "not found" is an answer and stays.
+            # "not found" is an answer and stays. Several that fit is not
+            # kept either: <n> and <n>_old behind one VPN look the same
+            # until one of them is gone.
             self._own_id_failed_at = time.monotonic()
         return own_id
 

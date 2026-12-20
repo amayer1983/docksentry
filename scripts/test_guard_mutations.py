@@ -20357,8 +20357,8 @@ GUARDED = [
 
     ("a no-answer for my id is not kept for the life of the process",
      "app/update_checker.py",
-     "        if own_id or definitive:\n            self._own_id_cache = own_id\n",
-     "        if True:\n            self._own_id_cache = own_id\n",
+     "        keep = bool(own_id or (definitive and not ambiguous))\n",
+     "        keep = bool(own_id or not ambiguous)\n",
      "test_own_identity.py"),
 
     ("a no-answer for my name is not kept for the life of the process",
@@ -20548,8 +20548,20 @@ GUARDED = [
 
     ("an ambiguous scan after a stalled question is asked again",
      "app/update_checker.py",
-     "        self._own_definitive = bool(own_id or definitive)\n",
-     "        self._own_definitive = True\n        definitive = True\n",
+     "        self._own_definitive = keep\n",
+     "        self._own_definitive = True\n",
+     "test_own_identity.py"),
+
+    ("several that fit are not kept for the life of the process",
+     "app/update_checker.py",
+     "        keep = bool(own_id or (definitive and not ambiguous))\n",
+     "        keep = bool(own_id or definitive)\n",
+     "test_own_identity.py"),
+
+    ("a joiner of a joiner shares the owner's network too",
+     "app/update_checker.py",
+     "                    if x[0] in group:\n",
+     "                    if x[0] == cid:\n",
      "test_own_identity.py"),
 
     ("Podman: the hostname it lists itself is not passed back as an alias",

@@ -602,6 +602,80 @@ def main():
     checks["shared network, nothing tells them apart: one log line"] = (
         out.count("apart") == 1)
 
+    # 12c. A chained join: ds joins mid, mid joins vpn. Measured on
+    #      Docker 29.10.2 in a throwaway dind: ds gets vpn's /etc/hostname
+    #      (mountinfo names vpn), and its NetworkMode is container:<mid's
+    #      id>, also when it was started with the name. So a joiner of a
+    #      joiner has to count as a joiner of vpn, or vpn fits by its
+    #      empty mounts and I take it for myself.
+    MID_ID = "4d" * 32
+
+    def chain(owner_m, mid_m, my_m, by_name=False, mid_name="mid"):
+        vpn, me, mi = shared("vpnhost", owner_m, my_m)
+        mid = ins(mid_name, MID_ID, hostname="vpnhost")
+        mid["HostConfig"]["NetworkMode"] = "container:" + VPN_ID
+        mid["Mounts"] = mid_m
+        me["HostConfig"]["NetworkMode"] = "container:" + (
+            mid_name if by_name else MID_ID)
+        return Daemon(vpn, mid, me), mi
+
+    midconf = [vol("midconf", "/config")]
+    for label, owner_m, by_name in (
+            ("owner without mounts", [], False),
+            ("owner with its own volume", [vol("vpnvol", "/gluetun")],
+             False),
+            ("joined by name", [], True)):
+        d, mi = chain(owner_m, midconf, mine_std, by_name)
+        with World(d, mount=mi, etc_hostname="vpnhost", env_host="vpnhost",
+                   real_host="vpnhost"):
+            c = checker_for(d)
+            full, _ = quiet(UpdateChecker._resolve_own_full)
+            name, _ = quiet(c._own_container_name)
+            guard = (c._would_kill_self("ds"), c._would_kill_self("vpn"),
+                     c._would_kill_self("mid"))
+        checks[f"chained join, {label}: I am ds"] = (
+            full == (NEW_ID, False, True) and name == "ds")
+        checks[f"chained join, {label}: the guard refuses ds only"] = (
+            guard == (True, False, False))
+
+    # ... and where the chain holds a twin of me, the log line counts all
+    # three that share the network.
+    d, mi = chain([], twin, twin, mid_name="ds_b")
+    with World(d, mount=mi, etc_hostname="vpnhost", env_host="vpnhost",
+               real_host="vpnhost"):
+        full, out = quiet(UpdateChecker._resolve_own_full)
+    checks["chained join with a twin: unknown, 3 counted"] = (
+        full[:2] == ("", True) and "3 containers share" in out)
+
+    # 12d. <n> and <n>_old both up behind one VPN, the same data: nothing
+    #      tells them apart, so "" - but that must not stick for the life
+    #      of the process. Once the other one is gone, I find myself again.
+    vpn, me, mi = shared("vpnhost", [], twin)
+    old = ins("ds_old", OLD_ID, hostname="vpnhost")
+    old["HostConfig"]["NetworkMode"] = "container:" + VPN_ID
+    old["Mounts"] = twin
+    d = Daemon(vpn, me, old)
+    clock = [0.0]
+    real_mono = time.monotonic
+    time.monotonic = lambda: real_mono() + clock[0]
+    try:
+        with World(d, mount=mi, etc_hostname="vpnhost", env_host="vpnhost",
+                   real_host="vpnhost"):
+            c = checker_for(d)
+            first, _ = quiet(c._own_container_id)
+            fname, _ = quiet(c._own_container_name)
+            del d.c["ds_old"]
+            clock[0] = 3600
+            later, _ = quiet(c._own_container_id)
+            lname, _ = quiet(c._own_container_name)
+            guard = c._would_kill_self("ds")
+    finally:
+        time.monotonic = real_mono
+    checks["both up behind a VPN: unknown while both run"] = (
+        first == "" and fname == "")
+    checks["both up behind a VPN: found again once the other is gone"] = (
+        later == NEW_ID and lname == "ds" and guard is True)
+
     # A hostname the daemon does not agree with and nobody joined (QNAP):
     # the mountinfo id still counts.
     me = ins("ds", NEW_ID, hostname="qnap-name")
