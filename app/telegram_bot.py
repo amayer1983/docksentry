@@ -3496,20 +3496,35 @@ class TelegramBot:
         print(f"Selfupdate check: pulling {own_image} "
               f"(running {old_id[:19]}, created {old_created})...")
 
-        pull = subprocess.run(
-            ["docker", "pull", own_image],
-            capture_output=True, text=True, timeout=300
-        )
+        pull_timeout = selfupdate.pull_timeout_of(self.config)
+        try:
+            pull = subprocess.run(
+                ["docker", "pull", own_image],
+                capture_output=True, text=True, timeout=pull_timeout
+            )
+        except (subprocess.TimeoutExpired, OSError) as e:
+            print(f"Selfupdate check: FAILED — pull of {own_image!r} "
+                  f"did not finish ({type(e).__name__}, PULL_TIMEOUT "
+                  f"{pull_timeout:g} s): {str(e)[:200]}")
+            return False
         if pull.returncode != 0:
             print(f"Selfupdate check: FAILED — pull of {own_image!r} "
                   f"returned {pull.returncode}: {pull.stderr.strip()[:300]}")
             return False
 
         # Check if image changed
-        new_inspect = subprocess.run(
-            ["docker", "inspect", "--format", "{{.Id}}||{{.Created}}", own_image],
-            capture_output=True, text=True
-        )
+        try:
+            new_inspect = subprocess.run(
+                ["docker", "inspect", "--format", "{{.Id}}||{{.Created}}",
+                 own_image],
+                capture_output=True, text=True,
+                timeout=selfupdate.INSPECT_TIMEOUT
+            )
+        except (subprocess.TimeoutExpired, OSError) as e:
+            print(f"Selfupdate check: FAILED — inspect of {own_image!r} "
+                  f"after the pull gave no answer "
+                  f"({type(e).__name__}): {str(e)[:200]}")
+            return False
         parts = new_inspect.stdout.strip().split("||")
         new_id = parts[0]
         new_created = parts[1][:10] if len(parts) > 1 else "?"

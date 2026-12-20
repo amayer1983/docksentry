@@ -385,6 +385,20 @@ def run_queued(ctx):
         print(f"Queued selfupdate error: {e}")
 
 
+#: How long the inspect of our own image after the pull may take.
+INSPECT_TIMEOUT = 30
+
+
+def pull_timeout_of(config):
+    """The seconds a pull of our own image may take: PULL_TIMEOUT, like
+    every other pull (it was a fixed 300 s here). 1800 where the config
+    has none."""
+    try:
+        return float(getattr(config, "pull_timeout", None) or 1800)
+    except (TypeError, ValueError):
+        return 1800.0
+
+
 def run(ctx, target=None, reply_to=None):
     """Body of _handle_selfupdate; only ever called with the update
     lock held (see wrapper above)."""
@@ -435,10 +449,24 @@ def run(ctx, target=None, reply_to=None):
     )
 
     # Pull latest
-    pull = subprocess.run(
-        ["docker", "pull", own_image],
-        capture_output=True, text=True, timeout=300
-    )
+    # The same PULL_TIMEOUT as every other pull; a timeout is said, not
+    # raised (it ended in a traceback with the answer "checking" and
+    # nothing more).
+    pull_timeout = pull_timeout_of(ctx.config)
+    try:
+        pull = subprocess.run(
+            ["docker", "pull", own_image],
+            capture_output=True, text=True, timeout=pull_timeout
+        )
+    except subprocess.TimeoutExpired:
+        ctx.send_message(ctx.t("selfupdate_failed_pull", error=(
+            f"docker pull {own_image} did not finish within "
+            f"{pull_timeout:g} s (PULL_TIMEOUT)")))
+        return
+    except OSError as e:
+        ctx.send_message(ctx.t("selfupdate_failed_pull",
+                               error=str(e)[:200]))
+        return
     if pull.returncode != 0:
         msg = ctx.t("selfupdate_failed_pull", error=pull.stderr[:200])
         # "pull access denied" is the daemon's one answer for two very
@@ -454,10 +482,17 @@ def run(ctx, target=None, reply_to=None):
         return
 
     # Check if image actually changed
-    new_inspect = subprocess.run(
-        ["docker", "inspect", "--format", "{{.Id}}||{{.Created}}", own_image],
-        capture_output=True, text=True
-    )
+    try:
+        new_inspect = subprocess.run(
+            ["docker", "inspect", "--format", "{{.Id}}||{{.Created}}",
+             own_image],
+            capture_output=True, text=True, timeout=INSPECT_TIMEOUT
+        )
+    except (subprocess.TimeoutExpired, OSError) as e:
+        ctx.send_message(ctx.t("selfupdate_failed", error=(
+            f"docker inspect {own_image} gave no answer: "
+            f"{str(e)[:150]}")))
+        return
     parts = new_inspect.stdout.strip().split("||")
     new_id = parts[0]
     new_created = parts[1][:10] if len(parts) > 1 else "?"
@@ -1033,15 +1068,49 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     # was refused "updating itself" (measured on 2ddd2a0).
     if _being_stopped():
         return
+    # The helper may be slow rather than broken (a pull of docker:cli
+    # behind a slow link, a busy daemon): as long as the daemon says it
+    # runs the lock stays with this swap and it is asked again, for at
+    # most HELPER_HOLD_MAX seconds in all. Not for the life of the
+    # process: updates must never hang on a stuck helper.
+    waited = HELPER_WAIT
+    running = helper_running(own_name)
+    while running is True and waited < HELPER_HOLD_MAX:
+        if waited == HELPER_WAIT:
+            print(f"Selfupdate helper ({helper_name}) still runs after "
+                  f"{HELPER_WAIT} s — waiting for it, at most "
+                  f"{HELPER_HOLD_MAX} s in all")
+        time.sleep(HELPER_POLL)
+        waited += HELPER_POLL
+        if _being_stopped():
+            return
+        running = helper_running(own_name)
+    if running is not False:
+        # Still running at the cap, or the daemon gives no answer: what
+        # it does is not known, so nothing is taken back (marker and
+        # history row stay, as in `_not_confirmed`), nothing is removed
+        # and the policy it lent stays too. The lock goes back.
+        print(f"Selfupdate helper ({helper_name}) did not stop us within "
+              f"{waited} s and is "
+              f"{'still running' if running else 'not answering'} — "
+              f"giving the update lock back, marker and history row stay")
+        _not_settled(ctx, waited, reply_to)
+        return
     print(f"Selfupdate helper ({helper_name}) did not stop us within "
-          f"{HELPER_WAIT} s — giving the update lock back")
+          f"{waited} s — giving the update lock back")
     _policy_back_unstopped(ctx, config, own_name)
-    _not_happened(ctx, ctx.t("selfupdate_not_stopped", seconds=HELPER_WAIT),
+    _not_happened(ctx, ctx.t("selfupdate_not_stopped", seconds=waited),
                   reply_to, own=own_name, started=True)
 
 
 #: How long `swap` waits for the helper to stop this process.
 HELPER_WAIT = 30
+
+#: After that, as long as the daemon says the helper runs, it is asked
+#: again every HELPER_POLL seconds, until HELPER_HOLD_MAX seconds since
+#: the start in all.
+HELPER_POLL = 5
+HELPER_HOLD_MAX = 300
 
 
 def _not_happened(ctx, text, reply_to=None, own=None, started=False):
@@ -1084,6 +1153,21 @@ def _not_confirmed(ctx, seconds, reply_to=None):
     ctx._swap_in_flight = False
     _say_everywhere(ctx, ctx.t("selfupdate_not_confirmed",
                                seconds=f"{seconds:g}"), reply_to)
+
+
+def _not_settled(ctx, seconds, reply_to=None):
+    """The helper did not stop this process and is still running after
+    `seconds` (or the daemon does not say): its fate is not known. Marker
+    and history row stay, as in `_not_confirmed` — a helper that finishes
+    late is read right at the next start — and the flag comes down, so the
+    lock goes back. A stop that began meanwhile is the helper's: flag and
+    lock stay."""
+    if _being_stopped():
+        _stopped_anyway(ctx)
+        return
+    ctx._swap_in_flight = False
+    _say_everywhere(ctx, ctx.t("selfupdate_helper_unsettled",
+                               minutes=f"{seconds / 60:g}"), reply_to)
 
 
 def _say_everywhere(ctx, text, reply_to=None):
@@ -2268,7 +2352,8 @@ def wait_while_watching(config, own_name=None, run=None, sleep=None,
     update go ahead beside a helper that still watched (delta audit of
     3.0). The age only counts where the daemon does not answer. A
     helper that has no data directory to write its log to is not
-    waited for. Never longer than HEALTH_WAIT_MAX + 120 s, by the time
+    waited for. Never longer than HEALTH_WAIT_MAX + 120 s, or 2 x
+    HEALTH_WAIT_MAX while the daemon says the helper runs, by the time
     slept and by `mono`, a clock that does not jump — counted once for
     one watch, from the first call that held for it (`_HELD`), not again
     on every call; never raises."""
@@ -2294,14 +2379,22 @@ def wait_while_watching(config, own_name=None, run=None, sleep=None,
             own = own_name() if callable(own_name) else own_name
             if own is None:
                 own = _own_name_local(run)
+            running = helper_running(own, run)
             if not helper_still_watching(text, mtime, now=clock(),
-                                         running=helper_running(own, run)):
+                                         running=running):
                 break
             if _HELD["log"] != (mtime, len(text)):
                 _HELD.update(log=(mtime, len(text)), since=mono())
             began = _HELD["since"]
-            if (waited >= HEALTH_WAIT_MAX + 120
-                    or mono() - began >= HEALTH_WAIT_MAX + 120):
+            # The helper's own watch is HEALTH_WAIT_MAX of sleeps plus
+            # the time its checks take, so it can outlast
+            # HEALTH_WAIT_MAX + 120 s (measured: a 900 s wait against a
+            # 1020 s cap). As long as the daemon says it runs the hold
+            # goes up to twice HEALTH_WAIT_MAX; without that answer the
+            # cap stays where it was.
+            cap = (2 * HEALTH_WAIT_MAX if running is True
+                   else HEALTH_WAIT_MAX + 120)
+            if waited >= cap or mono() - began >= cap:
                 print(f"Update held for {waited} s while a self-update "
                       f"still checks the new version — going ahead "
                       f"({int(mono() - began)} s since the first hold for "

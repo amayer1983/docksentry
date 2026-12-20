@@ -556,10 +556,14 @@ def _after14():
 if getattr(eng14, "kick_drain", None) is not None:
     eng14.kick_drain(after=_after14)
 _join_drainer(eng14)
+# C8: a hand-over that leaves it waiting is no restart. The queue ran
+# (it used to be dropped and named as if one were coming, measured with
+# the windows forced) and the self-update stays queued for the next
+# release. Tried once before the entry, and once more with the release
+# of the entry itself (every release hands it on): two, not for ever.
 checks["a hand-over that leaves it waiting is tried once, then the queue "
-       "is named"] = (
-    _tries14 == [1] and _ran14 == []
-    and _said14 == [("update_queue_dropped_selfupdate", {"keys": ["a"]})]
+       "runs"] = (
+    _tries14 == [1, 1] and _ran14 == ["a"] and _said14 == []
     and eng14._queued_selfupdate == ("2.9.0",)
     and not eng14._update_lock.locked())
 

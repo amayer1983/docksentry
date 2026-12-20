@@ -467,6 +467,7 @@ for _ev in (False, True):
     _da.asked += [("selfupdate_not_happened", {"error"}),
                   ("selfupdate_not_stopped", {"seconds"}),
                   ("selfupdate_not_confirmed", {"seconds"}),
+                  ("selfupdate_helper_unsettled", {"minutes"}),
                   ("selfupdate_stopped_instead", set()),
                   ("selfupdate_refused_stopping", set()),
                   ("update_queue_dropped_stopping", {"names"})]
@@ -488,6 +489,7 @@ checks["a drained entry that ran nothing, and a self-update that did not "
                "update_queue_skipped_host_unknown",
                "update_queue_skipped_pin_list", "selfupdate_not_happened",
                "selfupdate_not_stopped", "selfupdate_not_confirmed",
+               "selfupdate_helper_unsettled",
                "selfupdate_stopped_instead", "selfupdate_refused_stopping",
                "update_queue_dropped_stopping"}
     # Two since the follow-up of Q16i: a timed-out launch has its own
@@ -501,6 +503,7 @@ checks["a drained entry that ran nothing, and a self-update that did not "
         '                               seconds=' in _src_su
     # Since the review of 3999b85: a self-update that is off because the
     # process is being stopped says so, and names the queue with the stop.
+    and 'ctx.t("selfupdate_helper_unsettled",\n' in _src_su
     and 'ctx.t("selfupdate_stopped_instead")' in _src_su
     and '_drop_queue(ctx, "update_queue_dropped_stopping")' in _src_su
     # Fourth review: `start` refusing in a stop has its own sentence.

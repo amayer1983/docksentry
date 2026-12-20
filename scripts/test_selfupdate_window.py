@@ -313,6 +313,11 @@ def _ctx(said):
         _swap_in_flight=False)
 
 
+#: C8: which call of our own image hangs ("pull", "inspect", or None), and
+#: the timeout each was given.
+HANG = [None]
+SEEN_TIMEOUT = {}
+
 #: True: `docker inspect` gives the pulled image's id bare, as the Podman
 #: CLI does (`docker` an alias for it; measured, Podman 4.9.3).
 BARE = [False]
@@ -328,9 +333,16 @@ def _daemon(helper, calls):
         calls.append(a)
         if _asks_helper(a):
             return _answer(helper, a)
+        if a[:2] == ["docker", "pull"] and a[2:] != ["docker:cli"]:
+            SEEN_TIMEOUT["pull"] = kw.get("timeout")
+            if HANG[0] == "pull":
+                raise subprocess.TimeoutExpired(a, kw.get("timeout") or 0)
         if a[:2] == ["docker", "pull"]:
             return types.SimpleNamespace(returncode=0, stdout="", stderr="")
         if a[:3] == ["docker", "inspect", "--format"] and "{{.Id}}" in a[3]:
+            SEEN_TIMEOUT["inspect"] = kw.get("timeout")
+            if HANG[0] == "inspect":
+                raise subprocess.TimeoutExpired(a, kw.get("timeout") or 0)
             _nid = NEW_ID[len("sha256:"):] if BARE[0] else NEW_ID
             return types.SimpleNamespace(
                 returncode=0, stdout=f"{_nid}||2026-12-02T00:00:00Z",
@@ -489,6 +501,54 @@ checks["…and the log says why"] = "still" in _p and "self-update" in _p
 _sw, _c, _p, _ = auto_now("gone", WATCH)
 checks["AUTO_SELFUPDATE with no helper left: pulls and swaps as before"] = (
     _sw and _pulled(_c))
+
+# C8: the pull of our own image uses PULL_TIMEOUT like every other pull
+# and a timeout is said, not raised (it ended in a traceback, with
+# "checking" as the last word seen). The inspect after it has a timeout
+# of its own and is caught too. On every door: /selfupdate, the Web UI
+# button and Discord go through `selfupdate.start`, the automatic check
+# and the Web UI button with Telegram off through the bot's own path.
+for _hang, _what in (("pull", "the pull"), ("inspect", "the inspect after it")):
+    set_log(None)
+    _clean()
+    _s2, _c2 = [], []
+    _x2 = _ctx(_s2)
+    _x2.config.pull_timeout = 777
+    HANG[0] = _hang
+    _raised = None
+    try:
+        with _daemon("gone", _c2), contextlib.redirect_stdout(io.StringIO()):
+            selfupdate.start(_x2)
+    except BaseException as _e:                          # noqa: BLE001
+        _raised = type(_e).__name__
+    HANG[0] = None
+    checks[f"C8: /selfupdate, {_what} hangs: nothing raises, the person is "
+           f"told, no marker, no swap, lock back"] = (
+        _raised is None
+        and any(t.startswith("<selfupdate_failed") for t in _s2)
+        and not _x2._update_lock.locked()
+        and not os.path.exists(_x2.config.selfupdate_marker_file)
+        and not any(a[:3] == ["docker", "run", "-d"] for a in _c2))
+    checks[f"C8: …the pull got PULL_TIMEOUT (777 s), the inspect a timeout "
+           f"of its own ({_what})"] = (
+        SEEN_TIMEOUT.get("pull") == 777
+        and (_hang == "pull" or isinstance(SEEN_TIMEOUT.get("inspect"),
+                                           (int, float))))
+    set_log(None)
+    _clean()
+    _calls3 = []
+    HANG[0] = _hang
+    _raised = None
+    try:
+        _sw, _c3, _p3, _ = auto_now("gone", None)
+    except BaseException as _e:                          # noqa: BLE001
+        _raised, _sw, _p3 = type(_e).__name__, True, ""
+    HANG[0] = None
+    checks[f"C8: the automatic check, {_what} hangs: no swap, a log line, "
+           f"nothing raised"] = (
+        _raised is None and not _sw and "FAILED" in _p3)
+checks["C8: …and with the config's PULL_TIMEOUT left alone it is 1800 s, "
+       "not 300"] = SEEN_TIMEOUT.get("pull") == 1800
 
 # C4: while this version still watches itself after a start beside a
 # cut-off self-update (`single_instance.settling`), the next helper would
@@ -858,17 +918,20 @@ checks["F12, other way: the same old log and no helper — the update runs "
 
 
 # The cap: a helper the daemon says runs for ever holds every update for
-# HEALTH_WAIT_MAX + 120 s and no longer. Without it the hold is endless;
+# 2 x HEALTH_WAIT_MAX (C8; the helper's own watch counts only its sleeps,
+# so HEALTH_WAIT_MAX + 120 s ended the hold before the helper did) and
+# no longer; without an answer the cap stays HEALTH_WAIT_MAX + 120 s.
+# Without it the hold is endless;
 # the sleep stands in and gives up long after the cap, so a missing cap
 # reads as a wait far too long, not as a hang.
 class _Runaway(Exception):
     pass
 
 
-def _capped(mono=None):
+def _capped(mono=None, state="runs"):
     set_log(WATCH)
     slept = []
-    cap = selfupdate.HEALTH_WAIT_MAX + 120
+    cap = 2 * selfupdate.HEALTH_WAIT_MAX
 
     def _sleep(sec):
         slept.append(sec)
@@ -879,7 +942,7 @@ def _capped(mono=None):
         try:
             got = selfupdate.wait_while_watching(
                 _cfg(), own_name=OWN,
-                run=lambda args, **k: _answer("runs", args), sleep=_sleep,
+                run=lambda args, **k: _answer(state, args), sleep=_sleep,
                 clock=lambda: 0.0, **kw)
         except (_Runaway, TypeError):
             got = None
@@ -887,8 +950,13 @@ def _capped(mono=None):
 
 
 _got, _slept = _capped()
-checks["F12: a helper that runs for ever holds an update for "
-       "HEALTH_WAIT_MAX + 120 s, then lets it go"] = (
+checks["F12/C8: a helper the daemon says runs for ever holds an update "
+       "for 2 x HEALTH_WAIT_MAX, then lets it go"] = (
+    _got == 2 * selfupdate.HEALTH_WAIT_MAX
+    and _slept == 2 * selfupdate.HEALTH_WAIT_MAX)
+_got, _slept = _capped(state="timeout")
+checks["C8: …and where the daemon gives no answer the cap stays "
+       "HEALTH_WAIT_MAX + 120 s"] = (
     _got == selfupdate.HEALTH_WAIT_MAX + 120
     and _slept == selfupdate.HEALTH_WAIT_MAX + 120)
 # …and by a clock that does not jump: a sleep that takes longer than it
@@ -928,7 +996,7 @@ def _held_again():
             return None
 
 
-_CAP = selfupdate.HEALTH_WAIT_MAX + 120
+_CAP = 2 * selfupdate.HEALTH_WAIT_MAX
 # A fresh process: nothing held yet (the rows above held by other clocks).
 getattr(selfupdate, "_HELD", {}).update(log=None, since=0.0)
 set_log(WATCH)

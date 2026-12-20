@@ -1665,13 +1665,18 @@ class UpdateEngine:
             self.release_update(after=after, kick=False, hosts=[mine])
 
     def _drop_for_selfupdate(self, say):
-        """True when a self-update is waiting or swapping, after taking
-        the queue off and naming what was on it.
+        """True when a swap is under way, after taking the queue off and
+        naming what was on it; and, without dropping anything, when a
+        self-update is waiting while this process is being stopped.
 
         A self-update restarts the process, which would take the rest of
         the queue with it. Stop and NAME what is not going to run —
         dropping work quietly is the bug this whole change exists to fix,
         and doing it here would be worse than never having queued at all.
+        Only while it is a fact, though: a self-update that merely waits
+        (queued, not yet run, or one that came back without a restart)
+        dropped the queue for a restart that did not come (C8, measured
+        with the windows forced).
 
         A swap under way (`_swap_in_flight`: the helper is launched and
         this process is about to be stopped) counts too, because that is
@@ -1690,8 +1695,13 @@ class UpdateEngine:
             swapping = bool(getattr(self, "_swap_in_flight", False))
         except Exception:
             swapping = False
-        if not self._queued_selfupdate and not swapping:
-            return False
+        if not swapping:
+            # A self-update that only waits restarts nothing yet: the
+            # entries run (every release hands it on anyway, and a
+            # restart that does come names what is left). A process that
+            # is being stopped ends the drain without dropping: the
+            # release in the stop names the queue.
+            return bool(self._queued_selfupdate) and _being_stopped()
         left = self.drop_queued_updates()
         if left:
             say("update_queue_dropped_selfupdate", {"keys": left})

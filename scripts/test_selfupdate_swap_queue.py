@@ -343,7 +343,15 @@ class SelfUpdateEnv:
 
     def __init__(self, world, found=True, launch_ok=True, stops=True,
                  marker=True, stop_at_launch=False, helper_pull_ok=True,
-                 at_helper_pull=None, at_own_pull=None, own_pull_ok=True):
+                 at_helper_pull=None, at_own_pull=None, own_pull_ok=True,
+                 helper=False, stop_at=None):
+        # C8: what the daemon says about the helper when it is asked
+        # (`selfupdate.helper_running`): True, False, None, or a function
+        # of the seconds since the helper started; `stop_at` begins the
+        # stop at that second (the helper stops us late). The seconds are
+        # counted, not slept: the 30 s wait and every poll after it.
+        self.helper, self.stop_at = helper, stop_at
+        self.now, self.asks = 0, []
         self.at_helper_pull = at_helper_pull
         self.at_own_pull, self.own_pull_ok = at_own_pull, own_pull_ok
         self.world, self.found, self.launch_ok = world, found, launch_ok
@@ -416,8 +424,17 @@ class SelfUpdateEnv:
             selfupdate.stopping.clear()
         self._saved = (selfupdate.subprocess, UC.inspect_self,
                        UC._image_config, UC._cgroup_version,
-                       UC.image_version_label, time.sleep, selfupdate.run)
+                       UC.image_version_label, time.sleep, selfupdate.run,
+                       selfupdate.helper_running)
         selfupdate.run = REAL_RUN
+
+        def helper_running(own_name, run=None):
+            if self.now < 30:
+                return False        # the gates before the helper starts
+            self.asks.append(self.now)
+            return (self.helper(self.now) if callable(self.helper)
+                    else self.helper)
+        selfupdate.helper_running = helper_running
         real_sp, real_sleep = selfupdate.subprocess, time.sleep
         selfupdate.subprocess = types.SimpleNamespace(
             run=self._run, SubprocessError=real_sp.SubprocessError,
@@ -435,8 +452,15 @@ class SelfUpdateEnv:
         stopped, env = self.stopped, self
 
         def sleep(seconds):
+            if seconds == selfupdate_poll() and env.now >= 30:
+                # A poll after the 30 s wait: counted, not slept.
+                env.now += seconds
+                if env.stop_at is not None and env.now >= env.stop_at:
+                    env.stop_now()
+                return
             # The helper stops this process inside the 30 s wait.
             if seconds >= 30:
+                env.now += seconds
                 w = env.world
                 env.at_wait = {"queue": w.queue(), "said": w.said(),
                                "swap": bool(w.eng._swap_in_flight)}
@@ -456,10 +480,15 @@ class SelfUpdateEnv:
         if getattr(selfupdate, "stopping", None) is not None:
             selfupdate.stopping.clear()
         (selfupdate.subprocess, ic, imc, cg, ivl, time.sleep,
-         selfupdate.run) = self._saved
+         selfupdate.run, selfupdate.helper_running) = self._saved
         UC.inspect_self, UC._image_config = ic, imc
         UC._cgroup_version, UC.image_version_label = cg, ivl
         return False
+
+
+def selfupdate_poll():
+    import selfupdate
+    return getattr(selfupdate, "HELPER_POLL", 5)
 
 
 def join_from(k):
@@ -2179,6 +2208,143 @@ def snapshot_label_checks():
     return out
 
 
+# ── C8. the helper that is slow, not gone ──────────────────────────────
+def helper_wait_checks():
+    """After the 30 s wait the daemon is asked whether the helper runs.
+    Running: the lock stays and it is asked again every few seconds, five
+    minutes at most; gone: as before; no answer or still running at the
+    cap: a sentence of its own, marker and history row stay, the lock goes
+    back. Measured before the fix (forget-records-race): after 30 s the
+    marker and the history row were taken back and "did not happen" said
+    while the helper went on and stopped us a little later."""
+    import selfupdate
+    out = []
+    UNSETTLED = ("⚠️ The self-update is not settled: {} minutes after it "
+                 "started, the helper has neither stopped Docksentry nor "
+                 "reported back")
+
+    def case(**kw):
+        w = World([P("web", "local")])
+        try:
+            with SelfUpdateEnv(w, stops=False, **kw) as env:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    selfupdate.start(w.tg.selfupdate_ctx)
+                flag, held = w.eng._swap_in_flight, w.eng.update_claimed
+                said = w.said("tg")
+                marker, own = _su_records(w)
+                ended = env.now
+                asks = list(env.asks)
+                stopping = selfupdate.stopping.is_set()
+        finally:
+            w.close()
+        return dict(flag=flag, held=held, said=said, marker=marker,
+                    own=own, now=ended, asks=asks, stopping=stopping)
+
+    # A: the helper runs on and stops us at 45 s: nothing is said, records
+    # and lock stay with the process that goes away.
+    r = case(helper=True, stop_at=45)
+    out.append(("C8: a helper that runs on and stops us at 45 s: not said "
+                "to have failed, marker and history row stay, flag and "
+                "lock stay",
+                r["stopping"] and not _has(r["said"], "did not happen")
+                and not _has(r["said"], "not settled")
+                and r["marker"] and len(r["own"]) == 1
+                and r["own"][0].get("success") is True
+                and r["flag"] is True and r["held"] is True,
+                f"{r!r}"))
+    out.append(("C8: …it was asked at 30 s and again every 5 s until the "
+                "stop began, and not again after it",
+                r["asks"] == [30, 35, 40] and r["now"] == 45,
+                f"asks {r['asks']!r}, now {r['now']!r}"))
+    # B: runs for ever: held for 5 minutes, then its own sentence.
+    r = case(helper=True)
+    out.append(("C8: a helper that runs for ever: after 5 minutes the "
+                "sentence about a helper that is not settled, on every "
+                "channel",
+                _has(r["said"], UNSETTLED.format("5")) and r["now"] == 300,
+                f"said {r['said']!r}, now {r['now']!r}"))
+    out.append(("C8: …marker and history row stay, the flag is down and "
+                "the lock is given back (never for the life of the "
+                "process)",
+                r["marker"] and len(r["own"]) == 1
+                and r["own"][0].get("success") is True
+                and r["flag"] is False and r["held"] is False
+                and not _has(r["said"], "did not happen"),
+                f"{r!r}"))
+    # C: gone at the first look: as before.
+    r = case(helper=False)
+    out.append(("C8: a helper that is gone at 30 s: as before, said that "
+                "it did not happen, marker and row taken back",
+                _has(r["said"], NOT_STOPPED) and not r["marker"]
+                and _corrected(r["own"]) and r["flag"] is False
+                and r["held"] is False and r["asks"][:1] == [30],
+                f"{r!r}"))
+    # D: running first, gone at 60 s: did not happen after the wait it
+    # took (60 s).
+    r = case(helper=lambda now: now < 60)
+    out.append(("C8: a helper that runs and then ends without stopping us "
+                "at 60 s: did not happen, said with the seconds waited",
+                _has(r["said"], "still running 60 seconds later")
+                and not r["marker"] and _corrected(r["own"])
+                and r["flag"] is False and r["held"] is False,
+                f"{r!r}"))
+    # E: no answer: not known, nothing taken back, lock back.
+    r = case(helper=None)
+    out.append(("C8: no answer about the helper: the sentence of its own, "
+                "records stay, lock back, asked once",
+                _has(r["said"], "neither stopped Docksentry")
+                and r["marker"] and len(r["own"]) == 1
+                and r["own"][0].get("success") is True
+                and r["flag"] is False and r["held"] is False
+                and r["asks"] == [30],
+                f"{r!r}"))
+    # F: the answer goes away in the middle.
+    r = case(helper=lambda now: True if now < 50 else None)
+    out.append(("C8: an answer that stops coming after a while ends the "
+                "wait with the same sentence, records stay",
+                _has(r["said"], "neither stopped Docksentry")
+                and r["marker"] and r["flag"] is False,
+                f"{r!r}"))
+    # G: a new self-update stays refused while the helper runs (the
+    # lock is back, the helper is not).
+    w = World([P("web", "local")])
+    try:
+        with SelfUpdateEnv(w, stops=False, helper=True):
+            with contextlib.redirect_stdout(io.StringIO()):
+                selfupdate.start(w.tg.selfupdate_ctx)
+            n0 = len(w.events)
+            with contextlib.redirect_stdout(io.StringIO()):
+                selfupdate.start(w.tg.selfupdate_ctx)
+            said = w.said("tg", n0)
+    finally:
+        w.close()
+    out.append(("C8: a second self-update asked while that helper still "
+                "runs is refused",
+                _has(said, "Not now: a self-update is still checking"),
+                f"said {said!r}"))
+    # H: the stop begins just as the cap is reached: it is the helper's,
+    # flag and lock stay, nothing is said about an unsettled self-update.
+    w = World([P("web", "local")])
+    try:
+        ctx = w.tg.selfupdate_ctx
+        ctx._swap_in_flight = True
+        selfupdate.stopping.set()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                selfupdate._not_settled(ctx, 300)
+        finally:
+            selfupdate.stopping.clear()
+        flag, said = ctx._swap_in_flight, w.said("tg")
+        ctx._swap_in_flight = False
+    finally:
+        w.close()
+    out.append(("C8: a stop that begins as the cap is reached keeps flag "
+                "and lock and says nothing about an unsettled helper",
+                flag is True and not _has(said, "not settled"),
+                f"flag {flag!r}, said {said!r}"))
+    return out
+
+
 def main():
     m._TMP_ROOT = tempfile.mkdtemp(prefix="selfupdate-swap-queue-")
     failed = 0
@@ -2189,7 +2355,7 @@ def main():
                      handover_checks,
                      already_done_checks,
                      drain_words_checks, major_checks,
-                     snapshot_label_checks):
+                     snapshot_label_checks, helper_wait_checks):
             try:
                 with contextlib.redirect_stdout(sink):
                     results = part()

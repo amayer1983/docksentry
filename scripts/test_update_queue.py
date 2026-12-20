@@ -189,13 +189,27 @@ checks["…and it says which ones it skipped, and why"] = any(
     "`vpn`" in m and "`gluetun-sonarr`" in m and "`gluetun-radarr`" in m
     for m in b.sent)
 
-# ── a pending self-update stops the drain and names the casualties ──
+# ── a self-update that restarts stops the drain and names the casualties;
+# one that only waits does not (C8: it used to drop the queue for a
+# restart that did not come, measured with the windows forced) ──
 eng, b = _drainer()
 eng._queued_selfupdate = ("2.9.0",)
 for k in ("one", "two"):
     eng.enqueue_update(k)
 _kick(eng)
-checks["a pending self-update stops the drain"] = b.updated == []
+checks["C8: a self-update that only waits lets the queue run"] = (
+    b.updated == ["one", "two"])
+checks["C8: …and drops and names nothing"] = not any(
+    "did not run" in m for m in b.sent)
+checks["C8: …leaving the self-update queued for its release"] = (
+    eng._update_queue == [] and eng._queued_selfupdate == ("2.9.0",))
+eng, b = _drainer()
+eng._queued_selfupdate = ("2.9.0",)
+for k in ("one", "two"):
+    eng.enqueue_update(k)
+eng._swap_in_flight = True
+_kick(eng)
+checks["a swap under way stops the drain"] = b.updated == []
 checks["…and names what will not run"] = any(
     "did not run" in m and "`one`" in m and "`two`" in m for m in b.sent)
 checks["…leaving nothing queued to be lost by the restart"] = (
@@ -307,24 +321,71 @@ e._queued_selfupdate = ("2.9.0",)
 for k in ("one", "two"):
     e.enqueue_update(k)
 r = _drain(e)
-checks["engine: a pending self-update stops the drain before any run"] = (
+checks["engine: C8, a self-update that only waits does not stop the drain"] = (
+    r is not None and r["ran"] == ["one", "two"] and r["said"] == []
+    and e._update_queue == [])
+e = engine()
+e._queued_selfupdate = ("2.9.0",)
+for k in ("one", "two"):
+    e.enqueue_update(k)
+e._swap_in_flight = True
+r = _drain(e)
+checks["engine: a swap under way stops the drain before any run"] = (
     r is not None and r["ran"] == [] and e._update_queue == [])
 checks["engine: …and names every key it dropped"] = (
     r is not None and r["said"] == [
         ("update_queue_dropped_selfupdate", {"keys": ["one", "two"]})])
-
+# A process that is being stopped ends the drain without dropping: the
+# release in the stop names the queue. (In a whole drain the claim of a
+# stopping process keeps the lock and the drain ends earlier; this is the
+# question itself.)
+import selfupdate as _su_stop  # noqa: E402
 e = engine()
 e._queued_selfupdate = ("2.9.0",)
-r = _drain(e)
-checks["engine: …and says nothing when there was nothing to drop"] = (
-    r is not None and r["said"] == [])
+for k in ("one", "two"):
+    e.enqueue_update(k)
+_said_stop = []
+_su_stop.stopping.set()
+try:
+    _ended = e._drop_for_selfupdate(lambda k, p: _said_stop.append(k))
+finally:
+    _su_stop.stopping.clear()
+checks["engine: C8, a waiting self-update in a stop ends the drain, "
+       "nothing dropped here"] = (
+    _ended is True and _said_stop == [] and e._update_queue == ["one", "two"])
+e = engine()
+for k in ("one", "two"):
+    e.enqueue_update(k)
+_su_stop.stopping.set()
+try:
+    _ended = e._drop_for_selfupdate(lambda k, p: _said_stop.append(k))
+finally:
+    _su_stop.stopping.clear()
+checks["engine: …and with no self-update waiting a stop ends nothing here"] = (
+    _ended is False and e._update_queue == ["one", "two"])
 
 # Queued while the drain runs: the next entry is the one that stops.
 e = engine()
 for k in ("first", "second", "third"):
     e.enqueue_update(k)
 r = _drain(e, during=lambda k: setattr(e, "_queued_selfupdate", ("2.9.0",)))
-checks["engine: a self-update queued mid-drain stops it after that run"] = (
+checks["engine: C8, a self-update queued mid-drain that only waits lets "
+       "the rest run"] = (
+    r is not None and r["ran"] == ["first", "second", "third"]
+    and r["said"] == [])
+e = engine()
+for k in ("first", "second", "third"):
+    e.enqueue_update(k)
+
+
+def _swap_after_first(k):
+    if k == "first":
+        e._queued_selfupdate = ("2.9.0",)
+        e._swap_in_flight = True
+
+
+r = _drain(e, during=_swap_after_first)
+checks["engine: a swap that begins mid-drain stops it after that run"] = (
     r is not None and r["ran"] == ["first"]
     and r["said"] == [("update_queue_dropped_selfupdate",
                        {"keys": ["second", "third"]})])
@@ -744,9 +805,18 @@ def _say_breaks(k, p):
 
 _raised = []
 _fn = getattr(e, "drain_queue", None)
+
+
+def _swap_begins():
+    # `after` runs once the lock is given back: the helper is launched.
+    if e._queued_selfupdate:
+        e._swap_in_flight = True
+
+
 try:
     if _fn is not None:
-        _fn(_queues_selfupdate, group_of=lambda k: None, say=_say_breaks)
+        _fn(_queues_selfupdate, group_of=lambda k: None, say=_say_breaks,
+            after=_swap_begins)
 except RuntimeError as _e:
     _raised.append(str(_e))
 checks["engine: a say that raises after an entry leaves the lock free"] = (
