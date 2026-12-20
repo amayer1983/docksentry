@@ -439,7 +439,7 @@ for _state, _log, _why in (("gone", WATCH, "a watch log, no helper left"),
 
 
 def auto_now(helper, log, refused=None, running=OLD_ID, min_age=0,
-             labels=None):
+             labels=None, backend=None):
     """The real `_check_selfupdate_auto_locked` (AUTO_SELFUPDATE only: the
     Web UI button and /selfupdate are one door, `selfupdate.start`, since
     C10). `min_age`: MIN_IMAGE_AGE_DAYS; `labels`: the labels of our own
@@ -459,6 +459,8 @@ def auto_now(helper, log, refused=None, running=OLD_ID, min_age=0,
         t=lambda k, **kw: f"<{k}>", config=cfg,
         announce_urgent=lambda *a, **k: None)
     fake._selfupdate_ctx = lambda: fake
+    if backend is not None:
+        fake.backend = backend
 
     def _swap(*a, **k):
         swapped.append(a)
@@ -493,6 +495,12 @@ checks["…and the log says why"] = "still" in _p and "self-update" in _p
 _sw, _c, _p, _ = auto_now("gone", WATCH)
 checks["AUTO_SELFUPDATE with no helper left: pulls and swaps as before"] = (
     _sw and _pulled(_c))
+# The question is the bot's own backend's (T5: no docker escapes). The
+# plain `docker` of this stand-in says the helper is gone; the backend
+# says it runs: nothing may be pulled.
+_sw, _c, _p, _ = auto_now("gone", WATCH, backend=Daemon("runs"))
+checks["AUTO_SELFUPDATE asks its own backend whether the helper runs, "
+       "not a docker of its own"] = not _sw and not _pulled(_c)
 
 # C8: the pull of our own image uses PULL_TIMEOUT like every other pull
 # and a timeout is said, not raised (it ended in a traceback, with

@@ -16973,7 +16973,7 @@ GUARDED = [
      '                lambda a, timeout=None: subprocess.run(\n'
      '                    ["docker", *a], capture_output=True, text=True,\n'
      '                    timeout=timeout)):\n',
-     'test_web_action_matrix.py'),
+     'test_selfupdate_window.py'),
     ('…and _prepare_helper leaves a helper that runs alone',
      'app/selfupdate.py',
      '    if helper_running(own_name) is True:\n        raise HelperStillWatching(',
