@@ -2394,7 +2394,7 @@ def rollback_note(data):
               encoding="utf-8") as f:
         json.dump({"version": "9.9.9", "reason": "exited",
                    "image": "ghcr.io/x/docksentry:latest",
-                   "image_id": "sha256:" + NEW_ID}, f)
+                   "image_id": "sha256:" + "9" * 64}, f)
 
 
 r = start("ds", sibling=False, full=True, prep=(deferred, rollback_note))

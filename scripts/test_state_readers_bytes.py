@@ -193,7 +193,7 @@ if callable(fill):
 main_src = open(os.path.join(HERE, "..", "app", "main.py"),
                 encoding="utf-8").read()
 checks["…and main.py's start fills it in through that function"] = (
-    "selfupdate.fill_in_version(config.history_file" in main_src)
+    "selfupdate.settle_history_row(\n                config.history_file" in main_src)
 
 # ── weekly report ────────────────────────────────────────────────────
 import weekly_report  # noqa: E402

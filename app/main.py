@@ -453,8 +453,41 @@ def main():
     # update to announce, and the history row it left is no success.
     rolled_back = None
     refused_kept = False
+    # Who I am, for the note and the history row below: my container's
+    # name and id, and the image I run (id and reference). Empty where
+    # the daemon does not say.
+    own_name = ""
+    own_id = ""
+    own_image_id = ""
+    own_image_ref = ""
     try:
-        rolled_back = selfupdate.read_rollback_note(config)
+        from update_checker import UpdateChecker
+        _me = UpdateChecker.inspect_self() or {}
+        own_name = str(_me.get("Name") or "").lstrip("/")
+        own_id = str(_me.get("Id") or "")
+        own_image_id = str(_me.get("Image") or "")
+        own_image_ref = str((_me.get("Config") or {}).get("Image") or "")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not tell which container I am (non-fatal): {e}")
+    # The helper's name goes by the name the self-update was for: the
+    # one I had before, where I run as `<n>_old`.
+    _helper_base = (own_name[:-4] if own_name.endswith("_old")
+                    and len(own_name) > 4 else own_name)
+    try:
+        from version import VERSION as _RUNNING
+        rolled_back, _note_mine = selfupdate.read_rollback_note_for(
+            config,
+            lambda n: selfupdate.note_names_me(
+                n, own_image_id, own_image_ref, _RUNNING),
+            lambda: selfupdate.helper_running(_helper_base))
+        if _note_mine:
+            # A note about this very version is no rollback: nothing
+            # went back, nothing is refused, and the stop marker is
+            # read as without a note.
+            print("Self-update rollback note names the version that is "
+                  "running now — not a rollback; left for the version the "
+                  "helper brings back while it works, else removed")
+            rolled_back = None
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not read the self-update rollback note (non-fatal): {e}")
     if rolled_back:
@@ -473,6 +506,12 @@ def main():
         # the process was killed partway through — almost always
         # a `docker stop` timeout expiring into SIGKILL (#62).
         killed_stopping = not _exit.get("done", True)
+    # Behind a rollback the stop marker is the one the version the helper
+    # removed left: its SIGTERM, which Podman's `rm -f` sends first.
+    # Neither an external stop nor a kill of mine.
+    if rolled_back:
+        restart_signal = None
+        killed_stopping = False
 
     # A self-update restart ALSO arrives as SIGTERM (the recreate stops our
     # old container), but it is not an external stop. When our own
@@ -579,12 +618,38 @@ def main():
     # @famewolf in #2. The `endswith("→ ?)")` guard makes the fixup
     # safe regardless of why we restarted — only the real placeholder
     # matches the pattern, so all other history paths are no-ops.
+    #
+    # Which row, and whether its swap happened, goes by `own_id` in the
+    # row (`settle_history_row`). Order: the rollback note, then the
+    # pair's take-back (marked in `single_instance`), then this. Where
+    # the pair check got no answer, or `<n>_old` did not take the version
+    # back, nothing is known and the row stays.
+    row_outcome = ""
     try:
         from version import VERSION as _NEW_VERSION
         if rolled_back:
-            selfupdate.mark_rolled_back(config.history_file, rolled_back)
-        elif selfupdate.fill_in_version(config.history_file, _NEW_VERSION):
-            print(f"History: patched selfupdate entry with new version v{_NEW_VERSION}")
+            # No name of mine, no row: nothing is marked rather than
+            # guessed.
+            if own_name:
+                selfupdate.mark_rolled_back(
+                    config.history_file, rolled_back, container=own_name,
+                    old=_NEW_VERSION, own_id=own_id)
+        elif (pair.get("rolled_back") or pair.get("take_back_refused")
+              or pair.get("unknown")):
+            pass
+        else:
+            row_outcome = selfupdate.settle_history_row(
+                config.history_file, _NEW_VERSION, own_name, own_id,
+                lambda: selfupdate.helper_running(_helper_base),
+                selfupdate.peek_helper_log(config.selfupdate_helper_log))
+            if row_outcome == "filled":
+                print(f"History: patched selfupdate entry with new version v{_NEW_VERSION}")
+            elif row_outcome == "not_happened":
+                print("History: the self-update did not happen — the row "
+                      "carries my own container id and no helper runs")
+            elif row_outcome == "open":
+                print("History: the self-update row carries my own id and "
+                      "the helper may still be at work — left as it is")
     except Exception as e:
         print(f"History fixup failed (non-fatal): {e}")
 
@@ -1025,6 +1090,7 @@ def main():
     # exists too but has no "rolling back" marker — consume it silently.
     # While the helper still watches this very start (F8) the log stays:
     # what it decides goes in there, for the start that comes after.
+    _said_failure = False
     try:
         # Not while the log is the proof of a cut-off watch nobody has
         # settled: after a take-back the daemon would not finish (the
@@ -1054,9 +1120,32 @@ def main():
                         and "exec:" in _hcontent):
                     _fail += "\n\n" + t("selfupdate_recreate_hint")
                 boot_announce(_fail, reply=True)
+                _said_failure = True
                 print("Self-update recreate failed — helper output:\n" + _hcontent)
+            elif selfupdate.HELPER_BACKUP_FAILED_LINE in _hcontent:
+                # The rename of the old container was refused, the helper
+                # started it again unchanged: nothing was swapped. Said
+                # like the recreate that failed, with the helper's words.
+                boot_announce(
+                    t("selfupdate_not_happened_start", version=VERSION)
+                    + "\n```\n" + _hcontent.strip()[-900:] + "\n```",
+                    reply=True)
+                _said_failure = True
+                print("Self-update did not happen, the old container could "
+                      "not be renamed — helper output:\n" + _hcontent)
     except Exception as e:
         print(f"Could not read selfupdate helper log (non-fatal): {e}")
+    # A swap that did not happen with nothing in the helper's log to say
+    # why (it never started, or it was never asked): the row says so
+    # (`settle_history_row`), and so does one sentence. A failure the log
+    # said above is that sentence already.
+    if row_outcome == "not_happened" and not _said_failure:
+        try:
+            boot_announce(t("selfupdate_not_happened_start",
+                            version=VERSION), reply=True)
+        except Exception as e:                              # noqa: BLE001
+            print(f"Could not report the self-update that did not "
+                  f"happen (non-fatal): {e}")
 
     # ── what changed in the version that just booted ───────────
     # The self-update path already announces itself, but that is the

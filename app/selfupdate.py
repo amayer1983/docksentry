@@ -483,7 +483,8 @@ def run(ctx, target=None, reply_to=None):
             ctx.send_message(ctx.t("selfupdate_retag",
                                      old=current_image, new=own_image))
             save_history(ctx, own_name, own_image,
-                                          old_created, new_created)
+                         old_created, new_created,
+                         own_id=config.get("Id") or "")
             swap(ctx, config, own_name, own_image, reply_to=reply_to)
             return
         # Up to date for the CURRENT image tag. But if the user ran a
@@ -529,7 +530,8 @@ def run(ctx, target=None, reply_to=None):
 
     # Record in history BEFORE _do_selfupdate kills us — otherwise the
     # entry never gets written (#13).
-    save_history(ctx, own_name, own_image, old_created, new_created)
+    save_history(ctx, own_name, own_image, old_created, new_created,
+                 own_id=config.get("Id") or "")
     swap(ctx, config, own_name, own_image, reply_to=reply_to)
 
 
@@ -672,7 +674,8 @@ def not_backwards_line(image, older):
             f"older than the running v{_cur}. To go back on purpose: {back}")
 
 
-def save_history(ctx, container_name, image, old_created, new_created):
+def save_history(ctx, container_name, image, old_created, new_created,
+                 own_id=""):
     """Record a Docksentry self-update in update_history.json so it
     shows up in /history and the Web UI history page alongside
     regular container updates. Reported missing by @famewolf in #13.
@@ -690,7 +693,11 @@ def save_history(ctx, container_name, image, old_created, new_created):
     but NOT the NEW version (the new image is pulled but our
     process hasn't restarted yet). Write `v{old} → ?` as a
     placeholder; `fill_in_version`, called on the next start, patches
-    the `?` with the freshly-booted process's VERSION (#22)."""
+    the `?` with the freshly-booted process's VERSION (#22).
+
+    `own_id` is the id of the container that writes the row. A start
+    that finds its own id in a row still open knows it is the version
+    that wrote it, so the swap did not happen (`fill_in_version`)."""
     from datetime import datetime as _dt
     from version import VERSION as _CUR_VERSION
     entry = {
@@ -700,6 +707,8 @@ def save_history(ctx, container_name, image, old_created, new_created):
         "success": True,
         "detail": f"🗓️ {old_created} → {new_created} (selfupdate v{_CUR_VERSION} → ?)",
     }
+    if own_id:
+        entry["container_id"] = str(own_id)
     try:
         # The one writer of the history, under its lock and its cap.
         from container_store import append_history
@@ -1113,29 +1122,123 @@ def _stopped_instead(ctx, own_name, reply_to=None):
     _drop_queue(ctx, "update_queue_dropped_stopping")
 
 
-def fill_in_version(path, version):
-    """Fill in the `→ ?` the history row of a self-update was written
-    with, now that the new process knows its version. Only the last row,
-    and only when it ends that way. True when it wrote.
+def _same_id(a, b):
+    """Two container ids that name one container (`same_container`)."""
+    return same_container(a, b)
 
-    Moved here from main.py's start, which read the file with a reader
-    of its own and wrote back whatever it read, past the history's cap.
-    """
+
+def _row_is_mine(entry, own_name, own_id):
+    """A history row of the container I run as: the same name, or the id
+    I write into the rows (`save_history`) — which also finds the row
+    where I run as `<n>_old`."""
+    if own_name and entry.get("container") == own_name:
+        return True
+    return bool(own_id) and _same_id(entry.get("container_id"), own_id)
+
+
+def _mark_not_happened(entry):
+    """The row of a self-update that did not happen, in the words
+    `_forget_records` gives it."""
+    entry["success"] = False
+    entry["detail"] = re.sub(
+        r"\(selfupdate (v\S+) → \?\)$",
+        r"(selfupdate from \1 did not happen)", entry.get("detail") or "")
+
+
+#: The helper's line where `docker rename` of the old container was
+#: refused and it started the old one again, unchanged. Nothing was
+#: swapped.
+HELPER_BACKUP_FAILED_LINE = "Selfupdate backup failed — restarting unchanged"
+
+
+def helper_log_failed(text):
+    """Whether the helper's log says the swap failed outright: the new
+    container could not be created or started and it rolled back, or the
+    rename of the old one was refused. `rolling back` and the backup
+    line are the helper's own words, nothing else writes them."""
+    return "rolling back" in (text or "") or HELPER_BACKUP_FAILED_LINE in (
+        text or "")
+
+
+def settle_history_row(path, version, own_name="", own_id="",
+                       helper_runs=None, log_text=""):
+    """What a start does with the history row the self-update wrote as
+    `→ ?` (`save_history`), now that the new process knows its version.
+    One of:
+
+    - `"filled"`: the row got `v<version>`: the swap happened (or nothing
+      says it did not) and this is the new version.
+    - `"not_happened"`: the row carries MY container id, so I am the
+      version that wrote it, and either the helper's log says the swap
+      failed or the daemon says no helper runs: the swap did not happen.
+      The row is marked failed, in `_forget_records`' words.
+    - `"open"`: the row carries my id but the helper still runs, or the
+      daemon gave no answer about it (`helper_runs()` is not False): the
+      swap may be about to happen, and the row stays as it is.
+    - `""`: no such row.
+
+    The row is the newest self-update row of my own container (by name or
+    by my id), not only the last row of the file; an older `→ ?` row
+    behind a newer self-update row is nobody's now. A row with another
+    id, or one from before the rows had an id, is filled in as always: a
+    re-tag or a rebuild of the same version is a new container with the
+    same version, and a success. Without a name and an id of mine the
+    last row of the file is looked at, as before. Never raises, but for
+    a history that cannot be written (`OSError`)."""
     from container_store import (read_history, path_lock,
                                  atomic_write_json, HISTORY_KEEP)
     if not path or not os.path.exists(path):
-        return False
+        return ""
     with path_lock(path):
         history = read_history(path)
         if not history:
-            return False
-        last = history[-1]
-        detail = last.get("detail", "") or ""
+            return ""
+        row = None
+        if own_name or own_id:
+            for entry in reversed(history):
+                detail = entry.get("detail") or ""
+                if (_row_is_mine(entry, own_name, own_id)
+                        and isinstance(detail, str)
+                        and "(selfupdate " in detail):
+                    row = entry
+                    break
+        else:
+            row = history[-1]
+        if row is None:
+            return ""
+        detail = row.get("detail", "") or ""
         if not (isinstance(detail, str) and detail.endswith("→ ?)")):
-            return False
-        last["detail"] = detail[:-len("?)")] + f"v{version})"
+            return ""
+        outcome = "filled"
+        rid = row.get("container_id")
+        mine = bool(own_id and rid and _same_id(rid, own_id))
+        if helper_log_failed(log_text) and (mine or not rid):
+            # The helper's own words that the swap failed: they say it
+            # for a row from before the rows had an id too.
+            outcome = "not_happened"
+        elif mine:
+            try:
+                runs = helper_runs() if helper_runs else None
+            except Exception:                               # noqa: BLE001
+                runs = None
+            if runs is not False:
+                return "open"
+            outcome = "not_happened"
+        if outcome == "not_happened":
+            _mark_not_happened(row)
+        else:
+            row["detail"] = detail[:-len("?)")] + f"v{version})"
         atomic_write_json(path, history[-HISTORY_KEEP:], indent=2)
-        return True
+        return outcome
+
+
+def fill_in_version(path, version, own_name="", own_id="", helper_runs=None,
+                    log_text=""):
+    """Fill in the `→ ?` the history row of a self-update was written
+    with, now that the new process knows its version
+    (`settle_history_row`). True when it wrote a version."""
+    return settle_history_row(path, version, own_name, own_id,
+                              helper_runs, log_text) == "filled"
 
 
 def read_rollback_note(config):
@@ -1146,6 +1249,64 @@ def read_rollback_note(config):
     from recovery import consume_marker
     return consume_marker(getattr(config, "selfupdate_rollback_file", None),
                           "self-update rollback note")
+
+
+def note_names_me(note, own_image_id, own_image_ref, version):
+    """Whether the rollback note names the version that reads it. The
+    helper writes the note about the new version before it removes it,
+    and a start that came in between, or one where nothing was removed
+    (the daemon did not answer), read it about itself and said it had
+    gone back. The same image id (`canon_image_id`) and the same image
+    reference: the id alone is the same for a re-tag of the very bits
+    (`/selfupdate latest` onto a container on a version tag), and the
+    note names the moving tag then. Without an id on either side, the
+    same version."""
+    if not isinstance(note, dict):
+        return False
+    theirs = canon_image_id(note.get("image_id"))
+    mine = canon_image_id(own_image_id)
+    if _IMAGE_ID.fullmatch(theirs) and _IMAGE_ID.fullmatch(mine):
+        ref = str(note.get("image") or "")
+        return theirs == mine and (not ref or ref == str(own_image_ref or ""))
+    named = str(note.get("version") or "").strip()
+    named = named[1:] if named.startswith("v") else named
+    return bool(named) and named == str(version or "")
+
+
+def read_rollback_note_for(config, is_mine, helper_runs):
+    """`(note, mine)`: the rollback note like `read_rollback_note`, but
+    one that names the version that reads it (`is_mine(note)`) is not a
+    rollback: `(note, True)`. That note stays where it is while the
+    helper may still be at work (`helper_runs()` is not False): it is
+    meant for the version the helper brings back. Otherwise it is
+    removed, so a later step back does not find it. A note that is not
+    mine is read and removed as always: `(note, False)`."""
+    path = getattr(config, "selfupdate_rollback_file", None)
+    note = None
+    if path and os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                note = json.load(f)
+        except Exception:                                   # noqa: BLE001
+            note = None
+        if isinstance(note, dict):
+            try:
+                mine = bool(is_mine(note))
+            except Exception:                               # noqa: BLE001
+                mine = False
+            if mine:
+                try:
+                    runs = helper_runs()
+                except Exception:                           # noqa: BLE001
+                    runs = None
+                if runs is False:
+                    try:
+                        os.unlink(path)
+                    except OSError as e:
+                        print(f"Could not remove the self-update rollback "
+                              f"note (non-fatal): {e}")
+                return note, True
+    return read_rollback_note(config), False
 
 
 def note_reply_to(note):
@@ -1296,7 +1457,7 @@ def rollback_message(t, note, running, log_text="", skipped=False):
     return text
 
 
-def mark_rolled_back(path, note, container=None, old=None):
+def mark_rolled_back(path, note, container=None, old=None, own_id=""):
     """The history row of a self-update that was rolled back (F8): the
     last self-update row still claiming success — `→ ?`, or `→ v…` if
     the new version got as far as filling it in — is marked failed and
@@ -1308,7 +1469,12 @@ def mark_rolled_back(path, note, container=None, old=None):
     row of that very self-update: the newest self-update row of
     `container`, from v`old` to `?` or to the version the note names.
     Anything else is left alone — the take-back marked a weeks-old
-    success as rolled back (delta audit over F12)."""
+    success as rolled back (delta audit over F12). The newest
+    self-update row of `container` is the only one, also when it is one
+    that did not happen: an older success behind it is left alone.
+    `own_id`: a row with my id is mine too, whatever name I run under.
+    A note that names no readable version (a `:dev` image, none at all)
+    matches any `→ v…` of that row."""
     from container_store import (read_history, path_lock,
                                  atomic_write_json, HISTORY_KEEP)
     if not path or not os.path.exists(path):
@@ -1316,6 +1482,9 @@ def mark_rolled_back(path, note, container=None, old=None):
     pat = re.compile(r"\(selfupdate (v\S+) → (?:\?|v\S+)\)$")
     strict = container is not None
     to = re.compile(r"→ (\?|v\S+)\)$")
+    named = str((note or {}).get("version") or "") if isinstance(
+        note, dict) else ""
+    readable = changelog.version_key(named.lstrip("v")) != changelog.version_key("")
     try:
         with path_lock(path):
             history = read_history(path)
@@ -1324,15 +1493,15 @@ def mark_rolled_back(path, note, container=None, old=None):
                 if strict:
                     # The newest self-update row of `container` is the
                     # only one this can be.
-                    if (entry.get("container") != container
+                    if (not _row_is_mine(entry, container, own_id)
                             or not isinstance(detail, str)
-                            or "(selfupdate v" not in detail):
+                            or "(selfupdate " not in detail):
                         continue
                     m = pat.search(detail)
                     if (not m or entry.get("success") is not True
                             or m.group(1) != f"v{old}"
-                            or to.search(detail).group(1) not in (
-                                "?", _not_alive_name(note))):
+                            or (readable and to.search(detail).group(1) not in (
+                                "?", _not_alive_name(note)))):
                         return False
                 if (entry.get("success") is True and isinstance(detail, str)
                         and pat.search(detail)):
@@ -1379,10 +1548,7 @@ def _forget_records(ctx, own_name):
                 if (entry.get("container") == own_name
                         and entry.get("success") is True
                         and detail.endswith("→ ?)")):
-                    entry["success"] = False
-                    entry["detail"] = re.sub(
-                        r"\(selfupdate (v\S+) → \?\)$",
-                        r"(selfupdate from \1 did not happen)", detail)
+                    _mark_not_happened(entry)
                     atomic_write_json(path, history[-HISTORY_KEEP:],
                                       indent=2)
                     return
@@ -1903,6 +2069,18 @@ def take_helper_log(path, wait_for_helper=True):
         return ""
     os.unlink(path)
     return text
+
+
+def peek_helper_log(path):
+    """The helper's log as it is, left where it is — "" when there is
+    none or it cannot be read."""
+    if not path:
+        return ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
 
 
 #: How long a new container without a healthcheck verdict has to run,

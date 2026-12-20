@@ -854,7 +854,7 @@ def _ifs_on(name):
 
 
 checks["main reads the note at the start"] = bool(
-    _calls(tree, "read_rollback_note"))
+    _calls(tree, "read_rollback_note_for"))
 _rb = _ifs_on("rolled_back")
 checks["…a rolled-back start reports no hard kill"] = any(
     isinstance(s, ast.Assign) and getattr(s.targets[0], "id", "") == "hard_kill"
@@ -862,7 +862,8 @@ checks["…a rolled-back start reports no hard kill"] = any(
     for i in _rb for s in i.body)
 checks["…marks the history row instead of filling in its own version"] = any(
     _calls(ast.Module(body=i.body, type_ignores=[]), "mark_rolled_back")
-    and _calls(ast.Module(body=i.orelse, type_ignores=[]), "fill_in_version")
+    and _calls(ast.Module(body=i.orelse, type_ignores=[]),
+               "settle_history_row")
     for i in _rb)
 checks["…and announces the rollback where the restart was announced"] = any(
     any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
@@ -909,11 +910,12 @@ try:
     _hp = os.path.join(tmp, "history.json")
     json.dump([{"timestamp": "2026-12-02 03:00:00", "container": "ds",
                 "image": "repo/ds:latest", "success": True,
-                "detail": "OK (selfupdate v2.21.0 → ?)"}], open(_hp, "w"))
+                "detail": f"OK (selfupdate v{__import__("version").VERSION} → ?)"}], open(_hp, "w"))
     if _hblock is not None:
         import textwrap as _tw  # noqa: E402
         exec(compile(_tw.dedent(_hblock), "<main.py>", "exec"), {
             "selfupdate": selfupdate, "rolled_back": {"version": "3.0.1"},
+            "own_name": "ds", "own_id": "", "pair": {}, "_helper_base": "ds",
             "config": types.SimpleNamespace(
                 history_file=_hp,
                 selfupdate_helper_log=os.path.join(tmp, "helper.log"),

@@ -3601,7 +3601,7 @@ class TelegramBot:
         # entry never gets written (#13). Same data path as the manual
         # /selfupdate handler.
         selfupdate.save_history(self, own_name, own_image, old_created,
-                                    new_created)
+                                new_created, own_id=config.get("Id") or "")
 
         # Reuse the selfupdate logic — this blocks for ~30s while the
         # helper container stops us. Caller should treat this as a
