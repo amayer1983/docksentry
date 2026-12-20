@@ -92,7 +92,7 @@ def _inspect(run, name):
     """The inspect dict of `name`, None when the daemon says there is no
     such container; `_NoAnswer` for anything else."""
     try:
-        r = run(["inspect", name], timeout=10)
+        r = run(["inspect", "--type", "container", name], timeout=10)
     except Exception as e:                                  # noqa: BLE001
         raise _NoAnswer(f"inspect {name}: {e}")
     if getattr(r, "returncode", 1) == 0:
@@ -308,7 +308,8 @@ def _check(config, backend, inspect_self, clock):
                 # a boot gets time to come up (review of e458cf2).
                 up, why = selfupdate.stays_up(
                     run, base, clock=CLOCK, sleep=SLEEP,
-                    come_up=selfupdate.COME_UP_SECONDS if proof else 0)
+                    come_up=selfupdate.COME_UP_SECONDS if proof else 0,
+                    cut_off=proof)
                 if up is False and proof:
                     # The stop stays heard through the take-back: the
                     # handler went back to the default right after the

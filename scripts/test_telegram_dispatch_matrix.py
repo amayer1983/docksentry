@@ -3559,12 +3559,12 @@ EXPECTED = {
     # :4454, which takes every other '/restart…'.
     ('multi', '/restart'): dict(
         out=['🔄 Restarting — back in a moment. (restart policy: `unless-stopped`)'],
-        hosts={'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, inspect --format t=10, inspect --format t=15'},
+        hosts={'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, inspect --format --type t=10, inspect --format t=15'},
         events=['selfrestart.go_down'],
         raised=None),
     ('single', '/restart'): dict(
         out=['🔄 Restarting — back in a moment. (restart policy: `unless-stopped`)'],
-        hosts={'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, inspect --format t=10, inspect --format t=15'},
+        hosts={'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, inspect --format --type t=10, inspect --format t=15'},
         events=['selfrestart.go_down'],
         raised=None),
     ('multi', '/restart web'): dict(

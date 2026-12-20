@@ -89,8 +89,12 @@ class Daemon(container_backend.ContainerBackend):
     cli_binary = "docker"
 
     def __init__(self, containers, silent=False, refuse=(), on_stop=None,
-                 term_on=None, during_watch=None):
+                 term_on=None, during_watch=None, images=()):
         self.c = containers
+        # Names of images (or volumes) that exist beside the containers:
+        # an `inspect` without `--type container` answers for them where
+        # no container has the name (measured on Docker 29.10.2).
+        self.images = set(images)
         # Called once at the first "stays up" look: what happens beside
         # the watch, such as the other one ending the proof (F15).
         self.during_watch = during_watch
@@ -137,17 +141,30 @@ class Daemon(container_backend.ContainerBackend):
                 for v in ("rm", "rename")):
             raise subprocess.TimeoutExpired(args, timeout or 10)
         if verb == "inspect":
-            rest, fmt = args[1:], None
+            rest, fmt, typed = args[1:], None, None
             if rest[:1] in (["--format"], ["-f"]):
                 fmt, rest = rest[1], rest[2:]
+            if rest[:1] == ["--type"]:
+                typed, rest = rest[1], rest[2:]
             found = []
             for ref in rest:
                 if f"inspect:{ref}" in self.refuse:
                     return CP(1, "", "Cannot connect to the Docker daemon at "
                                      "unix:///var/run/docker.sock\n")
                 name, c = self.find(ref)
+                if c is None and typed is None and ref in self.images:
+                    # An image answers: its fields are not a container's.
+                    if fmt is None:
+                        return CP(0, json.dumps([{"Id": "sha256:" + "ee" * 32,
+                                                  "RepoTags": [ref]}]))
+                    if "State" in fmt or "RestartCount" in fmt:
+                        return CP(1, "", "template: can't evaluate field "
+                                         "State in type image.InspectResponse\n")
+                    return CP(0, "sha256:" + "ee" * 32 + "\n")
                 if c is None:
-                    return CP(1, "", f"Error: No such object: {ref}\n")
+                    return CP(1, "", ("Error: No such container: " if typed
+                                      else "Error: No such object: ")
+                              + f"{ref}\n")
                 found.append((name, c))
             if fmt is None:
                 return CP(0, json.dumps([self._ins(n, c) for n, c in found]))
@@ -244,6 +261,11 @@ class Daemon(container_backend.ContainerBackend):
             return "restarting 3 2026-12-03T00:00:00Z none"
         if not c["running"]:
             return "exited 0 2026-12-03T00:00:00Z none"
+        if c.get("boot_fail"):
+            # One failed start at a boot, then it stays: the first look
+            # before the daemon's second try, the rest after it.
+            return ("running 0 2026-12-03T00:00:00Z none" if c["looks"] == 1
+                    else "running 1 2026-12-03T00:00:03Z none")
         if c.get("looping"):
             return (f"running {c['looks']} "
                     f"2026-12-03T00:00:{c['looks']:02d}.5Z none")
@@ -329,7 +351,7 @@ def containers(me, sibling=None, sibling_running=True, sibling_restarting=False,
                sibling_source=SOURCE, helper=False, data=None,
                my_source=SOURCE, sibling_looping=False, sibling_health=None,
                sibling_up_after=0, my_looping=False, my_policy="always",
-               my_health=None):
+               my_health=None, sibling_boot_fail=False):
     """`me` is "ds" or "ds_old"; the sibling is the other one. A source
     of None is a data directory that is no mount."""
     other = "ds_old" if me == "ds" else "ds"
@@ -341,6 +363,7 @@ def containers(me, sibling=None, sibling_running=True, sibling_restarting=False,
                       "running": sibling_running,
                       "restarting": sibling_restarting,
                       "looping": sibling_looping,
+                      "boot_fail": sibling_boot_fail,
                       "health": sibling_health or "none",
                       "up_after": sibling_up_after,
                       "policy": "always", "data": data,
@@ -426,10 +449,11 @@ def start(me, full=False, lang="en", prep=None, **kw):
     on_stop = kw.pop("on_stop", None)
     bare = kw.pop("podman", False)
     term_on = kw.pop("term_on", None)
+    images = kw.pop("images", ())
     daemon = Daemon(containers(me, data=data, **kw), silent=silent,
                     refuse=refuse,
                     on_stop=(lambda n: on_stop(data, n)) if on_stop else None,
-                    term_on=term_on,
+                    term_on=term_on, images=images,
                     during_watch=(lambda: during_watch(data))
                     if during_watch else None)
     for _c in daemon.c.values():
@@ -678,6 +702,18 @@ for _how, _kw in (
     checks[f"F12: …({_how}) its own restart policy untouched, no note"] = (
         safe(lambda: r["daemon"].c["ds"]["policy"] == "always")
         and r["note"] is None)
+# C3: a ds that failed once at a boot and then stays is not taken back
+# (one rise of the count is forgiven where the proof of a cut-off watch
+# is held); a second failure is.
+r = start("ds_old", sibling=True, sibling_boot_fail=True, prep=cut_log())
+checks["C3: ds_old beside a ds that failed once at its start and then "
+       "stays up: no take-back"] = (
+    not took_back(r) and r["error"] is None
+    and safe(lambda: r["daemon"].c["ds"]["Id"] == NEW_ID))
+r = start("ds_old", sibling=True, sibling_boot_fail=True)
+checks["C3, other way: without the proof the same ds is not judged "
+       "(nothing to take back)"] = (
+    not took_back(r) and r["error"] is None)
 r = start("ds_old", sibling=True, sibling_looping=True, prep=cut_log())
 checks["F12: …and the image ds ran is left out of the automatic "
        "self-update, as after the helper's rollback"] = (
@@ -1163,6 +1199,131 @@ checks["F13: with a clock that stands still, a ds that never comes up is "
        "not up (exited) after a bounded number of looks"] = (
     _up is False and _why == "exited" and _wait > 0
     and _fl.looks <= int(_wait / 2) + 2)
+
+
+# ── C3: an outside restart is no crash, a boot may fail once ────────
+# Measured on Docker 29.10.2 and Podman 4.9.4: `docker restart` leaves
+# RestartCount at 0 (Podman sets a count back to 0) and gives a new
+# StartedAt; between its stop and its start a look reads "exited". The
+# count starts at 0 at every daemon start and every start by hand (a
+# Docker reboot, Podman stop/start), so a count of 2 is two deaths in
+# this life.
+class Rows(Life):
+    """A container that shows `rows`: `(from, status, count, started)`,
+    the last row whose time has come. It answers only a question about
+    a container (`--type container`): without one it answers as an image
+    of that name would."""
+
+    def __init__(self, rows, health="none"):
+        super().__init__(health=health)
+        self.rows, self.args = rows, []
+
+    def run(self, args, timeout=None, **kw):
+        self.looks += 1
+        self.args.append(list(args))
+        if "--type" not in args:
+            return CP(1, "", "template: can't evaluate field State in type "
+                             "image.InspectResponse\n")
+        row = [r for r in self.rows if r[0] <= self.t][-1]
+        return CP(0, f"{row[1]} {row[2]} 2026-12-03T09:00:{row[3]:06.3f}Z "
+                     f"{self.health}\n")
+
+
+def rows(*r, health="none", **kw):
+    life = Rows(list(r), health=health)
+    try:
+        up, why = selfupdate.stays_up(life.run, "ds", clock=life.clock,
+                                      sleep=life.sleep, **kw)
+    except Exception as e:                                  # noqa: BLE001
+        return None, f"{type(e).__name__}: {e}", life
+    return up, why, life
+
+
+_c = getattr(selfupdate, "COME_UP_SECONDS", 0)
+_up, _why, _l = rows((0, "running", 0, 0), (9, "running", 0, 9))
+checks["C3: one restart from outside at +9 s (new StartedAt, count 0) "
+       "is no crash: up, after a whole window from that restart"] = (
+    _up is True and _l.t >= 9 + _secs)
+_up, _why, _l = rows((0, "running", 0, 0), (9, "running", 0, 9),
+                     (21, "running", 0, 21))
+checks["C3: …a second one is restarted"] = (_up is False
+                                              and _why == "restarted")
+_up, _why, _l = rows((0, "running", 0, 0), (7, "exited", 0, 0),
+                     (9, "running", 0, 9))
+checks["C3: a look in the gap between its stop and start is repeated "
+       "once: up"] = _up is True and _l.t >= 9 + _secs
+_up, _why, _l = rows((0, "running", 0, 0), (7, "exited", 0, 0))
+checks["C3: …a container that stays down is exited after that one repeat "
+       "(not forever)"] = (
+    _up is False and _why == "exited" and _l.t <= 7 + 4)
+_up, _why, _l = rows((0, "running", 0, 0), (9, "running", 1, 9))
+checks["C3: a death (the count rises) is restarted at once, as before"] = (
+    _up is False and _why == "restarted")
+_up, _why, _l = rows((0, "running", 0, 0), (9, "exited", 1, 9))
+checks["C3: …and a not-running look with a count that rose is exited at "
+       "once"] = _up is False and _why == "exited"
+_up, _why, _l = rows((0, "running", 0, 0), (9, "running", 0, 9),
+                     health="unhealthy")
+checks["C3: an unhealthy one is not up, restart or not"] = (
+    _up is False and _why == "unhealthy")
+checks["C3: stays_up asks about a container (--type container)"] = (
+    bool(_l.args) and all(a[-3:-1] == ["--type", "container"]
+                          for a in _l.args))
+_up, _why, _l = rows((0, "running", 0, 0))
+checks["C3: …an image of that name does not answer for it"] = (
+    _up is True)
+
+# At a boot (with the proof of a cut-off watch): one failed start is
+# forgiven, the second counts; a count of 2 at any look is restarted
+# at once.
+_kw = {"cut_off": True, "come_up": _c}
+_up, _why, _l = rows((0, "running", 0, 0), (5, "running", 1, 5), **_kw)
+checks["C3: at a boot, one rise of the count is forgiven and the "
+       "window starts again"] = _up is True and _l.t >= 5 + _secs
+_up, _why, _l = rows((0, "running", 0, 0), (5, "running", 1, 5),
+                     (15, "running", 2, 15), **_kw)
+checks["C3: …the second one is restarted"] = (
+    _up is False and _why == "restarted")
+_up, _why, _l = rows((0, "running", 1, 0), (15, "running", 2, 15), **_kw)
+checks["C3: …also when the first death was before the first look"] = (
+    _up is False and _why == "restarted")
+_up, _why, _l = rows((0, "running", 1, 0), **_kw)
+checks["C3: a first look at a count of 1 that then stays up is up"] = (
+    _up is True)
+for _st in ("running", "exited", "restarting", "created"):
+    _up, _why, _l = rows((0, _st, 5, 0), **_kw)
+    checks[f"C3: a first look at {_st} with a count of 5 is restarted "
+           f"at once, nobody waits for come_up"] = (
+        _up is False and _why == "restarted" and _l.looks == 1)
+_up, _why, _l = rows((0, "running", 0, 0), (9, "exited", 2, 9), **_kw)
+checks["C3: …a count of 2 at a look that is not running too"] = (
+    _up is False and _why == "restarted")
+_up, _why, _l = rows((0, "restarting", 1, 0), (6, "running", 1, 6), **_kw)
+checks["C3: a first look at 'restarting' with a count of 1 is part of "
+       "the allowance: up once it runs"] = _up is True
+_up, _why, _l = rows((0, "restarting", 1, 0), **_kw)
+checks["C3: …and waits no longer than come_up (restarted)"] = (
+    _up is False and _why == "restarted" and _l.t <= _c + 2)
+_up, _why, _l = rows((0, "running", 0, 0), (5, "restarting", 1, 5),
+                     (9, "running", 1, 9), **_kw)
+checks["C3: the pause of a first death (restarting, count 1) is "
+       "forgiven too"] = _up is True and _l.t >= 9 + _secs
+_up, _why, _l = rows((0, "running", 0, 0), (7, "exited", 0, 0),
+                     (9, "running", 0, 9), **_kw)
+checks["C3: the outside restart is forgiven with the proof as well"] = (
+    _up is True)
+_up, _why, _l = rows((0, "running", 0, 0), (5, "running", 1, 5),
+                     come_up=_c)
+checks["C3, other way: without the proof of a cut-off watch a rise of "
+       "the count is restarted"] = _up is False and _why == "restarted"
+_up, _why, _l = rows((0, "running", 5, 0))
+checks["C3, other way: without it a count of 5 that does not move is "
+       "judged as before (up)"] = _up is True
+_up, _why, _l = rows((0, "restarting", 1, 0), (6, "running", 1, 6),
+                     come_up=_c)
+checks["C3, other way: without it a first look at 'restarting' is "
+       "restarted at once"] = (_up is False and _why == "restarted"
+                               and _l.looks == 1)
 
 
 # ── I am ds, ds_old runs: I stop it and keep it ───────────────────
@@ -2188,6 +2349,27 @@ checks["F14: …and so does the start that took the version back"] = (
     r["error"] is None and took_back(r)
     and any(_ROLLED in m for m in r["told"])
     and not any(_started in m for m in r["told"]))
+
+# The question about a container is never answered by an image or a
+# volume of the same name (--type container), at the daemon's side too:
+# the remove of ds went through and its answer was lost; an image called
+# ds read as "ds is still there".
+r = start("ds_old", sibling=True, sibling_looping=True, refuse={"lost:rm"},
+          images={"ds"}, full=True, prep=cut_log())
+checks["C3: a remove with no answer that went through, an image called ds "
+       "beside it: still taken as gone, the take-back goes on"] = (
+    r["error"] is None and took_back(r) and any(_ROLLED in m
+                                                for m in r["told"])
+    and not any(_NOANS in m for m in r["told"]))
+_d = Daemon({}, images={"ds", "ds_updater", "ds_old"})
+checks["C3: single_instance._inspect: a name that is only an image is no "
+       "container"] = (single_instance._inspect(_d.run, "ds") is None
+                       and single_instance._there(_d.run, "ds") is False)
+checks["C3: helper_running: an image called ds_updater is no running helper"] = (
+    selfupdate.helper_running("ds", run=_d.run) is False)
+checks["C3: every one of those asks with --type container"] = (
+    bool(_d.calls) and all(a[0] != "inspect" or "container" in a
+                           for a in _d.calls))
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

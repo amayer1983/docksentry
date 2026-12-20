@@ -63,6 +63,11 @@ def save():
     json.dump(st, open(ST, "w"))
 
 
+EXT = {"ext1": ([9], [], False), "ext2": ([9, 21], [], False),
+       "gap": ([9], [(7, 9)], False), "ext1_hc": ([9], [], True),
+       "gap_hc": ([9], [(7, 9)], True), "ext_slow": ([100], [], False)}
+
+
 def view(c):
     """What inspect sees of container `c` at `now`."""
     p, t0 = c["profile"], c["t0"]
@@ -80,6 +85,17 @@ def view(c):
         health = "starting"
     elif p in ("old_healthy", "old_unhealthy"):
         health = p[4:]
+    elif p in EXT:
+        # Somebody's `docker restart` (or the like) in the watch: a new
+        # StartedAt, the count stays 0 (measured on Docker 29.10.2 and
+        # Podman 4.9.4); the gap is the look between stop and start.
+        times, gaps, hc = EXT[p]
+        started = max([t0] + [t0 + x for x in times if now >= t0 + x])
+        running = not any(t0 + a <= now < t0 + b for a, b in gaps)
+        if hc:
+            health = "healthy" if now >= started + 12 else "starting"
+        elif p == "ext_slow":
+            health = "starting"
     if c.get("stopped"):
         running = False
     if health is None:
@@ -187,6 +203,21 @@ elif cmd == "inspect":
     n = argv[-1]
     if n in cs and cs[n]["gen"] == "new":
         boot("inspect")
+    typed = argv[argv.index("--type") + 1] if "--type" in argv else ""
+    if not typed and n in st.get("images", []) and n not in cs:
+        # An image (or a volume) of that name answers a question that
+        # was not asked about a container: Docker's `inspect` without
+        # --type looks at objects of every kind. The container's
+        # fields are not there (a template error, exit 1), the id is.
+        fmt = argv[argv.index("-f") + 1] if "-f" in argv else ""
+        if "State" in fmt or "RestartCount" in fmt:
+            print("template: can't evaluate field State in type "
+                  "image.InspectResponse", file=sys.stderr)
+            save()
+            sys.exit(1)
+        print("sha256:" + "ee" * 32)
+        save()
+        sys.exit(0)
     new = n in cs and cs[n]["gen"] == "new"
     p = st["profile"]
     if new and p == "vanish" and now >= cs[n]["t0"] + 5:
@@ -206,7 +237,8 @@ elif cmd == "inspect":
               file=sys.stderr)
         rc = 1
     elif n not in cs:
-        print("Error: No such object: " + n, file=sys.stderr)
+        print(("Error: No such container: " if typed == "container"
+               else "Error: No such object: ") + n, file=sys.stderr)
         rc = 1
     else:
         print(render(argv[argv.index("-f") + 1], view(cs[n])))
@@ -276,7 +308,7 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None):
 
 
 def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
-          reply_to=None, run_id=None):
+          reply_to=None, run_id=None, images=()):
     """Run the helper script once. What is left afterwards. `boot`:
     when the new version reaches its start's helper-log block — at the
     helper's first look at it (`inspect`), or between the verdict and
@@ -301,7 +333,7 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
                                          "profile": old}},
                    "profile": profile, "shape": shape, "calls": [],
                    "note_path": note, "note_at_start": [],
-                   "boot": boot, "run_id": run_id},
+                   "boot": boot, "run_id": run_id, "images": list(images)},
                   open(state, "w"))
         script = _script(data, hc=hc, reply_to=reply_to)
         env = dict(os.environ, FAKE_STATE=state, FAKE_CLOCK=clock,
@@ -322,6 +354,7 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
             else None,
             note=(json.load(open(note)) if os.path.exists(note) else None),
             note_at_start=st["note_at_start"],
+            calls_inspect=[x for t, x in st["calls"] if x[:1] == ["inspect"]],
             boot_took=st.get("boot_took"),
             log=open(log, encoding="utf-8").read()
             if os.path.exists(log) else "",
@@ -498,6 +531,56 @@ for shape in ("docker", "podman"):
            f"{selfupdate.__dict__.get('ALIVE_SECONDS', 30)} s"] = (
         kept(o) and o.rm_old_after is not None
         and selfupdate.__dict__.get("ALIVE_SECONDS", 30) <= o.rm_old_after < 60)
+
+# ── somebody's `docker restart` in the watch (3.0.0-beta.3, C3) ───────
+# Measured: after an outside restart the new StartedAt is there, the
+# RestartCount stays 0 (Docker 29.10.2; Podman 4.9.4 even sets a count
+# back to 0), and a look between stop and start reads "not running".
+# One of those starts the window again and is logged; a second one is
+# a restart as before; a death is still a death.
+_ALIVE = selfupdate.__dict__.get("ALIVE_SECONDS", 30)
+e1 = drive("ext1")
+checks["C3: one `docker restart` from outside at +9 s is no crash: the new "
+       "version is kept"] = kept(e1) and e1.note is None and e1.rc == 0
+checks["…the window starts again (the old one goes after the alive time "
+       "counted from that restart, not from the first start)"] = (
+    e1.rm_old_after is not None and e1.rm_old_after >= 9 + _ALIVE - 2)
+checks["…and the helper log says so, once"] = (
+    e1.log.count("restarted from outside") == 1)
+e2 = drive("ext2")
+checks["C3: a second restart from outside is 'restarted', as before"] = (
+    back(e2) and (e2.note or {}).get("reason") == "restarted")
+eg = drive("gap")
+checks["C3: a look in the gap between stop and start of an outside "
+        "restart is repeated once, not 'exited'"] = (
+    kept(eg) and eg.note is None)
+eh = drive("ext1_hc", old="old_healthy")
+checks["C3: the same with a healthcheck: kept once it says healthy after "
+       "the restart"] = (
+    kept(eh) and eh.note is None and eh.rm_old_after is not None
+    and 9 <= eh.rm_old_after < 30)
+egh = drive("gap_hc", old="old_healthy")
+checks["C3: …and a gap with a healthcheck"] = kept(egh) and egh.note is None
+es = drive("ext_slow", old="old_healthy")
+checks["C3: a restart from outside does not extend the wait's own cap "
+       "(280 s for ours)"] = (
+    kept(es) and es.rm_old_after is not None
+    and 280 <= es.rm_old_after < 290)
+checks["C3: a new version that ends at once is still back in seconds"] = (
+    back(crash) and crash.log.count("restarted from outside") == 0
+    and "did not stay up (exited)" in crash.log)
+
+# The question is about a container (--type container). With an image
+# of the container's name, an inspect without a type answers for the
+# image: the helper read "no answer" where the daemon had said "no such
+# container", and waited out the cap before it rolled back.
+ig = drive("vanish", images=["ds"])
+checks["C3: an image called like the container does not turn 'gone' into "
+       "'noanswer'"] = back(ig) and (ig.note or {}).get("reason") == "gone"
+checks["C3: every inspect of the helper script is about a container"] = (
+    bool(ig.calls_inspect)
+    and all("--type" in a and a[a.index("--type") + 1] == "container"
+            for a in ig.calls_inspect))
 
 # ── taking the helper log at a start ─────────────────────────────────
 _take = getattr(selfupdate, "take_helper_log", None)

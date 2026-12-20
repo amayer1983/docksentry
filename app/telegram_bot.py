@@ -3516,7 +3516,8 @@ class TelegramBot:
                   f"{(new_inspect.stderr or '').strip()[:300]}")
             return False
 
-        if new_id == old_id:
+        if (selfupdate.canon_image_id(new_id)
+                == selfupdate.canon_image_id(old_id)):
             print(f"Selfupdate check: already up to date ({new_id[:19]}).")
             return False
         # The image a self-update just rolled back from (F8): the tag

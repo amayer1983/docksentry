@@ -3118,7 +3118,7 @@ EXPECTED = {
                         'it will start automatically once they finish.'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10'}},
+                                   '--format --type t=10'}},
                {'do': 'unlock'},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=started',
@@ -3149,7 +3149,7 @@ EXPECTED = {
                         'it will start automatically once they finish.'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10'}},
+                                   '--format --type t=10'}},
                {'do': 'unlock'},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=started',
@@ -3181,7 +3181,7 @@ EXPECTED = {
                         'above for the reason'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10'}},
+                                   '--format --type t=10'}},
                {'do': 'unlock'},
                {'do': 'POST /api/update name=web',
                 'http': '303 | Location: /?update=started',
@@ -6370,7 +6370,7 @@ EXPECTED = {
                 'http': '303 | Location: /settings?saved=1',
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10'},
+                                   '--format --type t=10'},
                 'events': ['selfupdate.run target=None']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": '
@@ -6380,7 +6380,7 @@ EXPECTED = {
                 'http': '303 | Location: /settings?saved=1',
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10'},
+                                   '--format --type t=10'},
                 'events': ['selfupdate.run target=None']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": '
@@ -6395,9 +6395,9 @@ EXPECTED = {
                         'above for the reason'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format --type t=5, ps -q '
-                                   '--no-trunc t=10, inspect --format t=20, inspect t=10, '
-                                   'inspect --format t=10'},
+                                   '--format --type t=10, inspect --format --type t=5, ps '
+                                   '-q --no-trunc t=10, inspect --format t=20, inspect '
+                                   't=10, inspect --format --type t=10'},
                 'events': ['docker pull ghcr.io/example/docksentry:latest',
                            'docker inspect ghcr.io/example/docksentry:latest']}],
      'state': {'pending': ['web@local'],
@@ -6411,7 +6411,7 @@ EXPECTED = {
                         'it will start automatically once they finish.'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10'}},
+                                   '--format --type t=10'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'queued_selfupdate': (None,),
@@ -6425,7 +6425,7 @@ EXPECTED = {
                         'it will start automatically once they finish.'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10'}},
+                                   '--format --type t=10'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'queued_selfupdate': (None,),
@@ -6440,7 +6440,7 @@ EXPECTED = {
                         'above for the reason'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10'}},
+                                   '--format --type t=10'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": '

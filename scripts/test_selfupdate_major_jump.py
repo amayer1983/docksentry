@@ -185,7 +185,8 @@ class _Proc:
         self.stdout, self.stderr, self.returncode = out, "", rc
 
 
-def _auto(running, label, inspect=("sha256:new||2026-12-15T00:00:00Z", 0)):
+def _auto(running, label, inspect=("sha256:new||2026-12-15T00:00:00Z", 0),
+          image="sha256:old"):
     """Drive the real `_check_selfupdate_auto_locked` with a pull that
     found a different image carrying `label`, and `inspect` as what the
     inspect after the pull printed and returned. Returns (result,
@@ -211,7 +212,7 @@ def _auto(running, label, inspect=("sha256:new||2026-12-15T00:00:00Z", 0)):
     telegram_bot.subprocess = types.SimpleNamespace(run=run)
     UC.inspect_self = staticmethod(lambda *a, **k: {
         "Config": {"Image": "amayer1983/docksentry:latest"},
-        "Image": "sha256:old", "Created": "2026-11-29T00:00:00Z",
+        "Image": image, "Created": "2026-11-29T00:00:00Z",
         "Name": "/docksentry"})
     UC.image_version_label = staticmethod(lambda *a, **k: label)
     def _swap(*a, **k):
@@ -256,7 +257,7 @@ checks["…nor does one that answers with no id"] = (
     sw is False and res is False and ann == [])
 
 
-def _manual(inspect):
+def _manual(inspect, image="sha256:old"):
     """Drive the real `selfupdate.run` (manual /selfupdate, no target)
     with a good pull and `inspect` as the inspect's (stdout, rc).
     Returns (swapped, said)."""
@@ -279,7 +280,7 @@ def _manual(inspect):
     selfupdate.subprocess = types.SimpleNamespace(run=run)
     UC.inspect_self = staticmethod(lambda *a, **k: {
         "Config": {"Image": "amayer1983/docksentry:latest"},
-        "Image": "sha256:old", "Created": "2026-11-29T00:00:00Z",
+        "Image": image, "Created": "2026-11-29T00:00:00Z",
         "Name": "/docksentry"})
     selfupdate.swap = lambda *a, **k: swapped.append(a)
     selfupdate.save_history = lambda *a, **k: None
@@ -299,6 +300,33 @@ checks["…and says it failed"] = any("<selfupdate_failed>" in x for x in said)
 sw, said = _manual(("sha256:new||2026-12-15T00:00:00Z", 0))
 checks["…while one whose inspect answers still swaps"] = (
     sw is True and any("<selfupdate_found>" in x for x in said))
+
+# The same image under two spellings of its id (C3): the Podman CLI
+# gives an id bare where Docker writes `sha256:…`. Compared raw, that
+# read as a different image and swapped on every pass.
+_HEX = "ab" * 32
+for _mine, _theirs, _how in (("sha256:" + _HEX, _HEX, "prefixed running, "
+                              "bare pulled"),
+                             (_HEX, "sha256:" + _HEX, "bare running, "
+                              "prefixed pulled")):
+    sw, said = _manual((_theirs + "||2026-12-15T00:00:00Z", 0), image=_mine)
+    checks[f"C3: a manual /selfupdate, {_how} id of the same image: no "
+           f"swap"] = sw is False and not any(
+               "<selfupdate_found>" in x for x in said)
+    res, sw, ann, _ = _auto("3.0.0", "3.0.1",
+                            inspect=(_theirs + "||2026-12-15T00:00:00Z", 0),
+                            image=_mine)
+    checks[f"C3: the automatic one, {_how} id of the same image: no swap"] = (
+        sw is False and res is False and ann == [])
+sw, said = _manual(("cd" * 32 + "||2026-12-15T00:00:00Z", 0),
+                   image="sha256:" + _HEX)
+checks["C3, other way: a different image in the other spelling still swaps"] = (
+    sw is True)
+res, sw, ann, _ = _auto("3.0.0", "3.0.1",
+                        inspect=("cd" * 32 + "||2026-12-15T00:00:00Z", 0),
+                        image="sha256:" + _HEX)
+checks["C3, other way: …in the automatic one too"] = (
+    sw is True and res is True)
 
 for _run, _lab, _what in (
         ("2.19.3", "3.0.0", "2.19.3 onto 3.0.0"),

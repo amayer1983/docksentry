@@ -5874,7 +5874,7 @@ EXPECTED = {
                         '`unless-stopped`)  []'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=15'},
+                                   '--format --type t=10, inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "source": "discord"}'],
@@ -5885,7 +5885,7 @@ EXPECTED = {
                         '`unless-stopped`)  []'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=15'},
+                                   '--format --type t=10, inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "source": "discord"}'],
@@ -7175,7 +7175,7 @@ EXPECTED = {
                         '`unless-stopped`)  []'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=15'},
+                                   '--format --type t=10, inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "  "}, '
@@ -7187,7 +7187,7 @@ EXPECTED = {
                         '`unless-stopped`)  []'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=15'},
+                                   '--format --type t=10, inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"host": "  "}, '
@@ -9740,7 +9740,7 @@ EXPECTED = {
                         '`unless-stopped`)  []'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=15'},
+                                   '--format --type t=10, inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "source": "discord"}'],
@@ -9751,7 +9751,7 @@ EXPECTED = {
                         '`unless-stopped`)  []'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format t=10, inspect --format t=15'},
+                                   '--format --type t=10, inspect --format t=15'},
                 'events': ['selfrestart.go_down']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "source": "discord"}'],

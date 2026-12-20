@@ -465,7 +465,9 @@ def run(ctx, target=None, reply_to=None):
                f"{new_inspect.returncode}")[:200]))
         return
 
-    if new_id == old_id:
+    # The Podman CLI writes an id bare where Docker writes `sha256:…`:
+    # compared as they come, the same image read as a different one.
+    if canon_image_id(new_id) == canon_image_id(old_id):
         # Same image bits — but if the user explicitly asked to rejoin a
         # rolling tag (`/selfupdate latest`/`stable`) while the container
         # runs a DIFFERENT tag (e.g. a pinned :1.19.0 whose digest equals
@@ -1402,6 +1404,10 @@ HELPER_WATCH_LINE = ("Selfupdate: starting the new container — the old "
                      "one stays until the new one is up")
 HELPER_KEPT_LINE = ("Selfupdate: the new container stayed up — removing "
                     "the old one")
+#: The helper's one line for a restart from outside in the watch (a new
+#: StartedAt, the RestartCount unchanged): the window starts again.
+HELPER_OUTSIDE_LINE = ("Selfupdate: the new container was restarted from "
+                       "outside, not by a crash — the watch starts again")
 #: The start of the line the helper writes when it rolls back (F8),
 #: followed by ` (<reason>)`.
 HELPER_NOT_UP_LINE = "Selfupdate: the new container did not stay up"
@@ -1470,8 +1476,8 @@ def helper_running(own_name, run=None):
         import container_backend
         run = container_backend.default_backend().run
     try:
-        r = run(["inspect", "--format", "{{.State.Running}}",
-                 f"{own_name}_updater"], timeout=10)
+        r = run(["inspect", "--format", "{{.State.Running}}", "--type",
+                 "container", f"{own_name}_updater"], timeout=10)
     except Exception as e:                                  # noqa: BLE001
         print(f"Selfupdate: no answer whether the helper runs ({e})")
         return None
@@ -1922,7 +1928,7 @@ COME_UP_SECONDS = 60
 
 
 def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
-             sleep=None, timeout=30, come_up=0, verdict=0):
+             sleep=None, timeout=30, come_up=0, verdict=0, cut_off=False):
     """Does `name` stay up? `(True, "")`, `(False, why)` or `(None,
     "noanswer")`, with `why` one of the helper's words (`VERDICTS`).
 
@@ -1957,6 +1963,22 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
     ended the proof after the half minute, while Docksentry's own check
     (60 s interval) was still `starting` (delta audit over F14).
 
+    A restart from outside (`docker restart`: a new StartedAt, the count
+    unchanged — measured on Docker 29.10.2 and Podman 4.9.4) is no crash:
+    the first one starts the window again and is logged, a second one is
+    `restarted`. A look that is not running with the count unchanged is
+    repeated once (a restart reads like that between its stop and its
+    start), then it is `exited`.
+
+    `cut_off`: the caller holds the proof of a cut-off watch, so this
+    judges a version nobody has judged yet, at a boot. One rise of the
+    RestartCount is forgiven (a failed first start; a `restarting` look
+    with a count of 1 waits like `come_up`), the window starts again.
+    The count starts at 0 at every daemon start and every start by hand
+    (measured: Docker 29.10.2 reboot, Podman 4.9.4 stop/start), so a
+    count of 2 or more at ANY look is two deaths in this life and
+    `restarted` at once, before anything waits.
+
     One look was not enough. A container in a restart loop reads as
     `running`, Restarting false, for most of its life: measured on
     03.12.2026 with busybox `sleep 3; exit 1` and `--restart always`,
@@ -1977,11 +1999,12 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
     most = int(seconds / max(interval, 0.001)) + 2
     most_verdict = int(verdict / max(interval, 0.001)) + 2
     waited, most_waits = 0, int(come_up / max(interval, 0.001)) + 1
+    outside, gap = False, False
     while True:
         looks += 1
         try:
-            r = run(["inspect", "--format", STAY_FORMAT, name],
-                    timeout=timeout)
+            r = run(["inspect", "--format", STAY_FORMAT, "--type",
+                     "container", name], timeout=timeout)
         except Exception as e:                              # noqa: BLE001
             print(f"Stays-up check of {name}: no answer ({str(e)[:200]})")
             return None, "noanswer"
@@ -1999,20 +2022,58 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
             return None, "noanswer"
         status, count, health = parts[0], parts[1], parts[-1]
         started = " ".join(parts[2:-1])
-        if (first is None and status not in ("running", "restarting")
-                and clock() - start < come_up and waited < most_waits):
-            waited += 1
-            sleep(interval)
-            continue
+        try:
+            deaths = int(count)
+        except ValueError:
+            deaths = 0
+        if cut_off and deaths >= 2:
+            return False, "restarted"
         if status != "running":
+            # Time to come up: a container the daemon has not started
+            # yet, or (with the proof) one in the pause after its first
+            # death.
+            pause = cut_off and status == "restarting" and deaths <= 1
+            if ((first is None and (pause or status != "restarting"))
+                    or (first is not None and pause)):
+                if clock() - start < come_up and waited < most_waits:
+                    waited += 1
+                    first = None
+                    sleep(interval)
+                    continue
+            elif (first is not None and count == first[0] and not gap
+                    and status != "restarting"):
+                gap = True
+                sleep(interval)
+                continue
+            if (cut_off and first is not None and status != "restarting"
+                    and deaths <= 1 and count != first[0]
+                    and clock() - start < come_up and waited < most_waits):
+                waited += 1
+                first = None
+                sleep(interval)
+                continue
             return False, ("restarted" if status == "restarting"
                            else "exited")
+        gap = False
         if first is None:
             first = (count, started)
             if waited:
                 start, looks = clock(), 1
-        elif (count, started) != first:
-            return False, "restarted"
+        elif count != first[0]:
+            if not (cut_off and deaths <= 1):
+                return False, "restarted"
+            print(f"Stays-up check of {name}: one restart after its start "
+                  f"is forgiven — the window starts again.")
+            first = (count, started)
+            start, looks = clock(), 1
+        elif started != first[1]:
+            if outside:
+                return False, "restarted"
+            outside = True
+            print(f"Stays-up check of {name}: restarted from outside, not "
+                  f"by a crash — the window starts again.")
+            first = (count, started)
+            start, looks = clock(), 1
         if health == "unhealthy":
             return False, "unhealthy"
         if clock() - start >= seconds or looks >= most:
@@ -2118,23 +2179,37 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
         note = (f"{{ printf {fmt} {' '.join(args)} > "
                 f"{shlex.quote(note_path)}; }} 2>/dev/null; ")
     return (
-        "w=0; why=noanswer; s0=; "
+        "w=0; wa=0; ob=0; nr=0; why=noanswer; s0=; "
         f"while [ $w -lt {int(wait)} ]; do "
         "sleep 2; w=$((w+2)); "
-        f"if ! s=$(docker inspect -f {life} {qname} 2>/dev/null); then "
-        f"e=$(docker inspect -f {ident} {qname} 2>&1 >/dev/null); "
+        f"if ! s=$(docker inspect --type container -f {life} {qname} "
+        "2>/dev/null); then "
+        f"e=$(docker inspect --type container -f {ident} {qname} "
+        "2>&1 >/dev/null); "
         'case "$e" in *"o such container"*|*"o such object"*) '
         "why=gone; break;; esac; "
         "why=noanswer; continue; fi; "
         "set -- $s; "
+        # Not running with the count unchanged: one look is repeated, an
+        # outside `docker restart` reads like this between its stop and
+        # its start. A death moves the count.
+        'if [ "$1" != true ]; then '
+        'if [ "$2" = 0 ] && [ $nr = 0 ]; then nr=1; why=exited; continue; fi; '
+        'why=exited; break; fi; '
+        "nr=0; "
         '[ -n "$s0" ] || s0=$3; '
-        'if [ "$1" != true ]; then why=exited; break; fi; '
-        'if [ "$2" != 0 ] || [ "$3" != "$s0" ]; then why=restarted; break; fi; '
+        'if [ "$2" != 0 ]; then why=restarted; break; fi; '
+        # A new StartedAt with the count unchanged is somebody's restart
+        # from outside: the first one starts the window again, the
+        # second one is a restart as before.
+        'if [ "$3" != "$s0" ]; then '
+        'if [ $ob = 1 ]; then why=restarted; break; fi; '
+        f'ob=1; s0=$3; wa=$w; echo {shlex.quote(HELPER_OUTSIDE_LINE)}; fi; '
         "why=; "
         'if [ "$h0" = healthy ] && [ "$4" != none ]; then '
         'if [ "$4" = healthy ]; then break; fi; '
         'if [ "$4" = unhealthy ]; then why=unhealthy; break; fi; '
-        f"elif [ $w -ge {int(alive)} ]; then break; fi; "
+        f"elif [ $((w-wa)) -ge {int(alive)} ]; then break; fi; "
         "done; "
         'if [ -n "$why" ]; then '
         'if [ "$why" = noanswer ]; then '
@@ -2224,7 +2299,8 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     return (
         f"sleep 3; "
         f"docker rm -f {qname}_old >/dev/null 2>&1; "
-        f"h0=$(docker inspect -f {shlex.quote(HEALTH_FORMAT)} {qname} "
+        f"h0=$(docker inspect --type container -f "
+        f"{shlex.quote(HEALTH_FORMAT)} {qname} "
         f"2>/dev/null); "
         f"docker stop -t {stop_timeout} {qname} && "
         f"{{ docker rename {qname} {qname}_old || "
