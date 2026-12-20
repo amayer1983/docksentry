@@ -304,7 +304,10 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
       version back (`_hand_back`); the caller exits 0.
     - `{"unknown": True}`: the daemon did not answer, or the check
       failed: nothing known about the pair, so the caller leaves an open
-      proof alone too (delta audit over F14).
+      proof alone too (delta audit over F14). Also where the helper's
+      prep line names me and the daemon does not say whether the helper
+      runs (C7): its log stays for the next start. With `cut_short`
+      where that was found before the failure.
     - `{"half_swap": True, "renamed", "name", "old", "running",
       "reply_to", "said_by_log"}`: I came up as `<n>_old`, `<n>` is not
       there, and the helper that swapped me is gone half-way: I took my
@@ -326,7 +329,8 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
         return {"unknown": True, **(getattr(e, "extra", None) or {})}
     except Exception as e:                                  # noqa: BLE001
         print(f"Single-instance check failed ({e}) — starting normally.")
-    return {"unknown": True}
+        # The same for any other failure after `_cut_short`.
+        return dict(getattr(e, "extra", None) or {}, unknown=True)
 
 
 def _check(config, backend, inspect_self, clock):
@@ -425,6 +429,14 @@ def _check(config, backend, inspect_self, clock):
                                              same_data, watching, clock))
         e.extra = cut
         raise
+    except Exception as e:                                  # noqa: BLE001
+        # Not lost with any other failure either: `_cut_short` may have
+        # closed the helper log already, and nobody would say it then.
+        try:
+            setattr(e, "extra", cut)
+        except Exception:                                   # noqa: BLE001
+            pass
+        raise
     if cut:
         result = dict(result)
         result.update(cut)
@@ -455,7 +467,9 @@ def _cut_short(config, run, me, mine):
     verdict, no failed create, no refused rename, not kept): it died
     before the swap. `{"cut_short": True, "reply_to"}`, and its log goes
     (`selfupdate.close_cut_off_watch`), so the next start does not say it
-    again. Else `{}`. Never raises."""
+    again. The daemon does not say whether the helper runs, and the log
+    has no words of its own: `{"unknown": True}`, the log stays for the
+    next start. Else `{}`. Never raises."""
     import selfupdate
     try:
         my_id = me.get("Id") or ""
@@ -470,6 +484,11 @@ def _cut_short(config, run, me, mine):
             print(f"Single-instance check: the self-update helper may still "
                   f"be on its way to stop me — my restart policy is left as "
                   f"it is for now.")
+        if helper is None and not selfupdate.swap_said(text):
+            # The log is the only record of my owner's policy: with no
+            # answer about the helper it stays for the next start, which
+            # looks again (main keeps it for an unknown pair).
+            return {"unknown": True}
         if helper is not False or selfupdate.swap_said(text):
             return {}
         asked = selfupdate.marker_reply(config)
@@ -493,7 +512,9 @@ def _half_swap_back(config, run, me, mine, base):
     prep line names my own id, or the newest self-update row with my id
     is still open (`selfupdate.open_row_of`); and only where the daemon
     says no helper runs. Somebody may call a container `<n>_old`;
-    without that evidence nothing is touched (None).
+    without that evidence nothing is touched (None). With the evidence
+    and no answer about the helper: nothing touched either, but
+    `{"unknown": True}`, so the log and the row stay for the next start.
 
     Then I take my name back (by my id), and where the prep line says my
     owner gave me `unless-stopped`, that goes back too (also when the
@@ -520,7 +541,9 @@ def _half_swap_back(config, run, me, mine, base):
                              else "the daemon did not say whether the "
                                   "self-update helper runs")
                   + " — nothing touched.")
-            return None
+            # No answer is no verdict: the log and the row stay for the
+            # next start (main keeps both for an unknown pair).
+            return None if helper else {"unknown": True}
         asked = selfupdate.marker_reply(config)
         said = by_line and selfupdate.swap_said(text)
         try:

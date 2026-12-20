@@ -2760,6 +2760,9 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     every way back after the old one is started again: a refused stop,
     a refused rename, a create or start that failed, a verdict against
     the new version. So `always` never stays beside a `<n>` that runs.
+    After a verdict the policy is back already, so that way back lends
+    `always` again once the new container is removed, up to the old
+    one's start.
     A refusal (Podman 4.9 has no `update --restart`) is a log line
     (`HELPER_POLICY_LINE`), nothing more. `always`, `no` and `on-failure`
     are left as their owner set them. The new container is created with
@@ -2807,6 +2810,13 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
         f"docker rename {qname}_old {qname} 2>/dev/null; "
         f"docker start {qname}{_then_back}"
     )
+    # After a verdict (and a verdict without an answer) the owner's policy
+    # is back on the stopped old container already: a helper that died
+    # between the remove of the new one and the old one's start left
+    # Docksentry down for good. `always` again, once no new one stands
+    # beside it.
+    rollback_after = rollback.replace(
+        "2>/dev/null; ", f"2>/dev/null; {_arm}", 1) if _arm else rollback
     # Two failure points, not one. The rollback above covers a failed
     # `docker run`. It does NOT cover a failed `docker rename`, and that
     # is the more dangerous of the two: `rename` fails when `_old`
@@ -2826,7 +2836,7 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     # read before it is stopped, so a check that was failing already
     # does not decide.
     alive_check = _alive_check(qname, note_path, version, image, wait,
-                               alive, rollback, image_id=image_id,
+                               alive, rollback_after, image_id=image_id,
                                reply_to=reply_to)
     return (
         f"sleep 3; "

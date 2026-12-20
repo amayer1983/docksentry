@@ -282,6 +282,8 @@ checks["killed after the rename: the start as <n>_old takes its name back"] = (
     r["error"] is None and "ds" in d.c and "ds_old" not in d.c
     and d.c["ds"]["Id"] == OLD_ID)
 checks["…and the owner's policy"] = d.c.get("ds", {}).get("policy") == US
+checks["…the rename goes to my id, not to a name"] = (
+    ["rename", OLD_ID, "ds"] in d.calls)
 checks["…the history row says the self-update did not happen"] = (
     "did not happen" in row_said(r))
 checks["…one sentence: cut off, I run the version under my name again"] = (
@@ -394,6 +396,11 @@ _up, _why = selfupdate.stays_up(
     "ds", sleep=lambda s: None, come_up=4)
 checks["…one that ran and exited is still `exited`"] = (
     _up is False and _why == "exited")
+_up, _why = selfupdate.stays_up(
+    lambda a, timeout=None: go["CP"](0, "created 0 2026-12-20T10:00:00Z none"),
+    "ds", sleep=lambda s: None, come_up=4)
+checks["…`created` with a start time of its own is no never-started one"] = (
+    _up is False and _why == "exited")
 
 # K5: died between the new start and the policy; a reboot brings both.
 for running in (True, False):
@@ -419,6 +426,14 @@ r = start("ds", full=True,
           prep=[log_text(_al)])
 checks["…an install with `always` of its own: <n>_old's policy is not "
        "touched for it"] = not [
+    a for a in r["daemon"].calls if a[:1] == ["update"]
+    and a[-1] in (OLD_ID, "ds_old") and "--restart=no" not in a]
+_other = K["start"].log.replace(f"{OLD_ID} {US}", f"{'77' * 32} {US}")
+r = start("ds", full=True,
+          cs=lay(ds=(NEW_ID, True, US), ds_old=(OLD_ID, False, "always")),
+          prep=[log_text(_other)])
+checks["…a prep line that names another container: <n>_old's policy is not "
+       "touched"] = r["error"] is None and not [
     a for a in r["daemon"].calls if a[:1] == ["update"]
     and a[-1] in (OLD_ID, "ds_old") and "--restart=no" not in a]
 
@@ -523,6 +538,49 @@ checks["…its start takes the name back, with the owner's policy"] = (
     and r["daemon"].c["ds"].get("policy") == US)
 checks["…and says one sentence, the helper's own"] = (
     one_told(r) == 1 and not cut_told(r))
+# killed in the rollback after a verdict: the owner's policy was back on
+# the old container already, so the way back lends `always` again once the
+# new one is removed.
+K["vback"] = drive("crash", policy=US, own_id=OLD_ID, run_id=NEW_ID,
+                   kill_at=["rename", 2, "before"])
+K["vstart"] = drive("crash", policy=US, own_id=OLD_ID, run_id=NEW_ID,
+                    kill_at=["start", 2, "before"])
+checks["killed in a verdict's rollback before the rename back: <n>_old "
+       "stopped with `always`"] = (
+    K["vback"].gens == {"ds_old": "old"} and K["vback"].stopped["ds_old"]
+    and K["vback"].policies.get("ds_old") == "always")
+checks["…before the old one's start: <n> stopped with `always`"] = (
+    K["vstart"].gens == {"ds": "old"} and K["vstart"].stopped["ds"]
+    and K["vstart"].policies.get("ds") == "always")
+checks["…`always` again only after the new one is removed"] = safe(
+    lambda: idx(K["vback"], lambda a: a[:2] == ["rm", "-f"])[-1]
+    < upd(K["vback"], "always")[-1])
+
+
+def rb_told(r):
+    """The verdict's rollback sentence once, nothing else about the swap."""
+    return (sum(1 for m in r["told"] if "Self-update rolled back" in m) == 1
+            and one_told(r) == 0)
+
+
+def note_of(o):
+    def prep(data):
+        if o.note is not None:
+            with open(os.path.join(data, "selfupdate_rolled_back.json"), "w",
+                      encoding="utf-8") as f:
+                json.dump(o.note, f)
+    return prep
+
+
+r = start("ds_old", full=True, cs=lay(ds_old=(OLD_ID, True, "always")),
+          prep=[log_text(K["vback"].log), row(), note_of(K["vback"])])
+checks["…its start takes the name back, with the owner's policy (verdict)"] = (
+    r["daemon"].c.get("ds", {}).get("Id") == OLD_ID
+    and r["daemon"].c["ds"].get("policy") == US and rb_told(r))
+r = start("ds", full=True, cs=lay(ds=(OLD_ID, True, "always")),
+          prep=[log_text(K["vstart"].log), row(), note_of(K["vstart"])])
+checks["…as <n>: the owner's policy back, one sentence (verdict)"] = (
+    r["error"] is None and ups(r, (OLD_ID, "ds"), US) and rb_told(r))
 # the private ask, from a marker older than an hour that belongs to the log
 _old = 7200
 r = start("ds_old", full=True, cs=lay(ds_old=(OLD_ID, True, "always")),
@@ -586,6 +644,72 @@ finally:
     import shutil
     shutil.rmtree(_dp, ignore_errors=True)
 
+
+# ── no answer on whether the helper runs: looked at again next start ─
+# The helper log is the only record of the owner's policy: a start that
+# could not ask the daemon about the helper leaves it for the next one.
+def _twice(first_cs, second_cs, log, age=0):
+    _dn = tempfile.mkdtemp(prefix="c7na-")
+    try:
+        r1 = start(first_cs[0], full=True, dir=_dn, cs=first_cs[1],
+                   refuse={"inspect:ds_updater"},
+                   prep=[log_text(log, age=age), row()])
+        kept_log = LOG in r1["data"]
+        r2 = start(second_cs[0], full=True, dir=_dn, cs=second_cs[1])
+        return r1, kept_log, r2
+    finally:
+        import shutil
+        shutil.rmtree(_dn, ignore_errors=True)
+
+
+r1, _kl, r2 = _twice(("ds", lay(ds=(OLD_ID, True, "always"))),
+                     ("ds", lay(ds=(OLD_ID, True, "always"))), K["stop"].log)
+checks["no answer about the helper (as <n>, killed in the stop): the log "
+       "stays for the next start"] = r1["error"] is None and _kl
+checks["…that start says nothing about the swap yet (<n>)"] = (
+    not cut_told(r1) and one_told(r1) == 0)
+checks["…the next start with an answer gives the owner's policy back (<n>)"] = (
+    r2["error"] is None and ups(r2, (OLD_ID, "ds"), US))
+checks["…and says it was cut off, once (<n>)"] = (
+    len(cut_told(r2)) == 1 and one_told(r2) == 1)
+checks["…and the row says it did not happen (<n>, next start)"] = (
+    "did not happen" in row_said(r2))
+r1, _kl, r2 = _twice(("ds_old", lay(ds_old=(OLD_ID, True, "always"))),
+                     ("ds_old", lay(ds_old=(OLD_ID, True, "always"))),
+                     K["rename"].log, age=3600)
+checks["no answer about the helper (as <n>_old, log an hour old): the log "
+       "stays, nothing renamed"] = (
+    r1["error"] is None and _kl and not r1["daemon"].verbs("rename"))
+checks["…the next start takes the name back with the owner's policy"] = (
+    r2["daemon"].c.get("ds", {}).get("Id") == OLD_ID
+    and r2["daemon"].c["ds"].get("policy") == US)
+checks["…and says it was cut off, once (<n>_old)"] = (
+    len(cut_told(r2)) == 1 and one_told(r2) == 1)
+
+
+
+# a failure of another kind in the check after the cut-off was found
+def _boom(*a, **k):
+    raise RuntimeError("stand-in failure")
+
+
+_real_as_new = single_instance._as_new
+single_instance._as_new = _boom
+try:
+    r = start("ds", full=True, cs=lay(ds=(OLD_ID, True, "always")),
+              prep=[log_text(K["stop"].log), row()])
+finally:
+    single_instance._as_new = _real_as_new
+checks["the check fails another way after the cut-off was found: still one "
+       "sentence"] = (r["error"] is None and len(cut_told(r)) == 1
+                      and one_told(r) == 1)
+checks["…and the row says it did not happen (another failure)"] = (
+    "did not happen" in row_said(r))
+_r = single_instance.check(types.SimpleNamespace(data_dir="/nonexistent"),
+                           backend=types.SimpleNamespace(run=_boom),
+                           inspect_self=_boom)
+checks["a check that fails another way is an unknown pair"] = (
+    _r.get("unknown") is True)
 
 # ── a helper that ended without stopping us ─────────────────────────
 def unstopped(log, helper=False):
