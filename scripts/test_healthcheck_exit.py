@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "..", "app", "healthcheck.py")
@@ -366,7 +367,9 @@ _empty_bin = tempfile.mkdtemp(prefix="hcbin_")
 MAIN = os.path.join(HERE, "..", "app", "main.py")
 
 
-def _start_main(env, saved=None, wait=6):
+def _start_main(env, saved=None, wait=20):
+    """Run main.py until it refuses (exit) or says it has started, then
+    stop it. (exit code or None, what it printed)."""
     data = tempfile.mkdtemp(prefix="hcm_")
     if saved is not None:
         with open(os.path.join(data, "settings.json"), "w",
@@ -377,12 +380,32 @@ def _start_main(env, saved=None, wait=6):
     clean.update({"PATH": _empty_bin, "DATA_DIR": data, "HOME": data,
                   "PYTHONUNBUFFERED": "1"})
     clean.update({k: str(v) for k, v in env.items()})
+    proc = subprocess.Popen([sys.executable, MAIN], env=clean,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    seen = []
+
+    def _read():
+        for raw in proc.stdout:
+            seen.append(raw.decode("utf-8", "replace"))
+    reader = threading.Thread(target=_read, daemon=True)
+    reader.start()
     try:
-        r = subprocess.run([sys.executable, MAIN], env=clean, timeout=wait,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        return r.returncode, r.stdout.decode("utf-8", "replace")
-    except subprocess.TimeoutExpired as e:
-        return None, (e.stdout or b"").decode("utf-8", "replace")
+        end = time.time() + wait
+        while time.time() < end and proc.poll() is None:
+            if any("Docksentry started" in x for x in seen):
+                break
+            time.sleep(0.1)
+        rc = proc.poll()
+        if rc is None:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            rc = None
+        reader.join(5)
+        return rc, "".join(seen)
     finally:
         shutil.rmtree(data, ignore_errors=True)
 
