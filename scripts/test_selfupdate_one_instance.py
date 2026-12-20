@@ -2363,10 +2363,10 @@ checks["C3: a remove with no answer that went through, an image called ds "
     and not any(_NOANS in m for m in r["told"]))
 _d = Daemon({}, images={"ds", "ds_updater", "ds_old"})
 checks["C3: single_instance._inspect: a name that is only an image is no "
-       "container"] = (single_instance._inspect(_d.run, "ds") is None
-                       and single_instance._there(_d.run, "ds") is False)
+       "container"] = safe(lambda: single_instance._inspect(_d.run, "ds") is None
+                           and single_instance._there(_d.run, "ds") is False)
 checks["C3: helper_running: an image called ds_updater is no running helper"] = (
-    selfupdate.helper_running("ds", run=_d.run) is False)
+    safe(lambda: selfupdate.helper_running("ds", run=_d.run) is False))
 checks["C3: every one of those asks with --type container"] = (
     bool(_d.calls) and all(a[0] != "inspect" or "container" in a
                            for a in _d.calls))

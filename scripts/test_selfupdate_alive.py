@@ -85,6 +85,10 @@ def view(c):
         health = "starting"
     elif p in ("old_healthy", "old_unhealthy"):
         health = p[4:]
+    elif p == "rise":
+        # A death: the count moves, the StartedAt of the first start stays
+        # in the stand-in's answer (the helper must not need both).
+        restarts = 1 if now >= t0 + 9 else 0
     elif p in EXT:
         # Somebody's `docker restart` (or the like) in the watch: a new
         # StartedAt, the count stays 0 (measured on Docker 29.10.2 and
@@ -566,6 +570,10 @@ checks["C3: a restart from outside does not extend the wait's own cap "
        "(280 s for ours)"] = (
     kept(es) and es.rm_old_after is not None
     and 280 <= es.rm_old_after < 290)
+ri = drive("rise")
+checks["C3: a rise of the RestartCount is 'restarted' at once, "
+       "StartedAt or not"] = (
+    back(ri) and (ri.note or {}).get("reason") == "restarted")
 checks["C3: a new version that ends at once is still back in seconds"] = (
     back(crash) and crash.log.count("restarted from outside") == 0
     and "did not stay up (exited)" in crash.log)
