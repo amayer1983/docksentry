@@ -9,15 +9,23 @@ Docksentry can run in three modes (or any combination):
   2. **Web UI** — WEB_UI=true. Health = the local HTTP server on
      WEB_PORT (default 8080) responds. The Web UI being up implies the
      in-process scheduler thread is also alive.
-  3. **Webhook-only headless** — DISCORD_WEBHOOK or WEBHOOK_URL set, no
-     Telegram, no Web UI. There's no socket to probe — Docker's normal
-     process supervision (PID 1 alive = container running) is the best
-     signal we have, so we exit 0.
+  3. **Channel-only headless** — no Telegram, no Web UI, but at least one
+     other channel that is switched on and complete: the Discord bot or
+     webhook, a generic webhook, SMTP, ntfy, Gotify, Matrix, Apprise.
+     There's no socket to probe, and no network probe either: an outage
+     at a provider must not make a good version unhealthy. Docker's
+     normal process supervision (PID 1 alive = container running) is the
+     best signal we have, so we exit 0. The rule is the one the start
+     gate uses (`channels.py`), settings.json included.
 
 Exit codes:
   0 — at least one configured surface is reachable
   1 — a configured surface failed (Telegram getMe error, Web UI socket
       closed, or no surface configured at all → misconfiguration)
+
+This runs every few seconds as its own process: it writes nothing, to
+/data or anywhere else, and an unreadable settings.json counts as no
+settings.json.
 """
 
 import json
@@ -54,16 +62,25 @@ def _check_web_ui(port: int) -> bool:
         return False
 
 
+def _other_channel():
+    """True when a channel other than Telegram and the Web UI is on and
+    complete (`channels.channel_for_healthcheck`). Should the rule itself
+    not be loadable, the four variables this check always knew decide."""
+    try:
+        import channels
+        return channels.channel_for_healthcheck()
+    except Exception:
+        return bool(os.environ.get("DISCORD_WEBHOOK", "").strip()
+                    or os.environ.get("WEBHOOK_URL", "").strip())
+
+
 def main():
     bot_token = os.environ.get("BOT_TOKEN", "").strip()
     chat_id = os.environ.get("CHAT_ID", "").strip()
     web_ui = os.environ.get("WEB_UI", "false").lower() in ("true", "1", "yes")
     web_port = int(os.environ.get("WEB_PORT", "8080"))
-    discord = os.environ.get("DISCORD_WEBHOOK", "").strip()
-    webhook = os.environ.get("WEBHOOK_URL", "").strip()
 
     telegram_configured = bool(bot_token and chat_id)
-    headless_only = (discord or webhook) and not telegram_configured and not web_ui
 
     # Web UI takes precedence when both are configured: the Telegram check
     # talks to api.telegram.org, which can fail transiently (network blip,
@@ -79,10 +96,11 @@ def main():
     if telegram_configured:
         sys.exit(0 if _check_telegram(bot_token) else 1)
 
-    if headless_only:
-        # Webhook-only mode: nothing to probe locally. If we got here the
-        # process is running (otherwise Docker wouldn't have invoked us),
-        # so report healthy.
+    if _other_channel():
+        # Channel-only mode: nothing to probe locally, and a network
+        # probe would turn an outage at the provider into an unhealthy
+        # container. If we got here the process is running (otherwise
+        # Docker wouldn't have invoked us), so report healthy.
         sys.exit(0)
 
     # Nothing configured — main.py would have refused to start, but be

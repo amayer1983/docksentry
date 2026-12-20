@@ -15,7 +15,7 @@ and found them at row 39, with the webhook ones near the beginning (#57).
 
 You do not need to read this file top to bottom. Search it.
 
-At least one of `BOT_TOKEN`+`CHAT_ID`, `WEB_UI=true`, `DISCORD_WEBHOOK`, `WEBHOOK_URL`, or e-mail (`SMTP_HOST`+`SMTP_FROM`+`SMTP_TO`) must be configured — otherwise Docksentry has no way to notify or be controlled.
+At least one channel must be configured — `BOT_TOKEN`+`CHAT_ID`, `WEB_UI=true`, `DISCORD_WEBHOOK`, the Discord bot (`DISCORD_BOT_TOKEN`+`DISCORD_BOT_CHANNEL`), `WEBHOOK_URL`, e-mail (`SMTP_HOST`+`SMTP_FROM`+`SMTP_TO`), ntfy, Gotify, Matrix or Apprise, from the environment or from the Connections page — otherwise Docksentry has no way to notify or be controlled. A channel that is switched off (`CHANNEL_<NAME>_ENABLED=false`) does not count. The container's healthcheck uses the same rule (since 3.0.0-beta.3).
 
 > **Quoting env values in `docker-compose.yml`**: Docker Compose passes env values literally, so `BOT_TOKEN="abc123"` lands as the string `"abc123"` (quotes included) in Docksentry — which breaks Telegram API calls, `int()` parsing on `WEB_PORT`, etc. Since v1.19.1 Docksentry strips matching outer `"…"` and `'…'` quote pairs automatically, but the cleanest fix is to leave the quotes off entirely: `BOT_TOKEN=abc123`.
 

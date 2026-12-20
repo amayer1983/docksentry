@@ -747,7 +747,9 @@ def _settle_when_up(config, run, mine, my_id, old=None):
     would (`selfupdate.stays_up`), and by the helper's rule for the
     healthcheck: where the old container was healthy before the stop
     (`h0`, which the helper wrote into its log, `selfupdate.
-    cut_off_health`), until my check's first verdict, up to
+    cut_off_health`) or still `starting` (there `unhealthy` settles the
+    pair, as the helper keeps a new version then), until my check's
+    first verdict, up to
     `selfupdate.HEALTH_WAIT_MAX` (`verdict=`). Docksentry's own check
     runs every 60 s, so it was still `starting` at the end of the half
     minute, and a `<n>` that turned unhealthy after it had ended the
@@ -763,9 +765,13 @@ def _settle_when_up(config, run, mine, my_id, old=None):
     import selfupdate
     try:
         h0 = selfupdate.cut_off_health(config)
-        wait = selfupdate.HEALTH_WAIT_MAX if h0 == "healthy" else 0
+        wait = (selfupdate.HEALTH_WAIT_MAX
+                if h0 in ("healthy", "starting") else 0)
+        # Where the old one was still `starting`, `unhealthy` settles the
+        # pair (the helper keeps a new version then, too).
         up, why = selfupdate.stays_up(run, mine, clock=CLOCK, sleep=SLEEP,
-                                      verdict=wait)
+                                      verdict=wait,
+                                      unhealthy_ok=(h0 == "starting"))
         if up:
             if old and _restart_off(run, old):
                 print(f"Single-instance check: I am {mine} and stayed up — "

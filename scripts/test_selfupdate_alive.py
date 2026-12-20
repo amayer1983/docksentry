@@ -103,7 +103,12 @@ def view(c):
         health = "unhealthy" if now >= t0 + 6 else "starting"
     elif p == "hc_starting":
         health = "starting"
-    elif p in ("old_healthy", "old_unhealthy"):
+    elif p == "die45":
+        # C9: runs on through the half minute and dies at 45 s, its
+        # healthcheck still `starting` until then.
+        running = now < t0 + 45
+        health = "starting"
+    elif p in ("old_healthy", "old_unhealthy", "old_starting"):
         health = p[4:]
     elif p == "rise":
         # A death: the count moves, the StartedAt of the first start stays
@@ -637,6 +642,57 @@ checks["a healthcheck that never decides keeps an update that stays up"] = (
     kept(slow) and slow.note is None)
 checks["…after the wait sized from the image's healthcheck (280 s for ours)"] = (
     slow.rm_old_after is not None and 280 <= slow.rm_old_after < 290)
+
+# ── C9: the old container was still `starting` before the stop ────────
+# Until then only the half minute counted: a version that died at 45 s
+# was kept (and `_old` removed), and a check that was still starting at
+# the stop was no reason for anything. Now the helper watches as long as
+# for `healthy`, up to the first verdict, so a death or a restart on the
+# way there rolls back. `unhealthy` there ends the watch as kept, not as a
+# rollback: nobody knows whether the old one would ever have passed its
+# check, and a compose file whose check never passes would otherwise lose
+# every good version pressed in the first minute, the image refused.
+d45 = drive("die45", old="old_starting")
+checks["C9: the old one still starting, the new one dies at 45 s: rolled "
+       "back"] = back(d45) and (d45.note or {}).get("reason") == "exited"
+d45h = drive("die45", old="old_healthy")
+checks["C9: …as it was for a healthy old one"] = (
+    back(d45h) and (d45h.note or {}).get("reason") == "exited")
+d45n = drive("die45", old="old_none")
+checks["C9: …and as before the half-minute rule for an old one without a "
+       "check: the 45 s death comes after the keep"] = (
+    kept(d45n) and d45n.note is None)
+d45u = drive("die45", old="old_unhealthy")
+checks["C9: h0 unhealthy keeps the 30 s rule: a death at 45 s is after "
+       "it"] = kept(d45u) and d45u.note is None
+sl = drive("loop", old="old_starting")
+checks["C9: the old one still starting, a restart loop is rolled back"] = (
+    back(sl) and (sl.note or {}).get("reason") == "restarted")
+su = drive("hc_unhealthy", old="old_starting")
+checks["C9: the old one still starting, the new one says unhealthy: kept, "
+       "no note, nothing refused"] = (
+    kept(su) and su.rc == 0 and su.note is None
+    and "did not stay up" not in su.log
+    and selfupdate.HELPER_KEPT_LINE in su.log)
+checks["C9: …at its first verdict, not after the half minute"] = (
+    su.rm_old_after is not None and 6 <= su.rm_old_after < 30)
+ss = drive("hc_starting", old="old_starting")
+checks["C9: the old one still starting, a check that never passes: kept "
+       "after the wait sized from the image (280 s for ours), no note"] = (
+    kept(ss) and ss.note is None and ss.rm_old_after is not None
+    and 280 <= ss.rm_old_after < 290)
+sh = drive("hc_healthy", old="old_starting")
+checks["C9: the old one still starting, the new one says healthy: kept at "
+       "once"] = (
+    kept(sh) and sh.note is None and sh.rm_old_after is not None
+    and 4 <= sh.rm_old_after < 30)
+hu = drive("hc_unhealthy", old="old_healthy")
+checks["C9, as before: the old one healthy, the new one unhealthy: rolled "
+       "back"] = back(hu) and (hu.note or {}).get("reason") == "unhealthy"
+ns = drive("up", old="old_starting")
+checks["C9: the old one still starting, a new one without a check is kept "
+       "by the half-minute rule"] = (
+    kept(ns) and ns.rm_old_after is not None and ns.rm_old_after >= selfupdate.ALIVE_SECONDS)
 
 # Podman hands over `.State.Health` with an empty status when there is
 # no healthcheck. That has to read as none, not as a verdict pending.

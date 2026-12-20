@@ -2495,7 +2495,8 @@ COME_UP_SECONDS = 60
 
 
 def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
-             sleep=None, timeout=30, come_up=0, verdict=0, cut_off=False):
+             sleep=None, timeout=30, come_up=0, verdict=0, cut_off=False,
+             unhealthy_ok=False):
     """Does `name` stay up? `(True, "")`, `(False, why)` or `(None,
     "noanswer")`, with `why` one of the helper's words (`VERDICTS`).
 
@@ -2529,6 +2530,13 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
     `healthy`: `<n>` watching itself (`single_instance._settle_when_up`)
     ended the proof after the half minute, while Docksentry's own check
     (60 s interval) was still `starting` (delta audit over F14).
+
+    `unhealthy_ok`: a healthcheck that says `unhealthy` ends the watch as
+    up, not as `unhealthy` (C9). For the case where the old container
+    was itself still `starting` before the stop: nobody knows whether it
+    would ever have passed its own check, and a compose file with a check
+    that never passes would otherwise lose every good version. A death,
+    a restart or a missing container on the way there still count.
 
     A restart from outside (`docker restart`: a new StartedAt, the count
     unchanged — measured on Docker 29.10.2 and Podman 4.9.4) is no crash:
@@ -2647,6 +2655,12 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
             first = (count, started)
             start, looks = clock(), 1
         if health == "unhealthy":
+            if unhealthy_ok:
+                print(f"Stays-up check of {name}: its check says "
+                      f"unhealthy, but the old version was still "
+                      f"starting before the stop — nobody knows whether "
+                      f"it would ever have passed; kept, not rolled back.")
+                return True, ""
             return False, "unhealthy"
         if clock() - start >= seconds or looks >= most:
             if (health == "starting" and clock() - start < verdict
@@ -2702,6 +2716,13 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
     healthcheck, or when the old container was not healthy before the
     stop (`h0`, so a check that already failed on the old version does
     not decide against the new one), it is up after `alive` seconds.
+    Where the old container was still `starting` (`h0`), the watch is the
+    one for `healthy`, up to the first verdict, so a death or a restart
+    on the way there rolls back; but `unhealthy` ends it as kept: nobody
+    knows whether the old one would ever have passed its check, and a
+    compose file whose check never passes would otherwise lose every
+    good version pressed within the first minute, with the image refused
+    until a newer one.
     A check that never reaches a verdict within `wait` does not decide
     either: running without a restart is up. I have not seen such a
     check; a runtime that runs no healthchecks would leave every one at
@@ -2781,6 +2802,13 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
         'if [ "$h0" = healthy ] && [ "$4" != none ]; then '
         'if [ "$4" = healthy ]; then break; fi; '
         'if [ "$4" = unhealthy ]; then why=unhealthy; break; fi; '
+        # An old container that was still `starting` before the stop: the
+        # same watch up to the first verdict, so a death or a restart on
+        # the way there rolls back. `unhealthy` ends it as kept, not as a
+        # rollback: nobody knows whether the old one would ever have
+        # passed its check.
+        'elif [ "$h0" = starting ] && [ "$4" != none ]; then '
+        'if [ "$4" = healthy ] || [ "$4" = unhealthy ]; then break; fi; '
         f"elif [ $((w-wa)) -ge {int(alive)} ]; then break; fi; "
         "done; "
         'if [ -n "$why" ]; then '

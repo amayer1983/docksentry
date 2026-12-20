@@ -73,7 +73,7 @@ Telegram is optional — Web UI alone is plenty for a single-host setup. Discord
 
 ## Quick Start
 
-You need **at least one** of: Web UI, Telegram, Discord webhook, or generic webhook. The most popular setup is Web UI + Telegram.
+You need **at least one** channel: Web UI, Telegram, the Discord bot or webhook, a generic webhook, e-mail, ntfy, Gotify, Matrix or Apprise. The most popular setup is Web UI + Telegram.
 
 ### Option A — Web UI only (headless, no Telegram)
 
@@ -370,7 +370,7 @@ Booleans accept `true`/`1`/`yes`/`on` (case-insensitive). Precedence everywhere:
 
 ## Configuration
 
-At least one of `BOT_TOKEN`+`CHAT_ID`, `WEB_UI=true`, `DISCORD_WEBHOOK`, `WEBHOOK_URL`, or e-mail (`SMTP_HOST`+`SMTP_FROM`+`SMTP_TO`) must be configured — otherwise Docksentry has no way to notify or be controlled.
+At least one channel must be configured — `BOT_TOKEN`+`CHAT_ID`, `WEB_UI=true`, `DISCORD_WEBHOOK`, the Discord bot (`DISCORD_BOT_TOKEN`+`DISCORD_BOT_CHANNEL`), `WEBHOOK_URL`, e-mail (`SMTP_HOST`+`SMTP_FROM`+`SMTP_TO`), ntfy, Gotify, Matrix or Apprise, from the environment or from the Connections page — otherwise Docksentry has no way to notify or be controlled. A channel that is switched off (`CHANNEL_<NAME>_ENABLED=false`) does not count. The container's healthcheck uses the same rule (since 3.0.0-beta.3).
 
 These are the ones worth knowing on the first day. **[Every variable, with its default and the full explanation, is in `docs/configuration.md`](docs/configuration.md)** — 87 of them, and you will not need most.
 
@@ -582,7 +582,7 @@ Docksentry ships with its own `HEALTHCHECK` baked into the image since v1.16.1. 
 
 1. **Web UI socket** — when `WEB_UI=true`, a successful TCP connect to `127.0.0.1:<WEB_PORT>` is sufficient (the listener being up implies the scheduler thread is alive). This is the cheapest and most deterministic check.
 2. **Telegram Bot API** — when `BOT_TOKEN` + `CHAT_ID` are set but Web UI is off, the healthcheck calls `getMe` against `api.telegram.org` to confirm the bot can still reach upstream.
-3. **Webhook-only / headless** — when only `DISCORD_WEBHOOK` or `WEBHOOK_URL` is set, there's nothing local to probe; the healthcheck exits 0 (Docker's normal process supervision is the actual signal).
+3. **Channel-only / headless** — when neither of those is on but another channel is switched on and complete (a webhook, the Discord bot, e-mail, ntfy, Gotify, Matrix, Apprise; from the environment or from settings.json), there's nothing local to probe and no network probe either, so an outage at a provider can't make a good version unhealthy; the healthcheck exits 0 (Docker's normal process supervision is the actual signal). Before 3.0.0-beta.3 only the two webhooks counted.
 4. **Misconfigured** — no surface configured → exit 1 (matches `main.py`'s startup refusal).
 
 Verify on your host:

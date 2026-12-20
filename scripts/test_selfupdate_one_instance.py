@@ -1177,9 +1177,11 @@ class Life:
         return CP(0, f"running {n} {started} {self.health}\n")
 
 
-def stays(come_up=None, **kw):
+def stays(come_up=None, unhealthy_ok=False, **kw):
     life = Life(**kw)
     more = {} if come_up is None else {"come_up": come_up}
+    if unhealthy_ok:
+        more["unhealthy_ok"] = True
     try:
         up, why = selfupdate.stays_up(life.run, "ds", clock=life.clock,
                                       sleep=life.sleep, **more)
@@ -1208,6 +1210,16 @@ for _podman in (False, True):
     _up, _why, _l = stays(health="unhealthy", podman=_podman)
     checks[f"F13 ({_how}): an unhealthy ds is not up"] = (
         _up is False and _why == "unhealthy")
+    # C9: with `unhealthy_ok` (the old one was still starting before the
+    # stop) unhealthy is up; a death or restart is still not.
+    _up, _why, _l = stays(health="unhealthy", podman=_podman,
+                          unhealthy_ok=True)
+    checks[f"C9 ({_how}): …with the old one still starting before the "
+           f"stop, unhealthy is up"] = (_up is True and _why == "")
+    _up, _why, _l = stays(life=_secs - 5, podman=_podman,
+                          unhealthy_ok=True)
+    checks[f"C9 ({_how}): …but a ds that restarts is still not up"] = (
+        _up is False and _why == "restarted")
     # Time to come up (should-fix batch): a ds the daemon starts late is
     # watched for the whole window from its first `running` look.
     _wait = getattr(selfupdate, "COME_UP_SECONDS", 0)
@@ -2188,8 +2200,6 @@ checks["F15: …and one that never says ends it at the end of the helper's "
 # that worked (delta audit 6 over F15).
 for _h0, _how in (("unhealthy", "the old one was unhealthy before the stop"),
                   ("none", "the old one had no healthcheck"),
-                  ("starting", "the old one was still starting before the "
-                               "stop"),
                   ("unknown", "the daemon gave the helper no health for the "
                               "old one"),
                   (None, "a log from a helper before F16, no h0 in it")):
@@ -2209,6 +2219,38 @@ checks["F16, other way: the old one healthy before the stop: the proof waits "
     r["reached"] and r["error"] is None and LOG in r["data"]
     and "unhealthy" in r["out"]
     and len([a for a in r["daemon"].calls if STAY in a]) > 20)
+# C9: the old one was still `starting` before the stop. The helper now
+# watches as long as for `healthy`, up to the first verdict, so a death on
+# the way there is a rollback; but `unhealthy` ends it as kept: nobody knows
+# whether the old one would ever have passed its check. `_settle_when_up`
+# the same: `unhealthy` settles the pair, a death still keeps the proof.
+r = start("ds", sibling=True, sibling_running=False,
+          prep=cut_log(h0="starting"),
+          my_health=["starting"] * 25 + ["unhealthy"])
+checks["C9: the old one still starting before the stop: a ds that is "
+       "unhealthy after the half minute settles the pair, proof gone"] = (
+    r["reached"] and r["error"] is None and LOG not in r["data"]
+    and "settled" in r["out"]
+    and len([a for a in r["daemon"].calls if STAY in a]) > 20)
+r = start("ds", sibling=True, sibling_running=False,
+          prep=cut_log(h0="starting"),
+          my_health=["starting"] * 25 + ["healthy"])
+checks["C9: …one that says healthy settles it too, after the same wait"] = (
+    r["reached"] and LOG not in r["data"] and "settled" in r["out"]
+    and len([a for a in r["daemon"].calls if STAY in a]) > 20)
+r = start("ds", sibling=True, sibling_running=False,
+          prep=cut_log(h0="starting"), my_health=["starting"])
+checks["C9: …one that never says ends it at the end of the longest wait, "
+       "as for healthy"] = (
+    r["reached"] and LOG not in r["data"]
+    and len([a for a in r["daemon"].calls if STAY in a])
+    > selfupdate.HEALTH_WAIT_MAX // 2)
+r = start("ds", sibling=True, sibling_running=False,
+          prep=cut_log(h0="starting"), my_looping=True)
+checks["C9: …but a ds that dies on the way there is no settling: the "
+       "proof stays"] = (
+    r["reached"] and r["error"] is None and LOG in r["data"]
+    and "did not stay up" in r["out"])
 # The h0 line is no container id: a log that ends with it (the reboot
 # came before `docker run -d` wrote anything) proves no watch of anyone,
 # whatever the daemon said for the health.

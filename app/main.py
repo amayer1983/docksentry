@@ -279,20 +279,22 @@ def main():
     # the token is set, so it counts — and boots an instance with no way
     # to report anything and no interface to turn the switch back on.
     # Recoverable only by editing compose, which is exactly the state
-    # this check exists to refuse.
-    telegram_usable = telegram_on and getattr(
-        config, "channel_telegram_enabled", True)
-    has_any_channel = (
-        telegram_usable
-        or config.web_ui
-        or config.discord_webhook
-        or config.webhook_url
-        or bool(config.smtp_host and config.smtp_from and config.smtp_to)
-    )
-    if not has_any_channel:
-        print("ERROR: configure at least one of: BOT_TOKEN+CHAT_ID, WEB_UI=true,")
-        print("       DISCORD_WEBHOOK, WEBHOOK_URL — otherwise Docksentry has")
-        print("       no way to notify or be controlled.")
+    # this check exists to refuse. `has_channel` counts a switched-off
+    # channel as none, Telegram and the plugins alike.
+    #
+    # The same rule the container's healthcheck uses (channels.py): the
+    # notifier plugins say for themselves whether they are on and
+    # complete, so a channel added later is counted without an edit here.
+    import channels
+    if not channels.has_channel(config):
+        print("ERROR: configure at least one channel: BOT_TOKEN+CHAT_ID,")
+        print("       WEB_UI=true, DISCORD_WEBHOOK, DISCORD_BOT_TOKEN+")
+        print("       DISCORD_BOT_CHANNEL, WEBHOOK_URL, SMTP_HOST+SMTP_FROM+")
+        print("       SMTP_TO, NTFY_URL (or NTFY_SERVER+NTFY_TOPIC), GOTIFY_URL+")
+        print("       GOTIFY_TOKEN, MATRIX_HOMESERVER+MATRIX_ROOM+MATRIX_TOKEN")
+        print("       or APPRISE_URL — otherwise Docksentry has no way to")
+        print("       notify or be controlled. A channel switched off")
+        print("       (CHANNEL_<NAME>_ENABLED=false) does not count.")
         sys.exit(1)
 
     store = ContainerStore(config)
