@@ -740,12 +740,17 @@ def unstopped(log, helper=False):
             calls.append(list(args))
             return types.SimpleNamespace(returncode=0, stdout="", stderr="")
         saved = {k: getattr(selfupdate, k) for k in (
-            "_prepare_helper", "HELPER_WAIT", "helper_running",
-            "_local_run", "_being_stopped", "write_marker")}
+            "_prepare_helper", "HELPER_WAIT", "HELPER_HOLD_MAX",
+            "helper_running", "_local_run", "_being_stopped",
+            "write_marker")}
         real_run = selfupdate.subprocess.run
         selfupdate._prepare_helper = lambda *a, **k: (inspect, "ds_updater",
                                                        "true")
         selfupdate.HELPER_WAIT = 0
+        # C8: a helper that still runs after the wait is asked again for
+        # up to HELPER_HOLD_MAX s; here the cap is reached at once, so the
+        # swap says it is not settled and leaves everything as it is.
+        selfupdate.HELPER_HOLD_MAX = 0
         selfupdate.helper_running = lambda name, run=None: helper
         selfupdate._local_run = lambda: fake_run
         selfupdate._being_stopped = lambda: False
