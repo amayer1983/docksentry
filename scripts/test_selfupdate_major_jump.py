@@ -276,8 +276,13 @@ def _manual(inspect, image="sha256:old"):
         return _Proc(rc=1)
 
     saved = (selfupdate.subprocess, UC.inspect_self, selfupdate.swap,
-             selfupdate.save_history, selfupdate.version_line)
+             selfupdate.save_history, selfupdate.version_line,
+             UC.image_version_label)
     selfupdate.subprocess = types.SimpleNamespace(run=run)
+    # A pulled image with no version label, as before C10: the manual
+    # door now reads the label (never backwards by accident), and the
+    # real one asks this machine's daemon about the image of this name.
+    UC.image_version_label = staticmethod(lambda *a, **k: "")
     UC.inspect_self = staticmethod(lambda *a, **k: {
         "Config": {"Image": "amayer1983/docksentry:latest"},
         "Image": image, "Created": "2026-11-29T00:00:00Z",
@@ -289,7 +294,8 @@ def _manual(inspect, image="sha256:old"):
         selfupdate.run(ctx)
     finally:
         (selfupdate.subprocess, UC.inspect_self, selfupdate.swap,
-         selfupdate.save_history, selfupdate.version_line) = saved
+         selfupdate.save_history, selfupdate.version_line,
+         UC.image_version_label) = saved
     return bool(swapped), said
 
 

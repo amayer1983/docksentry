@@ -92,7 +92,17 @@ def summary(old, new, t=None):
     `t` is the translator; the framing is localised, the headlines are not
     — they are release notes, and translating them would mean translating
     the changelog.
+
+    A start that is OLDER than the one before (a step back, on purpose or
+    through the registry) is not "updated": no feature list of a version
+    that is gone, no link, one sentence saying which version runs again.
     """
+    import changelog
+    # No version before, or none that reads as one, ranks lowest: never a
+    # step back.
+    if changelog.version_key(old) > changelog.version_key(new):
+        return (t("whatsnew_older_again", old=old, new=new) if t
+                else f"↩️ Docksentry runs v{new} again, before that v{old}")
     lines = headlines(new)
     head = (t("whatsnew_title", old=old, new=new) if t
             else f"🚀 Docksentry updated: v{old} → v{new}")

@@ -318,6 +318,9 @@ def _ctx(said):
 HANG = [None]
 SEEN_TIMEOUT = {}
 
+#: The build date the daemon gives the pulled image.
+CREATED = ["2026-12-02T00:00:00Z"]
+
 #: True: `docker inspect` gives the pulled image's id bare, as the Podman
 #: CLI does (`docker` an alias for it; measured, Podman 4.9.3).
 BARE = [False]
@@ -345,7 +348,7 @@ def _daemon(helper, calls):
                 raise subprocess.TimeoutExpired(a, kw.get("timeout") or 0)
             _nid = NEW_ID[len("sha256:"):] if BARE[0] else NEW_ID
             return types.SimpleNamespace(
-                returncode=0, stdout=f"{_nid}||2026-12-02T00:00:00Z",
+                returncode=0, stdout=f"{_nid}||{CREATED[0]}",
                 stderr="")
         if a[:3] == ["docker", "image", "inspect"]:
             return types.SimpleNamespace(
@@ -435,15 +438,16 @@ for _state, _log, _why in (("gone", WATCH, "a watch log, no helper left"),
         and "<selfupdate_helper_watching>" not in _s)
 
 
-def auto_now(helper, log, refused=None, running=OLD_ID, asked=False):
-    """The real `_check_selfupdate_auto_locked` (AUTO_SELFUPDATE, and the
-    Web UI button with Telegram off). `asked`: through the real
-    `check_selfupdate_auto(asked=True)`, as the Web UI button calls it.
-    (swapped, calls, printed, cfg)."""
+def auto_now(helper, log, refused=None, running=OLD_ID, min_age=0,
+             labels=None):
+    """The real `_check_selfupdate_auto_locked` (AUTO_SELFUPDATE only: the
+    Web UI button and /selfupdate are one door, `selfupdate.start`, since
+    C10). `min_age`: MIN_IMAGE_AGE_DAYS; `labels`: the labels of our own
+    container. (swapped, calls, printed, cfg)."""
     set_log(log)
     _clean()
     calls, swapped = [], []
-    cfg = _cfg(deferred_check_file=os.devnull,
+    cfg = _cfg(deferred_check_file=os.devnull, min_image_age_days=min_age,
                selfupdate_refused_file=os.path.join(WDIR, "refused.json"))
     if os.path.exists(cfg.selfupdate_refused_file):
         os.unlink(cfg.selfupdate_refused_file)
@@ -467,26 +471,14 @@ def auto_now(helper, log, refused=None, running=OLD_ID, asked=False):
     try:
         with _daemon(helper, calls), contextlib.redirect_stdout(out):
             real_self = _UC.inspect_self
-            if running != OLD_ID:
+            if running != OLD_ID or labels:
                 base = _inspect_self()
                 base["Image"] = running
+                if labels:
+                    base["Config"]["Labels"] = dict(labels)
                 _UC.inspect_self = staticmethod(lambda *a, **k: base)
             try:
-                if asked:
-                    fake.engine = types.SimpleNamespace(
-                        claim_update=lambda: True,
-                        release_update=lambda: None)
-                    fake._check_selfupdate_auto_locked = (
-                        lambda *a, **k: telegram_bot.TelegramBot.
-                        _check_selfupdate_auto_locked(fake, *a, **k))
-                    try:
-                        telegram_bot.TelegramBot.check_selfupdate_auto(
-                            fake, asked=True)
-                    except TypeError as e:
-                        print(f"not asked: {e}")
-                else:
-                    telegram_bot.TelegramBot._check_selfupdate_auto_locked(
-                        fake)
+                telegram_bot.TelegramBot._check_selfupdate_auto_locked(fake)
             finally:
                 _UC.inspect_self = real_self
     finally:
@@ -706,19 +698,17 @@ checks["recovery.py hands recovery_old_beside the container's name"] = (
     bool(_beside) and all(any(k.arg == "name" for k in n.keywords)
                           for n in _beside))
 
-# ── the Web UI button with Telegram off is somebody asking ───────────
-# Headless, the button runs the automatic check, which left the
-# rolled-back image out — while the rollback message said it could be
-# tried again (should-fix batch to 3610468).
-_sw, _c, _p, _ = auto_now("gone", WATCH, refused=NEW_ID, asked=True)
-checks["the Web UI button with Telegram off takes a rolled-back image "
-       "again"] = _sw and _pulled(_c)
-checks["…and the log says it was rolled back before"] = "rolled back" in _p
+# ── the Web UI button and /selfupdate are one door (C10) ─────────────
+# The button with Telegram off used to run the automatic check with
+# `asked=True`; it goes through `selfupdate.start` now (the table of
+# doors is test_selfupdate_one_door.py). What stays here: the automatic
+# check alone leaves a rolled-back image out, and goes past nothing a
+# helper that still watches.
 _sw, _c, _p, _ = auto_now("gone", WATCH, refused=NEW_ID)
-checks["AUTO_SELFUPDATE itself still leaves that image out"] = (
+checks["AUTO_SELFUPDATE leaves a rolled-back image out"] = (
     not _sw and "skipped" in _p)
-_sw, _c, _p, _ = auto_now("runs", WATCH, refused=NEW_ID, asked=True)
-checks["…the button does not go past a helper that still watches"] = (
+_sw, _c, _p, _ = auto_now("runs", WATCH, refused=NEW_ID)
+checks["…and does not go past a helper that still watches"] = (
     not _sw and not _pulled(_c))
 
 
@@ -729,16 +719,39 @@ def _calls_to(path, attr):
 
 
 def _asked(call):
-    return any(k.arg == "asked" and isinstance(k.value, ast.Constant)
-               and k.value.value is True for k in call.keywords)
+    return any(k.arg == "asked" for k in call.keywords)
 
 
-_web = _calls_to("web_ui.py", "check_selfupdate_auto")
-checks["web_ui.py: the headless button asks with asked=True"] = (
-    bool(_web) and all(_asked(n) for n in _web))
+checks["web_ui.py: nothing calls the automatic check any more"] = not (
+    _calls_to("web_ui.py", "check_selfupdate_auto"))
 _sched = _calls_to("scheduler.py", "check_selfupdate_auto")
-checks["scheduler.py: the scheduled check does not"] = (
+checks["scheduler.py: the scheduled check passes no `asked`"] = (
     bool(_sched) and not any(_asked(n) for n in _sched))
+
+# ── MIN_IMAGE_AGE_DAYS counts for Docksentry on the automatic path ───
+from datetime import datetime as _dt, timedelta as _td, timezone as _tz  # noqa: E402
+_today = _dt.now(_tz.utc).strftime("%Y-%m-%dT00:00:00Z")
+_old_day = (_dt.now(_tz.utc) - _td(days=40)).strftime("%Y-%m-%dT00:00:00Z")
+CREATED[0] = _today
+_sw, _c, _p, _ = auto_now("gone", None, min_age=7)
+checks["OPS-12: a fresh image is held back by MIN_IMAGE_AGE_DAYS: no swap"] = (
+    not _sw)
+checks["…it is pulled (the next tick finds it still different)"] = _pulled(_c)
+checks["…and the log says it is held and why"] = (
+    "held back" in _p and "MIN_IMAGE_AGE_DAYS" in _p)
+_sw, _c, _p, _ = auto_now("gone", None, min_age=0)
+checks["…with MIN_IMAGE_AGE_DAYS at 0 it swaps as before"] = _sw
+CREATED[0] = _old_day
+_sw, _c, _p, _ = auto_now("gone", None, min_age=7)
+checks["…an image older than the limit swaps"] = _sw
+CREATED[0] = _today
+_sw, _c, _p, _ = auto_now("gone", None, min_age=0,
+                          labels={"docksentry.min-age": "5"})
+checks["…docksentry.min-age on our own container counts too"] = not _sw
+_sw, _c, _p, _ = auto_now("gone", None, min_age=30,
+                          labels={"docksentry.min-age": "0"})
+checks["…and a label of 0 lifts the global limit"] = _sw
+CREATED[0] = "2026-12-02T00:00:00Z"
 
 #: How each language names the Web UI (as its other texts do).
 WEB_UI = {"en": "Web UI", "de": "Web-UI", "es": "interfaz web",

@@ -545,10 +545,36 @@ def run(ctx, target=None, reply_to=None):
         ctx.send_message(ctx.t("selfupdate_up_to_date"))
         return
 
+    # Never backwards by accident. `/selfupdate`, `latest`, `stable` and
+    # the Web UI button swap onto whatever the tag holds now, and a
+    # rolling tag that moved to an older release (a 2.19.x hotfix tagged
+    # after 3.0.0, measured) took the install back as "New image found".
+    # Asked for by a version or `previous`, it is a step back on purpose
+    # and says so. An image with no version label is taken as before.
+    older = older_than_running(own_image)
+    going_back = ""
+    if older:
+        if asked_for_version(target):
+            going_back = older
+        else:
+            print(not_backwards_line(own_image, older))
+            from version import VERSION as _running
+            ctx.send_message(ctx.t(
+                "selfupdate_not_backwards", image=own_image, older=older,
+                running=_running,
+                back=way_back(ctx.config, own_image, older)))
+            return
+
     new_id_short = new_id[:19]
+    if going_back:
+        from version import VERSION as _running
+        _head = ctx.t("selfupdate_going_back", old=f"v{_running}",
+                      new=f"v{going_back}") + "\n"
+    else:
+        _head = ctx.t("selfupdate_found") + "\n" + version_line(
+            ctx, own_image)
     msg = (
-        ctx.t("selfupdate_found") + "\n"
-        + version_line(ctx, own_image)
+        _head
         + ctx.t("selfupdate_dates", new=new_created, old=old_created) + "\n"
         + ctx.t("selfupdate_ids", old=old_id_short, new=new_id_short) + "\n"
         + ctx.t("selfupdate_releases_link") + "\n\n"
@@ -572,6 +598,30 @@ def run(ctx, target=None, reply_to=None):
     swap(ctx, config, own_name, own_image, reply_to=reply_to)
 
 
+#: What `/selfupdate <target>` takes as a version: X.Y.Z, or X.Y.Z-beta.N.
+VERSION_TARGET = r"^\d+\.\d+\.\d+(?:-beta\.\d+)?$"
+
+
+def image_base(image):
+    """`image` without its tag or digest: "registry:5000/owner/repo".
+    The tag is what follows the last colon of the last path part; a
+    `@sha256:…` pin is cut off first."""
+    ref = str(image or "").split("@", 1)[0]
+    head, slash, last = ref.rpartition("/")
+    if ":" in last:
+        last = last.rsplit(":", 1)[0]
+    return head + slash + last
+
+
+def asked_for_version(target):
+    """True when the person named where to go: a version, or `previous`
+    (which is one version and nothing but "back"). `latest` and `stable`
+    are rolling tags, not versions: they follow wherever the registry
+    points them, and never take anybody backwards on their own."""
+    return bool(target) and str(target).strip().lower() not in (
+        "latest", "stable")
+
+
 def resolve_target(ctx, current_image, target):
     """Resolve `target` into a fully-qualified image ref to pull.
     Returns (image_ref, error_msg); error_msg is None on success.
@@ -582,15 +632,18 @@ def resolve_target(ctx, current_image, target):
         "stable"     → <base>:stable   (v1.23.4)
         "previous"   → last released version older than the running one
         "X.Y.Z"      → a specific semver tag
+        "X.Y.Z-beta.N" → a beta tag, exactly that form (a beta tester
+                       has no other way back)
     """
     if not target:
         return current_image, None
 
-    # Extract base ("registry/owner/repo") from current_image
-    if ":" in current_image:
-        base = current_image.rsplit(":", 1)[0]
-    else:
-        base = current_image
+    # "registry/owner/repo" from current_image: the tag is only what
+    # follows the last colon of the LAST path part, and a digest pin is
+    # cut off first. A colon earlier is a registry port: with
+    # localhost:5000/docksentry and "latest" this made `localhost:latest`
+    # (measured), and a pin `repo@sha256:…` made `repo@sha256:latest`.
+    base = image_base(current_image)
 
     # Moving tags: let the user jump from a pinned :X.Y.Z back onto
     # the rolling :latest / :stable line. Reported by @famewolf in #2
@@ -626,10 +679,11 @@ def resolve_target(ctx, current_image, target):
         target = f"{best[0]}.{best[1]}.{best[2]}"
 
     # Validate the resolved target is a clean semver — refuses
-    # weird input ("latest", "1.2", "1.2.3-rc1") to avoid pulling a
-    # tag that the helper container can't actually find.
+    # weird input ("1.2", "1.2.3-rc1") to avoid pulling a tag that the
+    # helper container can't actually find. `-beta.N` is the one
+    # prerelease form there is a tag for.
     import re as _re
-    if not _re.match(r"^\d+\.\d+\.\d+$", target):
+    if not _re.match(VERSION_TARGET, target):
         return None, ctx.t("selfupdate_invalid_version", version=target)
     return f"{base}:{target}", None
 
@@ -700,15 +754,38 @@ def not_backwards_line(image, older):
     """The log line for an automatic self-update that `older_than_running`
     stopped, with the way back for whoever does want it."""
     from version import VERSION as _cur
-    # `/selfupdate` takes X.Y.Z only; a beta is pinned in compose. The
-    # compose tag is named either way: this line is logged on installs
-    # whose only door to a self-update is the Web UI button, where no
-    # chat command exists.
+    # The compose tag is named either way: this line is logged on
+    # installs whose only door to a self-update is the Web UI button,
+    # where no chat command exists.
     compose = f"the image tag :{older} in your compose file"
     back = (f"/selfupdate {older} in Telegram or Discord, or {compose}"
-            if re.match(r"^\d+\.\d+\.\d+$", older) else compose)
+            if re.match(VERSION_TARGET, older) else compose)
     return (f"Selfupdate check: NOT applied — {image} now holds v{older}, "
             f"older than the running v{_cur}. To go back on purpose: {back}")
+
+
+def way_back(config, image, older):
+    """How to go back to `older` on purpose, language-neutral (it goes
+    into a translated sentence): the command where there is a chat to
+    type it in and `older` is a form the command takes, else the image
+    line for the compose file."""
+    import channels
+    if channels.has_chat_command(config) and re.match(VERSION_TARGET, older):
+        return f"`/selfupdate {older}`"
+    return f"compose: `image: {image_base(image)}:{older}`"
+
+
+def age_hold(config, name, labels, created):
+    """`(days_old, required)` when the automatic self-update must wait
+    for MIN_IMAGE_AGE_DAYS (or `docksentry.min-age` in `labels`, the
+    labels of our own container), else None. The one rule is the
+    engine's `_age_decision`; `created` is the pulled image's build
+    date."""
+    from update_engine import UpdateEngine
+    return UpdateEngine._age_decision(
+        types.SimpleNamespace(config=config),
+        {"name": name, "new_created": created},
+        types.SimpleNamespace(get_container_labels=lambda n: labels or {}))
 
 
 def save_history(ctx, container_name, image, old_created, new_created,
@@ -1551,9 +1628,9 @@ def refused_image(config):
     rollback the tag still points at it, and every scheduled tick
     swapped again — minutes on the failing version and another rollback
     message each time (F8 review). A new image under the tag has
-    another id and is taken; /selfupdate and the Web UI button
-    (`check_selfupdate_auto(asked=True)` with Telegram off) are somebody
-    asking and are not held back. A file that cannot be read holds
+    another id and is taken; /selfupdate and the Web UI button (both
+    `start`, Telegram on or off) are somebody asking and are not held
+    back. A file that cannot be read holds
     nothing back."""
     path = getattr(config, "selfupdate_refused_file", None)
     if not path:

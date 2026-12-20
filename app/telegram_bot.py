@@ -3396,7 +3396,7 @@ class TelegramBot:
 
 
 
-    def check_selfupdate_auto(self, defer_check=False, asked=False):
+    def check_selfupdate_auto(self, defer_check=False):
         """Automatic selfupdate check — triggered by the scheduler when
         AUTO_SELFUPDATE=true. Skips the cycle (returns False) when any
         update flow holds the lock — killing a manual batch mid-flight is
@@ -3404,9 +3404,10 @@ class TelegramBot:
         the next scheduled tick simply retries. Holds the lock through
         its own pull+swap so no batch can start mid-self-update.
 
-        `asked`: somebody pressed the Web UI button with Telegram off,
-        which runs this check too. That takes an image a rollback left
-        out (`selfupdate.refused_image`), as /selfupdate does.
+        Only the scheduler comes here. The Web UI button and /selfupdate
+        are one door (`selfupdate.start`), which takes an image a
+        rollback left out and ignores MIN_IMAGE_AGE_DAYS; this one does
+        neither.
         """
         if not self.engine.claim_update():
             if selfupdate.stopping.is_set():
@@ -3417,9 +3418,6 @@ class TelegramBot:
                       "running.")
             return False
         try:
-            if asked:
-                return self._check_selfupdate_auto_locked(defer_check,
-                                                          asked=True)
             return self._check_selfupdate_auto_locked(defer_check)
         finally:
             # Kept held once the helper is swapping the container, and
@@ -3430,7 +3428,7 @@ class TelegramBot:
             # when it is given none (F4, A02).
             self.engine.release_update()
 
-    def _check_selfupdate_auto_locked(self, defer_check=False, asked=False):
+    def _check_selfupdate_auto_locked(self, defer_check=False):
         """Body of check_selfupdate_auto; only ever called with the
         update lock held (see wrapper above).
 
@@ -3543,26 +3541,41 @@ class TelegramBot:
         # The image a self-update just rolled back from (F8): the tag
         # still points at it, and taking it again on every tick is
         # minutes on a failing version and a rollback message each time.
-        # The Web UI button (`asked`) is somebody asking: on an install
-        # without Telegram or Discord it is the only way to try it again.
-        # The ids compared in one form: with the Podman CLI they come
+        # /selfupdate and the Web UI button are somebody asking and do
+        # not come through here. The ids compared in one form: with the Podman CLI they come
         # bare, the refused one is kept as `sha256:…` (review of 1391caf).
         if selfupdate.canon_image_id(new_id) == selfupdate.refused_image(
                 self.config):
-            if not asked:
-                print(f"Selfupdate check: skipped — {new_id[:19]} was "
-                      f"rolled back, it did not stay up. Waiting for a "
-                      f"newer image; /selfupdate or the Web UI button "
-                      f"still takes this one.")
-                return False
-            print(f"Selfupdate check: {new_id[:19]} was rolled back "
-                  f"before — taking it again, asked for from the Web UI.")
+            print(f"Selfupdate check: skipped — {new_id[:19]} was "
+                  f"rolled back, it did not stay up. Waiting for a "
+                  f"newer image; /selfupdate or the Web UI button "
+                  f"still takes this one.")
+            return False
         # Never backwards on its own: a 2.19.x hotfix tagged after 3.0.0
         # would otherwise have taken this install back to 2.19 overnight.
         # Going back stays possible, on purpose, with a version named.
         older = selfupdate.older_than_running(own_image)
         if older:
             print(selfupdate.not_backwards_line(own_image, older))
+            return False
+        # MIN_IMAGE_AGE_DAYS counts for Docksentry too, and so does
+        # `docksentry.min-age` on its own container: unattended, an image
+        # that is only days old is not the one to be first on. Said in
+        # the log and nowhere else, as the other automatic holds are not
+        # said per tick; the pull above already has it on this host, so
+        # the next tick finds it still different and asks again until
+        # it has aged. A person pressing the button or typing
+        # /selfupdate has decided and does not come through here.
+        own_labels = (config.get("Config") or {}).get("Labels") or {}
+        held = selfupdate.age_hold(
+            self.config, config["Name"].lstrip("/"), own_labels,
+            new_created)
+        if held:
+            print(f"Selfupdate check: held back — {own_image} "
+                  f"({new_id[:19]}) was built {held[0]} day(s) ago and "
+                  f"MIN_IMAGE_AGE_DAYS / docksentry.min-age asks for "
+                  f"{held[1]}. Asking again at the next check; "
+                  f"/selfupdate or the Web UI button takes it now.")
             return False
         print(f"Selfupdate check: update found {old_id[:19]} -> {new_id[:19]} "
               f"({old_created} -> {new_created}) — starting selfupdate.")

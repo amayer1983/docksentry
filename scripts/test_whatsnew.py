@@ -152,6 +152,45 @@ def main():
     checks["the version is recorded for next time"] = (
         seg is not None and "atomic_write_json" in seg)
 
+    # ── a step back is not "updated" (C10) ───────────────────────
+    # 3.0.0-beta.2 -> 2.19.4 (a self-update back, or the registry moved
+    # the tag): no feature list of a version that is gone, no link, one
+    # sentence that says which version runs again.
+    try:
+        from i18n import get_translator
+        _en = get_translator("en")
+        back = whatsnew.summary("3.0.0-beta.2", "2.19.4", _en)
+        fwd = whatsnew.summary("2.19.4", "3.0.0-beta.2", _en)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"      → {type(e).__name__}: {e}")
+        back = fwd = ""
+    checks["a step back says which version runs again, and before that "
+           "which"] = ("runs v2.19.4 again" in back
+                       and "before that v3.0.0-beta.2" in back)
+    checks["…it does not say 'updated', lists nothing, has no link"] = (
+        "updated" not in back and "•" not in back and "http" not in back
+        and "\n" not in back.strip())
+    checks["…a step forward is still the update message"] = (
+        "updated" in fwd and "v2.19.4" in fwd)
+    checks["…a beta before its own release is a step forward, not back"] = (
+        "updated" in whatsnew.summary("3.0.0-beta.2", "3.0.0", _en))
+    checks["…a release after its own beta is a step back"] = (
+        "again" in whatsnew.summary("3.0.0", "3.0.0-beta.2", _en))
+    checks["…no version recorded before is no step back"] = (
+        "again" not in whatsnew.summary("", "3.0.0", _en))
+    _langs = {}
+    import glob
+    import json
+    for _f in glob.glob(os.path.join(os.path.dirname(__file__), "..", "app",
+                                     "lang", "*.json")):
+        _langs[os.path.basename(_f)[:-5]] = json.load(
+            open(_f, encoding="utf-8"))
+    checks["…the sentence is in all 16 languages, with both versions"] = (
+        len(_langs) == 16 and all(
+            "{old}" in d.get("whatsnew_older_again", "")
+            and "{new}" in d.get("whatsnew_older_again", "")
+            for d in _langs.values()))
+
     failed = [k for k, v in checks.items() if not v]
     for k, v in checks.items():
         print(f"  {'PASS' if v else 'FAIL'} {k}")

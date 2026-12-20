@@ -1273,8 +1273,8 @@ def _bot_daemon(env):
 def _auto(w, env, entry):
     """Run the automatic self-update from `entry` and wait for it: the
     scheduler's tick ("scheduled") or the Web UI's button on an install
-    without Telegram ("headless"), which calls the same method. Returns
-    (raised, log)."""
+    without Telegram ("headless"), which since C10 goes through
+    `selfupdate.start`, as /selfupdate does. Returns (raised, log)."""
     log = io.StringIO()
     raised = None
     with _bot_daemon(env), contextlib.redirect_stdout(log):
@@ -1339,7 +1339,10 @@ def auto_checks():
                 w.close()
             heard = (_has(plug, words) and (
                 _has(tg, words) if entry == "scheduled" else tg == []))
-            announced = _has(plug, "Auto Self-Update")
+            # The headless button is the manual door since C10: its
+            # announcement is "New image found", not the automatic one.
+            announced = _has(plug, "Auto Self-Update"
+                             if entry == "scheduled" else "New image found")
             out.append((f"automatic self-update ({entry}), {what}: every "
                         f"channel that heard the restart hears the "
                         f"correction",

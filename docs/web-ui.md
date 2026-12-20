@@ -128,7 +128,7 @@ environment then overrides.
 
 The **Update Windows** section (Updates tab) lets you pick a container, set a `HH:MM`–`HH:MM` range, and tick which weekdays the window applies to. Containers without an entry update without restriction.
 
-The **Maintenance** section (Cleanup tab) provides one-click buttons for **Image Cleanup** and **Self-Update** — same actions as Telegram `/cleanup` and `/selfupdate`, available headlessly. Self-Update is also in the header toolbar on every page; both do the same thing. With several hosts managed, Image Cleanup runs on all of them like `/cleanup`; its confirmation names them first, and the page then shows what each host freed (reload while it is still running).
+The **Maintenance** section (Cleanup tab) provides one-click buttons for **Image Cleanup** and **Self-Update** — same actions as Telegram `/cleanup` and `/selfupdate`, available headlessly. The Self-Update button is `/selfupdate`, Telegram on or off: it queues behind running container updates, takes an image a rollback left out, ignores `MIN_IMAGE_AGE_DAYS` and does not go back to an older version by itself. Without Telegram its answers go to the channels that are on and to the container log. Self-Update is also in the header toolbar on every page; both do the same thing. With several hosts managed, Image Cleanup runs on all of them like `/cleanup`; its confirmation names them first, and the page then shows what each host freed (reload while it is still running).
 
 ## Machine-readable endpoints
 

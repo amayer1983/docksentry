@@ -2085,6 +2085,24 @@ class UpdateChecker:
             return created
         return "?"
 
+    def _tag_moved_past(self, image, running_id):
+        """True when `image` (a tag) now names another image than the one
+        that runs (`running_id`) and that image does not hold an older
+        version than the running one. False on any doubt: a missed hint
+        is better than a false one."""
+        try:
+            import selfupdate
+            r = self.backend.run(
+                ["image", "inspect", "--format", "{{.Id}}", image])
+            if r.returncode != 0:
+                return False
+            tag_id = selfupdate.canon_image_id(r.stdout.strip())
+            if not tag_id or tag_id == selfupdate.canon_image_id(running_id):
+                return False
+            return not selfupdate.older_than_running(image)
+        except Exception:
+            return False
+
     def has_selfupdate_available(self):
         """Digest-only check whether the running Docksentry image has a newer
         version on the registry. Used by /check to surface a selfupdate hint
@@ -2106,11 +2124,27 @@ class UpdateChecker:
             image = cfg.get("Config", {}).get("Image", "")
             if not image:
                 return False
-            local_digests = self._get_local_digests(image)
-            if not local_digests:
-                return False
             registry, repository, tag = self._parse_image(image)
             if not registry:
+                return False
+            # What RUNS is what is compared, not what the tag holds now:
+            # a pull that was held back (MIN_IMAGE_AGE_DAYS) or an image a
+            # rollback left out moved the tag already, and asked by tag
+            # "nothing is new" was the answer for good (measured).
+            # The running image's own RepoDigests do not survive that
+            # pull on the containerd image store (measured, Docker 29
+            # in dind: `[]` once the tag moved), so there the tag decides
+            # as before, with one addition that needs no digest: the tag
+            # holds another image than the one running, and that one is
+            # not older than the running version.
+            running = str(cfg.get("Image") or "")
+            local_digests = (self._get_local_digests(running)
+                             if running else [])
+            if not local_digests:
+                if running and self._tag_moved_past(image, running):
+                    return True
+                local_digests = self._get_local_digests(image)
+            if not local_digests:
                 return False
             remote_digest = self._get_remote_digest(registry, repository, tag)
             if not remote_digest:

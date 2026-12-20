@@ -1341,7 +1341,7 @@ BRANCH_NOTES = {
                "host's answer with its tag, and the page lands on "
                "?cleanup=started (not ?saved=1).",
     "selfupdate": ":2828 → `_api_selfupdate` (:7409): `_handle_selfupdate` "
-                  "with Telegram, `check_selfupdate_auto` without.",
+                  "with Telegram, `selfupdate.start` in the same context without.",
     "major": ":3495. confirm → a thread on `bot._confirm_major_update` "
              "(telegram_bot.py:2078) with the raw key; reject → the host "
              "store's `remove_pending_major`.",
@@ -3176,9 +3176,12 @@ EXPECTED = {
     ('headless', 'update: hands over a queued self-update'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
-                'out': ['<log> Selfupdate check: skipped — another update flow is running.',
-                        '<log> Web UI selfupdate (headless): no update applied — see lines '
-                        'above for the reason'],
+                'out': ['<log> Web UI selfupdate: ⏳ Container updates in progress — '
+                        'self-update queued, it will start automatically once they '
+                        'finish.',
+                        '<webhook ok> {"event": "message", "text": "⏳ Container updates in '
+                        'progress — self-update queued, it will start automatically once '
+                        'they finish."}'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
                                    '--format --type t=10'}},
@@ -3188,10 +3191,12 @@ EXPECTED = {
                 'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
-                        'true}'],
+                        'true}',
+                        '<webhook ok> {"event": "message", "text": "🚀 Container updates '
+                        'finished — starting the queued self-update..."}'],
                 'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
                                    '--format t=5, inspect --format t=10'},
-                'events': ['update_container@local:web']}],
+                'events': ['update_container@local:web', 'selfupdate.run target=None']}],
      'state': {'pending': None,
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": "web"}',
                          '{"action": "/api/update", "actor": "admin", "detail": {"name": '
@@ -6365,7 +6370,7 @@ EXPECTED = {
                'backups': 1}},
     # ── selfupdate ──────────────────────────────────────────────────
     # :2828 → `_api_selfupdate` (:7409): `_handle_selfupdate` with Telegram,
-    # `check_selfupdate_auto` without.
+    # `selfupdate.start` in the one context without (C10: one door).
     ('multi', 'selfupdate'): {'steps': [{'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
@@ -6388,18 +6393,10 @@ EXPECTED = {
                'backups': 1}},
     ('headless', 'selfupdate'): {'steps': [{'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
-                'out': ['<log> Selfupdate check: pulling ghcr.io/example/docksentry:latest '
-                        '(running sha256:df7fd47fc51e, created 2026-01-01)...',
-                        '<log> Selfupdate check: already up to date (sha256:df7fd47fc51e).',
-                        '<log> Web UI selfupdate (headless): no update applied — see lines '
-                        'above for the reason'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
-                                   '--format --type t=10, inspect --format --type t=5, ps '
-                                   '-q --no-trunc t=10, inspect --format t=20, inspect '
-                                   't=10, inspect --format --type t=10'},
-                'events': ['docker pull ghcr.io/example/docksentry:latest',
-                           'docker inspect ghcr.io/example/docksentry:latest']}],
+                                   '--format --type t=10'},
+                'events': ['selfupdate.run target=None']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": '
                          '"web"}'],
@@ -6435,14 +6432,18 @@ EXPECTED = {
     ('headless', 'selfupdate: lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
-                'out': ['<log> Selfupdate check: skipped — another update flow is running.',
-                        '<log> Web UI selfupdate (headless): no update applied — see lines '
-                        'above for the reason'],
+                'out': ['<log> Web UI selfupdate: ⏳ Container updates in progress — '
+                        'self-update queued, it will start automatically once they '
+                        'finish.',
+                        '<webhook ok> {"event": "message", "text": "⏳ Container updates in '
+                        'progress — self-update queued, it will start automatically once '
+                        'they finish."}'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20, inspect --format t=5, inspect '
                                    '--format --type t=10'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
+               'queued_selfupdate': (None,),
                'audit': ['{"action": "/api/selfupdate", "actor": "admin", "source": '
                          '"web"}'],
                'backups': 1}},

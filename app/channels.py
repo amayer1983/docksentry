@@ -70,6 +70,20 @@ def _env_value(key):
     return raw
 
 
+def has_chat_command(config):
+    """True when somebody can type `/selfupdate` and its sisters
+    somewhere: Telegram with token and chat id (and not switched off), or
+    the Discord bot with token and application id (and not switched
+    off). Where neither is on, the Web UI is the only door."""
+    telegram = bool(getattr(config, "bot_token", "")
+                    and getattr(config, "chat_id", "")
+                    and getattr(config, "channel_telegram_enabled", True))
+    bot = bool(getattr(config, "discord_bot_token", "")
+               and getattr(config, "discord_app_id", "")
+               and getattr(config, "channel_discordbot_enabled", True))
+    return telegram or bot
+
+
 def read_only_view(settings_file=None, saved=True):
     """The channel settings as `Config` would hold them, built without
     `Config`: environment first, then (`saved`) what settings.json
