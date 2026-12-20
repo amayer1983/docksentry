@@ -175,7 +175,12 @@ def _ended(code, lines):
 #: on its own and was killed at 1800 s inside a full run (core split, D6).
 #: On the pool (28.11.2026) it took 664 s inside a full run with 1303
 #: entries; the hour stays, for a machine with one CPU.
-PROC_TIMEOUT = 3600
+#: Two hours since 20.12.2026: the ratchet has about 3500 entries now and
+#: needs close to the hour on 4 CPUs; on a machine with one core held by
+#: another process it was killed at 3600 s inside a full run (twice, the
+#: other 334 procedures green). A procedure that really hangs is still
+#: killed, a little later.
+PROC_TIMEOUT = 7200
 
 
 def _as_text(b):
