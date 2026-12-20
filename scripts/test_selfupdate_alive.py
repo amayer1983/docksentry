@@ -196,11 +196,51 @@ elif cmd == "run":
     else:
         cs[n] = {"gen": "new", "t0": now, "profile": st["profile"]}
         print(st.get("run_id") or "newid")
+elif cmd == "create":
+    # The new container exists, not started: what `docker create` leaves
+    # (measured on Docker 29.10.2 and Podman 4.9.4). It prints its id.
+    n = argv[argv.index("--name") + 1]
+    if st.get("refuse", {}).get("create"):
+        print(st["refuse"]["create"], file=sys.stderr)
+        rc = 125
+    elif n in cs:
+        print("Conflict. The container name is already in use",
+              file=sys.stderr)
+        rc = 125
+    else:
+        cs[n] = {"gen": "new", "t0": now, "profile": st["profile"],
+                 "stopped": True, "networks": []}
+        print(st.get("run_id") or "newid")
+elif cmd == "network" and argv[1:2] == ["connect"]:
+    net, n = argv[-2], argv[-1]
+    why = st.get("refuse", {}).get("connect:" + net)
+    if why:
+        print(why, file=sys.stderr)
+        rc = 1
+    elif n not in cs:
+        print("Error: No such container: " + n, file=sys.stderr)
+        rc = 1
+    else:
+        cs[n].setdefault("networks", []).append(net)
 elif cmd == "start":
-    st["note_at_start"].append(os.path.exists(st["note_path"]))
-    if argv[-1] in cs:
+    old_gen = argv[-1] in cs and cs[argv[-1]]["gen"] == "old"
+    if old_gen:
+        st["note_at_start"].append(os.path.exists(st["note_path"]))
+    if st.get("refuse", {}).get("start") and not old_gen:
+        print(st["refuse"]["start"], file=sys.stderr)
+        rc = 1
+    elif argv[-1] in cs:
+        if st.get("kill_at_start") and not old_gen:
+            # The helper is killed (reboot, daemon restart) after the
+            # create and before the start.
+            save()
+            import signal
+            os.kill(os.getppid(), signal.SIGKILL)
+            sys.exit(137)
         cs[argv[-1]]["stopped"] = False
         cs[argv[-1]]["t0"] = now
+        if not old_gen:
+            print(argv[-1])
     else:
         rc = 1
 elif cmd == "inspect":
@@ -256,7 +296,8 @@ sys.exit(rc)
 FAKE_SLEEP = '#!/bin/sh\necho "$1" >> "$FAKE_CLOCK"\n'
 
 
-def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None):
+def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None,
+            networks=None, mode=None):
     """The helper script as `swap` builds it, taken from the helper's
     `docker run` (the daemon stood in for; that run is refused, so
     `swap` stops there), wrapped by `logged_script` as `swap` wraps it
@@ -265,12 +306,16 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None):
                  "Labels": {"org.opencontainers.image.version": label},
                  "Healthcheck": hc}
     inspect = {"Name": "/ds", "Image": "sha256:old",
+               "Id": "abc123def456" + "0" * 52,
                "Config": {"Image": "repo/ds:latest", "Env": [],
                           "Labels": {},
                           "Healthcheck": hc if own_hc is None else own_hc,
                           "Entrypoint": ["python3", "/app/main.py"],
                           "Cmd": None},
-               "HostConfig": {}, "Mounts": []}
+               "HostConfig": {"NetworkMode": mode} if mode else {},
+               "Mounts": []}
+    if networks is not None:
+        inspect["NetworkSettings"] = {"Networks": networks}
     ctx = types.SimpleNamespace(
         config=types.SimpleNamespace(
             docker_stop_timeout=60, data_dir=data_dir,
@@ -312,7 +357,8 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None):
 
 
 def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
-          reply_to=None, run_id=None, images=()):
+          reply_to=None, run_id=None, images=(), networks=None, mode=None,
+          refuse=None, kill_at_start=False):
     """Run the helper script once. What is left afterwards. `boot`:
     when the new version reaches its start's helper-log block — at the
     helper's first look at it (`inspect`), or between the verdict and
@@ -337,9 +383,11 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
                                          "profile": old}},
                    "profile": profile, "shape": shape, "calls": [],
                    "note_path": note, "note_at_start": [],
-                   "boot": boot, "run_id": run_id, "images": list(images)},
+                   "boot": boot, "run_id": run_id, "images": list(images),
+                   "refuse": refuse or {}, "kill_at_start": kill_at_start},
                   open(state, "w"))
-        script = _script(data, hc=hc, reply_to=reply_to)
+        script = _script(data, hc=hc, reply_to=reply_to, networks=networks,
+                         mode=mode)
         env = dict(os.environ, FAKE_STATE=state, FAKE_CLOCK=clock,
                    FAKE_APP=os.path.dirname(selfupdate.__file__),
                    PATH=fbin + os.pathsep + os.environ.get("PATH", ""))
@@ -347,7 +395,8 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
                            capture_output=True, text=True)
         st = json.load(open(state))
         log = os.path.join(data, "selfupdate_helper.log")
-        run_at = next((t for t, a in st["calls"] if a[:1] == ["run"]), None)
+        run_at = next((t for t, a in st["calls"]
+                       if a[:1] in (["run"], ["create"])), None)
         rm_old = [t for t, a in st["calls"] if a == ["rm", "ds_old"]]
         return types.SimpleNamespace(
             rc=r.returncode,
@@ -358,6 +407,8 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
             else None,
             note=(json.load(open(note)) if os.path.exists(note) else None),
             note_at_start=st["note_at_start"],
+            calls=[a for _, a in st["calls"]],
+            nets={n: c.get("networks") for n, c in st["containers"].items()},
             calls_inspect=[x for t, x in st["calls"] if x[:1] == ["inspect"]],
             boot_took=st.get("boot_took"),
             log=open(log, encoding="utf-8").read()
@@ -915,7 +966,7 @@ try:
         import textwrap as _tw  # noqa: E402
         exec(compile(_tw.dedent(_hblock), "<main.py>", "exec"), {
             "selfupdate": selfupdate, "rolled_back": {"version": "3.0.1"},
-            "own_name": "ds", "own_id": "", "pair": {}, "_helper_base": "ds",
+            "self_name": "ds", "self_id": "", "pair": {}, "_helper_base": "ds",
             "config": types.SimpleNamespace(
                 history_file=_hp,
                 selfupdate_helper_log=os.path.join(tmp, "helper.log"),

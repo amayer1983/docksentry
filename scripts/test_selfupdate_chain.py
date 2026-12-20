@@ -59,9 +59,10 @@ checks["the old container is cleared before anything else"] = _order(
     S, "docker rm -f ds_old", "docker stop")
 checks["…then we stop, with the configured grace"] = "stop -t 90 " in S
 checks["…then rename ourselves aside, then start the new image"] = _order(
-    S, "docker stop", "docker rename ds ds_old", "docker run -d")
+    S, "docker stop", "docker rename ds ds_old", "docker create",
+    "docker start ds >/dev/null")
 checks["…and only then remove the backup"] = _order(
-    S, "docker run -d", "docker rm ds_old")
+    S, "docker start ds >/dev/null", "docker rm ds_old")
 
 # #62: a bare `docker stop` uses Docker's ten seconds and then SIGKILLs.
 # The grace has to be the configured one, not a default.
@@ -90,8 +91,10 @@ checks["a failed rename restarts the container we still have"] = (
 # …and if the new container will not run — a flag rootless Podman
 # rejects — the old one has to come back. That is #43 exactly: the
 # chain used to leave Docksentry renamed, stopped, and gone.
-checks["a failed run rolls back instead of leaving nothing"] = _order(
-    S, "docker run -d", "rolling back", "exit 1")
+checks["a failed create rolls back instead of leaving nothing"] = _order(
+    S, "docker create", "rolling back", "exit 1")
+checks["…and so does a start that fails (C6: create, start)"] = _order(
+    S, "docker start ds >/dev/null", "rolling back", "exit 1")
 checks["…and says so in words the boot can find again"] = "rolling back" in S
 
 # The two failure arms must not be the same arm. A single `||` covering
@@ -103,7 +106,7 @@ checks["…and says so in words the boot can find again"] = "rolling back" in S
 # `test_check_quality.py` rejected it on sight — a floor over a count
 # passes while the guarded thing is missing, as long as something else
 # gained an occurrence. It was right.
-_run_clause = _clause(S, "docker run -d")
+_run_clause = _clause(S, "docker create")
 checks["the rename failure has a guard of its own"] = (
     "||" in _rename_clause and "exit 1" in _rename_clause)
 checks["…and so does the run failure, a different one"] = (
@@ -111,7 +114,7 @@ checks["…and so does the run failure, a different one"] = (
     and "rolling back" in _run_clause)
 checks["…and they are not the same clause"] = (
     _rename_clause != _run_clause
-    and "docker run -d" not in _rename_clause)
+    and "docker create" not in _rename_clause)
 
 # Every name and image interpolated into a shell string is quoted —
 # this runs as `sh -c`, so an unquoted one is a command.

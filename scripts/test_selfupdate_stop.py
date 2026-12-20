@@ -54,7 +54,7 @@ checks["…and the default is generous rather than Docker's"] = (
     "stop -t 60 " in selfupdate.build_script("a", "b", "c"))
 # The rest of the swap has to be untouched — this is the script that can
 # leave Docksentry dead if it goes wrong (#43).
-for step in ("docker rename", "docker run -d", "docker rm ",
+for step in ("docker rename", "docker create", "docker start", "docker rm ",
              "Selfupdate backup failed", "Selfupdate recreate failed"):
     checks[f"the swap still does: {step.strip()}"] = step in script
 

@@ -247,6 +247,11 @@ def main():
     import container_backend
     import single_instance
     container_backend.get_backend(config)
+    # What the helper has written so far, looked at and left, before the
+    # pair check can close it as the proof of a cut-off watch: the lines
+    # about a network it could not connect are read from it below, and
+    # whether the swap failed.
+    _log_seen = selfupdate.peek_helper_log(config.selfupdate_helper_log)
     pair = single_instance.check(config)
     if pair.get("step_down"):
         sys.exit(0)
@@ -456,23 +461,23 @@ def main():
     # Who I am, for the note and the history row below: my container's
     # name and id, and the image I run (id and reference). Empty where
     # the daemon does not say.
-    own_name = ""
-    own_id = ""
+    self_name = ""
+    self_id = ""
     own_image_id = ""
     own_image_ref = ""
     try:
         from update_checker import UpdateChecker
         _me = UpdateChecker.inspect_self() or {}
-        own_name = str(_me.get("Name") or "").lstrip("/")
-        own_id = str(_me.get("Id") or "")
+        self_name = str(_me.get("Name") or "").lstrip("/")
+        self_id = str(_me.get("Id") or "")
         own_image_id = str(_me.get("Image") or "")
         own_image_ref = str((_me.get("Config") or {}).get("Image") or "")
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not tell which container I am (non-fatal): {e}")
     # The helper's name goes by the name the self-update was for: the
     # one I had before, where I run as `<n>_old`.
-    _helper_base = (own_name[:-4] if own_name.endswith("_old")
-                    and len(own_name) > 4 else own_name)
+    _helper_base = (self_name[:-4] if self_name.endswith("_old")
+                    and len(self_name) > 4 else self_name)
     try:
         from version import VERSION as _RUNNING
         rolled_back, _note_mine = selfupdate.read_rollback_note_for(
@@ -619,7 +624,7 @@ def main():
     # safe regardless of why we restarted — only the real placeholder
     # matches the pattern, so all other history paths are no-ops.
     #
-    # Which row, and whether its swap happened, goes by `own_id` in the
+    # Which row, and whether its swap happened, goes by `self_id` in the
     # row (`settle_history_row`). Order: the rollback note, then the
     # pair's take-back (marked in `single_instance`), then this. Where
     # the pair check got no answer, or `<n>_old` did not take the version
@@ -630,18 +635,18 @@ def main():
         if rolled_back:
             # No name of mine, no row: nothing is marked rather than
             # guessed.
-            if own_name:
+            if self_name:
                 selfupdate.mark_rolled_back(
-                    config.history_file, rolled_back, container=own_name,
-                    old=_NEW_VERSION, own_id=own_id)
+                    config.history_file, rolled_back, container=self_name,
+                    old=_NEW_VERSION, own_id=self_id)
         elif (pair.get("rolled_back") or pair.get("take_back_refused")
               or pair.get("unknown")):
             pass
         else:
             row_outcome = selfupdate.settle_history_row(
-                config.history_file, _NEW_VERSION, own_name, own_id,
+                config.history_file, _NEW_VERSION, self_name, self_id,
                 lambda: selfupdate.helper_running(_helper_base),
-                selfupdate.peek_helper_log(config.selfupdate_helper_log))
+                _log_seen)
             if row_outcome == "filled":
                 print(f"History: patched selfupdate entry with new version v{_NEW_VERSION}")
             elif row_outcome == "not_happened":
@@ -1135,6 +1140,23 @@ def main():
                       "not be renamed — helper output:\n" + _hcontent)
     except Exception as e:
         print(f"Could not read selfupdate helper log (non-fatal): {e}")
+    # A network the helper could not hang the new container into: the
+    # self-update is no failure, but a container behind a reverse proxy
+    # or with its socket proxy in a second network is cut off, so it is
+    # said, with the command that adds it. Where I am the container the
+    # helper created, once.
+    try:
+        _missing = selfupdate.networks_to_say(config, _log_seen, self_id)
+        if _missing:
+            _cli = selfupdate._local_cli()
+            _target = self_name or self_id[:12]
+            boot_announce("\n".join(
+                t("selfupdate_network_missing", network=_net,
+                  error=(_why or "?")[:200],
+                  command=f"{_cli} network connect {_net} {_target}")
+                for _net, _why in _missing), reply=True)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not report the missing networks (non-fatal): {e}")
     # A swap that did not happen with nothing in the helper's log to say
     # why (it never started, or it was never asked): the row says so
     # (`settle_history_row`), and so does one sentence. A failure the log

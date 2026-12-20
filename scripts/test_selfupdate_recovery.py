@@ -24,7 +24,7 @@ def _run(fail_run):
     with open(os.path.join(bindir, "docker"), "w") as f:
         f.write("#!/bin/sh\n"
                 f'echo "$@" >> "{log}"\n'
-                'if [ "$1" = run ] && [ "$FAIL_RUN" = 1 ]; then exit 1; fi\n'
+                'if [ "$1" = create ] && [ "$FAIL_RUN" = 1 ]; then exit 1; fi\n'
                 # Since F8 the script asks the new container whether it
                 # stays up before `rm _old`: a running one without a
                 # healthcheck and without restarts answers like this.
@@ -90,8 +90,8 @@ def main():
         "fail: rolls back (rename _old -> ds + start)": "rename ds_old ds" in fail and "start ds" in fail,
         "fail: does NOT rm the _old backup": "rm ds_old" not in fail,
         # success → new container kept, _old cleaned up, no rollback
-        "ok: recreate + rm _old cleanup ran": "run -d" in ok and "rm ds_old" in ok,
-        "ok: no rollback (no rename back / start)": "rename ds_old ds" not in ok and "start ds" not in ok,
+        "ok: recreate + rm _old cleanup ran": "create " in ok and "rm ds_old" in ok,
+        "ok: no rollback (no rename back / start)": "rename ds_old ds" not in ok and ok.count("start ds") == 1,
     }
 
     # ── shell-quoting of run args (#49, @LeeNX): a Traefik Host(`...`) label

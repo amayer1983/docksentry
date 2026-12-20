@@ -834,6 +834,14 @@ def _prepare_helper(ctx, config, own_name, own_image, reply_to=None):
     # gives a container that exits instantly and restarts forever.
     run_parts = " ".join(shlex.quote(a) for a in run_args)
     cmd_parts = " ".join(shlex.quote(a) for a in cmd_args)
+    # The other networks of this container, read once with the primary
+    # one (`_network_plan`): the helper hangs the new container into them
+    # between its create and its start.
+    short_id = (config.get("Id") or "")[:12]
+    connects = [
+        (net, _UC._network_connect_args(net, info, own_name, short_id,
+                                        config=config, cli=_local_cli()))
+        for net, info in _UC._network_plan(config)[2]]
     update_script = build_script(
         own_name, run_parts, own_image, cmd_parts=cmd_parts,
         stop_timeout=max(30, int(getattr(ctx.config,
@@ -842,6 +850,7 @@ def _prepare_helper(ctx, config, own_name, own_image, reply_to=None):
         version=new_version,
         image_id=new_id,
         reply_to=reply_to,
+        connects=connects,
         wait=health_wait(new_health,
                          (config.get("Config") or {}).get("Healthcheck")))
 
@@ -1587,6 +1596,70 @@ HELPER_NOT_UP_LINE = "Selfupdate: the new container did not stay up"
 #: did not (delta audit of 3.0: it contradicted the headline above it).
 HELPER_NOANSWER_LINE = ("Selfupdate: the daemon did not answer while the "
                         "new container was checked")
+#: The helper's line for a network it could not hang the new container
+#: into, followed by ` <network>: <what the daemon said>`. No rollback:
+#: the new version says it (`network_lines`).
+HELPER_NETWORK_LINE = ("Selfupdate: the new container could not be "
+                       "connected to the network")
+
+
+def network_lines(text):
+    """`[(network, the daemon's words), ...]` from the helper's log: the
+    networks it could not hang the new container into."""
+    out = []
+    for ln in (text or "").splitlines():
+        if ln.startswith(HELPER_NETWORK_LINE + " "):
+            net, sep, words = ln[len(HELPER_NETWORK_LINE) + 1:].partition(
+                ": ")
+            if sep and net:
+                out.append((net, words.strip()))
+    return out
+
+
+#: Where a start keeps which self-update it said the missing networks of
+#: (the new container's id), so one self-update is said once.
+NETWORKS_SAID_NAME = "selfupdate_networks_said.json"
+
+
+def _log_new_id(text):
+    """The id of the new container the helper's log names: the last line
+    of 64 hex after its watch line (`docker create` prints it before the
+    start), or ""."""
+    at = (text or "").rfind(HELPER_WATCH_LINE)
+    if at < 0:
+        return ""
+    ids = [ln.strip() for ln in text[at + len(HELPER_WATCH_LINE):].splitlines()
+           if re.fullmatch(r"[0-9a-f]{64}", ln.strip())]
+    return ids[-1] if ids else ""
+
+
+def networks_to_say(config, text, own_id):
+    """The networks the helper could not hang the new container into
+    (`network_lines`), where this very container is that new one and the
+    self-update was not said yet: `[(network, words), ...]`, else `[]`.
+    Said once per self-update: the new container's id is kept in the data
+    directory. The log is only read, never taken. Never raises."""
+    try:
+        lines = network_lines(text)
+        new_id = _log_new_id(text)
+        if not lines or not new_id or not same_container(new_id, own_id):
+            return []
+        path = os.path.join(getattr(config, "data_dir", "") or ".",
+                            NETWORKS_SAID_NAME)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if (json.load(f) or {}).get("id") == new_id:
+                    return []
+        except (OSError, ValueError, AttributeError):
+            pass
+        from container_store import atomic_write_json
+        atomic_write_json(path, {"id": new_id})
+        return lines
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not read the helper's network lines (non-fatal): {e}")
+        return []
+
+
 #: …and right after its watch line, followed by ` <h0>`: the old
 #: container's health before the stop, the one word `HEALTH_FORMAT` gives
 #: (`unknown` where the daemon gave none). Only with `healthy` does the
@@ -2421,7 +2494,8 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
 
 def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
                  note_path=None, version="", wait=HEALTH_WAIT_MIN,
-                 alive=ALIVE_SECONDS, image_id="", reply_to=None):
+                 alive=ALIVE_SECONDS, image_id="", reply_to=None,
+                 connects=()):
     """Shell run by the helper container to swap Docksentry's image.
 
     `stop_timeout` is `DOCKER_STOP_TIMEOUT`, and it is here because
@@ -2452,6 +2526,16 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     rolled back the same way, and `note_path` gets the note the next
     start reads (`version`, `image` and `image_id` name what did not
     come up, `reply_to` who asked in private).
+
+    The new container is created, hung into every further network of the
+    old one (`connects`: `(network, arguments of its `network connect`)`,
+    the primary network is on the create) and started, always in that
+    form: `docker run -d` brought back the primary network only (Docker)
+    or none of the named ones (Podman), and one shape is one to test.
+    The id is in the log before the start (the log is the proof of a
+    cut-off watch). A connect that fails is a line in the log
+    (`HELPER_NETWORK_LINE`) and no rollback: the new version says which
+    network is missing. A create or a start that fails is the rollback.
     """
     # Quote the container name and image before they land in the `sh -c`
     # script (run_parts is already shlex-quoted by the caller). Docker
@@ -2465,6 +2549,12 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     # Already quoted by the caller, like run_parts. Empty for the normal
     # case where the image's own entrypoint is what runs.
     _tail = f" {cmd_parts}" if cmd_parts else ""
+    _line_q = shlex.quote(HELPER_NETWORK_LINE)
+    _connect = "".join(
+        f"nc=$(docker {' '.join(shlex.quote(a) for a in args)} 2>&1) || "
+        f"printf '%s %s: %s\\n' {_line_q} {shlex.quote(net)} "
+        f"\"$(printf %s \"$nc\" | tr '\\n' ' ')\"; "
+        for net, args in (connects or ()))
     rollback = (
         f"docker rm -f {qname} 2>/dev/null; "
         f"docker rename {qname}_old {qname} 2>/dev/null; "
@@ -2504,7 +2594,10 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
         f"{{ echo {shlex.quote(HELPER_WATCH_LINE)}; "
         f"printf '%s %s\\n' {shlex.quote(HELPER_H0_LINE)} "
         f'"${{h0:-unknown}}"; '
-        f"docker run -d {run_parts} {qimage}{_tail} || "
+        f"docker create {run_parts} {qimage}{_tail} || "
+        f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}; "
+        f"{_connect}"
+        f"docker start {qname} >/dev/null || "
         f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}; }} && "
         f"{{ {alive_check}; }} && "
         f"docker rm {qname}_old"
