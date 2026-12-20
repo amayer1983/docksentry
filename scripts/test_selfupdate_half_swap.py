@@ -712,7 +712,7 @@ checks["a check that fails another way is an unknown pair"] = (
     _r.get("unknown") is True)
 
 # ── a helper that ended without stopping us ─────────────────────────
-def unstopped(log, helper=False):
+def unstopped(log, helper=False, direct=False):
     tmp = tempfile.mkdtemp(prefix="c7ns-")
     calls = []
     try:
@@ -758,7 +758,10 @@ def unstopped(log, helper=False):
         selfupdate.subprocess.run = lambda args, **kw: types.SimpleNamespace(
             returncode=0, stdout="", stderr="")
         try:
-            selfupdate.swap(ctx, inspect, "ds", "repo/ds:latest")
+            if direct:
+                selfupdate._policy_back_unstopped(ctx, inspect, "ds")
+            else:
+                selfupdate.swap(ctx, inspect, "ds", "repo/ds:latest")
         finally:
             for k, v in saved.items():
                 setattr(selfupdate, k, v)
@@ -776,6 +779,15 @@ checks["a helper that ended without stopping us: the owner's policy back"] = (
 checks["…and its log goes, so no later start says it was cut off"] = not _left
 _c, _left = unstopped(_prep_only, helper=True)
 checks["…one that still runs is left to finish: nothing changed"] = (
+    not any(a[:1] == ["update"] for a in _c) and _left)
+# The swap itself no longer gets there while the helper runs (C8: it waits
+# and then says it is not settled); `_policy_back_unstopped` keeps its own
+# guard for any caller.
+_c, _left = unstopped(_prep_only, helper=True, direct=True)
+checks["…and the policy step itself leaves a helper that still runs alone"] = (
+    not any(a[:1] == ["update"] for a in _c) and _left)
+_c, _left = unstopped(_prep_only, helper=None, direct=True)
+checks["…and one the daemon gave no answer about"] = (
     not any(a[:1] == ["update"] for a in _c) and _left)
 
 # ── the words ────────────────────────────────────────────────────────

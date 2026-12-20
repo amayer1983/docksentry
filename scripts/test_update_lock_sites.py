@@ -197,14 +197,15 @@ LOCK_OPS = {
     # Since P1 the per-entry claim and its releases name the drain's one
     # host (`mine`); the hand-over of a stranded self-update still takes
     # and gives back the whole lock, and when another host holds it the
-    # drain only looks (`update_claimed`) and leaves the queue.
+    # next entry's claim is refused and the queue stays (until C8 the
+    # drain looked at `update_claimed` itself; `claim_update` refuses
+    # under the same condition, so the look went).
     ("update_engine.py", "UpdateEngine.drain_queue"):
         ("CLAIM", ["claim_update()", "claim_update(hosts=[mine])",
                    "release_update(after=after, kick=False)",
                    "release_update(after=after, kick=False, hosts=[mine])",
                    "release_update(after=after, kick=False, hosts=[mine])",
-                   "release_update(after=after, kick=False, hosts=[mine])",
-                   "update_claimed"]),
+                   "release_update(after=after, kick=False, hosts=[mine])"]),
     # ── readers ──
     # Only looks since Q4. As a probe it took the lock for a moment, and
     # a real claim landing in that moment was refused.
