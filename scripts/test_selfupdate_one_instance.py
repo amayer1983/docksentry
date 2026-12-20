@@ -274,6 +274,7 @@ class Daemon(container_backend.ContainerBackend):
             if "start" in self.refuse:
                 return CP(1, "", "Error response from daemon: cannot start\n")
             c["running"] = True
+            c["created"] = False
             if c.get("start_dies"):
                 c["dies_in"] = c["start_dies"]
             return CP(0, args[-1] + "\n")
@@ -302,6 +303,12 @@ class Daemon(container_backend.ContainerBackend):
             c["running"] = True
         if c.get("restarting"):
             return "restarting 3 2026-12-03T00:00:00Z none"
+        if not c["running"] and c.get("created"):
+            # Created and never started (C7): what `docker create` leaves,
+            # Docker's zero time (Podman writes it with spaces).
+            return ("created 0 0001-01-01 00:00:00 +0000 UTC none"
+                    if c.get("bare") else
+                    "created 0 0001-01-01T00:00:00Z none")
         if not c["running"]:
             return "exited 0 2026-12-03T00:00:00Z none"
         if c.get("boot_fail"):
@@ -502,7 +509,11 @@ def start(me, full=False, lang="en", prep=None, **kw):
     dark_first = kw.pop("dark_first", None)
     helper_gone_after = kw.pop("helper_gone_after", None)
     dark_nth = kw.pop("dark_nth", None)
-    daemon = Daemon(containers(me, data=data, **kw), silent=silent,
+    # `cs`: the containers as the caller lays them out (C7), a dict or a
+    # function of the data directory; else `containers(me, ...)`.
+    cs = kw.pop("cs", None)
+    daemon = Daemon((cs(data) if callable(cs) else cs) if cs is not None
+                    else containers(me, data=data, **kw), silent=silent,
                     refuse=refuse, dark_first=dark_first, dark_nth=dark_nth,
                     helper_gone_after=helper_gone_after,
                     on_stop=(lambda n: on_stop(data, n)) if on_stop else None,

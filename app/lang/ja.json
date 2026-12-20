@@ -1110,6 +1110,8 @@
   "selfupdate_not_confirmed": "⚠️ 自己更新を確認できませんでした: ヘルパーコンテナの起動が {seconds} 秒以内に応答しませんでした。Docksentry はひとまず現在のバージョンのまま動き続け、更新は再び開始できます。ヘルパーが結局起動していた場合は、Docksentry はまもなく再起動します。",
   "selfupdate_stopped_instead": "❌ 自己更新は行われませんでした: Docksentry は停止中で、ヘルパーコンテナは起動しませんでした。コンテナは現在のバージョンのままです。",
   "selfupdate_not_happened_start": "❌ 自己更新は行われませんでした: 入れ替えは一度も行われず、v{version} のまま動いています。更新は再度開始できます。",
+  "selfupdate_cut_short_start": "⚠️ 新しいバージョンが起動する前に自己更新が中断されました（ヘルパーが途中で停止しました。たとえば再起動によって）。v{version} を自分の名前 `{name}` で再び実行しています。更新はもう一度開始できます。",
+  "selfupdate_cut_short_unrenamed": "⚠️ 新しいバージョンが起動する前に自己更新が中断されました。v{version} を再び実行していますが、`{running}` を `{name}` に戻す名前の変更が拒否されたか、確認できませんでした。Docksentry がまだ `{running}` として動いている場合は、`{name}` に名前を変更してください。",
   "selfupdate_network_missing": "⚠️ 新しいコンテナがネットワーク `{network}` に接続されていません: {error}。`{command}` で追加してください。",
   "selfupdate_refused_stopping": "❌ 自己更新は開始されませんでした: Docksentry は停止中です。Docksentry が再び動き出したら、もう一度開始してください。",
   "notify_updates_title": "Docker の更新が {count} 件あります",

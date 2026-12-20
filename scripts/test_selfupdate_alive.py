@@ -63,6 +63,26 @@ def save():
     json.dump(st, open(ST, "w"))
 
 
+def killed():
+    """The helper is killed here (SIGKILL: a reboot, the OOM killer)."""
+    save()
+    import signal
+    os.kill(os.getppid(), signal.SIGKILL)
+    sys.exit(137)
+
+
+# `kill_at`: [verb, n, "before" or "after"]: the helper dies at the n-th
+# call of that verb (from 1), before the daemon did it or right after.
+_ka = st.get("kill_at") or None
+_kill_after = False
+if _ka and argv[:1] == [_ka[0]] and sum(
+        1 for _, a in st["calls"] if a[:1] == [_ka[0]]) == _ka[1]:
+    if _ka[2] == "before":
+        st["killed_before"] = argv
+        killed()
+    _kill_after = True
+
+
 EXT = {"ext1": ([9], [], False), "ext2": ([9, 21], [], False),
        "gap": ([9], [(7, 9)], False), "ext1_hc": ([9], [], True),
        "gap_hc": ([9], [(7, 9)], True), "ext_slow": ([100], [], False)}
@@ -179,13 +199,19 @@ if cmd == "rm":
     elif not force:
         rc = 1
 elif cmd == "stop":
-    if argv[-1] in cs:
+    if st.get("refuse", {}).get("stop"):
+        print(st["refuse"]["stop"], file=sys.stderr)
+        rc = 1
+    elif argv[-1] in cs:
         cs[argv[-1]]["stopped"] = True
     else:
         rc = 1
 elif cmd == "rename":
     a, b = argv[1], argv[2]
-    if a in cs and b not in cs:
+    if st.get("refuse", {}).get("rename") and b.endswith("_old"):
+        print(st["refuse"]["rename"], file=sys.stderr)
+        rc = 1
+    elif a in cs and b not in cs:
         cs[b] = cs.pop(a)
     else:
         rc = 1
@@ -209,7 +235,10 @@ elif cmd == "create":
         rc = 125
     else:
         cs[n] = {"gen": "new", "t0": now, "profile": st["profile"],
-                 "stopped": True, "networks": []}
+                 "stopped": True, "networks": [], "never_started": True,
+                 "id": st.get("run_id") or "newid",
+                 "policy": (argv[argv.index("--restart") + 1]
+                            if "--restart" in argv else "")}
         print(st.get("run_id") or "newid")
 elif cmd == "network" and argv[1:2] == ["connect"]:
     net, n = argv[-2], argv[-1]
@@ -238,6 +267,7 @@ elif cmd == "start":
             os.kill(os.getppid(), signal.SIGKILL)
             sys.exit(137)
         cs[argv[-1]]["stopped"] = False
+        cs[argv[-1]]["never_started"] = False
         cs[argv[-1]]["t0"] = now
         if not old_gen:
             print(argv[-1])
@@ -289,7 +319,25 @@ elif cmd == "inspect":
 elif cmd == "logs":
     boot("logs")
     print("last words of " + argv[-1])
+elif cmd == "update":
+    # `update --restart=<policy> <id or name>` (C7). Podman 4.9 has no
+    # `update --restart` (refuse["update"]).
+    pol = next((a.split("=", 1)[1] for a in argv
+                if a.startswith("--restart=")), None)
+    ref = argv[-1]
+    n = next((k for k, c in cs.items() if ref in (k, c.get("id"))), None)
+    if st.get("refuse", {}).get("update"):
+        print(st["refuse"]["update"], file=sys.stderr)
+        rc = 125
+    elif n is None:
+        print("Error: No such container: " + ref, file=sys.stderr)
+        rc = 1
+    else:
+        cs[n]["policy"] = pol
+        print(ref)
 save()
+if _kill_after:
+    killed()
 sys.exit(rc)
 '''
 
@@ -297,7 +345,7 @@ FAKE_SLEEP = '#!/bin/sh\necho "$1" >> "$FAKE_CLOCK"\n'
 
 
 def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None,
-            networks=None, mode=None):
+            networks=None, mode=None, policy=None, own_id=None):
     """The helper script as `swap` builds it, taken from the helper's
     `docker run` (the daemon stood in for; that run is refused, so
     `swap` stops there), wrapped by `logged_script` as `swap` wraps it
@@ -306,7 +354,7 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None,
                  "Labels": {"org.opencontainers.image.version": label},
                  "Healthcheck": hc}
     inspect = {"Name": "/ds", "Image": "sha256:old",
-               "Id": "abc123def456" + "0" * 52,
+               "Id": own_id or ("abc123def456" + "0" * 52),
                "Config": {"Image": "repo/ds:latest", "Env": [],
                           "Labels": {},
                           "Healthcheck": hc if own_hc is None else own_hc,
@@ -314,6 +362,9 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None,
                           "Cmd": None},
                "HostConfig": {"NetworkMode": mode} if mode else {},
                "Mounts": []}
+    if policy is not None:
+        inspect["HostConfig"]["RestartPolicy"] = {"Name": policy,
+                                                  "MaximumRetryCount": 0}
     if networks is not None:
         inspect["NetworkSettings"] = {"Networks": networks}
     ctx = types.SimpleNamespace(
@@ -358,7 +409,8 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None,
 
 def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
           reply_to=None, run_id=None, images=(), networks=None, mode=None,
-          refuse=None, kill_at_start=False):
+          refuse=None, kill_at_start=False, policy=None, own_id=None,
+          kill_at=None):
     """Run the helper script once. What is left afterwards. `boot`:
     when the new version reaches its start's helper-log block — at the
     helper's first look at it (`inspect`), or between the verdict and
@@ -380,14 +432,18 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
         open(clock, "w").close()
         note = os.path.join(data, "selfupdate_rolled_back.json")
         json.dump({"containers": {"ds": {"gen": "old", "t0": -100,
-                                         "profile": old}},
+                                         "profile": old,
+                                         "id": own_id or (
+                                             "abc123def456" + "0" * 52),
+                                         "policy": policy or ""}},
+                   "kill_at": kill_at,
                    "profile": profile, "shape": shape, "calls": [],
                    "note_path": note, "note_at_start": [],
                    "boot": boot, "run_id": run_id, "images": list(images),
                    "refuse": refuse or {}, "kill_at_start": kill_at_start},
                   open(state, "w"))
         script = _script(data, hc=hc, reply_to=reply_to, networks=networks,
-                         mode=mode)
+                         mode=mode, policy=policy, own_id=own_id)
         env = dict(os.environ, FAKE_STATE=state, FAKE_CLOCK=clock,
                    FAKE_APP=os.path.dirname(selfupdate.__file__),
                    PATH=fbin + os.pathsep + os.environ.get("PATH", ""))
@@ -409,6 +465,10 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
             note_at_start=st["note_at_start"],
             calls=[a for _, a in st["calls"]],
             nets={n: c.get("networks") for n, c in st["containers"].items()},
+            policies={n: c.get("policy") for n, c in st["containers"].items()},
+            ids={n: c.get("id") for n, c in st["containers"].items()},
+            never_started={n: bool(c.get("never_started"))
+                           for n, c in st["containers"].items()},
             calls_inspect=[x for t, x in st["calls"] if x[:1] == ["inspect"]],
             boot_took=st.get("boot_took"),
             log=open(log, encoding="utf-8").read()

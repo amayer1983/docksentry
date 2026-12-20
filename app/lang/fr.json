@@ -1110,6 +1110,8 @@
   "selfupdate_not_confirmed": "⚠️ La mise à jour automatique n'a pas pu être confirmée : le démarrage du conteneur auxiliaire n'a pas répondu en {seconds} secondes. Docksentry continue pour l'instant avec la version actuelle, et les mises à jour peuvent être relancées. Si l'auxiliaire a finalement démarré, Docksentry redémarre sous peu.",
   "selfupdate_stopped_instead": "❌ La mise à jour automatique n'a pas eu lieu : Docksentry est en cours d'arrêt, et le conteneur auxiliaire n'a pas démarré. Le conteneur reste sur la version actuelle.",
   "selfupdate_not_happened_start": "❌ La mise à jour automatique n'a pas eu lieu : l'échange n'a jamais été fait, je continue sur v{version}. Les mises à jour peuvent être relancées.",
+  "selfupdate_cut_short_start": "⚠️ La mise à jour automatique a été interrompue avant le démarrage de la nouvelle version (l'assistant a été arrêté en cours de route, par un redémarrage par exemple). Je tourne de nouveau en v{version} sous mon nom `{name}` ; les mises à jour peuvent être relancées.",
+  "selfupdate_cut_short_unrenamed": "⚠️ La mise à jour automatique a été interrompue avant le démarrage de la nouvelle version. Je tourne de nouveau en v{version}, mais le renommage de `{running}` en `{name}` a été refusé ou n'a pas été confirmé : si Docksentry tourne encore sous le nom `{running}`, renomme-le en `{name}`.",
   "selfupdate_network_missing": "⚠️ Le nouveau conteneur n'est pas dans le réseau `{network}` : {error}. Ajoutez-le avec `{command}`.",
   "selfupdate_refused_stopping": "❌ La mise à jour automatique n'a pas démarré : Docksentry est en cours d'arrêt. Relancez-la une fois que Docksentry tourne à nouveau.",
   "notify_updates_title": "{count} mise(s) à jour Docker disponible(s)",

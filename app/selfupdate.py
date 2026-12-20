@@ -858,6 +858,8 @@ def _prepare_helper(ctx, config, own_name, own_image, reply_to=None):
         image_id=new_id,
         reply_to=reply_to,
         connects=connects,
+        own_id=str(config.get("Id") or ""),
+        policy=restart_policy(config),
         wait=health_wait(new_health,
                          (config.get("Config") or {}).get("Healthcheck")))
 
@@ -1033,6 +1035,7 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
         return
     print(f"Selfupdate helper ({helper_name}) did not stop us within "
           f"{HELPER_WAIT} s — giving the update lock back")
+    _policy_back_unstopped(ctx, config, own_name)
     _not_happened(ctx, ctx.t("selfupdate_not_stopped", seconds=HELPER_WAIT),
                   reply_to, own=own_name, started=True)
 
@@ -1190,7 +1193,7 @@ def helper_verdict_rolled_back(text):
 
 
 def settle_history_row(path, version, own_name="", own_id="",
-                       helper_runs=None, log_text=""):
+                       helper_runs=None, log_text="", undone=False):
     """What a start does with the history row the self-update wrote as
     `→ ?` (`save_history`), now that the new process knows its version.
     One of:
@@ -1208,6 +1211,12 @@ def settle_history_row(path, version, own_name="", own_id="",
       daemon gave no answer about it (`helper_runs()` is not False): the
       swap may be about to happen, and the row stays as it is.
     - `""`: no such row.
+
+    `undone`: the caller knows the swap did not complete (C7: I am the
+    old container and the helper that swapped me is gone, or the new one
+    was never started). My row, or one from before the rows had an id,
+    is `"not_happened"` then without asking about the helper (a verdict
+    in the log is still `"rolled_back"`); a row with another id is left.
 
     The row is the newest self-update row of my own container (by name or
     by my id), not only the last row of the file; an older `→ ?` row
@@ -1257,6 +1266,10 @@ def settle_history_row(path, version, own_name="", own_id="",
             # The helper's own words that the swap failed: they say it
             # for a row from before the rows had an id too.
             outcome = "not_happened"
+        elif undone:
+            if rid and not mine:
+                return ""
+            outcome = "not_happened"
         elif mine:
             try:
                 runs = helper_runs() if helper_runs else None
@@ -1279,6 +1292,25 @@ def settle_history_row(path, version, own_name="", own_id="",
             row["detail"] = detail[:-len("?)")] + f"v{version})"
         atomic_write_json(path, history[-HISTORY_KEEP:], indent=2)
         return outcome
+
+
+def open_row_of(path, own_id):
+    """Whether the newest self-update row that carries my container id
+    (`save_history`) is still open (`→ ?`): I wrote it before a swap
+    that has not settled. False for anything else. Never raises."""
+    if not path or not own_id or not os.path.exists(path):
+        return False
+    try:
+        from container_store import read_history
+        history = read_history(path) or []
+    except Exception:                                       # noqa: BLE001
+        return False
+    for entry in reversed(history):
+        detail = entry.get("detail") or ""
+        if (isinstance(detail, str) and "(selfupdate " in detail
+                and _same_id(entry.get("container_id"), own_id)):
+            return detail.endswith("→ ?)")
+    return False
 
 
 def fill_in_version(path, version, own_name="", own_id="", helper_runs=None,
@@ -1389,6 +1421,15 @@ def canon_image_id(text):
 #: The helper's reasons that are a verdict on the new version
 #: (`_alive_check`). `noanswer` is none: the daemon did not say.
 VERDICTS = ("exited", "restarted", "unhealthy", "gone")
+
+#: `stays_up`'s word for a container that was created and never started
+#: (`docker create` done, the helper died before `docker start`), still so
+#: at the end of the come-up wait. Not a verdict: the image was never
+#: tried, so nothing refuses it (`remember_refused`), and the swap did not
+#: happen. Docker does not start such a container at a daemon start, not
+#: even with `always`; Podman's boot unit does when its policy is `always`
+#: (both measured for the beta.3 plan).
+NOT_STARTED = "not_started"
 
 
 def remember_refused(config, note):
@@ -1729,6 +1770,110 @@ def networks_to_say(config, text, own_id):
 #: (`cut_off_health`). The words come first on the line, so it never
 #: reads as the container id `docker run -d` writes after it.
 HELPER_H0_LINE = "Selfupdate: health of the old container before the stop:"
+
+#: The helper's first line, before it stops anything, followed by
+#: ` <container id> <restart policy>`: the old container and the policy
+#: its owner gave it (`none` for none). The start that comes up after a
+#: helper died half-way reads it (`prep_line`): which container was the
+#: old one, and which policy goes back on it.
+HELPER_PREP_LINE = ("Selfupdate: before the stop, the old container and its "
+                    "restart policy:")
+#: …and the line for a `docker update --restart` the daemon refused,
+#: followed by ` <container id> to <policy>: <what the daemon said>`
+#: (Podman 4.9 has no `update --restart`). Nothing else follows from it.
+HELPER_POLICY_LINE = ("Selfupdate: the daemon would not change the restart "
+                      "policy of")
+
+
+def prep_line(text):
+    """`(container id, policy)` of the helper's last `HELPER_PREP_LINE` in
+    `text`, or `("", "")`."""
+    at = (text or "").rfind(HELPER_PREP_LINE + " ")
+    if at < 0:
+        return "", ""
+    words = text[at + len(HELPER_PREP_LINE) + 1:].split("\n", 1)[0].split()
+    if (len(words) != 2 or not re.fullmatch(r"[0-9a-f]{12,64}", words[0])
+            or not re.fullmatch(r"[a-z-]+", words[1])):
+        return "", ""
+    return words[0], words[1]
+
+
+def after_prep(text):
+    """The lines the helper wrote after its last `HELPER_PREP_LINE`, its
+    own policy lines left out: none means it had not got past the stop
+    yet (or was killed in it)."""
+    at = (text or "").rfind(HELPER_PREP_LINE + " ")
+    if at < 0:
+        return []
+    rest = text[at:].split("\n")[1:]
+    return [ln for ln in rest
+            if ln.strip() and not ln.startswith(HELPER_POLICY_LINE)]
+
+
+def swap_said(text):
+    """Whether the helper's log after its prep line carries its own words
+    for how the swap ended: kept, a verdict, a failed create/start, a
+    refused rename. Without any of them a helper that is gone died
+    half-way."""
+    at = (text or "").rfind(HELPER_PREP_LINE + " ")
+    tail = text[at:] if at >= 0 else (text or "")
+    return (HELPER_KEPT_LINE in tail or helper_log_failed(tail)
+            or helper_verdict_rolled_back(tail))
+
+
+def policy_back(run, target, current, policy, who=""):
+    """Put the owner's `policy` from the helper's prep line back on
+    `target` (an id): only where it is `unless-stopped` and the container
+    has the `always` the helper lent it (`current`, its policy now). True
+    when the daemon did it, False when it refused or did not answer,
+    None when there was nothing to do. Never raises."""
+    if policy != "unless-stopped" or current != "always" or not target:
+        return None
+    try:
+        r = run(["update", f"--restart={policy}", target], timeout=20)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Self-update: no answer to the restart policy of "
+              f"{who or target} ({e})")
+        return False
+    if getattr(r, "returncode", 1) != 0:
+        print(f"Self-update: the daemon would not give {who or target} its "
+              f"restart policy {policy} back: "
+              f"{(getattr(r, 'stderr', '') or '').strip()[:200]}")
+        return False
+    print(f"Self-update: {who or target} has its restart policy {policy} "
+          f"back (the helper had lent it `always` for the swap).")
+    return True
+
+
+def restart_policy(ins):
+    """The restart policy's name in an inspect dict, "" for none."""
+    return str((((ins or {}).get("HostConfig") or {}).get("RestartPolicy")
+                or {}).get("Name") or "")
+
+
+def _policy_back_unstopped(ctx, config, own_name):
+    """The helper ended without stopping me (it is gone and I still run):
+    its prep line names me, so the `always` it lent me goes back to
+    `unless-stopped`, and its log goes, or a later start would read a
+    swap cut off half-way. Left alone while the helper still runs, or
+    the daemon does not say: it may still be on its way. Never raises."""
+    try:
+        if helper_running(own_name) is not False:
+            return
+        path = getattr(ctx.config, "selfupdate_helper_log", None) or (
+            os.path.join(getattr(ctx.config, "data_dir", "") or ".",
+                         "selfupdate_helper.log"))
+        text = peek_helper_log(path)
+        pid, pol = prep_line(text)
+        if pid and same_container(pid, (config or {}).get("Id")):
+            # My policy now is the one the helper lent me where it got that
+            # far; the inspect `config` is from before the helper ran.
+            policy_back(_local_run(), pid, "always", pol, own_name)
+        if text:
+            take_helper_log(path, wait_for_helper=False)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Self-update: could not put my restart policy back after "
+              f"the helper (non-fatal): {e}")
 
 
 def helper_still_watching(text, mtime, now=None, running=None):
@@ -2381,6 +2526,11 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
                 first = None
                 sleep(interval)
                 continue
+            if (status in ("created", "configured")
+                    and started.startswith("0001-01-01")):
+                # Created and never started (`NOT_STARTED`), still so at
+                # the end of the wait: not a verdict on its image.
+                return False, NOT_STARTED
             return False, ("restarted" if status == "restarting"
                            else "exited")
         gap = False
@@ -2556,7 +2706,7 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
 def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
                  note_path=None, version="", wait=HEALTH_WAIT_MIN,
                  alive=ALIVE_SECONDS, image_id="", reply_to=None,
-                 connects=()):
+                 connects=(), own_id="", policy=""):
     """Shell run by the helper container to swap Docksentry's image.
 
     `stop_timeout` is `DOCKER_STOP_TIMEOUT`, and it is here because
@@ -2597,6 +2747,24 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     cut-off watch). A connect that fails is a line in the log
     (`HELPER_NETWORK_LINE`) and no rollback: the new version says which
     network is missing. A create or a start that fails is the rollback.
+
+    Before it stops anything the helper writes the old container's id
+    (`own_id`) and its owner's restart policy (`policy`) into its log
+    (`HELPER_PREP_LINE`). Where that policy is `unless-stopped` the old
+    container gets `always` before the stop: from the stop until the new
+    container runs nothing else brings Docksentry back if the helper dies
+    there (a reboot, the OOM killer), and `unless-stopped` set on a
+    stopped container does nothing at the next daemon start, `always`
+    does (measured on Docker and Podman for the beta.3 plan). The owner's
+    policy goes back right after the new container has started, and on
+    every way back after the old one is started again: a refused stop,
+    a refused rename, a create or start that failed, a verdict against
+    the new version. So `always` never stays beside a `<n>` that runs.
+    A refusal (Podman 4.9 has no `update --restart`) is a log line
+    (`HELPER_POLICY_LINE`), nothing more. `always`, `no` and `on-failure`
+    are left as their owner set them. The new container is created with
+    the owner's policy (it is in `run_parts`, read before the helper
+    ran). Every `update` goes to the old container's id, never a name.
     """
     # Quote the container name and image before they land in the `sh -c`
     # script (run_parts is already shlex-quoted by the caller). Docker
@@ -2619,10 +2787,25 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
         f"{shlex.quote(net)} "
         f"{shlex.quote(' '.join(shlex.quote(a) for a in args))}; }}; "
         for net, args in (connects or ()))
+    _pid = own_id if re.fullmatch(r"[0-9a-f]{12,64}", own_id or "") else ""
+    _pol = policy if re.fullmatch(r"[a-z-]+", policy or "") else ""
+    _prep = (f"printf '%s %s %s\\n' {shlex.quote(HELPER_PREP_LINE)} {_pid} "
+             f"{_pol or 'none'}; " if _pid else "")
+    _lend = bool(_pid) and _pol == "unless-stopped"
+
+    def _policy(to):
+        # The old container's policy, by its id; a refusal is a line.
+        return (f"pu=$(docker update --restart={to} {_pid} 2>&1 >/dev/null)"
+                f" || printf '%s %s to %s: %s\\n' "
+                f"{shlex.quote(HELPER_POLICY_LINE)} {_pid} {to} "
+                f"\"$(printf %s \"$pu\" | tr '\\n' ' ')\"")
+    _arm = f"{_policy('always')}; " if _lend else ""
+    _back = _policy(_pol) if _lend else ""
+    _then_back = f"; {_back}" if _back else ""
     rollback = (
         f"docker rm -f {qname} 2>/dev/null; "
         f"docker rename {qname}_old {qname} 2>/dev/null; "
-        f"docker start {qname}"
+        f"docker start {qname}{_then_back}"
     )
     # Two failure points, not one. The rollback above covers a failed
     # `docker run`. It does NOT cover a failed `docker rename`, and that
@@ -2651,10 +2834,12 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
         f"h0=$(docker inspect --type container -f "
         f"{shlex.quote(HEALTH_FORMAT)} {qname} "
         f"2>/dev/null); "
-        f"docker stop -t {stop_timeout} {qname} && "
+        f"{_prep}{_arm}"
+        f"docker stop -t {stop_timeout} {qname} || "
+        + (f"{{ {_back}; exit 1; }}; " if _back else "exit 1; ") +
         f"{{ docker rename {qname} {qname}_old || "
         f"{{ echo 'Selfupdate backup failed — restarting unchanged'; "
-        f"docker start {qname}; exit 1; }}; }} && "
+        f"docker start {qname}{_then_back}; exit 1; }}; }} && "
         f"{{ echo {shlex.quote(HELPER_WATCH_LINE)}; "
         f"printf '%s %s\\n' {shlex.quote(HELPER_H0_LINE)} "
         f'"${{h0:-unknown}}"; '
@@ -2662,7 +2847,8 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
         f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}; "
         f"{_connect}"
         f"docker start {qname} >/dev/null || "
-        f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}; }} && "
+        f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}"
+        f"{_then_back}; }} && "
         f"{{ {alive_check}; }} && "
         f"docker rm {qname}_old"
     )

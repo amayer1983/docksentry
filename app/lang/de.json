@@ -1110,6 +1110,8 @@
   "selfupdate_not_confirmed": "⚠️ Das Selbst-Update ließ sich nicht bestätigen: Der Start des Helfer-Containers hat binnen {seconds} Sekunden nicht geantwortet. Docksentry läuft vorerst mit der bisherigen Version weiter, Updates lassen sich wieder starten. Ist der Helfer doch noch gestartet, startet Docksentry gleich neu.",
   "selfupdate_stopped_instead": "❌ Das Selbst-Update ist nicht passiert: Docksentry wird gerade gestoppt, und der Helfer-Container ist nicht gestartet. Der Container bleibt auf der bisherigen Version.",
   "selfupdate_not_happened_start": "❌ Das Selbst-Update ist nicht passiert: Der Austausch hat nie stattgefunden, ich laufe weiter mit v{version}. Updates lassen sich erneut starten.",
+  "selfupdate_cut_short_start": "⚠️ Das Selbst-Update wurde abgebrochen, bevor die neue Version gestartet ist (der Helfer wurde mittendrin gestoppt, etwa durch einen Neustart). Ich laufe wieder mit v{version} unter meinem Namen `{name}`; Updates lassen sich erneut starten.",
+  "selfupdate_cut_short_unrenamed": "⚠️ Das Selbst-Update wurde abgebrochen, bevor die neue Version gestartet ist. Ich laufe wieder mit v{version}, aber die Umbenennung von `{running}` zurück in `{name}` wurde abgelehnt oder nicht bestätigt: läuft Docksentry noch als `{running}`, benenne es in `{name}` um.",
   "selfupdate_network_missing": "⚠️ Der neue Container hängt nicht im Netzwerk `{network}`: {error}. Mit `{command}` ergänzen.",
   "selfupdate_refused_stopping": "❌ Das Selbst-Update ist nicht gestartet: Docksentry wird gerade gestoppt. Starte es erneut, sobald Docksentry wieder läuft.",
   "notify_updates_title": "{count} Docker-Update(s) verfügbar",

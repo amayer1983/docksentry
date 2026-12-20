@@ -73,6 +73,17 @@ So the start looks at its own pair first, before anything else runs:
 - While I watch myself (`settling`), every self-update door says a
   self-update is still checking this version: the next helper begins
   by removing `<n>_old`, the only way back.
+- A helper that died half-way (C7). Its first line names the old
+  container and the restart policy its owner gave it, and it lends
+  `always` to an `unless-stopped` install from before its stop until the
+  new container runs. I am `<n>_old`, there is no `<n>`, no helper runs,
+  and the line (or the open history row) names my id: I take my name
+  back (`_half_swap_back`). I am `<n>` and that old container: my policy
+  goes back, and with the helper gone without a word on how it ended the
+  swap was cut off (`_cut_short`). I stopped `<n>_old` or found it
+  stopped: its policy goes back (`_old_policy_back`). A `<n>` that was
+  created and never started is taken back without refusing its image
+  (`selfupdate.NOT_STARTED`).
 
 Only the own pair on the local daemon, and only when the other one
 keeps its data where I keep mine (the same mount under `DATA_DIR`): a
@@ -294,6 +305,14 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
     - `{"unknown": True}`: the daemon did not answer, or the check
       failed: nothing known about the pair, so the caller leaves an open
       proof alone too (delta audit over F14).
+    - `{"half_swap": True, "renamed", "name", "old", "running",
+      "reply_to", "said_by_log"}`: I came up as `<n>_old`, `<n>` is not
+      there, and the helper that swapped me is gone half-way: I took my
+      name back (`_half_swap_back`). `said_by_log`: the helper's log has
+      its own words for it, and the caller says those.
+    - `cut_short` (with `reply_to`), beside the rest: I am `<n>` and the
+      very container the helper was about to swap, and it died before
+      the swap (`_cut_short`).
     - `{}`: nothing to do.
 
     Never raises."""
@@ -302,6 +321,9 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
     except _NoAnswer as e:
         print(f"Single-instance check: the daemon did not answer ({e}) — "
               f"starting normally.")
+        # What was done before the question that got no answer (a swap
+        # cut off half-way, `_cut_short`) is still said.
+        return {"unknown": True, **(getattr(e, "extra", None) or {})}
     except Exception as e:                                  # noqa: BLE001
         print(f"Single-instance check failed ({e}) — starting normally.")
     return {"unknown": True}
@@ -334,6 +356,10 @@ def _check(config, backend, inspect_self, clock):
     if mine.endswith("_old") and len(mine) > 4:
         base = mine[:-4]
         other = _inspect(run, base)
+        if other is None:
+            back = _half_swap_back(config, run, me, mine, base)
+            if back:
+                return back
         running, restarting = _state(other)
         import selfupdate
         # Proof that a self-update's watch of this very `<n>` was cut
@@ -374,7 +400,7 @@ def _check(config, backend, inspect_self, clock):
                     # in the take-back was ignored (delta audit over
                     # F13). `_take_back` says how it is heard there.
                     return _take_back(config, run, mine, base, other, why,
-                                      me.get("Id"), asked)
+                                      me.get("Id"), asked, me=me)
             finally:
                 _restore_term(before)
             if up is None:
@@ -388,15 +414,163 @@ def _check(config, backend, inspect_self, clock):
                   f"nothing touched.")
             return {}
 
+    cut = {} if mine.endswith("_old") else _cut_short(config, run, me, mine)
     try:
-        return _as_new(config, run, me, mine, same_data, watching, clock)
-    except _NoAnswer:
+        result = _as_new(config, run, me, mine, same_data, watching, clock)
+    except _NoAnswer as e:
         # Not asked once at the boot and then never again: the same
         # thread looks again later (`_watch_on`). Both ran on, unseen,
         # where the daemon gave no answer at the first look.
         _start_pair_thread(lambda: _watch_on(config, run, me, mine,
                                              same_data, watching, clock))
+        e.extra = cut
         raise
+    if cut:
+        result = dict(result)
+        result.update(cut)
+    return result
+
+
+def _prep(config):
+    """`(id, policy, log text)` of the helper's prep line
+    (`selfupdate.prep_line`) in the helper log as it is now."""
+    import selfupdate
+    text = selfupdate.peek_helper_log(
+        getattr(config, "selfupdate_helper_log", None))
+    pid, pol = selfupdate.prep_line(text)
+    return pid, pol, text
+
+
+def _cut_short(config, run, me, mine):
+    """I am `<n>`, and the helper's prep line names my own id: I am the
+    container a self-update was about to swap (C7). The helper lent me
+    `always` before its stop; where its line says my owner gave me
+    `unless-stopped`, that goes back now, whatever else the log says (a
+    helper that died between the start of the old container and the
+    policy, on its way back, left `always` for good). Not while the
+    helper is on its way to stop me: it runs, or the daemon does not
+    say, and it has written nothing after its line.
+
+    No helper runs and its log has no words of its own for the end (no
+    verdict, no failed create, no refused rename, not kept): it died
+    before the swap. `{"cut_short": True, "reply_to"}`, and its log goes
+    (`selfupdate.close_cut_off_watch`), so the next start does not say it
+    again. Else `{}`. Never raises."""
+    import selfupdate
+    try:
+        my_id = me.get("Id") or ""
+        pid, pol, text = _prep(config)
+        if not pid or not selfupdate.same_container(pid, my_id):
+            return {}
+        helper = selfupdate.helper_running(mine, run)
+        if helper is False or selfupdate.after_prep(text):
+            selfupdate.policy_back(run, my_id or mine,
+                                   selfupdate.restart_policy(me), pol, mine)
+        elif selfupdate.restart_policy(me) != pol:
+            print(f"Single-instance check: the self-update helper may still "
+                  f"be on its way to stop me — my restart policy is left as "
+                  f"it is for now.")
+        if helper is not False or selfupdate.swap_said(text):
+            return {}
+        asked = selfupdate.marker_reply(config)
+        print(f"Single-instance check: I am {mine}, the container the "
+              f"self-update was about to swap, and its helper is gone "
+              f"without a word on how it ended — the swap was cut off "
+              f"before the new version started.")
+        selfupdate.close_cut_off_watch(config)
+        return {"cut_short": True, "reply_to": asked, "name": mine}
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: looking at a cut-off self-update "
+              f"failed (non-fatal): {e}")
+        return {}
+
+
+def _half_swap_back(config, run, me, mine, base):
+    """I came up as `<n>_old` and the daemon says there is no `<n>`: the
+    helper renamed me and died before the new container was there (a
+    reboot, the OOM killer; `<n>_old` had the `always` the helper lent
+    it). Only with evidence that I am that very container: the helper's
+    prep line names my own id, or the newest self-update row with my id
+    is still open (`selfupdate.open_row_of`); and only where the daemon
+    says no helper runs. Somebody may call a container `<n>_old`;
+    without that evidence nothing is touched (None).
+
+    Then I take my name back (by my id), and where the prep line says my
+    owner gave me `unless-stopped`, that goes back too (also when the
+    rename is refused: I may be the only Docksentry). The helper's log
+    goes, unless it has its own words for the end (`said_by_log`: a
+    create that failed, a verdict), which the start says instead.
+    The history row is the caller's (`settle_history_row(undone=True)`).
+    Never raises but `_NoAnswer` from nothing here."""
+    import selfupdate
+    try:
+        my_id = me.get("Id") or ""
+        pid, pol, text = _prep(config)
+        by_line = bool(pid) and selfupdate.same_container(pid, my_id) and (
+            selfupdate.HELPER_KEPT_LINE not in text[text.rfind(
+                selfupdate.HELPER_PREP_LINE):])
+        by_row = selfupdate.open_row_of(getattr(config, "history_file", None),
+                                        my_id)
+        if not (by_line or by_row):
+            return None
+        helper = selfupdate.helper_running(base, run)
+        if helper in (True, None):
+            print(f"Single-instance check: I am {mine}, there is no {base}, "
+                  f"but " + ("the self-update helper still runs" if helper
+                             else "the daemon did not say whether the "
+                                  "self-update helper runs")
+                  + " — nothing touched.")
+            return None
+        asked = selfupdate.marker_reply(config)
+        said = by_line and selfupdate.swap_said(text)
+        try:
+            r = run(["rename", my_id or mine, base], timeout=30)
+            renamed = getattr(r, "returncode", 1) == 0
+            if not renamed:
+                print(f"Single-instance check: the daemon would not rename "
+                      f"{mine} to {base}: "
+                      f"{(getattr(r, 'stderr', '') or '').strip()[:200]}")
+        except Exception as e:                              # noqa: BLE001
+            still = _there(run, mine)
+            renamed = None if still is None else not still
+            print(f"Single-instance check: no answer to the rename of {mine} "
+                  f"({e})" + (f", but it is {base} now." if renamed else "."))
+        now = base if renamed else mine
+        if by_line:
+            selfupdate.policy_back(run, my_id or now,
+                                   selfupdate.restart_policy(me), pol, now)
+        print(f"Single-instance check: I am {mine}, there is no {base} and "
+              f"no helper — a self-update was cut off before the new "
+              f"version started. "
+              + (f"I run as {base} again." if renamed else
+                 f"The rename back to {base} did not go through."))
+        if not said:
+            selfupdate.close_cut_off_watch(config)
+        return {"half_swap": True, "renamed": renamed, "name": base,
+                "old": mine, "running": now, "reply_to": asked,
+                "said_by_log": bool(said)}
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: taking my name back after a cut-off "
+              f"self-update failed (non-fatal): {e}")
+        return None
+
+
+def _old_policy_back(config, run, other):
+    """`<n>_old` (`other`), stopped by me or found stopped: where the
+    helper's prep line names it, the `always` the helper lent it goes back
+    to its owner's `unless-stopped` (C7). The helper died between the
+    new container's start and that step; C4 leaves the policy alone until
+    I have settled, and `always` would stand beside me. Never raises."""
+    import selfupdate
+    try:
+        pid, pol, _ = _prep(config)
+        oid = (other or {}).get("Id") or ""
+        if pid and selfupdate.same_container(pid, oid):
+            selfupdate.policy_back(run, oid, selfupdate.restart_policy(other),
+                                   pol, _name(other))
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: could not put the restart policy of "
+              f"my old container back (non-fatal): {e}")
 
 
 def _as_new(config, run, me, mine, same_data, watching, clock,
@@ -432,6 +606,8 @@ def _as_new(config, run, me, mine, same_data, watching, clock,
                     config, run, me, mine, same_data, watching, clock))
             return {}
         result = _stop_old(config, run, mine, old)
+        if result.get("stopped"):
+            _old_policy_back(config, run, other)
         # A note it left as its watch ended under this stop came after I
         # read the notes; this start says the stop (delta audit over F12).
         try:
@@ -454,6 +630,10 @@ def _as_new(config, run, me, mine, same_data, watching, clock,
     # `settling`: the start leaves the helper log alone meanwhile. It took
     # one older than the helper's longest watch, and the proof went with
     # it while `<n>` was still looping.
+    if other and same_data(other):
+        # Stopped already (a helper that died right after the start of
+        # the new container, without a reboot): its lent policy too.
+        _old_policy_back(config, run, other)
     result = {}
     if note and note.get("name") != mine and other and (
             note.get("or_name") == mine):
@@ -843,7 +1023,8 @@ def _step_down(config, run, mine, base, clock):
     return {"step_down": True, "restart_off": off, "name": base, "old": mine}
 
 
-def _take_back(config, run, mine, base, other, why, my_id=None, asked=None):
+def _take_back(config, run, mine, base, other, why, my_id=None, asked=None,
+               me=None):
     """`<n>` did not stay up beside me, `<n>_old`, and the helper log
     proves its watch of this `<n>` was cut off: the helper's rollback,
     done by the start. `<n>` goes (its image stays), I take its name,
@@ -989,11 +1170,27 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None):
     skipped = selfupdate.remember_refused(config, note)
     try:
         from version import VERSION
-        selfupdate.mark_rolled_back(getattr(config, "history_file", None),
-                                    note, container=base, old=VERSION)
+        if why == selfupdate.NOT_STARTED:
+            # `<n>` was created and never started (C7): nothing was
+            # tried, the swap did not happen.
+            selfupdate.settle_history_row(
+                getattr(config, "history_file", None), VERSION, base,
+                my_id or "", lambda: False, "", undone=True)
+        else:
+            selfupdate.mark_rolled_back(getattr(config, "history_file", None),
+                                        note, container=base, old=VERSION)
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not mark the rolled-back self-update (non-fatal): {e}")
     _take_policy(run, base if renamed else mine, other, my_id)
+    if me is not None and selfupdate.restart_policy(other) in ("", "no"):
+        # `<n>` handed back and has `no` now, which `_take_policy` does not
+        # hand on: my own policy from the helper's prep line, where the
+        # helper lent me `always` (C7).
+        pid, pol, _ = _prep(config)
+        if pid and selfupdate.same_container(pid, my_id):
+            selfupdate.policy_back(run, my_id or (base if renamed else mine),
+                                   selfupdate.restart_policy(me), pol,
+                                   base if renamed else mine)
     selfupdate.close_cut_off_watch(config)
     return heard({"rolled_back": True, "name": base, "old": mine,
                   "renamed": renamed, "running": base if renamed else mine,
@@ -1103,8 +1300,30 @@ def _stop_old(config, run, mine, old):
 
 def message(t, result):
     """The start's sentence for what `check` did, or ""."""
+    if result and (result.get("half_swap") or result.get("cut_short")):
+        # A self-update cut off before the new version started (C7). Where
+        # the helper's log has its own words for it, the start says those.
+        if result.get("said_by_log"):
+            return ""
+        from version import VERSION
+        cut = t("selfupdate_cut_short_start" if result.get("renamed", True)
+                else "selfupdate_cut_short_unrenamed", version=VERSION,
+                name=result.get("name", ""),
+                running=result.get("running", ""))
+        rest = message(t, {k: v for k, v in result.items()
+                           if k not in ("half_swap", "cut_short")})
+        return cut + ("\n" + rest if rest else "")
     if result and result.get("rolled_back"):
         from version import VERSION
+        import selfupdate
+        if result.get("why") == selfupdate.NOT_STARTED:
+            # `<n>` was never started: nothing went back from a version
+            # that ran, nothing is refused (C7).
+            return t("selfupdate_cut_short_start"
+                     if result.get("renamed", True)
+                     else "selfupdate_cut_short_unrenamed", version=VERSION,
+                     name=result.get("name", ""),
+                     running=result.get("running", ""))
         # Said at a later start, from the note a stop left
         # (`_left_for_next_start`): not "at this start".
         later = "_before" if result.get("before") else ""

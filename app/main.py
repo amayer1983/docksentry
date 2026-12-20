@@ -517,6 +517,10 @@ def main():
     if rolled_back:
         restart_signal = None
         killed_stopping = False
+    # A self-update the helper cut off half-way (C7): its stop of me is no
+    # external stop signal either.
+    if pair.get("half_swap") or pair.get("cut_short"):
+        restart_signal = None
 
     # A self-update restart ALSO arrives as SIGTERM (the recreate stops our
     # old container), but it is not an external stop. When our own
@@ -570,7 +574,8 @@ def main():
     # the daemon would not finish (delta audit over F13). The start that
     # reads the marker keeps who asked, should a reboot cut off the watch
     # it runs in; a later one inside the same watch leaves that alone.
-    if pair.get("rolled_back") or pair.get("take_back_refused"):
+    if (pair.get("rolled_back") or pair.get("take_back_refused")
+            or pair.get("half_swap") or pair.get("cut_short")):
         selfupdate_reply_to = selfupdate_reply_to or pair.get("reply_to")
     # A marker tied to the watch counts as read here, as a fresh one
     # does. After a take-back the daemon would not finish that is who
@@ -640,13 +645,16 @@ def main():
                     config.history_file, rolled_back, container=self_name,
                     old=_NEW_VERSION, own_id=self_id)
         elif (pair.get("rolled_back") or pair.get("take_back_refused")
-              or pair.get("unknown")):
+              or (pair.get("unknown") and not pair.get("cut_short"))):
             pass
         else:
+            # A swap the helper cut off half-way (C7) is known not to
+            # have happened, whatever the row's helper mark says.
             row_outcome = selfupdate.settle_history_row(
                 config.history_file, _NEW_VERSION, self_name, self_id,
                 lambda: selfupdate.helper_running(_helper_base),
-                _log_seen)
+                _log_seen, undone=bool(pair.get("half_swap")
+                                       or pair.get("cut_short")))
             if row_outcome == "filled":
                 print(f"History: patched selfupdate entry with new version v{_NEW_VERSION}")
             elif row_outcome == "not_happened":
@@ -1104,9 +1112,13 @@ def main():
         # watch went here, and the proof with it (delta audit over F13).
         # Nor when the pair check got no answer and the log still is
         # such a proof: nothing is known then (delta audit over F14).
+        # Nor when it is the open prep line of a swap the helper may have
+        # cut off half-way (C7): the next start with an answer acts on it.
         _hcontent = ("" if pair.get("take_back_refused")
                      or (pair.get("unknown")
-                         and selfupdate.cut_off_watch(config))
+                         and (selfupdate.cut_off_watch(config)
+                              or (selfupdate.prep_line(_log_seen)[0]
+                                  and not selfupdate.swap_said(_log_seen))))
                      or pair.get("settling") else
                      selfupdate.take_helper_log(config.selfupdate_helper_log))
         if _hcontent:
@@ -1165,7 +1177,10 @@ def main():
     # why (it never started, or it was never asked): the row says so
     # (`settle_history_row`), and so does one sentence. A failure the log
     # said above is that sentence already.
-    if row_outcome == "not_happened" and not _said_failure:
+    # A swap cut off half-way says its own sentence (`single_instance.
+    # message`) instead.
+    if (row_outcome == "not_happened" and not _said_failure
+            and not (pair.get("half_swap") or pair.get("cut_short"))):
         try:
             boot_announce(t("selfupdate_not_happened_start",
                             version=VERSION), reply=True)
@@ -1282,7 +1297,9 @@ def main():
     # nobody asking in private both go to every channel. The rest are
     # notices for everybody.
     _taken_back = bool(pair_msg and (pair.get("rolled_back")
-                                     or pair.get("take_back_refused")))
+                                     or pair.get("take_back_refused")
+                                     or pair.get("half_swap")
+                                     or pair.get("cut_short")))
     if hard_kill or recovery_msg or killed_stopping or (
             pair_msg and not _taken_back):
         parts = []

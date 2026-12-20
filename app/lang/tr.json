@@ -1110,6 +1110,8 @@
   "selfupdate_not_confirmed": "⚠️ Kendini güncelleme doğrulanamadı: yardımcı konteynerin başlatılması {seconds} saniye içinde yanıt vermedi. Docksentry şimdilik mevcut sürümle çalışmaya devam ediyor, güncellemeler yeniden başlatılabilir. Yardımcı yine de başladıysa Docksentry birazdan yeniden başlar.",
   "selfupdate_stopped_instead": "❌ Kendini güncelleme gerçekleşmedi: Docksentry durduruluyor ve yardımcı konteyner başlamadı. Konteyner mevcut sürümde kalıyor.",
   "selfupdate_not_happened_start": "❌ Kendini güncelleme gerçekleşmedi: değişim hiç yapılmadı, v{version} ile çalışmaya devam ediyorum. Güncellemeler yeniden başlatılabilir.",
+  "selfupdate_cut_short_start": "⚠️ Kendini güncelleme, yeni sürüm başlamadan önce yarıda kesildi (yardımcı yarı yolda durduruldu, örneğin bir yeniden başlatmayla). Yine v{version} ile `{name}` adımla çalışıyorum; güncellemeler yeniden başlatılabilir.",
+  "selfupdate_cut_short_unrenamed": "⚠️ Kendini güncelleme, yeni sürüm başlamadan önce yarıda kesildi. Yine v{version} ile çalışıyorum, ama `{running}` adının yeniden `{name}` yapılması reddedildi veya onaylanmadı: Docksentry hâlâ `{running}` olarak çalışıyorsa adını `{name}` yap.",
   "selfupdate_network_missing": "⚠️ Yeni konteyner `{network}` ağında değil: {error}. `{command}` ile ekleyin.",
   "selfupdate_refused_stopping": "❌ Kendini güncelleme başlamadı: Docksentry durduruluyor. Docksentry yeniden çalıştığında onu yeniden başlat.",
   "notify_updates_title": "{count} Docker güncellemesi mevcut",

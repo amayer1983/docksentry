@@ -1110,6 +1110,8 @@
   "selfupdate_not_confirmed": "⚠️ Não foi possível confirmar a autoatualização: o início do contêiner auxiliar não respondeu em {seconds} segundos. O Docksentry continua por enquanto na versão atual, e as atualizações podem ser iniciadas de novo. Se o auxiliar chegou a iniciar, o Docksentry reinicia em breve.",
   "selfupdate_stopped_instead": "❌ A autoatualização não aconteceu: o Docksentry está a ser parado, e o contêiner auxiliar não iniciou. O contêiner fica na versão atual.",
   "selfupdate_not_happened_start": "❌ A autoatualização não aconteceu: a troca nunca foi feita e continuo na v{version}. As atualizações podem ser iniciadas de novo.",
+  "selfupdate_cut_short_start": "⚠️ A autoatualização foi interrompida antes de a nova versão arrancar (o ajudante foi parado a meio, por exemplo por um reinício). Volto a correr a v{version} com o meu nome `{name}`; as atualizações podem ser iniciadas de novo.",
+  "selfupdate_cut_short_unrenamed": "⚠️ A autoatualização foi interrompida antes de a nova versão arrancar. Volto a correr a v{version}, mas a mudança de nome de `{running}` de volta para `{name}` foi recusada ou não confirmada: se o Docksentry ainda corre como `{running}`, muda-lhe o nome para `{name}`.",
   "selfupdate_network_missing": "⚠️ O novo contentor não está na rede `{network}`: {error}. Adicione-o com `{command}`.",
   "selfupdate_refused_stopping": "❌ A autoatualização não começou: o Docksentry está a ser parado. Inicia-a de novo quando o Docksentry voltar a correr.",
   "notify_updates_title": "{count} atualização(ões) do Docker disponíveis",
