@@ -1379,6 +1379,10 @@ def helper_verdict_rolled_back(text):
     return HELPER_NOT_UP_LINE in tail or HELPER_NOANSWER_LINE in tail
 
 
+#: A self-update row the new version has filled in: `(selfupdate vX → vY)`.
+_FILLED_ROW = re.compile(r"\(selfupdate (v\S+) → (v\S+)\)$")
+
+
 def settle_history_row(path, version, own_name="", own_id="",
                        helper_runs=None, log_text="", undone=False):
     """What a start does with the history row the self-update wrote as
@@ -1393,7 +1397,10 @@ def settle_history_row(path, version, own_name="", own_id="",
       The row is marked failed, in `_forget_records`' words.
     - `"rolled_back"`: the helper's log has the verdict that the new
       container did not stay up: marked failed, " — rolled back" (no
-      note needed; the note and this say the same).
+      note needed; the note and this say the same). Also for a row the
+      new version had filled in already (`vX → vY`, with me running X): it
+      reaches its start within seconds, the verdict comes after 30 s to
+      15 min.
     - `"open"`: the row carries my id but the helper still runs, or the
       daemon gave no answer about it (`helper_runs()` is not False): the
       swap may be about to happen, and the row stays as it is.
@@ -1435,11 +1442,28 @@ def settle_history_row(path, version, own_name="", own_id="",
         if row is None:
             return ""
         detail = row.get("detail", "") or ""
-        if not (isinstance(detail, str) and detail.endswith("→ ?)")):
-            return ""
-        outcome = "filled"
         rid = row.get("container_id")
         mine = bool(own_id and rid and _same_id(rid, own_id))
+        if not (isinstance(detail, str) and detail.endswith("→ ?)")):
+            # The new version got to its start and filled the row in
+            # (`vX → vY`, a success) long before the verdict came, and
+            # the helper then took it back: I am X again. A verdict in
+            # my log, a row that is mine and names me as the version it
+            # came from, and not as the one it went to: rolled back. A
+            # same-version row (a re-tag) or anyone else's is left alone.
+            m = _FILLED_ROW.search(detail) if isinstance(detail, str) \
+                else None
+            if (m and row.get("success") is True
+                    and m.group(1) == f"v{version}"
+                    and m.group(2) != f"v{version}"
+                    and (mine or not rid)
+                    and helper_verdict_rolled_back(log_text)):
+                row["success"] = False
+                row["detail"] = detail + " — rolled back"
+                atomic_write_json(path, history[-HISTORY_KEEP:], indent=2)
+                return "rolled_back"
+            return ""
+        outcome = "filled"
         if rid and not own_id:
             # The row names a container and I do not know which one I
             # am (the daemon did not answer): nothing is known, nothing

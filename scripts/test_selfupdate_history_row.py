@@ -436,6 +436,30 @@ checks["V3: …but a row without that mark and no helper still is (control)"] = 
     hrow(r)["success"] is False and "did not happen" in hrow(r)["detail"])
 
 
+# The new version reached its start and filled the row in (`vX → vY`) long
+# before the verdict (30 s to 15 min). The old one is back, a verdict in
+# the log, no note: the row is a rollback all the same.
+r = run("V4", [w(LOG, VERDICT), ver(V), hist(row(V, "v9.9.9", NEW_ID))])
+checks["V4: a verdict log without a note, the row already filled in "
+       "(vX → vY): rolled back"] = (
+    r["error"] is None and hrow(r)["success"] is False
+    and hrow(r)["detail"].endswith("→ v9.9.9) — rolled back")
+    and "did not happen" not in hrow(r)["detail"])
+r = run("V5", [ver(V), hist(row(V, "v9.9.9", NEW_ID))])
+checks["V5: …no verdict in the log: a filled row stays a success"] = (
+    hrow(r)["success"] is True and hrow(r)["detail"].endswith("→ v9.9.9)"))
+r = run("V6", [w(LOG, VERDICT), ver(V), hist(row("0.0.1", "v9.9.9", NEW_ID))])
+checks["V6: …a row that came from another version than the one I run: "
+       "left alone"] = hrow(r)["success"] is True
+r = run("V7", [w(LOG, VERDICT), ver(V), hist(row(V, f"v{V}", NEW_ID))])
+checks["V7: …a row to the same version (a re-tag): left alone"] = (
+    hrow(r)["success"] is True)
+r = run("V8", [w(LOG, VERDICT), ver(V),
+               hist(row(V, "v9.9.9", "e" * 64))])
+checks["V8: …a row with another container's id: left alone"] = (
+    hrow(r)["success"] is True)
+
+
 def _unknown_self():
     out = []
     for log in ("Selfupdate recreate failed — rolling back", "", VERDICT):

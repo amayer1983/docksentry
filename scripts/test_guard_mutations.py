@@ -17758,8 +17758,8 @@ GUARDED = [
      'test_rollback_flap.py'),
     ("F12: stays up \u2014 a new RestartCount or StartedAt between looks is not up (a restart loop reads running)",
      "app/selfupdate.py",
-     "        elif count != first[0]:\n            if not (cut_off and deaths <= 1):\n                return False, \"restarted\"\n",
-     "        elif count != first[0]:\n            if not (cut_off and deaths <= 1):\n                return True, \"\"\n",
+     "                if not (cut_off and deaths <= 1) or forgiven:\n                    return False, \"restarted\"\n",
+     "                if not (cut_off and deaths <= 1) or forgiven:\n                    return True, \"\"\n",
      "test_selfupdate_one_instance.py"),
     ('F12: stays up — an unhealthy healthcheck is not up',
      'app/selfupdate.py',
@@ -20847,8 +20847,8 @@ GUARDED = [
      'test_selfupdate_one_instance.py'),
     ('C4: …and keeps asking until then',
      'app/single_instance.py',
-     '            if helper is True and looks < most_running:\n                continue\n',
-     '            if False:\n                continue\n',
+     '            if helper is True and (looks < most_running\n',
+     '            if False and (looks < most_running\n',
      'test_selfupdate_one_instance.py'),
     ('C4: no answer at the first look is asked again later',
      'app/single_instance.py',
@@ -20902,8 +20902,8 @@ GUARDED = [
      'test_selfupdate_one_instance.py'),
     ('C4: the stop sentence in German says `no` comes once the version stayed up',
      'app/lang/de.json',
-     'behält ihr Image (`docker tag` oder `podman tag`).',
-     'benennt ihn vorher um.',
+     'und dieser Start stoppt ihn erneut. Das nächste Update von `{name}` räumt ihn weg — wer diese Version behalten will, behält ihr Image (`docker tag` oder `podman tag`).',
+     'und dieser Start stoppt ihn erneut. Das nächste Update von `{name}` räumt ihn weg — wer ihn behalten will, benennt ihn vorher um.',
      'test_selfupdate_one_instance.py'),
 
     # C5 (3.0.0-beta.3): what the history and the start say about a self-update.
@@ -21998,6 +21998,35 @@ GUARDED = [
      '                self.engine.release_update(after=self._run_queued_selfupdate,\n                                           keys=[head])\n        try:',
      '                pass\n        try:',
      'test_telegram_callback_matrix.py'),
+    ('a verdict with no note marks a row the new version had filled in as rolled back',
+     'app/selfupdate.py',
+     '            if (m and row.get("success") is True\n',
+     '            if (False and m and row.get("success") is True\n',
+     'test_selfupdate_history_row.py'),
+
+    ("a filled row is rolled back only with the helper's verdict in the log",
+     'app/selfupdate.py',
+     '                    and helper_verdict_rolled_back(log_text)):\n                row["success"] = False\n',
+     '                    and True):\n                row["success"] = False\n',
+     'test_selfupdate_history_row.py'),
+
+    ('a filled row is rolled back only when it came from the version I run',
+     'app/selfupdate.py',
+     '                    and m.group(1) == f"v{version}"\n',
+     '                    and True\n',
+     'test_selfupdate_history_row.py'),
+
+    ('a filled row to the same version (a re-tag) is not rolled back',
+     'app/selfupdate.py',
+     '                    and m.group(2) != f"v{version}"\n',
+     '                    and True\n',
+     'test_selfupdate_history_row.py'),
+
+    ('a filled row is rolled back only when it is mine',
+     'app/selfupdate.py',
+     '                    and (mine or not rid)\n                    and helper_verdict_rolled_back(log_text)):\n',
+     '                    and True\n                    and helper_verdict_rolled_back(log_text)):\n',
+     'test_selfupdate_history_row.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
