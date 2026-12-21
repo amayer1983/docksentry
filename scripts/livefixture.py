@@ -29,7 +29,9 @@ them — only the *identifiers* and the *verdict on a failed fixture*
 change.
 """
 
+import atexit
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -44,6 +46,108 @@ TAG = f"-{os.getpid()}"
 def name(stem):
     """A daemon-side name belonging to this run and no other."""
     return f"{stem}{TAG}"
+
+
+#: Every container a live procedure starts carries this label with the
+#: pid of its run. A run that is killed with -9 cannot clean up after
+#: itself; the next run reads the label, sees that the pid no longer
+#: lives and removes that container - and nothing else.
+LABEL = "ds.live.pid"
+
+#: The CLIs this run has started something with: each one is swept once
+#: at the first start and cleaned of this run's own containers at the end.
+_ARMED = []
+
+
+def stamp(args):
+    """`args` with this run's label, if it makes a container.
+
+    Direct callers that do not go through `start()` use this, and call
+    `arm()` with their CLI.
+    """
+    args = list(args)
+    if args and args[0] in ("run", "create"):
+        args[1:1] = ["--label", f"{LABEL}={os.getpid()}"]
+    return args
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
+    return True
+
+
+def _labelled(cli, value=None):
+    """Ids of the containers that carry the label (with `value`, if given)."""
+    flt = f"label={LABEL}" + (f"={value}" if value is not None else "")
+    try:
+        r = subprocess.run([cli, "ps", "-aq", "--filter", flt],
+                           capture_output=True, text=True)
+    except OSError:
+        return []
+    return r.stdout.split() if r.returncode == 0 else []
+
+
+def sweep(cli="docker"):
+    """Remove what a run that no longer lives left behind.
+
+    Only containers with this fixture's label whose pid is not alive;
+    never an unlabelled one, never a label with something else in it,
+    never a prune. Returns the ids it removed.
+    """
+    gone = []
+    for cid in _labelled(cli):
+        try:
+            r = subprocess.run(
+                [cli, "inspect", "--format",
+                 '{{index .Config.Labels "%s"}}' % LABEL, cid],
+                capture_output=True, text=True)
+        except OSError:
+            return gone
+        val = (r.stdout or "").strip()
+        if r.returncode != 0 or not val.isdigit() or _alive(int(val)):
+            continue
+        subprocess.run([cli, "rm", "-f", "-v", cid], capture_output=True)
+        gone.append(cid)
+    return gone
+
+
+def cleanup():
+    """Remove this run's own containers on every CLI it used."""
+    for cli in _ARMED:
+        for cid in _labelled(cli, os.getpid()):
+            try:
+                subprocess.run([cli, "rm", "-f", "-v", cid],
+                               capture_output=True)
+            except OSError:
+                pass
+
+
+def _on_term(signum, frame):
+    cleanup()
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
+def arm(cli="docker"):
+    """Sweep once, and make sure this run cleans up when it ends."""
+    if cli in _ARMED:
+        return
+    if not _ARMED:
+        atexit.register(cleanup)
+        try:
+            if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+                signal.signal(signal.SIGTERM, _on_term)
+        except ValueError:      # not the main thread
+            pass
+    _ARMED.append(cli)
+    sweep(cli)
 
 
 def free_port():
@@ -139,7 +243,9 @@ def start(args, cli="docker", checks=None):
     # 8 of the 10 daemon-driving procedures exited 1 with a traceback
     # instead of skipping (audit).
     try:
-        r = subprocess.run([cli] + list(args), capture_output=True, text=True)
+        arm(cli)
+        r = subprocess.run([cli] + stamp(args), capture_output=True,
+                           text=True)
     except (FileNotFoundError, PermissionError, OSError) as e:
         skip(f"{cli} is not usable here — {e}", checks)
     if r.returncode != 0:
@@ -154,7 +260,8 @@ def rm(*names, cli="docker"):
     for n in names:
         if n:
             try:
-                subprocess.run([cli, "rm", "-f", n], capture_output=True)
+                subprocess.run([cli, "rm", "-f", "-v", n],
+                               capture_output=True)
             except OSError:
                 # Tearing down what was never started is not a failure.
                 pass

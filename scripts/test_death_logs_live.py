@@ -37,13 +37,16 @@ if not (lf.daemon_available("docker") or lf.daemon_available("podman")):
 
 # The new run prints 30 lines, more than the tail of 10: Docker applies
 # --tail before --until, so a short new run would hide that.
+# The old run ends with 137, as a kill would. `kill -9 $$` does not do
+# that inside a container whose shell is pid 1: measured, it exits 0, and
+# a bounded `on-failure` policy then does not bring it back.
 SCRIPT = ("if [ -f /tmp/seen ]; then echo NEW-RUN-START; "
           "for i in $(seq 1 30); do echo NEW-RUN-$i; done; "
           "echo NEW-RUN-READY; "
           "sleep 300; else touch /tmp/seen; "
           "printf 'weeks ago \\377 byte\\n'; echo OLD-LINE-ONE; "
           "echo OLD-LINE-TWO; echo OLD-ERR >&2; sleep 1; echo OLD-LAST; "
-          "kill -9 $$; fi")
+          "exit 137; fi")
 
 
 def state(cli, name):
@@ -77,7 +80,7 @@ def run_one(cli, backend, label, restart_policy, log_driver=None):
     try:
         args = ["run", "-d", "--name", name]
         if restart_policy:
-            args.append("--restart=always")
+            args.append("--restart=on-failure:3")
         if log_driver:
             # `local` and Podman's journald keep a byte that is not UTF-8
             # as it is; json-file replaces it. One such byte used to cost

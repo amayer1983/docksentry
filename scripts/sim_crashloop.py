@@ -20,6 +20,8 @@ regardless of the container's real (deliberately huge) start-period.
 import os, subprocess, sys, time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import livefixture as lf
 from update_checker import UpdateChecker
 
 
@@ -29,20 +31,24 @@ class Cfg:
     crashloop_stable_seconds = 6
 
 
+# A bounded policy: one that is killed with -9 stops by itself after five
+# deaths instead of coming back at every daemon start. Five is enough for
+# the count to rise past what the guard looks for.
+ON_FAILURE = "--restart=on-failure:5"
 HC = ["--health-cmd", "exit 1", "--health-interval=2s",
       "--health-start-period=600s", "--health-retries=30"]
 SPECS = {
-    "dsim_crash":   (["--restart=always", *HC], ["sleep 3; exit 1"], 6, "crashloop"),
-    "dsim_ok":      (["--restart=always"],      ["sleep 600"],       6, "healthy"),
-    "dsim_slow":    (["--restart=always", *HC], ["sleep 600"],       6, "starting"),
-    "dsim_delayed": (["--restart=always"],      ["sleep 6; exit 1"], 6, "crashloop"),
+    "dsim_crash":   ([ON_FAILURE, *HC], ["sleep 3; exit 1"], 6, "crashloop"),
+    "dsim_ok":      ([ON_FAILURE],      ["sleep 600"],       6, "healthy"),
+    "dsim_slow":    ([ON_FAILURE, *HC], ["sleep 600"],       6, "starting"),
+    "dsim_delayed": ([ON_FAILURE],      ["sleep 6; exit 1"], 6, "crashloop"),
     # same as delayed, but stabilization disabled → old (buggy) behaviour
-    "dsim_nostab":  (["--restart=always"],      ["sleep 6; exit 1"], 0, "healthy"),
+    "dsim_nostab":  ([ON_FAILURE],      ["sleep 6; exit 1"], 0, "healthy"),
 }
 
 
 def rmf(n):
-    subprocess.run(["docker", "rm", "-f", n], capture_output=True)
+    lf.rm(n)
 
 
 def main():
@@ -52,8 +58,8 @@ def main():
     results = {}
     for name, (args, cmd, stable, expected) in SPECS.items():
         rmf(name)
-        subprocess.run(["docker", "run", "-d", "--name", name, *args,
-                        "alpine", "sh", "-c", *cmd], capture_output=True)
+        lf.start(["run", "-d", "--name", name, *args,
+                  "alpine", "sh", "-c", *cmd])
         chk.config.crashloop_stable_seconds = stable
         print(f"\n--- {name} (stable={stable}s, expect={expected}) ---")
         outcome, state, health = chk._wait_healthy(name, max_starting=14, interval=2)

@@ -218,13 +218,15 @@ if not _have_image:
 if _have_image:
     import json as _json
     from update_checker import UpdateChecker   # noqa: E402
-    pb.run(["rm", "-f", CTR], timeout=30)
+    lf.arm("podman")
+    pb.run(["rm", "-f", "-v", CTR], timeout=30)
     pb.run(["pod", "rm", "-f", POD], timeout=30)
     try:
         made = pb.run(["pod", "create", "--name", POD], timeout=60).returncode == 0
         made = made and pb.run(
-            ["run", "-d", "--pod", POD, "--name", CTR,
-             "alpine:3.19", "sleep", "600"], timeout=120).returncode == 0
+            lf.stamp(["run", "-d", "--pod", POD, "--name", CTR,
+                      "alpine:3.19", "sleep", "600"]),
+            timeout=120).returncode == 0
         checks["a pod and a member can be created"] = made
         if made:
             uc = UpdateChecker.__new__(UpdateChecker)
@@ -281,7 +283,7 @@ if _have_image:
                 "--pod" in cmd and f"container:{pod_id}" not in cmd)
 
             # The sequence a real update performs: stop, rename aside, run.
-            pb.run(["rm", "-f", CTR + "_old"], timeout=30)
+            pb.run(["rm", "-f", "-v", CTR + "_old"], timeout=30)
             pb.run(["stop", "-t", "3", CTR], timeout=60)
             pb.rename(CTR, CTR + "_old", timeout=30)
             run = pb.run(cmd[1:], timeout=120)
@@ -296,7 +298,7 @@ if _have_image:
                 checks["and the container is still in its pod afterwards"] = (
                     after == pod_id)
     finally:
-        pb.run(["rm", "-f", CTR, CTR + "_old"], timeout=30)
+        pb.run(["rm", "-f", "-v", CTR, CTR + "_old"], timeout=30)
         pb.run(["pod", "rm", "-f", POD], timeout=60)
 else:
     print("  (skipping the recreate: alpine:3.19 unavailable)")

@@ -506,6 +506,229 @@ except OSError:
     _no_cli = False
 checks["a CLI that does not exist answers False, without raising"] = _no_cli
 
+# ── what a live procedure leaves behind ──────────────────────────────
+# `docker rm -f` without `-v` leaves the anonymous volumes of the
+# container behind, and a container that was killed with -9 while it
+# held `--restart always` comes back at every daemon start for days.
+# Both were found in the beta.3 audit (a killed test_trust_running
+# crash-looped on a machine for days). So: every live procedure removes
+# with `-v`, none asks the daemon for an unbounded restart, and what a
+# run did not remove itself is removed by the next run - but only what
+# carries this fixture's label with the pid of a run that no longer
+# lives, never anything else.
+import json as _json  # noqa: E402
+import re as _re  # noqa: E402
+import signal as _signal  # noqa: E402
+
+_FAKE = r'''#!/usr/bin/env python3
+import json, os, sys
+st_path = os.environ["FAKE_STATE"]
+st = json.load(open(st_path))
+a = sys.argv[1:]
+st["calls"].append(a)
+out = ""
+rc = 0
+if a[:1] == ["run"] or a[:1] == ["create"]:
+    labels, name, i = {}, None, 1
+    while i < len(a):
+        if a[i] == "--label":
+            k, _, v = a[i + 1].partition("=")
+            labels[k] = v
+            i += 2
+        elif a[i] == "--name":
+            name = a[i + 1]
+            i += 2
+        else:
+            i += 1
+    st["c"][name] = labels
+    out = name
+elif a[:2] == ["ps", "-aq"]:
+    want = None
+    if "--filter" in a:
+        want = a[a.index("--filter") + 1]
+    for n, labels in st["c"].items():
+        if want is None:
+            out += n + "\n"
+        else:
+            k, _, v = want[len("label="):].partition("=")
+            if k in labels and (not v or labels[k] == v):
+                out += n + "\n"
+elif a[:1] == ["inspect"]:
+    key = a[a.index("--format") + 1].split('"')[1]
+    out = st["c"].get(a[-1], {}).get(key, "")
+elif a[:1] == ["rm"]:
+    if "-v" not in a:
+        st["rm_without_v"] = True
+    for n in a[1:]:
+        if not n.startswith("-"):
+            st["c"].pop(n, None)
+json.dump(st, open(st_path, "w"))
+print(out.strip())
+sys.exit(rc)
+'''
+
+_fdir = _tf.mkdtemp()
+_fcli = os.path.join(_fdir, "docker")
+with open(_fcli, "w", encoding="utf-8") as _f:
+    _f.write(_FAKE)
+os.chmod(_fcli, 0o755)
+_fstate = os.path.join(_fdir, "state.json")
+
+
+def _fset(containers, calls=None):
+    with open(_fstate, "w", encoding="utf-8") as f:
+        _json.dump({"c": containers, "calls": calls or []}, f)
+
+
+def _fget():
+    with open(_fstate, encoding="utf-8") as f:
+        return _json.load(f)
+
+
+os.environ["FAKE_STATE"] = _fstate
+_LABEL = getattr(_lf, "LABEL", "ds.live.pid")
+
+# A pid that certainly does not live: a child that has been reaped.
+_dead = _sp.Popen([sys.executable, "-c", "pass"])
+_dead.wait()
+_dead_pid = str(_dead.pid)
+
+_sweep_ok = _keeps = _calls_ok = _own_label = False
+try:
+    _fset({"gone": {_LABEL: _dead_pid},
+           "alive": {_LABEL: str(os.getpid())},
+           "plain": {},
+           "other": {"some.label": _dead_pid},
+           "odd": {_LABEL: "not-a-pid"}})
+    _lf.sweep(_fcli)
+    _st = _fget()
+    _sweep_ok = "gone" not in _st["c"]
+    _keeps = all(n in _st["c"]
+                 for n in ("alive", "plain", "other", "odd"))
+    _verbs = {c[0] for c in _st["calls"]}
+    _calls_ok = (_verbs <= {"ps", "inspect", "rm"}
+                 and not _st.get("rm_without_v")
+                 and any(c[:3] == ["rm", "-f", "-v"] for c in _st["calls"]))
+except Exception as _e:                                    # noqa: BLE001
+    print(f"      → sweep: {type(_e).__name__}: {_e}")
+checks["the sweep removes a container labelled with a pid that is gone"] = (
+    _sweep_ok)
+checks["…and leaves a living pid, an unlabelled one and a foreign label"] = (
+    _keeps)
+checks["…with `rm -f -v` and no other verb than ps, inspect and rm"] = (
+    _calls_ok)
+
+try:
+    _fset({})
+    _lf.start(["run", "-d", "--name", "mine", "alpine"], cli=_fcli)
+    _own_label = (_fget()["c"].get("mine", {}).get(_LABEL)
+                  == str(os.getpid()))
+except Exception as _e:                                    # noqa: BLE001
+    print(f"      → start: {type(_e).__name__}: {_e}")
+checks["a container the fixture starts carries the pid of its run"] = (
+    _own_label)
+
+_CHILD = (
+    "import os, sys, time\n"
+    "sys.path.insert(0, %r)\n"
+    "import livefixture as lf\n"
+    "lf.start(['run', '-d', '--name', 'child', 'alpine'], cli=%r)\n"
+    "print('ready', flush=True)\n"
+    "if sys.argv[1] == 'wait':\n"
+    "    time.sleep(60)\n")
+
+
+def _child(mode, state):
+    _fset(state)
+    p = _sp.Popen([sys.executable, "-c", _CHILD % (_HERE, _fcli), mode],
+                  stdout=_sp.PIPE, text=True)
+    try:
+        line = p.stdout.readline()
+        if line.strip() != "ready":
+            p.kill()
+            return None, None
+        if mode == "wait":
+            p.send_signal(_signal.SIGTERM)
+        p.wait(timeout=30)
+        return p.returncode, _fget()
+    except Exception:                                      # noqa: BLE001
+        p.kill()
+        return None, None
+
+
+_rc, _st = _child("exit", {"gone": {_LABEL: _dead_pid}, "plain": {},
+                           "alive": {_LABEL: str(os.getpid())}})
+checks["at its start a run removes what a dead run left, and only that"] = (
+    _st is not None and "gone" not in _st["c"] and "plain" in _st["c"])
+checks["a run that ends normally removes its own containers"] = (
+    _st is not None and "child" not in _st["c"])
+checks["…and not those of another run that still lives"] = (
+    _st is not None and "alive" in _st["c"])
+_rc, _st = _child("wait", {})
+checks["a run that gets SIGTERM removes its own containers"] = (
+    _st is not None and "child" not in _st["c"])
+checks["…and still ends by that signal"] = _rc == -_signal.SIGTERM
+
+
+def _live_sources():
+    for f in sorted(os.listdir(_HERE)):
+        if not f.endswith(".py") or f == "test_live_fixtures.py":
+            continue
+        s = open(os.path.join(_HERE, f), encoding="utf-8").read()
+        if f in ("livefixture.py", "sim_crashloop.py") or \
+                _re.search(r"^\s*import livefixture\b", s, _re.M):
+            yield f, s
+
+
+def _string_lists(src):
+    for elts in _argv_sequences(ast.parse(src)):
+        yield [e.value for e in elts
+               if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+
+
+_rm_no_v, _always, _seen = [], [], []
+for _f, _s in _live_sources():
+    _seen.append(_f)
+    for _l in _string_lists(_s):
+        # `docker context rm -f` and `podman pod rm -f` are not
+        # containers; a pod has no -v of its own.
+        if "rm" in _l and "-f" in _l and "-v" not in _l and \
+                "context" not in _l and "pod" not in _l:
+            _rm_no_v.append(_f)
+        if any(a == "--restart" and b == "always"
+               for a, b in zip(_l, _l[1:])):
+            _always.append(_f)
+    # `args.append("--restart=always")` is no list literal.
+    if any(isinstance(_n, ast.Constant) and _n.value == "--restart=always"
+           for _n in ast.walk(ast.parse(_s))):
+        _always.append(_f)
+checks["the scan saw the live procedures"] = (
+    "livefixture.py" in _seen and "sim_crashloop.py" in _seen
+    and "test_trust_running.py" in _seen and len(_seen) >= 12)
+checks["no live procedure removes a container with `rm -f` and no `-v`"] = (
+    not _rm_no_v)
+if _rm_no_v:
+    print(f"      → {sorted(set(_rm_no_v))}")
+checks["no live procedure starts a container with restart always"] = (
+    not _always)
+if _always:
+    print(f"      → {sorted(set(_always))}")
+
+if _sh.which("docker") and _lf.daemon_available():
+    def _volumes():
+        return set(_sp.run(["docker", "volume", "ls", "-q"],
+                           capture_output=True, text=True).stdout.split())
+    _have = _sp.run(["docker", "image", "inspect", "alpine"],
+                    capture_output=True).returncode == 0
+    if _have:
+        _before = _volumes()
+        _n = _lf.name("ds-vol-probe")
+        _lf.start(["run", "-d", "--name", _n, "-v", "/ds-anon",
+                   "alpine", "sleep", "60"])
+        _lf.rm(_n)
+        checks["a real container with an anonymous volume leaves no volume"] = (
+            _volumes() == _before)
+
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'✅' if v else '❌'} {k}")

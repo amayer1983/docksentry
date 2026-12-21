@@ -76,11 +76,13 @@ def main():
     # ── a genuine TCP endpoint ───────────────────────────────────
     # docker:dind published on loopback: the requests leave through the
     # network stack, which `unix://` never does however it is spelled.
-    subprocess.run(["docker", "rm", "-f", NAME], capture_output=True)
+    lf.arm()
+    lf.rm(NAME)
     up = subprocess.run(
-        ["docker", "run", "-d", "--name", NAME, "--privileged",
-         "-e", "DOCKER_TLS_CERTDIR=", "-p", f"127.0.0.1:{PORT}:2375",
-         "docker:dind"], capture_output=True, text=True)
+        ["docker"] + lf.stamp(
+            ["run", "-d", "--name", NAME, "--privileged",
+             "-e", "DOCKER_TLS_CERTDIR=", "-p", f"127.0.0.1:{PORT}:2375",
+             "docker:dind"]), capture_output=True, text=True)
     if up.returncode != 0:
         # The two Dockerfile checks above do not touch dind, and
         # `return 0` here threw them away — the same defect this file
@@ -120,7 +122,8 @@ def main():
                 capture_output=True, text=True)
             if probe.returncode == 0:
                 break
-            subprocess.run(["docker", "-H", endpoint, "rm", "-f", "probe"],
+            subprocess.run(["docker", "-H", endpoint, "rm", "-f", "-v",
+                            "probe"],
                            capture_output=True)
             time.sleep(3)
         if probe is None or probe.returncode != 0:
@@ -195,9 +198,10 @@ def main():
         # points at them; this is where those two sentences are held to
         # something that ran.
         up_tls = subprocess.run(
-            ["docker", "run", "-d", "--name", tls_name, "--privileged",
-             "-p", f"127.0.0.1:{tls_port}:2376",
-             "-v", f"{tls_certs}:/certs/client", "docker:dind"],
+            ["docker"] + lf.stamp(
+                ["run", "-d", "--name", tls_name, "--privileged",
+                 "-p", f"127.0.0.1:{tls_port}:2376",
+                 "-v", f"{tls_certs}:/certs/client", "docker:dind"]),
             capture_output=True, text=True)
         if up_tls.returncode != 0:
             print(f"  (SKIP of the TLS half: {up_tls.stderr.strip()[:120]})")
@@ -297,7 +301,7 @@ def main():
             finally:
                 lf.rm(tls_name)
     finally:
-        subprocess.run(["docker", "rm", "-f", NAME], capture_output=True)
+        lf.rm(NAME)
 
     return _report(checks)
 

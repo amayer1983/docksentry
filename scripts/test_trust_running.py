@@ -106,7 +106,7 @@ def test_crashloop_not_masked():
     json.dump([name], open(trust_file, "w"))  # flag ON
     chk = _make_checker(trust_file, stable=5, max_starting=60)
     _rm(name)
-    lf.start(["run", "-d", "--name", name, "--restart", "always",
+    lf.start(["run", "-d", "--name", name, "--restart", "on-failure:6",
               "alpine", "sh", "-c", "exit 1"], checks=checks)
     time.sleep(2)
     try:
