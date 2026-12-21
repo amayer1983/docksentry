@@ -573,7 +573,15 @@ def run(ctx, target=None, reply_to=None):
         if asked_for_version(target):
             going_back = older
         else:
-            print(not_backwards_line(own_image, older))
+            # Where the log is mirrored, the answer below is printed
+            # there already; a second line in other words is noise.
+            try:
+                _mirror = getattr(ctx, "mirror_to_log", None)
+                _mirrored = bool(_mirror and _mirror())
+            except Exception:                               # noqa: BLE001
+                _mirrored = False
+            if not _mirrored:
+                print(not_backwards_line(own_image, older, ctx.config))
             from version import VERSION as _running
             ctx.send_message(ctx.t(
                 "selfupdate_not_backwards", image=own_image, older=older,
@@ -766,7 +774,7 @@ def older_than_running(image):
     return new_ver if new_key < changelog.version_key(_cur) else ""
 
 
-def not_backwards_line(image, older):
+def not_backwards_line(image, older, config=None):
     """The log line for an automatic self-update that `older_than_running`
     stopped, with the way back for whoever does want it."""
     from version import VERSION as _cur
@@ -774,8 +782,10 @@ def not_backwards_line(image, older):
     # installs whose only door to a self-update is the Web UI button,
     # where no chat command exists.
     compose = f"the image tag :{older} in your compose file"
+    import channels
+    chat = config is None or channels.has_chat_command(config)
     back = (f"/selfupdate {older} in Telegram or Discord, or {compose}"
-            if re.match(VERSION_TARGET, older) else compose)
+            if chat and re.match(VERSION_TARGET, older) else compose)
     return (f"Selfupdate check: NOT applied — {image} now holds v{older}, "
             f"older than the running v{_cur}. To go back on purpose: {back}")
 

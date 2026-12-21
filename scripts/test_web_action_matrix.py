@@ -225,6 +225,7 @@ class Row:
         from update_engine import UpdateEngine
         from webauth import SessionStore
         import selfupdate
+        import channels
         import web_ui
 
         self.setup = setup
@@ -249,7 +250,7 @@ class Row:
         bot.broadcast = seam
         engine.broadcast = seam
         bot.selfupdate_ctx = selfupdate.Context(engine, cfg, seam.tell)
-        bot.selfupdate_ctx.mirror_to_log = lambda: not bot.enabled  # main.py
+        bot.selfupdate_ctx.mirror_to_log = lambda: not channels.telegram_answers(bot)  # main.py
         self.bot, self.engine = bot, engine
         checker = registry.local.checker
         self.handler = web_ui.create_handler(

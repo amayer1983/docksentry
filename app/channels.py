@@ -70,6 +70,15 @@ def _env_value(key):
     return raw
 
 
+def telegram_answers(bot):
+    """True when Telegram can take an answer: token and chat id are set
+    and the channel is not switched off on the Connections page. Where it
+    is false, `send_message` returns None, so the log is where the answer
+    has to go. `bot.enabled` alone is only token and chat id."""
+    return bool(bot.enabled and getattr(
+        bot.config, "channel_telegram_enabled", True))
+
+
 def has_chat_command(config):
     """True when somebody can type `/selfupdate` and its sisters
     somewhere: Telegram with token and chat id (and not switched off), or

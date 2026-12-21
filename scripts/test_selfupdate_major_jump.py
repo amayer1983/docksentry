@@ -186,7 +186,7 @@ class _Proc:
 
 
 def _auto(running, label, inspect=("sha256:new||2026-12-15T00:00:00Z", 0),
-          image="sha256:old"):
+          image="sha256:old", chat=False):
     """Drive the real `_check_selfupdate_auto_locked` with a pull that
     found a different image carrying `label`, and `inspect` as what the
     inspect after the pull printed and returned. Returns (result,
@@ -196,7 +196,9 @@ def _auto(running, label, inspect=("sha256:new||2026-12-15T00:00:00Z", 0),
     swapped, announced = [], []
     fake = types.SimpleNamespace(
         t=lambda k, **kw: f"<{k}>",
-        config=types.SimpleNamespace(deferred_check_file=os.devnull),
+        config=types.SimpleNamespace(
+            deferred_check_file=os.devnull,
+            **({"bot_token": "t", "chat_id": "1"} if chat else {})),
         announce_urgent=announced.append,
         _selfupdate_ctx=lambda: fake)
 
@@ -235,13 +237,17 @@ def _auto(running, label, inspect=("sha256:new||2026-12-15T00:00:00Z", 0),
 
 
 res, sw, ann, log = _auto("3.0.0", "2.19.4")
+_, _, _, log_chat = _auto("3.0.0", "2.19.4", chat=True)
 checks["the automatic self-update does not swap 3.0.0 for a 2.19.4 image"] = (
     sw is False and res is False)
 checks["…tells nobody an update was found"] = ann == []
 checks["…and the log names both versions and the way back on purpose"] = (
-    "2.19.4" in log and "3.0.0" in log and "/selfupdate 2.19.4" in log)
+    "2.19.4" in log_chat and "3.0.0" in log_chat
+    and "/selfupdate 2.19.4" in log_chat
+    and "the image tag :2.19.4 in your compose file" in log_chat)
 checks["…including one without a chat: the compose tag"] = (
-    "the image tag :2.19.4 in your compose file" in log)
+    "the image tag :2.19.4 in your compose file" in log
+    and "/selfupdate" not in log)
 res, sw, _, _ = _auto("3.0.0-beta.2", "2.20.0-beta.2")
 checks["…nor a 3.0 beta for a 2.20 beta"] = sw is False and res is False
 

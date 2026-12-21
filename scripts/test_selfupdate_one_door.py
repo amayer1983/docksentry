@@ -30,6 +30,7 @@ sys.path.insert(0, APP)
 sys.path.insert(0, os.path.dirname(__file__))
 
 import changelog  # noqa: E402
+import channels  # noqa: E402
 import selfupdate  # noqa: E402
 import srcslice  # noqa: E402
 import telegram_bot  # noqa: E402
@@ -148,6 +149,13 @@ _API = srcslice.section(
     label="web_ui.py: _api_selfupdate")
 
 
+def _tg_answers(bot):
+    """main.py's predicate. A tree that has not got it yet falls back to
+    the old one, so that it ends in FAIL lines, not an AttributeError."""
+    fn = getattr(channels, "telegram_answers", None)
+    return fn(bot) if fn else bot.enabled
+
+
 def _web_press(bot):
     """The real `_api_selfupdate`, cut out of web_ui.py."""
     if _API is None:
@@ -160,6 +168,12 @@ def _web_press(bot):
 def door(name, target=None, config=None):
     """Press `name` once. {swapped, replies, events, log, ctx}."""
     cfg = config or _cfg()
+    switched_off = name == "web, telegram switched off"
+    if switched_off:
+        # Token and chat id are set, the switch on the Connections page
+        # is off: `enabled` is true, `send_message` answers nowhere.
+        cfg = _cfg(bot_token="123:abc", chat_id="42",
+                   channel_telegram_enabled=False)
     engine = Engine()
     events, replies = [], []
     ctx = selfupdate.Context(engine, cfg, lambda text, skip=(): events.append(
@@ -169,12 +183,14 @@ def door(name, target=None, config=None):
     result = {"error": ""}
     fake_bot = types.SimpleNamespace(
         enabled=(name != "web, telegram off"), config=cfg,
-        send_message=lambda text, **kw: replies.append(text),
+        send_message=(lambda text, **kw: None) if switched_off
+        else (lambda text, **kw: replies.append(text)),
         broadcast=types.SimpleNamespace(
             tell=lambda text, skip=(): events.append(text)),
         t=lambda k, **kw: EN(k, **kw))
     fake_bot._selfupdate_ctx = lambda: ctx
-    ctx.mirror_to_log = lambda: not fake_bot.enabled    # as main.py wires it
+    ctx.mirror_to_log = (                               # as main.py wires it
+        lambda: not _tg_answers(fake_bot))
     fake_bot._handle_selfupdate = (
         lambda target=None, reply_to=None:
         telegram_bot.TelegramBot._handle_selfupdate(
@@ -208,7 +224,8 @@ def told(r, key):
     return any(say(key) in t for t in r["replies"] + r["events"])
 
 
-DOORS = ("telegram", "discord", "web, telegram on", "web, telegram off")
+DOORS = ("telegram", "discord", "web, telegram on", "web, telegram off",
+         "web, telegram switched off")
 
 
 def table(what, target, want_swap, want_key, not_key=(), set_up=None):
@@ -301,7 +318,7 @@ for _d in DOORS:
         broadcast=types.SimpleNamespace(
             tell=lambda text, skip=(): _ev.append(text)))
     _bot._selfupdate_ctx = lambda: _ctx
-    _ctx.mirror_to_log = lambda: not _bot.enabled       # as main.py wires it
+    _ctx.mirror_to_log = lambda: not _tg_answers(_bot)  # main.py
     _bot._handle_selfupdate = (
         lambda target=None, reply_to=None:
         telegram_bot.TelegramBot._handle_selfupdate(_bot, target,
@@ -335,9 +352,10 @@ _engine_q.selfupdate_ctx = _ctx_q
 _bot_q = types.SimpleNamespace(
     enabled=False, config=_cfg_q, send_message=lambda text, **kw: None,
     broadcast=types.SimpleNamespace(
-        tell=lambda text, skip=(): _ev_q.append(text)))
+        tell=lambda text, skip=(): _ev_q.append(text)),
+    t=lambda k, **kw: EN(k, **kw))
 _bot_q._selfupdate_ctx = lambda: _ctx_q
-_ctx_q.mirror_to_log = lambda: not _bot_q.enabled       # as main.py wires it
+_ctx_q.mirror_to_log = lambda: not _tg_answers(_bot_q)  # main.py
 _engine_q._update_lock.acquire()
 _out_q = io.StringIO()
 PULLED["id"] = RUNNING_ID
@@ -355,7 +373,7 @@ checks["web, telegram off, queued: the run after the hand-over is in the "
     and say("selfupdate_up_to_date") in _log_q)
 _main_src = open(os.path.join(APP, "main.py"), encoding="utf-8").read()
 checks["main.py: the shared self-update context prints where Telegram is off"] = (
-    "su_ctx.mirror_to_log = lambda: not bot.enabled" in _main_src)
+    "su_ctx.mirror_to_log = lambda: not channels.telegram_answers(bot)" in _main_src)
 newer()
 
 # Web, Telegram off: every answer is in the log, and reached the channels
@@ -371,6 +389,32 @@ checks["web, telegram off: the 'not backwards' answer is in the log too"] = (
     "Nothing changed" in _r["log"] and "compose:" in _r["log"])
 checks["web, telegram off: …and names the compose tag, no chat command"] = (
     any("compose: `image: repo/ds:2.19.4`" in t for t in _r["events"]))
+# Telegram configured but switched off on the Connections page: the same
+# as no Telegram, the log has every answer (the press went nowhere before).
+newer()
+_r = door("web, telegram switched off")
+checks["web, telegram switched off: the answers are printed to the log"] = (
+    not _r["error"] and "New image found" in _r["log"])
+older()
+_r = door("web, telegram switched off")
+checks["web, telegram switched off: the 'not backwards' answer is in the "
+       "log, once, naming the compose tag only"] = (
+    "Nothing changed" in _r["log"] and "compose:" in _r["log"]
+    and "NOT applied" not in _r["log"] and "in Telegram or Discord"
+    not in _r["log"])
+checks["no chat channel: the log never offers /selfupdate"] = (
+    "/selfupdate" not in door("web, telegram off")["log"])
+def _nb(cfg):
+    try:
+        return selfupdate.not_backwards_line("repo/ds:latest", "2.19.4", cfg)
+    except TypeError:               # a tree without the config argument
+        return ""
+
+
+checks["not_backwards_line without a chat command names the tag only"] = (
+    "the image tag :2.19.4" in _nb(_cfg())
+    and "/selfupdate" not in _nb(_cfg())
+    and "/selfupdate 2.19.4" in _nb(_cfg(bot_token="t", chat_id="1")))
 _chat = _cfg(bot_token="t", chat_id="1")
 _r = door("telegram", None, config=_chat)
 checks["with a chat command the way back is `/selfupdate X.Y.Z`"] = any(

@@ -28,6 +28,7 @@ from scheduler import Scheduler
 from notifier import Notifier
 from broadcast import Broadcast
 import selfupdate
+import channels
 
 
 def _setup_docker_auth(config):
@@ -344,7 +345,7 @@ def main():
     # Where Telegram is off the log may be all there is: every answer and
     # event of a self-update is printed as well, also one that queued
     # behind a batch and runs in this context later.
-    su_ctx.mirror_to_log = lambda: not bot.enabled
+    su_ctx.mirror_to_log = lambda: not channels.telegram_answers(bot)
     bot.selfupdate_ctx = su_ctx
     # The engine's queue drain hands a self-update that queued behind
     # one of its entries on through the same context (Q13).

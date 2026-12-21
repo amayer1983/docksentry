@@ -3556,7 +3556,7 @@ class TelegramBot:
         # Going back stays possible, on purpose, with a version named.
         older = selfupdate.older_than_running(own_image)
         if older:
-            print(selfupdate.not_backwards_line(own_image, older))
+            print(selfupdate.not_backwards_line(own_image, older, self.config))
             return False
         # MIN_IMAGE_AGE_DAYS counts for Docksentry too, and so does
         # `docksentry.min-age` on its own container: unattended, an image

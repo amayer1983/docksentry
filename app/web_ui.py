@@ -9214,7 +9214,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # in the log. The backwards guard and the refused image
                 # were already the same there.
                 import selfupdate
-                if bot.enabled:
+                import channels
+                if channels.telegram_answers(bot):
                     bot._handle_selfupdate()
                 else:
                     # No Telegram to answer in: the answers go to the

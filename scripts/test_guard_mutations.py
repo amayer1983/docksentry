@@ -14634,8 +14634,8 @@ GUARDED = [
      "test_selfupdate_major_jump.py"),
     ("the automatic self-update does not swap onto an older version",
      "app/telegram_bot.py",
-     "        if older:\n            print(selfupdate.not_backwards_line(own_image, older))\n",
-     "        if False:\n            print(selfupdate.not_backwards_line(own_image, older))\n",
+     "        if older:\n            print(selfupdate.not_backwards_line(own_image, older, self.config))\n",
+     "        if False:\n            print(selfupdate.not_backwards_line(own_image, older, self.config))\n",
      "test_selfupdate_major_jump.py"),
     # S2 review: a refused upload is read first, so the refusal arrives;
     # the two clauses of the gate no test noticed going.
@@ -21752,8 +21752,8 @@ GUARDED = [
      'test_selfupdate_one_door.py'),
     ('C10 review: main.py switches the log copy on where Telegram is off',
      'app/main.py',
-     '    su_ctx.mirror_to_log = lambda: not bot.enabled\n',
-     '    su_ctx.mirror_to_log = lambda: bot.enabled\n',
+     '    su_ctx.mirror_to_log = lambda: not channels.telegram_answers(bot)\n',
+     '    su_ctx.mirror_to_log = lambda: channels.telegram_answers(bot)\n',
      'test_selfupdate_one_door.py'),
     ('C10 review: no hint for an older image the tag holds on a classic '
      'store',
@@ -21761,6 +21761,28 @@ GUARDED = [
      '                            and selfupdate.older_than_running(image)):\n',
      '                            and not selfupdate.older_than_running(image)):\n',
      'test_selfupdate_hint.py'),
+    ('C10 review 2: the Web button treats a switched-off Telegram as no '
+     'Telegram',
+     'app/web_ui.py',
+     '                if channels.telegram_answers(bot):\n',
+     '                if bot.enabled:\n',
+     'test_selfupdate_one_door.py'),
+    ('C10 review 2: telegram_answers knows the Connections switch',
+     'app/channels.py',
+     '    return bool(bot.enabled and getattr(\n'
+     '        bot.config, "channel_telegram_enabled", True))\n',
+     '    return bool(bot.enabled)\n',
+     'test_selfupdate_one_door.py'),
+    ('C10 review 2: a refusal is logged once where the log is mirrored',
+     'app/selfupdate.py',
+     '            if not _mirrored:\n',
+     '            if True:\n',
+     'test_selfupdate_one_door.py'),
+    ('C10 review 2: the refusal line names no chat command without a chat',
+     'app/selfupdate.py',
+     '    chat = config is None or channels.has_chat_command(config)\n',
+     '    chat = True\n',
+     'test_selfupdate_one_door.py'),
 
 ]
 
