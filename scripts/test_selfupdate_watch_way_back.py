@@ -383,6 +383,28 @@ r = start("ds", full=True, cs=lay(ds=(NEW_ID, True, US)),
           prep=[version_file("0.0.1", marker=True)])
 checks["other way: a start with no self-update watch open says it at once"] = (
     r["error"] is None and updated(r["told"]))
+# A reboot in the watch brings both up (the lent `always`): <n>_old ran
+# beside me. Its start could have rewritten the version file, and that
+# kept "updated" unsaid, for a first start that had said it already. My
+# first start in the watch says nothing now, so this start says it once
+# it has stayed up (live, Docker 29.10.2, 21.12.2026: nothing at all).
+r = start("ds", full=True,
+          cs=lay(ds=(NEW_ID, True, US), ds_old=(OLD_ID, True, "always")),
+          prep=[log_text(K.log), version_file("0.0.1", marker=True)])
+checks["a reboot in the watch, both up, the new one stays up: 'Docksentry "
+       "updated', once"] = (
+    r["error"] is None and sum(1 for m in r["told"] if updated([m])) == 1)
+r = start("ds", full=True,
+          cs=lay(ds=(NEW_ID, True, US, {"looping": True}),
+                 ds_old=(OLD_ID, True, "always")),
+          prep=[log_text(K.log), version_file("0.0.1", marker=True)])
+checks["…and not while it does not stay up"] = (
+    r["error"] is None and not updated(r["told"]))
+r = start("ds", full=True,
+          cs=lay(ds=(NEW_ID, True, US), ds_old=(OLD_ID, True, "always")),
+          prep=[version_file("0.0.1", marker=True)])
+checks["…other way: <n>_old up beside me with no watch open still keeps it "
+       "unsaid, as before"] = r["error"] is None and not updated(r["told"])
 
 
 # ── two restarts from outside are no verdict on the image ────────────

@@ -1263,7 +1263,12 @@ def main():
         # that first start got here: then it goes unsaid, and only the
         # start line names the new version. I can't tell those apart from
         # the file 2.x rewrote.
-        _old_ran = pair.get("old_ran")
+        # With the watch of me still open my first start said nothing
+        # (`watch_open`, below), so it is said here once I have stayed
+        # up: a reboot in the watch brings `<n>_old` up beside me on its
+        # lent `always`, and "updated" went unsaid altogether (live,
+        # Docker 29.10.2, 21.12.2026).
+        _old_ran = pair.get("old_ran") and not watch_open
         if _prev and _prev != VERSION and not rolled_back and not _old_ran:
             from whatsnew import summary as _whatsnew
             whatsnew_msg = _whatsnew(_prev, VERSION, t)
