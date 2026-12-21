@@ -382,6 +382,12 @@ r = start("ds", full=True,
 checks["…other way: a first start in this daemon life (count 0) after a "
        "power cut in the watch still says it"] = (
     r["error"] is None and hard_kill(r))
+r = start("ds", full=True,
+          cs=lay(ds=(NEW_ID, True, US, {"looping": True}),
+                 ds_old=(OLD_ID, False, "always")),
+          prep=[log_text(K.log), version_file(V)])
+checks["…at the start, not held for the watch: also where the version then "
+       "does not stay up"] = r["error"] is None and hard_kill(r)
 r = start("ds", full=True, cs=lay(ds=(NEW_ID, True, US, {"restarts": 1})),
           prep=[version_file(V)])
 checks["…and a death with no self-update watch open still says it"] = (

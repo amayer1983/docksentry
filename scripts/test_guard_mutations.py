@@ -22207,7 +22207,7 @@ GUARDED = [
      'test_selfupdate_watch_way_back.py'),
     ("'Docksentry updated' waits for the open watch of me to keep me",
      'app/main.py',
-     '    if watch_open and (whatsnew_msg or _version_due):\n',
+     '    if watch_open and (whatsnew_msg or _version_due or _kill_held):\n',
      '    if False:\n',
      'test_selfupdate_watch_way_back.py'),
     ("…a new start forgets what an earlier one in the same process kept",
@@ -22324,7 +22324,7 @@ GUARDED = [
      '            if False:\n'
      '                text += " " + t("pair_rename_unconfirmed",\n',
      'test_selfupdate_watch_way_back.py'),
-    ("…in every language",
+    ("…the rename sentence in every language",
      'app/lang/de.json',
      '  "pair_rename_unconfirmed": ',
      '  "pair_rename_unconfirmed_x": ',

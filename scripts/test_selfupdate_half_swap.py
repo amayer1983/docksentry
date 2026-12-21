@@ -459,10 +459,22 @@ checks["…a remove the daemon refuses: nothing renamed, nothing else touched"] 
     r["error"] is None and not r["daemon"].verbs("rename")
     and set(r["daemon"].c) == {"ds", "ds_old"})
 
-r = start("ds_old", full=True,
-          cs=lay(ds_old=(OLD_ID, True, "always"),
-                 ds=(NEW_ID, False, US, {"created": True, "up_after": 3})),
-          prep=[log_text(K["create"].log), row()])
+# The come-up wait is bounded by the clock as well as by its looks. On
+# the real clock this check went red under load (2 of 12 parallel runs,
+# on 11b2bd3 as well): the time ran out before the third look. The time
+# is driven here, one sleep at a time.
+_t = [0.0]
+_clock, _sleep = single_instance.CLOCK, single_instance.SLEEP
+single_instance.CLOCK = lambda: _t[0]
+single_instance.SLEEP = lambda s: _t.__setitem__(0, _t[0] + s)
+try:
+    r = start("ds_old", full=True,
+              cs=lay(ds_old=(OLD_ID, True, "always"),
+                     ds=(NEW_ID, False, US, {"created": True,
+                                             "up_after": 3})),
+              prep=[log_text(K["create"].log), row()])
+finally:
+    single_instance.CLOCK, single_instance.SLEEP = _clock, _sleep
 checks["…one the boot starts seconds later (Podman) is judged as always, "
        "not taken back as never started"] = (
     r["error"] is None and "ds" in r["daemon"].c
