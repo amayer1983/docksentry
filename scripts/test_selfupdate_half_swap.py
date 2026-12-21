@@ -3,7 +3,7 @@
 
 From the helper's `docker stop` of `<n>` until the new container runs,
 nothing brought Docksentry back when the helper died there (a reboot, the
-OOM killer): measured on Docker 29.10.2, Podman 4.9.4 and 5.8.9, only a
+OOM killer, which brings it back only at the next daemon start): measured on Docker 29.10.2, Podman 4.9.4 and 5.8.9, only a
 stopped `<n>_old` was left; with `unless-stopped` it stayed down after a
 reboot, with `always` it ran on as `<n>_old` and said only "started".
 Measured as well: `update --restart=unless-stopped` on a stopped container
@@ -19,7 +19,8 @@ helper died puts right what it left: the policy, the name, the history
 row, one sentence.
 
 The real script runs under `sh` against the stand-in `docker` of
-test_selfupdate_alive.py, killed (SIGKILL) at each step; the start after
+test_selfupdate_alive.py, killed (SIGKILL) at each step: before and after
+the stand-in's instant stop, never inside it; the start after
 it through the real `main.main()` with the daemon of
 test_selfupdate_one_instance.py stood in (only their definitions are run
 here, none of their checks).
@@ -119,6 +120,22 @@ checks["a start the daemon refuses: back, with the owner's policy"] = (
     back(o) and o.policies.get("ds") == US)
 checks["…the policy goes back after the old one is started again"] = safe(
     lambda: idx(o, lambda a: a[:1] == ["start"])[-1] < upd(o, US)[-1])
+# The policy goes back after the old container is RUNNING again, not after
+# it was asked to start: a start the daemon refuses leaves it stopped on the
+# `always` it was lent, which brings it back at the next daemon start
+# (`unless-stopped` on a stopped container does not).
+for _why, _refuse, _run in (
+        ("create refused", {"create": "bad flag", "start_old": 1}, "up"),
+        ("rename refused", {"rename": "refused", "start_old": 1}, "up"),
+        ("verdict against the new one", {"start_old": 1}, "crash")):
+    o = drive(_run, policy=US, own_id=OLD_ID, run_id=NEW_ID, refuse=_refuse)
+    checks[f"{_why}, and the old one's start refused: it stays stopped on "
+           "the `always` it was lent, the owner's policy is not put on a "
+           "stopped container"] = safe(
+        lambda: o.policies.get("ds") == "always"
+        and idx(o, lambda a: a[:1] == ["start"])[-1] > (
+            upd(o, US) or [-1])[-1]
+        and o.rc != 0)
 o = drive("up", policy=US, own_id=OLD_ID, run_id=NEW_ID,
           refuse={"rename": "Error response from daemon: rename"})
 checks["a rename the daemon refuses: started unchanged, with the owner's "
@@ -376,6 +393,64 @@ for podman in (False, True):
         len(cut_told(r)) == 1 and one_told(r) == 1)
     checks[f"…and the owner's policy ({tag})"] = (
         d.c.get("ds", {}).get("policy") == US)
+# C7 (should-fix batch): killed INSIDE `docker create`, after the daemon made
+# <n> and before the CLI wrote its id into the log. No id, no proof; <n>
+# exists, created and never started, and the prep line names me. It was the
+# one state nothing repaired: <n>_old ran on under that name with the lent
+# `always` and the generic sentence was said.
+_noid = K["create"].log
+_noid = "\n".join(ln for ln in _noid.splitlines()
+                  if ln.strip() != NEW_ID) + "\n"
+for podman in (False, True):
+    tag = "Podman" if podman else "Docker"
+    r = start("ds_old", full=True, podman=podman,
+              cs=lay(ds_old=(OLD_ID, True, "always"),
+                     ds=(NEW_ID, False, US, {"created": True})),
+              prep=[log_text(_noid), row()])
+    d = r["daemon"]
+    checks[f"killed inside the create, no id in the log ({tag}): the "
+           f"never-started <n> goes, <n>_old takes its name back"] = (
+        r["error"] is None and set(d.c) == {"ds"}
+        and d.c["ds"]["Id"] == OLD_ID and d.verbs("rm"))
+    checks[f"…with the owner's policy and one sentence ({tag})"] = (
+        d.c.get("ds", {}).get("policy") == US
+        and len(cut_told(r)) == 1 and one_told(r) == 1)
+    checks[f"…and the row says it did not happen ({tag})"] = (
+        "did not happen" in row_said(r))
+    checks[f"…the container was removed without -f ({tag})"] = (
+        all("-f" not in a for a in d.calls if a[:1] == ["rm"]))
+r = start("ds_old", full=True,
+          cs=lay(ds_old=(OLD_ID, True, "always"),
+                 ds=(NEW_ID, False, US, {"created": True,
+                                         "start_after_inspects": 3})),
+          prep=[log_text(_noid), row()])
+checks["…one the boot starts seconds later is not removed"] = (
+    r["error"] is None and "ds" in r["daemon"].c
+    and r["daemon"].c["ds"]["Id"] == NEW_ID and not r["daemon"].verbs("rm"))
+r = start("ds_old", full=True,
+          cs=lay(ds_old=(OLD_ID, True, "always"),
+                 ds=(NEW_ID, False, US, {"created": True})),
+          prep=[log_text(_noid.replace(PREP + " " + OLD_ID, PREP + " "
+                                       + "b" * 64)),
+                row("b" * 64)])
+checks["…without evidence that it is me (another id): nothing removed"] = (
+    r["error"] is None and not r["daemon"].verbs("rm")
+    and "ds" in r["daemon"].c and r["daemon"].c["ds"]["Id"] == NEW_ID)
+r = start("ds_old", full=True,
+          cs=lay(ds_old=(OLD_ID, True, "always"),
+                 ds=(NEW_ID, False, US, {"created": True}),
+                 ds_updater=(HELPER_ID, True, "no")),
+          prep=[log_text(_noid), row()])
+checks["…while the helper still runs: nothing removed"] = (
+    r["error"] is None and not r["daemon"].verbs("rm"))
+r = start("ds_old", full=True,
+          cs=lay(ds_old=(OLD_ID, True, "always"),
+                 ds=(NEW_ID, False, US, {"created": True})),
+          prep=[log_text(_noid), row()], refuse={"rm"})
+checks["…a remove the daemon refuses: nothing renamed, nothing else touched"] = (
+    r["error"] is None and not r["daemon"].verbs("rename")
+    and set(r["daemon"].c) == {"ds", "ds_old"})
+
 r = start("ds_old", full=True,
           cs=lay(ds_old=(OLD_ID, True, "always"),
                  ds=(NEW_ID, False, US, {"created": True, "up_after": 3})),

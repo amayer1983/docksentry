@@ -3039,9 +3039,13 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     (`HELPER_PREP_LINE`). Where that policy is `unless-stopped` the old
     container gets `always` before the stop: from the stop until the new
     container runs nothing else brings Docksentry back if the helper dies
-    there (a reboot, the OOM killer), and `unless-stopped` set on a
+    there (a reboot, a daemon restart), and `unless-stopped` set on a
     stopped container does nothing at the next daemon start, `always`
-    does (measured on Docker and Podman for the beta.3 plan). The owner's
+    does (measured on Docker and Podman for the beta.3 plan). That is
+    all it does: a helper killed after its stop WITHOUT a reboot or a
+    daemon restart (the OOM killer) leaves Docksentry down until the
+    daemon starts again; neither Docker nor Podman restarts a container
+    that was stopped by hand before then. The owner's
     policy goes back right after the new container has started, and on
     every way back after the old one is started again: a refused stop,
     a refused rename, a create or start that failed, a verdict against
@@ -3090,7 +3094,16 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
                 f"\"$(printf %s \"$pu\" | tr '\\n' ' ')\"")
     _arm = f"{_policy('always')}; " if _lend else ""
     _back = _policy(_pol) if _lend else ""
-    _then_back = f"; {_back}" if _back else ""
+    # After the old container's start: only when that start went through.
+    # A start the daemon refused leaves the old one stopped on the `always`
+    # it was lent, which brings it back at the next daemon start
+    # (measured for the beta.3 plan, `unless-stopped` does not); the owner's
+    # policy on a stopped container would be worth nothing. `{ ...; }`
+    # keeps the refusal line of `_policy` from running on a failed start.
+    _then_back = f" && {{ {_back}; }}" if _back else ""
+    # After the NEW container started (the `||` before it has exited on a
+    # failure): the owner's policy goes onto the old one.
+    _after_new = f"; {_back}" if _back else ""
     rollback = (
         f"docker rm -f {qname} 2>/dev/null; "
         f"docker rename {qname}_old {qname} 2>/dev/null; "
@@ -3144,7 +3157,7 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
         f"{_connect}"
         f"docker start {qname} >/dev/null || "
         f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}"
-        f"{_then_back}; }} && "
+        f"{_after_new}; }} && "
         f"{{ {alive_check}; }} && "
         f"docker rm {qname}_old"
     )

@@ -263,6 +263,12 @@ elif cmd == "start":
     if st.get("refuse", {}).get("start") and not old_gen:
         print(st["refuse"]["start"], file=sys.stderr)
         rc = 1
+    elif st.get("refuse", {}).get("start_old") and (
+            old_gen or st.get("refuse", {}).get("start_old") == "all"):
+        # The old container's own start refused (the way back that does
+        # not work): it stays stopped.
+        print("Error response from daemon: cannot start", file=sys.stderr)
+        rc = 1
     elif argv[-1] in cs:
         if st.get("kill_at_start") and not old_gen:
             # The helper is killed (reboot, daemon restart) after the

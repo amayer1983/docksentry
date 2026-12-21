@@ -350,6 +350,12 @@ class Daemon(container_backend.ContainerBackend):
 
     @staticmethod
     def _ins(name, c):
+        # A container the daemon starts after that many inspects (a boot
+        # that starts `<n>` seconds after `<n>_old`, C7).
+        if c.get("start_after_inspects"):
+            c["start_after_inspects"] -= 1
+            if not c["start_after_inspects"]:
+                c["running"] = True
         return {"Id": c["Id"], "Name": "/" + name,
                 # Top level, as Docker and Podman have it; 0 after every
                 # daemon start (measured for the beta.3 plan).
@@ -357,8 +363,16 @@ class Daemon(container_backend.ContainerBackend):
                 # The Podman CLI gives the image id bare, Docker's with
                 # `sha256:` (measured, Podman 4.9.3 and Docker 29.5.3).
                 "Image": ("" if c.get("bare") else "sha256:") + c["Id"],
-                "State": {"Running": c["running"],
-                          "Restarting": c.get("restarting", False)},
+                "State": dict(
+                    {"Running": c["running"],
+                     "Restarting": c.get("restarting", False)},
+                    # What `docker create` leaves (C7): created, and
+                    # Docker's zero time (Podman writes it with spaces).
+                    **({"Status": "created",
+                        "StartedAt": ("0001-01-01 00:00:00 +0000 UTC"
+                                      if c.get("bare") else
+                                      "0001-01-01T00:00:00Z")}
+                       if c.get("created") and not c["running"] else {})),
                 "HostConfig": {"RestartPolicy": {"Name": c["policy"]}},
                 "Mounts": ([] if c.get("source") is None else
                            [{"Type": "bind", "Source": c["source"],

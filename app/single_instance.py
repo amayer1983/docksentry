@@ -409,6 +409,15 @@ def _check(config, backend, inspect_self, clock):
             back = _half_swap_back(config, run, me, mine, base)
             if back:
                 return back
+        elif _never_started(other) and not selfupdate_proof_of(
+                config, other):
+            # A `<n>` that was created and never started, with no id in
+            # the helper's log: the helper died inside its `docker
+            # create`. The same evidence as for a missing `<n>`.
+            back = _half_swap_back(config, run, me, mine, base,
+                                   created=other)
+            if back:
+                return back
         running, restarting = _state(other)
         import selfupdate
         # Proof that a self-update's watch of this very `<n>` was cut
@@ -549,10 +558,28 @@ def _cut_short(config, run, me, mine):
         return {}
 
 
-def _half_swap_back(config, run, me, mine, base):
+def selfupdate_proof_of(config, other):
+    """Whether the helper log proves a cut-off watch of `other` (its id
+    is the one the log names)."""
+    import selfupdate
+    return selfupdate.same_container(selfupdate.cut_off_watch(config),
+                                     (other or {}).get("Id"))
+
+
+def _never_started(ins):
+    """True for a container that was created and never started (what
+    `docker create` leaves): `created`, and Docker's zero time (Podman
+    writes it with spaces) as its StartedAt."""
+    st = (ins or {}).get("State") or {}
+    return (str(st.get("Status") or "") in ("created", "configured")
+            and not st.get("Running") and not st.get("Restarting")
+            and str(st.get("StartedAt") or "").startswith("0001-01-01"))
+
+
+def _half_swap_back(config, run, me, mine, base, created=None):
     """I came up as `<n>_old` and the daemon says there is no `<n>`: the
     helper renamed me and died before the new container was there (a
-    reboot, the OOM killer; `<n>_old` had the `always` the helper lent
+    reboot or daemon restart; `<n>_old` had the `always` the helper lent
     it). Only with evidence that I am that very container: the helper's
     prep line names my own id, or the newest self-update row with my id
     is still open (`selfupdate.open_row_of`); and only where the daemon
@@ -560,6 +587,13 @@ def _half_swap_back(config, run, me, mine, base):
     without that evidence nothing is touched (None). With the evidence
     and no answer about the helper: nothing touched either, but
     `{"unknown": True}`, so the log and the row stay for the next start.
+
+    `created`: the inspect of a `<n>` that exists but was created and
+    never started (`_never_started`): the helper was killed inside its
+    `docker create`, after the daemon made the container and before the
+    id reached the log (no proof, which needs that id). It is removed
+    (without `-f`: the daemon refuses anything that runs) so the name is
+    free; a refusal or no answer touches nothing else.
 
     Then I take my name back (by my id), and where the prep line says my
     owner gave me `unless-stopped`, that goes back too (also when the
@@ -591,6 +625,42 @@ def _half_swap_back(config, run, me, mine, base):
             return None if helper else {"unknown": True}
         asked = selfupdate.marker_reply(config)
         said = by_line and selfupdate.swap_said(text)
+        if created is not None:
+            # At a boot a daemon may still start it (Podman, seconds
+            # later): it gets `COME_UP_SECONDS` to show it is no
+            # never-started one, in looks as well as seconds.
+            sleep = SLEEP or time.sleep
+            mono = CLOCK or time.monotonic
+            began = mono()
+            looks = 0
+            while (looks < selfupdate.COME_UP_SECONDS // 2 + 1
+                   and mono() - began < selfupdate.COME_UP_SECONDS):
+                sleep(2)
+                looks += 1
+                again = _inspect(run, base)
+                if not _never_started(again):
+                    print(f"Single-instance check: {base} is not a "
+                          f"never-started container any more — nothing "
+                          f"touched.")
+                    return None
+            gone = False
+            try:
+                r = run(["rm", created.get("Id") or base], timeout=30)
+                gone = getattr(r, "returncode", 1) == 0
+                if not gone:
+                    print(f"Single-instance check: the daemon would not "
+                          f"remove the never-started {base}: "
+                          f"{(getattr(r, 'stderr', '') or '').strip()[:200]}"
+                          f" — nothing touched.")
+            except Exception as e:                          # noqa: BLE001
+                print(f"Single-instance check: no answer to the removal of "
+                      f"the never-started {base} ({e}) — nothing touched.")
+                return {"unknown": True}
+            if not gone:
+                return None
+            print(f"Single-instance check: {base} was created and never "
+                  f"started, the helper's prep line names me — removed, I "
+                  f"take my name back.")
         try:
             r = run(["rename", my_id or mine, base], timeout=30)
             renamed = getattr(r, "returncode", 1) == 0
