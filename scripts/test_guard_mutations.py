@@ -18813,8 +18813,8 @@ GUARDED = [
      'test_selfupdate_one_instance.py'),
     ('F15: …once, not again when a stop leaves it for the next start',
      'app/single_instance.py',
-     '    if not result.get("rolled_back"):\n        _take_policy(run, now, other, my_id)\n',
-     '    _take_policy(run, now, other, my_id)\n',
+     '    if not result.get("rolled_back"):\n        # The note comes first',
+     '    if True:\n        # The note comes first',
      'test_selfupdate_one_instance.py'),
     # Review of d68d37b: a take-back whose remove is refused or gets no
     # answer, with no stop in it, leaves <n>_old running, and it gets
@@ -22127,6 +22127,33 @@ GUARDED = [
      '                     if channels.has_chat_command(self.config) else\n                     "the Web UI button takes it now."))',
      '                     if True else\n                     "the Web UI button takes it now."))',
      'test_selfupdate_window.py'),
+    ("the refused take-back's sentence without the restart-policy advice still says to start the old version after the rename",
+     'app/lang/en.json',
+     '(its image stays), then rename `{old}` to `{name}`. If `{old}` is stopped by then, start it with `docker start {name}` after the rename.",',
+     '(its image stays), then rename `{old}` to `{name}`.",',
+     'test_selfupdate_one_instance.py'),
+
+    ("the unanswered take-back's sentence without the restart-policy advice still says to start the old version after the rename",
+     'app/lang/en.json',
+     '(its image stays); then rename `{old}` to `{name}`. If `{old}` is stopped by then, start it with `docker start {name}` after the rename.",',
+     '(its image stays); then rename `{old}` to `{name}`.",',
+     'test_selfupdate_one_instance.py'),
+    ('a stop in a remove nobody could answer about leaves a note that says the policy was refused',
+     'app/single_instance.py',
+     '        if not _take_policy(run, now, other, my_id):\n            result["policy_refused"] = True\n',
+     '        if not _take_policy(run, now, other, my_id):\n            pass\n',
+     'test_selfupdate_one_instance.py'),
+
+    ('the note of a stop in a remove is written again with the refused policy',
+     'app/single_instance.py',
+     '            if written:\n                try:\n                    atomic_write_json(note_path(config), note)\n',
+     '            if False:\n                try:\n                    atomic_write_json(note_path(config), note)\n',
+     'test_selfupdate_one_instance.py'),
+    ('a take-back whose note before the remove cannot be written goes on as before',
+     'app/single_instance.py',
+     '    except Exception as e:                                  # noqa: BLE001\n        print(f"Could not leave a note of the take-back before the remove "\n',
+     '    except ZeroDivisionError as e:                          # noqa: BLE001\n        print(f"Could not leave a note of the take-back before the remove "\n',
+     'test_selfupdate_one_instance.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

@@ -3109,6 +3109,48 @@ r = start("ds_old", sibling=True, sibling_looping=True,
 checks["C11: a remove with no answer and no answer about ds either keeps "
        "ds's own policy (I may be the only Docksentry)"] = (
     r["error"] is None and _pol_is(r, "always"))
+# The note before the remove cannot be written (here: something that is
+# no file sits at its path): the take-back goes on as before, with one log
+# line, and still ends in the take-back sentence.
+def _no_pending_file(data):
+    os.mkdir(os.path.join(data, PENDING))
+
+
+PENDING = single_instance.PENDING_NAME
+r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+          prep=(cut_log(), _no_pending_file))
+checks["C11: a note before the remove that cannot be written: the "
+       "take-back goes on and is said"] = (
+    r["error"] is None and took_back(r)
+    and any(_ROLLED in m for m in r["told"]))
+checks["C11: …with a log line that says it could not be left"] = (
+    "Could not leave a note of the take-back before the remove" in r["out"])
+
+# Item 2 on the stop path: a stop in a remove nobody could answer about
+# writes the note first and hands over the policy second. Where the
+# runtime refuses it (Podman 4.9) the note carries that, so the NEXT start
+# does not give the `docker update` advice either.
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"silent:rm", "dark:rm", "update"}, term_on="rm",
+          my_policy="no", prep=cut_log())
+_pn = r["note"]
+checks["C11: a stop in a remove nobody can answer about, the policy "
+       "refused: the note says so"] = (
+    r["exit"] == 0 and safe(
+        lambda: _pn["rolled_back"]["policy_refused"] is True
+        and _pn["rolled_back"]["take_back_refused"] is True))
+r = start("ds_old", sibling=False, full=True,
+          prep=(no_marker, cut_log(), _note_as(_pn)))
+checks["C11: …and the start that reads that note leaves the advice out"] = (
+    r["error"] is None and any(_NOPOL_NOANS in m for m in r["told"])
+    and not any("update --restart" in m for m in r["told"]))
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"silent:rm", "dark:rm"}, term_on="rm",
+          my_policy="no", prep=cut_log())
+checks["C11, other way: the policy went through: the note does not say "
+       "it was refused"] = (r["exit"] == 0 and safe(
+    lambda: not r["note"]["rolled_back"].get("policy_refused")))
+
 # A take-back that went through still hands over ds's own policy.
 r = start("ds_old", sibling=True, sibling_looping=True,
           sibling_policy="unless-stopped", my_policy="no", prep=cut_log())
@@ -3156,6 +3198,11 @@ for _lang in LANGS:
                                                "{new}"))
             and "docker update" not in _t and "`no`" not in _t
             and (_lang == "en" or _t != _cj["en"].get(_k + "_nopolicy")))
+        # What the advice about the policy took with it must not be more
+        # than that: a stopped `{old}` still needs its start after the
+        # rename (should-fix batch).
+        checks[f"C11 {_lang}: {_k}_nopolicy still says to start {{old}} "
+               f"after the rename"] = "docker start {name}" in _t
 
 # 3 — a new result removes an older note: nothing is said twice.
 def _stale_note(data):

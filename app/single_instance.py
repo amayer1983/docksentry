@@ -91,8 +91,12 @@ So the start looks at its own pair first, before anything else runs:
   is still there, nothing happened and it goes; no answer about `<n>`,
   it stays for the next start; `<n>` is gone, the take-back is finished
   once, the rename first where I still run as `<n>_old`. A remove the
-  daemon refused leaves `<n>_old` on `unless-stopped`, not `always`
-  (both would come back at a reboot), where `<n>` is known to be there.
+  daemon refused leaves `<n>_old` on `unless-stopped`, not `always`,
+  where `<n>` is known to be there: stopped by hand it then stays
+  stopped, where `always` brings it back at the next daemon start. With
+  both running at a reboot either policy brings both up; the gain is only
+  for the one that was stopped on purpose (measured for the beta.3 plan:
+  a container `docker stop` stopped).
 
 Only the own pair on the local daemon, and only when the other one
 keeps its data where I keep mine (the same mount under `DATA_DIR`): a
@@ -1581,16 +1585,29 @@ def _left_for_next_start(config, run, now, other, result, my_id=None):
         note["or_name"] = result.get("name")
         start_it = (f"`docker start {result.get('name')}` (or "
                     f"`docker start {now}`, if the rename did not happen)")
+    written = False
     try:
         from container_store import atomic_write_json
         atomic_write_json(note_path(config), note)
+        written = True
         print(f"Single-instance check: the take-back is left for my next "
               f"start to say; {start_it} starts it.")
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not leave the take-back for the next start "
               f"(non-fatal): {e}")
     if not result.get("rolled_back"):
-        _take_policy(run, now, other, my_id)
+        # The note comes first (a kill may follow at any moment); where
+        # the runtime refuses the policy the note is written again with
+        # that, so the next start's sentence leaves the advice about a
+        # policy out, as the one said at once does (Podman 4.9).
+        if not _take_policy(run, now, other, my_id):
+            result["policy_refused"] = True
+            if written:
+                try:
+                    atomic_write_json(note_path(config), note)
+                except Exception as e:                      # noqa: BLE001
+                    print(f"Could not update the note about the refused "
+                          f"restart policy (non-fatal): {e}")
 
 
 def _take_policy(run, now, other, my_id=None, still_there=False):
@@ -1599,9 +1616,11 @@ def _take_policy(run, now, other, my_id=None, still_there=False):
     went through or there was nothing to do, False when the daemon
     refused or did not answer (the sentence then leaves the advice about
     the policy out). `still_there`: `<n>` is known to be there and runs
-    beside me, so an `always` becomes `unless-stopped` (it brings me
-    back at a reboot, as `always` does, and never beside a `<n>` that
-    stays). Never raises."""
+    beside me, so an `always` becomes `unless-stopped`: I come back at a
+    reboot while I run, as with `always`; the difference is only a stop
+    by hand, which `unless-stopped` respects and `always` undoes at the
+    next daemon start (not a protection against both coming up at a
+    reboot). Never raises."""
     pol = (((other or {}).get("HostConfig") or {}).get("RestartPolicy")
            or {})
     name = str(pol.get("Name") or "")
