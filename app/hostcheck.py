@@ -459,10 +459,11 @@ def preflight(endpoint, backend, hint=None, probe_tls=None):
         out.append(("no_containers", {}))
         return out
 
-    # More than one candidate, because `ps -aq` lists the NEWEST first
-    # and that is exactly the one most likely to be gone a moment later:
-    # a `--rm` backup job or CI runner that finished between the two
-    # calls. Judging the host on `ids[0]` alone turned that into "a
+    # More than one candidate, because any one of them can be gone a
+    # moment later: a `--rm` backup job or CI runner that finished between
+    # the two calls. Which end of the list is the newest depends on the
+    # engine (measured on Podman 4.9.4 and 5.8.9: the oldest first), and
+    # the loop does not rely on either; it asks the first three. Judging the host on `ids[0]` alone turned that into "a
     # container cannot be inspected — a socket proxy that allows listing
     # but not inspecting looks healthy and cannot be updated from", for
     # a host whose rights were fine. Measured: three containers, the

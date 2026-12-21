@@ -1526,6 +1526,41 @@ checks["…and one whose prune breaks stays in the log, as in 2.x"] = (
     w.pruned == ["broke"] and len(_s19c.bot.broadcast.said) == 1
     and "read-only file system" in _log19c.getvalue())
 
+# ═════ 20. a hold ended by another thread than the one that took it ═════
+# The pass takes the hold on one thread and the end of the pass can come
+# on another (the deferred check after a restart walks the hosts on a
+# thread of its own). Then the oldest holder goes, not nobody: left in the
+# list it would make `_cleanup_must_wait` think that thread still holds
+# the drain for ever. Nothing held `holders.pop(0)` before (found by
+# mutation in the beta.3 audit: every other check stayed green).
+eng, w, reg, cfg, clk = build()
+_ids20 = []
+_stay20 = threading.Event()
+_took20 = threading.Semaphore(0)
+
+
+def _take20():
+    eng.hold_drain()
+    _ids20.append(threading.get_ident())
+    _took20.release()
+    _stay20.wait(30)        # alive: a finished thread's id is handed out again
+
+
+_th20 = [threading.Thread(target=_take20) for _ in range(2)]
+for _t in _th20:
+    _t.start()
+    _took20.acquire(timeout=30)
+quiet(eng.let_drain_go)                 # this thread took none
+checks["a hold ended on another thread drops the oldest holder, not none"] = (
+    len(set(_ids20)) == 2 and eng._drain_holds == 1
+    and eng._drain_holders == [_ids20[1]])
+quiet(eng.let_drain_go)
+checks["…and the last end leaves no holder"] = (
+    eng._drain_holds == 0 and eng._drain_holders == [])
+_stay20.set()
+for _t in _th20:
+    _t.join()
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}", file=_OUT)
