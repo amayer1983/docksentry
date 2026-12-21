@@ -641,7 +641,7 @@ def _auto_tick(d, build_raises=False):
     scheduler.time = types.SimpleNamespace(
         sleep=_sleep, monotonic=time.monotonic, time=time.time)
     scheduler.datetime = _Minute
-    selfupdate.older_than_running = lambda img: None
+    selfupdate.older_than_running = lambda img: ""
     selfupdate.HELPER_WAIT = 0
     out = io.StringIO()
     try:
