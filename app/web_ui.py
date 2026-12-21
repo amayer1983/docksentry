@@ -9208,37 +9208,33 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             try:
                 # One door, whether Telegram is on or not: the button
                 # and /selfupdate both go through `selfupdate.start` in
-                # the one shared context (it queues behind a running
-                # batch, never goes backwards by accident, takes an
-                # image a rollback left out and ignores
-                # MIN_IMAGE_AGE_DAYS). Before, a press with Telegram off
-                # ran the automatic check, which differs in all four.
+                # the one shared context. What changed for a press with
+                # Telegram off: it queues behind a running batch (the
+                # automatic check it ran before dropped it) and answers
+                # in the log. The backwards guard and the refused image
+                # were already the same there.
                 import selfupdate
                 if bot.enabled:
                     bot._handle_selfupdate()
                 else:
                     # No Telegram to answer in: the answers go to the
-                    # channels that are on, and to the log. On an install
-                    # without any chat channel the log is all there is
-                    # (#43, @LeeNX pressed this button and got silence).
+                    # channels that are on, and the shared context
+                    # prints them to the log as well (`mirror_to_log`,
+                    # main.py) — also when the press was queued and the
+                    # self-update runs later. On an install without any
+                    # chat channel the log is all there is (#43,
+                    # @LeeNX pressed this button and got silence).
                     ctx = bot._selfupdate_ctx()
-                    say = getattr(ctx, "tell", None) or bot.broadcast.tell
+                    if hasattr(ctx, "mirror_to_log"):
+                        selfupdate.start(ctx, None)
+                    else:
+                        say = (getattr(ctx, "tell", None)
+                               or bot.broadcast.tell)
 
-                    def answer(text, **kw):
-                        print(f"Web UI selfupdate: {text}")
-                        say(text)
-
-                    def announce(text, skip=()):
-                        print(f"Web UI selfupdate: {text}")
-                        say(text, skip=skip)
-                    if hasattr(ctx, "_say"):
-                        # What the swap announces to everybody is in the
-                        # log as well: where no channel is on, the log
-                        # is all there is.
-                        import copy
-                        ctx = copy.copy(ctx)
-                        ctx._say = announce
-                    selfupdate.start(ctx, None, reply=answer)
+                        def answer(text, **kw):
+                            print(f"Web UI selfupdate: {text}")
+                            say(text)
+                        selfupdate.start(ctx, None, reply=answer)
             except Exception as e:
                 # Was `notifier.send_message` alone, so the plugins heard
                 # that the self-update had failed and Telegram did not —

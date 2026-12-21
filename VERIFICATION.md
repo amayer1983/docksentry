@@ -12,14 +12,14 @@ How Docksentry v3.0.0-beta.2 is checked, and what each check actually asserts.
 | Area | Procedures | Checks | |
 |---|---:|---:|---|
 | Registry & update detection | 34 | 1036 | `██████████████████████` |
-| Self-update | 28 | 1728 | `██████████████████████` |
+| Self-update | 28 | 1733 | `██████████████████████` |
 | Containers & recreate | 14 | 288 | `██████████████████████` |
 | Monitoring & events | 7 | 203 | `██████████████████████` |
 | Multi-host | 14 | 554 | `████████████████████░░` |
 | Notifications | 21 | 1991 | `██████████████████████` |
 | Web interface | 10 | 340 | `██████████████████████` |
-| Other | 209 | 19082 | `██████████████████████` |
-| **Total** | **337** | **25222** | |
+| Other | 209 | 19083 | `██████████████████████` |
+| **Total** | **337** | **25228** | |
 
 ## Not in the automated run
 
@@ -1767,12 +1767,14 @@ A helper that dies half-way no longer leaves Docksentry down for good (C7).
 
 </details>
 
-<details><summary>✅ <b>selfupdate hint</b> — 15 checks</summary>
+<details><summary>✅ <b>selfupdate hint</b> — 17 checks</summary>
 
 The /check hint "a newer Docksentry exists" compares what RUNS (C10).
 
 - a held pull (classic store): the running digest is not the registry's, the hint stays
 - …and when the running image IS the registry's, no hint
+- …classic store, the tag holds an OLDER version than the running one: no hint (the press would refuse it), as on containerd
+- …classic store, the tag holds an image without a version label: the hint stays
 - a held pull (containerd store: no digests of the running image): the tag names another, newer image, the hint stays
 - …the tag holds an OLDER version than the running one: no hint
 - …the tag holds an image without a version label: the hint stays
@@ -2042,7 +2044,7 @@ After a self-update Docksentry hangs in all its networks again (C6).
 
 </details>
 
-<details><summary>✅ <b>selfupdate one door</b> — 74 checks</summary>
+<details><summary>✅ <b>selfupdate one door</b> — 77 checks</summary>
 
 /selfupdate and the Web UI button are one door, and never go backwards by accident (beta.3, C10).
 
@@ -2084,6 +2086,9 @@ After a self-update Docksentry hangs in all its networks again (C6).
 - discord: a press while updates run is queued, not lost
 - web, telegram on: a press while updates run is queued, not lost
 - web, telegram off: a press while updates run is queued, not lost
+- web, telegram off, queued: 'queued' is in the log
+- web, telegram off, queued: the run after the hand-over is in the log (starting, checking, the verdict)
+- main.py: the shared self-update context prints where Telegram is off
 - web, telegram off: the answers are printed to the log
 - web, telegram off: …and went to the channels that are on
 - web, telegram off: the 'not backwards' answer is in the log too
@@ -10559,7 +10564,7 @@ The three group rules nothing was holding.
 
 </details>
 
-<details><summary>✅ <b>guard mutations</b> — 3542 checks</summary>
+<details><summary>✅ <b>guard mutations</b> — 3543 checks</summary>
 
 Does the suite actually hold the promises, or only run near them?
 
@@ -14074,9 +14079,6 @@ Does the suite actually hold the promises, or only run near them?
 - C9: the settle watch keeps a pair whose new version is unhealthy after an old one that was starting
 - C9: …and stays_up lets that flag end the watch as up
 - C10: the Web UI button goes through selfupdate.start, Telegram on or off
-- C10: …and with Telegram off its answers are printed to the log
-- C10: …and with Telegram off its answers reach the channels that are on
-- C10: …and what the swap announces to everybody is in the log as well
 - C10: a press never goes backwards on its own: the older image is refused
 - C10: …asked for by a version or previous it goes back
 - C10: latest and stable are not versions
@@ -14103,6 +14105,10 @@ Does the suite actually hold the promises, or only run near them?
 - C10: …a new version after its own beta is no step back
 - C10: the German refusal still names the way back
 - C10: the Japanese step-back sentence still names both versions
+- C10 review: the queued self-update (Web, Telegram off) is printed to the log after the hand-over
+- C10 review: …and what it answers
+- C10 review: main.py switches the log copy on where Telegram is off
+- C10 review: no hint for an older image the tag holds on a classic store
 - the unguarded list is still 0 long, not longer
 - a change no check can see comes back green
 

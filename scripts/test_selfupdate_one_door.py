@@ -174,6 +174,7 @@ def door(name, target=None, config=None):
             tell=lambda text, skip=(): events.append(text)),
         t=lambda k, **kw: EN(k, **kw))
     fake_bot._selfupdate_ctx = lambda: ctx
+    ctx.mirror_to_log = lambda: not fake_bot.enabled    # as main.py wires it
     fake_bot._handle_selfupdate = (
         lambda target=None, reply_to=None:
         telegram_bot.TelegramBot._handle_selfupdate(
@@ -300,6 +301,7 @@ for _d in DOORS:
         broadcast=types.SimpleNamespace(
             tell=lambda text, skip=(): _ev.append(text)))
     _bot._selfupdate_ctx = lambda: _ctx
+    _ctx.mirror_to_log = lambda: not _bot.enabled       # as main.py wires it
     _bot._handle_selfupdate = (
         lambda target=None, reply_to=None:
         telegram_bot.TelegramBot._handle_selfupdate(_bot, target,
@@ -320,6 +322,41 @@ for _d in DOORS:
         not _err and _engine._queued_selfupdate is not None
         and not any(c[:2] == ["docker", "pull"] for c in _calls)
         and any(say("selfupdate_queued") in t for t in _ev))
+
+# Web, Telegram off, pressed while updates run: after the hand-over the
+# answers of the queued run are in the log too (the queue keeps only the
+# target; the run happens in the shared context, long after the press).
+_cfg_q = _cfg()
+_engine_q = Engine()
+_ev_q = []
+_ctx_q = selfupdate.Context(_engine_q, _cfg_q,
+                            lambda text, skip=(): _ev_q.append(text))
+_engine_q.selfupdate_ctx = _ctx_q
+_bot_q = types.SimpleNamespace(
+    enabled=False, config=_cfg_q, send_message=lambda text, **kw: None,
+    broadcast=types.SimpleNamespace(
+        tell=lambda text, skip=(): _ev_q.append(text)))
+_bot_q._selfupdate_ctx = lambda: _ctx_q
+_ctx_q.mirror_to_log = lambda: not _bot_q.enabled       # as main.py wires it
+_engine_q._update_lock.acquire()
+_out_q = io.StringIO()
+PULLED["id"] = RUNNING_ID
+with world() as (_calls_q, _sw_q), contextlib.redirect_stdout(_out_q):
+    _web_press(_bot_q)
+    _engine_q._update_lock.release()
+    selfupdate.run_queued(_engine_q.selfupdate_ctx)
+_log_q = _out_q.getvalue()
+checks["web, telegram off, queued: 'queued' is in the log"] = (
+    say("selfupdate_queued") in _log_q)
+checks["web, telegram off, queued: the run after the hand-over is in the "
+       "log (starting, checking, the verdict)"] = (
+    say("selfupdate_dequeued") in _log_q
+    and say("selfupdate_checking") in _log_q
+    and say("selfupdate_up_to_date") in _log_q)
+_main_src = open(os.path.join(APP, "main.py"), encoding="utf-8").read()
+checks["main.py: the shared self-update context prints where Telegram is off"] = (
+    "su_ctx.mirror_to_log = lambda: not bot.enabled" in _main_src)
+newer()
 
 # Web, Telegram off: every answer is in the log, and reached the channels
 newer()

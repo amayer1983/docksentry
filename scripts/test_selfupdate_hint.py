@@ -82,6 +82,14 @@ checks["a held pull (classic store): the running digest is not the "
     {RUN: [repo + D_OLD], IMAGE: [repo + D_NEW]}, NEW, D_NEW) is True
 checks["…and when the running image IS the registry's, no hint"] = hint(
     {RUN: [repo + D_NEW], IMAGE: [repo + D_NEW]}, RUN, D_NEW) is False
+checks["…classic store, the tag holds an OLDER version than the running "
+       "one: no hint (the press would refuse it), as on containerd"] = (
+    hint({RUN: [repo + D_OLD], IMAGE: [repo + D_NEW]}, NEW, D_NEW,
+         label="2.19.4") is False)
+checks["…classic store, the tag holds an image without a version label: "
+       "the hint stays"] = hint(
+    {RUN: [repo + D_OLD], IMAGE: [repo + D_NEW]}, NEW, D_NEW,
+    label="") is True
 # containerd store: the old image has no digests once the tag moved.
 checks["a held pull (containerd store: no digests of the running image): "
        "the tag names another, newer image, the hint stays"] = hint(

@@ -2149,7 +2149,26 @@ class UpdateChecker:
             remote_digest = self._get_remote_digest(registry, repository, tag)
             if not remote_digest:
                 return False
-            return remote_digest not in local_digests
+            if remote_digest in local_digests:
+                return False
+            # The registry's image is not the running one. When it is the
+            # one the tag already holds locally (a pull moved the tag) and
+            # that is an OLDER version, the press would refuse it as "not
+            # backwards": no hint then, as on the containerd store above.
+            # Any doubt keeps the hint.
+            try:
+                import selfupdate
+                if remote_digest in self._get_local_digests(image):
+                    r = self.backend.run(
+                        ["image", "inspect", "--format", "{{.Id}}", image])
+                    if (r.returncode == 0
+                            and selfupdate.canon_image_id(r.stdout.strip())
+                            != selfupdate.canon_image_id(running)
+                            and selfupdate.older_than_running(image)):
+                        return False
+            except Exception:
+                pass
+            return True
         except Exception:
             return False
 

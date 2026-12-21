@@ -124,6 +124,20 @@ class Context:
         #: the asker; an event belongs to everyone.
         self._reply = reply or say
         self.log = log
+        #: Asked before every answer and event: true where the log is all
+        #: there is to read them in (no Telegram), so they are printed as
+        #: well. main.py sets it on the one shared context; without it
+        #: nothing is printed. It lives here, not in the front end, because
+        #: a self-update that queued behind a batch runs later in this
+        #: shared context, long after the press that asked for it (#43).
+        self.mirror_to_log = None
+
+    def _mirror(self, text):
+        try:
+            if self.mirror_to_log and self.mirror_to_log():
+                print(f"Self-update: {text}")
+        except Exception:                                   # noqa: BLE001
+            pass
 
     @property
     def t(self):
@@ -133,12 +147,14 @@ class Context:
     def send_message(self, text, **kw):
         """Answer the person who started this. `kw` is swallowed: a
         keyboard is Telegram's alone and nothing in here sends one."""
+        self._mirror(text)
         self._reply(text)
 
     def tell(self, text, skip=()):
         """An event everyone watching should see, whoever started it —
         minus any channel in `skip`, for the one case where the event
         itself is the thing being kept private (#63)."""
+        self._mirror(text)
         self._say(text, skip=skip)
 
     def with_reply(self, reply):

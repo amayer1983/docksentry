@@ -341,6 +341,10 @@ def main():
     # gives a /selfupdate started from Discord anything to say past
     # "started" — twelve of its thirteen reports were Telegram-only.
     su_ctx = selfupdate.Context(engine, config, broadcast.tell)
+    # Where Telegram is off the log may be all there is: every answer and
+    # event of a self-update is printed as well, also one that queued
+    # behind a batch and runs in this context later.
+    su_ctx.mirror_to_log = lambda: not bot.enabled
     bot.selfupdate_ctx = su_ctx
     # The engine's queue drain hands a self-update that queued behind
     # one of its entries on through the same context (Q13).

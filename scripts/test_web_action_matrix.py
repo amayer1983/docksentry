@@ -249,6 +249,7 @@ class Row:
         bot.broadcast = seam
         engine.broadcast = seam
         bot.selfupdate_ctx = selfupdate.Context(engine, cfg, seam.tell)
+        bot.selfupdate_ctx.mirror_to_log = lambda: not bot.enabled  # main.py
         self.bot, self.engine = bot, engine
         checker = registry.local.checker
         self.handler = web_ui.create_handler(
@@ -3176,7 +3177,7 @@ EXPECTED = {
     ('headless', 'update: hands over a queued self-update'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
-                'out': ['<log> Web UI selfupdate: ⏳ Container updates in progress — '
+                'out': ['<log> Self-update: ⏳ Container updates in progress — '
                         'self-update queued, it will start automatically once they '
                         'finish.',
                         '<webhook ok> {"event": "message", "text": "⏳ Container updates in '
@@ -3192,6 +3193,8 @@ EXPECTED = {
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}',
+                        '<log> Self-update: 🚀 Container updates finished — starting the '
+                        'queued self-update...',
                         '<webhook ok> {"event": "message", "text": "🚀 Container updates '
                         'finished — starting the queued self-update..."}'],
                 'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
@@ -6432,7 +6435,7 @@ EXPECTED = {
     ('headless', 'selfupdate: lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
-                'out': ['<log> Web UI selfupdate: ⏳ Container updates in progress — '
+                'out': ['<log> Self-update: ⏳ Container updates in progress — '
                         'self-update queued, it will start automatically once they '
                         'finish.',
                         '<webhook ok> {"event": "message", "text": "⏳ Container updates in '
