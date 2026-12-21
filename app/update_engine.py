@@ -1587,9 +1587,11 @@ class UpdateEngine:
             # it looks at the queue: up to date it comes back and the
             # queue runs, a restart is named below. Once only — a hand-over
             # that leaves it waiting (no context to start it from) falls
-            # through to the drop. Without this the queue was dropped
-            # "because a self-update restarts first" and that self-update
-            # stayed queued (Q13 review, measured).
+            # through to the queue, which runs: the drop below says
+            # "restarts" only where a swap is under way or this process is
+            # being stopped (C8). Without this hand-over the queue was
+            # dropped "because a self-update restarts first" and that
+            # self-update stayed queued (Q13 review, measured).
             if (self._queued_selfupdate
                     and not getattr(self, "_swap_in_flight", False)):
                 if not handed_on:

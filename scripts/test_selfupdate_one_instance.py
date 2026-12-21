@@ -1353,6 +1353,29 @@ def rows(*r, health="none", **kw):
     return up, why, life
 
 
+
+
+class _UnhealthyEarly(Rows):
+    """`unhealthy` from 6 s, dead from 20 s (a compose-overridden short
+    check, a version that does not last the half minute)."""
+
+    def run(self, args, timeout=None, **kw):
+        self.health = "unhealthy" if self.t >= 6 else "starting"
+        return super().run(args, timeout=timeout, **kw)
+
+
+_ue = _UnhealthyEarly([(0, "running", 0, 0), (20, "exited", 0, 0)])
+_up, _why = selfupdate.stays_up(_ue.run, "ds", clock=_ue.clock,
+                                sleep=_ue.sleep, unhealthy_ok=True)
+checks["C9: unhealthy_ok, unhealthy at 6 s and dead at 20 s: not up (the "
+       "half minute decides, not the first verdict)"] = (
+    _up is False and _why == "exited")
+_ue = _UnhealthyEarly([(0, "running", 0, 0)])
+_up, _why = selfupdate.stays_up(_ue.run, "ds", clock=_ue.clock,
+                                sleep=_ue.sleep, unhealthy_ok=True)
+checks["C9: …one that lasts it is kept, not before the window is over"] = (
+    _up is True and _ue.t >= selfupdate.ALIVE_SECONDS)
+
 _c = getattr(selfupdate, "COME_UP_SECONDS", 0)
 _up, _why, _l = rows((0, "running", 0, 0), (9, "running", 0, 9))
 checks["C3: one restart from outside at +9 s (new StartedAt, count 0) "

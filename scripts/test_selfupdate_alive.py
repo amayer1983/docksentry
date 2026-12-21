@@ -103,6 +103,11 @@ def view(c):
         health = "unhealthy" if now >= t0 + 6 else "starting"
     elif p == "hc_starting":
         health = "starting"
+    elif p == "unh_die20":
+        # A compose-overridden short check that says unhealthy at 6 s and
+        # a version that dies at 20 s, inside the half minute.
+        running = now < t0 + 20
+        health = "unhealthy" if now >= t0 + 6 else "starting"
     elif p == "die45":
         # C9: runs on through the half minute and dies at 45 s, its
         # healthcheck still `starting` until then.
@@ -680,8 +685,16 @@ checks["C9: the old one still starting, the new one says unhealthy: kept, "
     kept(su) and su.rc == 0 and su.note is None
     and "did not stay up" not in su.log
     and selfupdate.HELPER_KEPT_LINE in su.log)
-checks["C9: …at its first verdict, not after the half minute"] = (
-    su.rm_old_after is not None and 6 <= su.rm_old_after < 30)
+checks["C9: …not before the half minute is over (a death inside it still "
+       "rolls back)"] = (
+    su.rm_old_after is not None
+    and selfupdate.ALIVE_SECONDS <= su.rm_old_after
+    < selfupdate.ALIVE_SECONDS + 10)
+sud = drive("unh_die20", old="old_starting")
+checks["C9: …unhealthy at 6 s and dead at 20 s: rolled back (exited)"] = (
+    back(sud) and (sud.note or {}).get("reason") == "exited")
+sud2 = drive("unh_die20", old="old_healthy")
+checks["C9: …as for a healthy old one (control)"] = back(sud2)
 ss = drive("hc_starting", old="old_starting")
 checks["C9: the old one still starting, a check that never passes: kept "
        "after the wait sized from the image (280 s for ours), no note"] = (

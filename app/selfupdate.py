@@ -1174,9 +1174,13 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     # The helper may be slow rather than broken (a pull of docker:cli
     # behind a slow link, a busy daemon): as long as the daemon says it
     # runs the lock stays with this swap and it is asked again, for at
-    # most HELPER_HOLD_MAX seconds in all. Not for the life of the
-    # process: updates must never hang on a stuck helper.
+    # most HELPER_HOLD_MAX seconds in all (on the clock: every question
+    # may take its own 10 s timeout and still answer, and counting only
+    # the sleeps let a slow daemon hold the lock for a good deal longer).
+    # Not for the life of the process: updates must never hang on a stuck
+    # helper.
     waited = HELPER_WAIT
+    began = _monotonic() - HELPER_WAIT
     running = helper_running(own_name)
     while running is True and waited < HELPER_HOLD_MAX:
         if waited == HELPER_WAIT:
@@ -1188,6 +1192,8 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
         if _being_stopped():
             return
         running = helper_running(own_name)
+        # What really passed, a slow answer included.
+        waited = max(waited, int(_monotonic() - began))
     if running is not False:
         # Still running at the cap, or the daemon gives no answer: what
         # it does is not known, so nothing is taken back (marker and
@@ -1204,6 +1210,12 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     _policy_back_unstopped(ctx, config, own_name)
     _not_happened(ctx, ctx.t("selfupdate_not_stopped", seconds=waited),
                   reply_to, own=own_name, started=True)
+
+
+def _monotonic():
+    """`time.monotonic`, behind a name a check can drive."""
+    import time as _time
+    return _time.monotonic()
 
 
 #: How long `swap` waits for the helper to stop this process.
@@ -1270,7 +1282,8 @@ def _not_settled(ctx, seconds, reply_to=None):
         return
     ctx._swap_in_flight = False
     _say_everywhere(ctx, ctx.t("selfupdate_helper_unsettled",
-                               minutes=f"{seconds / 60:g}"), reply_to)
+                               minutes=f"{round(seconds / 60, 1):g}"),
+                    reply_to)
 
 
 def _say_everywhere(ctx, text, reply_to=None):
@@ -2680,8 +2693,9 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
     ended the proof after the half minute, while Docksentry's own check
     (60 s interval) was still `starting` (delta audit over F14).
 
-    `unhealthy_ok`: a healthcheck that says `unhealthy` ends the watch as
-    up, not as `unhealthy` (C9). For the case where the old container
+    `unhealthy_ok`: a healthcheck that says `unhealthy` does not end the
+    watch as `unhealthy`: it ends as up once the window is over (C9; a
+    death or a restart inside the window still counts). For the case where the old container
     was itself still `starting` before the stop: nobody knows whether it
     would ever have passed its own check, and a compose file with a check
     that never passes would otherwise lose every good version. A death,
@@ -2819,15 +2833,17 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
                   f"by a crash — the window starts again.")
             first = (count, started)
             start, looks = clock(), 1
-        if health == "unhealthy":
-            if unhealthy_ok:
+        if health == "unhealthy" and not unhealthy_ok:
+            return False, "unhealthy"
+        # `unhealthy` with `unhealthy_ok` is no end on its own: a death or
+        # a restart inside the window still counts, as it does for the
+        # helper. It is up when the window is over, like any other state.
+        if clock() - start >= seconds or looks >= most:
+            if health == "unhealthy":
                 print(f"Stays-up check of {name}: its check says "
                       f"unhealthy, but the old version was still "
                       f"starting before the stop — nobody knows whether "
                       f"it would ever have passed; kept, not rolled back.")
-                return True, ""
-            return False, "unhealthy"
-        if clock() - start >= seconds or looks >= most:
             if (health == "starting" and clock() - start < verdict
                     and looks < most_verdict):
                 sleep(interval)
@@ -2883,8 +2899,9 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
     not decide against the new one), it is up after `alive` seconds.
     Where the old container was still `starting` (`h0`), the watch is the
     one for `healthy`, up to the first verdict, so a death or a restart
-    on the way there rolls back; but `unhealthy` ends it as kept: nobody
-    knows whether the old one would ever have passed its check, and a
+    on the way there rolls back; but `unhealthy` ends it as kept, once
+    the `alive` seconds are over (a death inside them still rolls back):
+    nobody knows whether the old one would ever have passed its check, and a
     compose file whose check never passes would otherwise lose every
     good version pressed within the first minute, with the image refused
     until a newer one.
@@ -2972,8 +2989,12 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
         # the way there rolls back. `unhealthy` ends it as kept, not as a
         # rollback: nobody knows whether the old one would ever have
         # passed its check.
+        # (Only after the half minute: before it a death still rolls
+        # back, as it does where the old one was healthy or none.)
         'elif [ "$h0" = starting ] && [ "$4" != none ]; then '
-        'if [ "$4" = healthy ] || [ "$4" = unhealthy ]; then break; fi; '
+        'if [ "$4" = healthy ]; then break; fi; '
+        f'if [ "$4" = unhealthy ] && [ $((w-wa)) -ge {int(alive)} ]; '
+        'then break; fi; '
         f"elif [ $((w-wa)) -ge {int(alive)} ]; then break; fi; "
         "done; "
         'if [ -n "$why" ]; then '

@@ -56,6 +56,7 @@ review of them (the automatic self-update's corrections, a release during
 a stop) in `auto_checks`.
 """
 
+import re
 import contextlib
 import io
 import json
@@ -344,13 +345,16 @@ class SelfUpdateEnv:
     def __init__(self, world, found=True, launch_ok=True, stops=True,
                  marker=True, stop_at_launch=False, helper_pull_ok=True,
                  at_helper_pull=None, at_own_pull=None, own_pull_ok=True,
-                 helper=False, stop_at=None):
+                 helper=False, stop_at=None, ask_takes=0):
         # C8: what the daemon says about the helper when it is asked
         # (`selfupdate.helper_running`): True, False, None, or a function
         # of the seconds since the helper started; `stop_at` begins the
         # stop at that second (the helper stops us late). The seconds are
         # counted, not slept: the 30 s wait and every poll after it.
         self.helper, self.stop_at = helper, stop_at
+        # Seconds each question about the helper takes on the clock (a
+        # daemon that answers slowly: up to its 10 s timeout).
+        self.ask_takes = ask_takes
         self.now, self.asks = 0, []
         self.at_helper_pull = at_helper_pull
         self.at_own_pull, self.own_pull_ok = at_own_pull, own_pull_ok
@@ -425,15 +429,18 @@ class SelfUpdateEnv:
         self._saved = (selfupdate.subprocess, UC.inspect_self,
                        UC._image_config, UC._cgroup_version,
                        UC.image_version_label, time.sleep, selfupdate.run,
-                       selfupdate.helper_running)
+                       selfupdate.helper_running, selfupdate._monotonic)
         selfupdate.run = REAL_RUN
+        selfupdate._monotonic = lambda: self.now
 
         def helper_running(own_name, run=None):
             if self.now < 30:
                 return False        # the gates before the helper starts
             self.asks.append(self.now)
-            return (self.helper(self.now) if callable(self.helper)
-                    else self.helper)
+            answer = (self.helper(self.now) if callable(self.helper)
+                      else self.helper)
+            self.now += self.ask_takes
+            return answer
         selfupdate.helper_running = helper_running
         real_sp, real_sleep = selfupdate.subprocess, time.sleep
         selfupdate.subprocess = types.SimpleNamespace(
@@ -480,7 +487,8 @@ class SelfUpdateEnv:
         if getattr(selfupdate, "stopping", None) is not None:
             selfupdate.stopping.clear()
         (selfupdate.subprocess, ic, imc, cg, ivl, time.sleep,
-         selfupdate.run, selfupdate.helper_running) = self._saved
+         selfupdate.run, selfupdate.helper_running,
+         selfupdate._monotonic) = self._saved
         UC.inspect_self, UC._image_config = ic, imc
         UC._cgroup_version, UC.image_version_label = cg, ivl
         return False
@@ -2228,6 +2236,9 @@ def helper_wait_checks():
 
     def case(**kw):
         w = World([P("web", "local")])
+        pb = []
+        real_pb = selfupdate._policy_back_unstopped
+        selfupdate._policy_back_unstopped = lambda *a, **k: pb.append(1)
         try:
             with SelfUpdateEnv(w, stops=False, **kw) as env:
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -2239,9 +2250,11 @@ def helper_wait_checks():
                 asks = list(env.asks)
                 stopping = selfupdate.stopping.is_set()
         finally:
+            selfupdate._policy_back_unstopped = real_pb
             w.close()
         return dict(flag=flag, held=held, said=said, marker=marker,
-                    own=own, now=ended, asks=asks, stopping=stopping)
+                    own=own, now=ended, asks=asks, stopping=stopping,
+                    policy_back=len(pb))
 
     # A: the helper runs on and stops us at 45 s: nothing is said, records
     # and lock stay with the process that goes away.
@@ -2274,6 +2287,52 @@ def helper_wait_checks():
                 and r["flag"] is False and r["held"] is False
                 and not _has(r["said"], "did not happen"),
                 f"{r!r}"))
+    # B3: the helper still runs at the cap, so the lent `always` stays on
+    # this container and its log stays for a later start to read (the spec
+    # accepts that the records stay); only a helper that is GONE hands the
+    # policy back (D). Not driven anywhere before this.
+    out.append(("C8: …at the cap the helper still runs: the policy it lent "
+                "is not put back, the log is not taken",
+                r["policy_back"] == 0, f"{r!r}"))
+    # B4: the helper stops us LATE, after the cap, when the lock went back
+    # and an update may be under way (a drain entry, the scheduler).
+    w = World([P("web", "local")])
+    try:
+        with SelfUpdateEnv(w, stops=False, helper=True) as env:
+            with contextlib.redirect_stdout(io.StringIO()):
+                selfupdate.start(w.tg.selfupdate_ctx)
+            back = w.eng.claim_update()           # an update begins
+            env.stop_now()                        # the helper stops us now
+            new_refused = not w.eng.claim_update()
+            w.eng.release_update(kick=False)      # the running one ends
+            # Measured here: a release while this process is being
+            # stopped keeps the lock with it (nothing may start in the
+            # last seconds), as it does for a swap under way.
+            after_release = w.eng.update_claimed
+            flag = w.eng._swap_in_flight
+            said = w.said("tg")
+    finally:
+        w.close()
+    out.append(("C8: a late stop after the cap, while an update runs: the "
+                "claim was free at the cap, nothing new may start once the "
+                "stop began, the running update's release leaves the lock "
+                "with the process that goes, and nothing says 'did not "
+                "happen' or 'not settled' a second time",
+                back and new_refused and after_release and flag is False
+                and sum("neither stopped Docksentry" in x for x in said) == 1
+                and not _has(said, "did not happen"),
+                f"back {back}, refused {new_refused}, released "
+                f"{after_release}, flag {flag}, said {said!r}"))
+    # B2: the same, with a daemon that takes 10 s over every answer: held
+    # for 5 minutes on the clock, not for 5 minutes of sleeps.
+    r = case(helper=True, ask_takes=10)
+    out.append(("C8: a helper that runs for ever behind a daemon that takes "
+                "10 s per answer: the hold ends at 5 minutes on the clock "
+                "(not ~13)",
+                300 <= r["now"] < 300 + 20 and len(r["asks"]) < 25
+                and r["flag"] is False and r["held"] is False
+                and _has(r["said"], "neither stopped Docksentry"),
+                f"now {r['now']!r}, {len(r['asks'])} asks, {r['said']!r}"))
     # C: gone at the first look: as before.
     r = case(helper=False)
     out.append(("C8: a helper that is gone at 30 s: as before, said that "
@@ -2289,7 +2348,8 @@ def helper_wait_checks():
                 "at 60 s: did not happen, said with the seconds waited",
                 _has(r["said"], "still running 60 seconds later")
                 and not r["marker"] and _corrected(r["own"])
-                and r["flag"] is False and r["held"] is False,
+                and r["flag"] is False and r["held"] is False
+                and r["policy_back"] == 1,
                 f"{r!r}"))
     # E: no answer: not known, nothing taken back, lock back.
     r = case(helper=None)
@@ -2345,6 +2405,26 @@ def helper_wait_checks():
                 "and lock and says nothing about an unsettled helper",
                 flag is True and not _has(said, "not settled"),
                 f"flag {flag!r}, said {said!r}"))
+    # I: the minutes are a figure a person reads: the counter moves in 5 s
+    # steps, 50 s said "0.833333 minutes".
+    for secs, want in ((30, "0.5 minutes"), (50, "0.8 minutes"),
+                       (300, "5 minutes"), (95, "1.6 minutes")):
+        w = World([P("web", "local")])
+        try:
+            ctx = w.tg.selfupdate_ctx
+            ctx._swap_in_flight = True
+            with contextlib.redirect_stdout(io.StringIO()):
+                selfupdate._not_settled(ctx, secs)
+            said = w.said("tg")
+            ctx._swap_in_flight = False
+        finally:
+            w.close()
+        out.append((f"C8: the unsettled sentence after {secs} s says "
+                    f"'{want}', no long fraction",
+                    _has(said, want + " after it started")
+                    and not any(re.search(r"\d\.\d{2,}", str(x))
+                                for x in said),
+                    f"said {said!r}"))
     return out
 
 
