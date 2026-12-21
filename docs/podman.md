@@ -32,6 +32,7 @@ One thing `CONTAINER_CLI` does **not** cover: **self-update**. Docksentry
 updating *itself* launches a `docker:cli` helper container, because it
 cannot run inside the container it is replacing, so that one path still
 needs `docker` to resolve. Everything else follows the setting.
+What the self-update does and doesn't do on Podman (4.9 can't change a restart policy, fixed IPs, the socket) is in [Self-update → Known limits](updates.md#known-limits).
 
 ## The rootless socket, and why socket activation suits this
 
