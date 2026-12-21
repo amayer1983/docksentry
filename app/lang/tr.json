@@ -78,7 +78,7 @@
   "selfupdate_dates": "🗓️ İmaj tarihi: {old} → {new}",
   "selfupdate_ids": "🆔 `{old}` → `{new}`",
   "selfupdate_versions": "🔖 *{old}* → *{new}*",
-  "selfupdate_restarting": "Otomatik güncelleme başlatılıyor... Bot kısa süreliğine çevrimdışı olacak.",
+  "selfupdate_restarting": "Kendini güncelleme başlatılıyor... Bot kısa süreliğine çevrimdışı olacak.",
   "selfupdate_failed_pull": "❌ İndirme başarısız: {error}",
   "selfupdate_failed_id": "❌ Otomatik güncelleme başarısız: Konteyner ID bulunamadı.",
   "selfupdate_failed_container": "❌ Otomatik güncelleme başarısız: Konteyner bulunamadı.",
