@@ -541,7 +541,14 @@ def _own_by_mounts(candidates, points):
     point of mine, when it has a mount at every one of my mount points
     where any of the candidates has one or where my mountinfo shows a
     volume, and when a volume's name is the
-    one in the path my mountinfo shows for that point."""
+    one in the path my mountinfo shows for that point.
+
+    Binds are compared by destination only (mountinfo's root is a path
+    inside its filesystem, not the host path, so the source can't be
+    matched against it). Two containers that both fit by binds alone are
+    "several fit": the answer is "", never a pick. I left it so: a wrong
+    pick would act on the wrong container, an unknown only costs the
+    features that need to know who I am."""
     def where(dest):
         if dest in points:
             return dest
@@ -3215,7 +3222,7 @@ class UpdateChecker:
             # A joiner whose NetworkMode names a container that no longer
             # runs (the middle of a chain stopped, or removed and run again
             # under a new id) keeps running in that network, and mountinfo
-            # still names the owner (measured on Docker 29.5.3). Nothing
+            # still names the owner (measured on Docker 29.10.2). Nothing
             # says whose network that is, so it counts as one of the group:
             # without it a mount-less owner fits and I take it for myself.
             def runs(ref):

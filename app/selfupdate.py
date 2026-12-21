@@ -2177,8 +2177,9 @@ def cut_off_watch(config):
     (`HELPER_H0_LINE`, never a line of 64 hex), then `docker run -d`
     writes the new container's id under them (the full 64 hex on a line of its own,
     measured with Docker 29.5.3 and Podman 4.9.3; a warning and pull
-    lines may come before it), and nothing else comes until the verdict
-    (`build_script`). A log that ends there is a
+    lines may come before it), and then only `HELPER_OUTSIDE_LINE` (a
+    restart from outside, in the middle of the watch; it holds no 64 hex
+    and none of `_WATCH_ENDS`) until the verdict (`build_script`). A log that ends there is a
     watch a reboot or a Docker restart cut off. Only that, with the id
     of the very container that is `<n>` now, lets `<n>_old` take the
     version back (delta audit over F12): a `<n>_old` Podman keeps at
@@ -2208,7 +2209,7 @@ def cut_off_watch(config):
     # been discarded …" never reaches this log (measured 03.12.2026,
     # Docker 29.5.3 and Podman 4.9.3). So the id is the last line that is
     # one; nothing else writes 64 hex on a line of its own before the
-    # verdict.
+    # verdict (`HELPER_OUTSIDE_LINE` comes in the middle and has none).
     ids = [ln.strip() for ln in rest.splitlines()
            if re.fullmatch(r"[0-9a-f]{64}", ln.strip())]
     return ids[-1] if ids else ""
@@ -2440,7 +2441,11 @@ def old_beside_running(run, own_name):
 
 #: The watch `wait_while_watching` holds for, across its calls: the
 #: helper log it read (`(mtime, length)`; by `build_script`, the helper
-#: writes nothing after the new container's id until its verdict) and
+#: writes nothing after the new container's id until its verdict, but for
+#: `HELPER_OUTSIDE_LINE`: that line changes the pair, so `since` starts
+#: again once, and a hold over several calls can last one more
+#: HEALTH_WAIT_MAX + 120 s after an outside restart; the cap of each call
+#: still holds) and
 #: `mono()` when the first call held for it. The cap counted per call, so a helper left running
 #: held every update and every dependent recreate for the whole cap again
 #: (review of 1391caf).
@@ -2694,7 +2699,7 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
     most = int(seconds / max(interval, 0.001)) + 2
     most_verdict = int(verdict / max(interval, 0.001)) + 2
     waited, most_waits = 0, int(come_up / max(interval, 0.001)) + 1
-    outside, gap = False, False
+    outside, gap, forgiven = False, False, False
     while True:
         looks += 1
         try:
@@ -2760,10 +2765,26 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
             if waited:
                 start, looks = clock(), 1
         elif count != first[0]:
-            if not (cut_off and deaths <= 1):
-                return False, "restarted"
-            print(f"Stays-up check of {name}: one restart after its start "
-                  f"is forgiven — the window starts again.")
+            try:
+                before = int(first[0])
+            except ValueError:
+                before = 0
+            if deaths > before:
+                # A rise: ONE is forgiven, the second is `restarted`.
+                if not (cut_off and deaths <= 1) or forgiven:
+                    return False, "restarted"
+                forgiven = True
+                print(f"Stays-up check of {name}: one restart after its "
+                      f"start is forgiven — the window starts again.")
+            else:
+                # A fall is a restart from outside (`podman restart` sets
+                # the count back to 0): it counts with the other outside
+                # restarts, once, and no death after it is forgiven again.
+                if not cut_off or outside:
+                    return False, "restarted"
+                outside = True
+                print(f"Stays-up check of {name}: restarted from outside, "
+                      f"not by a crash — the window starts again.")
             first = (count, started)
             start, looks = clock(), 1
         elif started != first[1]:

@@ -57,8 +57,8 @@ EN0 = get_translator("en")
 import version as _version  # noqa: E402
 LANGS = sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
                if f.endswith(".json"))
-KEYS = ("pair_old_stopped", "pair_old_stopped_policy", "pair_old_running",
-        "pair_old_running_policy")
+KEYS = ("pair_old_stopped", "pair_old_stopped_policy", "pair_old_stopped_off",
+        "pair_old_running", "pair_old_running_policy")
 NOTE = "pair_stepped_down.json"
 SOURCE = "/srv/ds-data"
 
@@ -111,7 +111,9 @@ class Daemon(container_backend.ContainerBackend):
         self.helper_asked = 0
         # Names of images (or volumes) that exist beside the containers:
         # an `inspect` without `--type container` answers for them where
-        # no container has the name (measured on Docker 29.10.2).
+        # no container has the name (read-only check on Docker 29.5.3:
+        # `inspect -f '{{.State.Running}}'` of an image exits 1; the error
+        # text here is the stand-in's own, only the exit code is taken).
         self.images = set(images)
         # Called once at the first "stays up" look: what happens beside
         # the watch, such as the other one ending the proof (F15).
@@ -344,7 +346,7 @@ class Daemon(container_backend.ContainerBackend):
             # One word per look, the last one from then on (F15: a
             # healthcheck still `starting` before its first verdict).
             _h = _h[min(c["looks"], len(_h)) - 1]
-        return f"running 0 2026-12-03T00:00:00Z {_h}"
+        return f"running {c.get('restarts', 0)} 2026-12-03T00:00:00Z {_h}"
 
     @staticmethod
     def _ins(name, c):
@@ -1410,6 +1412,32 @@ _up, _why, _l = rows((0, "running", 0, 0), (7, "exited", 0, 0),
                      (9, "running", 0, 9), **_kw)
 checks["C3: the outside restart is forgiven with the proof as well"] = (
     _up is True)
+# A podman restart sets the count back to 0 (measured by the plan): that
+# fall is an outside restart, forgiven once, and a death after it is not
+# forgiven a second time. A count that flips 0/1 never ends the watch
+# without a bound of its own.
+_up, _why, _l = rows((0, "running", 0, 0), (5, "running", 1, 5),
+                     (10, "running", 0, 10), (15, "running", 1, 15), **_kw)
+checks["C3: a death, a podman restart (count back to 0) and a second "
+       "death: the second one is restarted"] = (
+    _up is False and _why == "restarted")
+_up, _why, _l = rows((0, "running", 1, 0), (5, "running", 0, 5),
+                     (10, "running", 0, 5), **_kw)
+checks["C3: …the fall alone is forgiven as an outside restart"] = (
+    _up is True)
+_up, _why, _l = rows((0, "running", 0, 0), (5, "running", 1, 5),
+                     (10, "running", 0, 10), (15, "running", 1, 15),
+                     (20, "running", 0, 20), (25, "running", 1, 25), **_kw)
+checks["C3: …a flip of the count between 0 and 1 ends at the second "
+       "death, not never"] = _up is False and _l.t <= 20
+_up, _why, _l = rows((0, "running", 1, 0), (5, "running", 0, 5),
+                     (10, "running", 1, 10), (15, "running", 0, 15), **_kw)
+checks["C3: …a second fall of the count is a second outside restart: "
+       "restarted"] = _up is False and _why == "restarted"
+_up, _why, _l = rows((0, "running", 1, 0), (5, "running", 0, 5),
+                     **{**_kw, "cut_off": False})
+checks["C3, other way: without the proof a fall of the count is "
+       "restarted as before"] = _up is False and _why == "restarted"
 _up, _why, _l = rows((0, "running", 0, 0), (5, "running", 1, 5),
                      come_up=_c)
 checks["C3, other way: without the proof of a cut-off watch a rise of "
@@ -1520,7 +1548,20 @@ def stepped_down(age, name="ds"):
 r = start("ds", sibling=True, sibling_running=False, full=True,
           prep=stepped_down(30))
 checks["a ds_old that stepped down itself: ds says it at its start"] = (
-    said(r, "pair_old_stopped") and NOTE not in r["data"])
+    said(r, "pair_old_stopped_off") and NOTE not in r["data"])
+# Its policy is `no` already and no settle follows: the sentence of the
+# settle ("goes to `no` once ds has stayed up, a reboot can bring it back
+# up") is not true there.
+checks["…and not with the sentence of the settle, whose promises are "
+       "false there"] = not said(r, "pair_old_stopped")
+checks["…the sentence says the policy is `no` now, in every language"] = all(
+    "goes to" not in EN0("pair_old_stopped_off", name="ds", old="ds_old")
+    and "`no`" in get_translator(lang)("pair_old_stopped_off", name="ds",
+                                       old="ds_old")
+    and (lang == "en" or get_translator(lang)(
+        "pair_old_stopped_off", name="ds", old="ds_old")
+        != EN0("pair_old_stopped_off", name="ds", old="ds_old"))
+    for lang in LANGS)
 r = start("ds", sibling=True, sibling_running=False, full=True,
           prep=stepped_down(30, name="web"))
 checks["…not from a note about another pair"] = (
@@ -1619,7 +1660,7 @@ r = start("ds", sibling=True, sibling_running=False, full=True,
           prep=note_and_older)
 checks["…and after a ds_old that stepped down itself (it exits before it "
        "writes anything else), too"] = (
-    r["error"] is None and said(r, "pair_old_stopped") and updated(r))
+    r["error"] is None and said(r, "pair_old_stopped_off") and updated(r))
 
 # F12: ds_old that took ds's place after ds did not stay up. The version
 # file is the new version's (its start wrote it), the exit marker too: no
@@ -2602,6 +2643,9 @@ checks["C4: ds_old cannot be started: ds goes on, keeps its policy, one "
     and not r["daemon"].verbs("update", NEW_ID)
     and safe(lambda: r["daemon"].c["ds"]["policy"] == "always")
     and "ds_old" in r["out"] and "would not start" in r["out"])
+checks["C3: …and ds, at a count of 2, does not settle: the proof stays for "
+       "ds_old, as ds_old would judge it"] = (
+    LOG in r["data"] and "settled" not in r["out"])
 r = start("ds", sibling=True, sibling_running=False, my_restarts=2,
           sibling_start_dies=1, prep=cut_log())
 checks["C4: ds_old starts and dies within the two looks: ds goes on and "
@@ -2824,9 +2868,22 @@ checks["C4: …also without a proof the policy waits for the watch"] = (
         lambda: _at(_d, _stay_ds) < _at(_d, _off("ds_old")))
     and safe(lambda: _d.c["ds_old"]["policy"] == "no"))
 r = start("ds", sibling=True, my_looping=True)
-checks["C4: …and a ds that does not stay up leaves ds_old's policy"] = (
+# No proof of a cut-off watch: ds_old takes nothing back whatever happens,
+# so its policy could only bring it up beside a ds that never settled. It
+# goes to no after the watch, not before it.
+checks["C4: …and a ds that does not stay up, with no proof: ds_old's "
+       "policy goes to no after the watch anyway"] = (
+    r["error"] is None
+    and safe(lambda: r["daemon"].c["ds_old"]["policy"] == "no")
+    and safe(lambda: _at(r["daemon"], _stay_ds)
+             < _at(r["daemon"], _off("ds_old")))
+    and "did not settle" in r["out"])
+r = start("ds", sibling=True, my_looping=True, prep=cut_log())
+checks["C4: …with the proof, a ds that does not stay up leaves ds_old's "
+       "policy (its way back)"] = (
     r["error"] is None and not r["daemon"].verbs("update", "ds_old")
-    and safe(lambda: r["daemon"].c["ds_old"]["policy"] == "always"))
+    and safe(lambda: r["daemon"].c["ds_old"]["policy"] == "always")
+    and LOG in r["data"])
 
 # The helper killed in the watch, ds healthy: ds settles it itself. Then
 # ds is stopped by hand and ds_old started thirty days later: nothing is
@@ -3301,6 +3358,63 @@ checks["C11, other way: a log that can go: gone, and said"] = (
     not os.path.exists(os.path.join(_d6, LOG))
     and "it is settled" in _buf6.getvalue())
 shutil.rmtree(_d6, ignore_errors=True)
+
+# The pair thread's bounds are on the clock too: every look is a sleep and
+# a question that may take its 10 s timeout, and counting the looks alone
+# let a slow daemon hold it about three times as long as the log said.
+# The dark phase counts from its own first look.
+def _watch_drive(answers, ask_takes=0):
+    """Run `_watch_on` with a fake clock; `answers` is what helper_running
+    says, one per look (the last one for the rest)."""
+    t = [0.0]
+    seq = list(answers)
+    looks = [0]
+
+    def hr(name, run):
+        looks[0] += 1
+        t[0] += ask_takes
+        return seq.pop(0) if len(seq) > 1 else seq[0]
+    saved = selfupdate.helper_running
+    selfupdate.helper_running = hr
+    single_instance.CLOCK = lambda: t[0]
+    single_instance.SLEEP = lambda n: t.__setitem__(0, t[0] + n)
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            single_instance._watch_on(None, None, {}, "ds", None, None, None)
+    finally:
+        selfupdate.helper_running = saved
+        single_instance.CLOCK = single_instance.SLEEP = None
+    return t[0], looks[0], buf.getvalue()
+
+
+_poll = int(selfupdate.WATCH_POLL)
+_cap = 2 * selfupdate.HEALTH_WAIT_MAX
+_most = _cap // _poll + 1
+_t, _n, _o = _watch_drive([True], ask_takes=0)
+checks["C4: a helper that runs and answers at once: stops asking at the "
+       "count of looks"] = (
+    "still runs" in _o and _t == _cap and _n <= _most)
+_t, _n, _o = _watch_drive([True], ask_takes=15)
+checks["C4: …a daemon that takes 15 s per answer: stops on the clock, "
+       "within one look of 2 x HEALTH_WAIT_MAX"] = (
+    "still runs" in _o and _cap <= _t < _cap + _poll + 15 and _n < _most)
+_t, _n, _o = _watch_drive([None], ask_takes=10)
+_dark = selfupdate.HEALTH_WAIT_MAX + 120
+checks["C4: …no answer, each one taking its 10 s: gives up on the clock "
+       "within one look of HEALTH_WAIT_MAX + 120 s, and says the time "
+       "it really took"] = (
+    "gave up" in _o and _dark <= _t < _dark + 2 * (_poll + 10)
+    and f"after {_t:.0f} s" in _o)
+_t, _n, _o = _watch_drive([True] * (_most - 20) + [None, None] + [True])
+checks["C4: …one 'no answer' after a long time of 'runs' is not the end "
+       "of it (the dark phase counts from its own first look)"] = (
+    "gave up" not in _o and "still runs" in _o)
+_t, _n, _o = _watch_drive([None] * 150 + [True] + [None] * 150 + [True])
+checks["C4: …two dark phases of 150 looks with an answer between them: "
+       "each counts from its own start"] = (
+    "gave up" not in _o and "still runs" in _o)
+
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

@@ -150,7 +150,8 @@ _SETTLING = threading.Event()
 
 def settling():
     """True while this Docksentry still watches itself after a start
-    beside a cut-off self-update (`_settle_when_up`), and only so long.
+    beside a cut-off self-update, or after it stopped a `<n>_old` it
+    found running (`_settle_when_up`), and only so long.
     The next self-update's helper begins with `rm -f <n>_old`, the only
     way back while nothing is proven. Not tied to the open proof itself:
     a version that stays unhealthy never ends it, and no self-update
@@ -813,13 +814,27 @@ def _settle_when_up(config, run, mine, my_id, old=None):
                 if h0 in ("healthy", "starting") else 0)
         # Where the old one was still `starting`, `unhealthy` settles the
         # pair (the helper keeps a new version then, too).
+        # With the proof, so the one rule `<n>_old` judges by is mine too:
+        # a count of 2 is `restarted` here as it is there (two judges
+        # that disagreed would close a proof `<n>_old` still takes back).
         up, why = selfupdate.stays_up(run, mine, clock=CLOCK, sleep=SLEEP,
-                                      verdict=wait,
+                                      verdict=wait, cut_off=True,
                                       unhealthy_ok=(h0 == "starting"))
         if up:
             if old and _restart_off(run, old):
                 print(f"Single-instance check: I am {mine} and stayed up — "
                       f"{old} stays stopped, its restart policy is no now.")
+        elif old and not selfupdate.same_container(
+                selfupdate.cut_off_watch(config), my_id):
+            # No proof of a cut-off watch: `<n>_old` takes nothing back
+            # whatever I do (its check needs the proof), so the policy it
+            # keeps can only bring it up beside me at the next boot, two
+            # Docksentry on one data. It goes to no even though I did not
+            # stay up (before this it went at once, as it did before C4).
+            if _restart_off(run, old):
+                print(f"Single-instance check: I am {mine}; nothing proves "
+                      f"a cut-off watch, so {old} (stopped) gets its "
+                      f"restart policy no although I did not settle.")
         if up and selfupdate.same_container(selfupdate.cut_off_watch(config),
                                             my_id):
             # Said only once the log is really gone: a data directory that
@@ -861,18 +876,32 @@ def _watch_on(config, run, me, mine, same_data, watching, clock):
     that finished normally ended the proof itself: nothing then. While
     the daemon says the helper runs, at most 2 x HEALTH_WAIT_MAX; no
     answer, about the helper or about `<n>_old`, at most
-    HEALTH_WAIT_MAX + 120 s; then one log line. Never raises."""
+    HEALTH_WAIT_MAX + 120 s; then one log line. Both bounds are on the
+    clock as well as on the number of looks: a look is a sleep plus a
+    question that may take its 10 s timeout, so counting looks alone let
+    a daemon that answers slowly hold this for about three times as long
+    as the log said. The dark phase counts from its first dark look and
+    starts again after an answer. Never raises."""
     import selfupdate
     sleep = SLEEP or time.sleep
+    mono = CLOCK or time.monotonic
     poll = max(int(selfupdate.WATCH_POLL), 1)
     most_running = 2 * selfupdate.HEALTH_WAIT_MAX // poll + 1
     most_dark = (selfupdate.HEALTH_WAIT_MAX + 120) // poll + 1
-    looks = 0
+    began = mono()
+    looks = dark_looks = 0
+    dark_since = None
     try:
         while True:
             sleep(poll)
             looks += 1
             helper = selfupdate.helper_running(mine, run)
+            if helper is None:
+                dark_looks += 1
+                if dark_since is None:
+                    dark_since = mono()
+            else:
+                dark_looks, dark_since = 0, None
             if helper is False:
                 try:
                     _as_new(config, run, me, mine, same_data, watching,
@@ -883,17 +912,30 @@ def _watch_on(config, run, me, mine, same_data, watching, clock):
             else:
                 why = "the helper runs" if helper else (
                     "no answer whether the helper runs")
-            if helper is True and looks < most_running:
+            now = mono()
+            if helper is True and (looks < most_running
+                                   and now - began
+                                   < 2 * selfupdate.HEALTH_WAIT_MAX):
                 continue
-            if helper is not True and looks < most_dark:
+            if helper is None and (dark_looks < most_dark
+                                   and now - dark_since
+                                   < selfupdate.HEALTH_WAIT_MAX + 120):
                 continue
+            if helper is False:
+                # `_as_new` had no answer (`_NoAnswer`): the helper is
+                # gone, the pair is what stays dark. Its own bound: the
+                # looks of this phase.
+                if looks < most_dark and now - began < (
+                        selfupdate.HEALTH_WAIT_MAX + 120):
+                    continue
+            spent = max(now - began, looks * poll)
             if helper is True:
                 print(f"Single-instance check: the self-update helper of "
-                      f"{mine} still runs after {looks * poll} s — I stop "
+                      f"{mine} still runs after {spent:.0f} s — I stop "
                       f"asking; the proof is left to it.")
             else:
                 print(f"Single-instance check: gave up looking at my pair "
-                      f"again after {looks * poll} s ({why}) — nothing "
+                      f"again after {spent:.0f} s ({why}) — nothing "
                       f"touched.")
             return
     except Exception as e:                                  # noqa: BLE001
@@ -1612,6 +1654,12 @@ def message(t, result):
         # itself; a stop at this start leaves the policy to the watch of
         # myself (None), and the sentence says what is true now.
         key = "pair_old_stopped_policy"
+    elif result.get("restart_off") is True:
+        # Known only from the note of a `<n>_old` that stepped down
+        # itself: its policy IS `no` already and no settle follows, so the
+        # sentence of the settle ("goes to `no` once ... a reboot can
+        # bring it back") would be false here.
+        key = "pair_old_stopped_off"
     else:
         key = "pair_old_stopped"
     return t(key, name=result.get("name", ""), old=result.get("old", ""))

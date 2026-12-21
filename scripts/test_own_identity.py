@@ -648,7 +648,7 @@ def main():
         full[:2] == ("", True) and "3 containers share" in out)
 
     # 12e. The middle of a chain is gone: stopped, or removed and run
-    #      again under a new id. Measured on Docker 29.5.3: ds keeps
+    #      again under a new id. Measured on Docker 29.10.2: ds keeps
     #      running in vpn's network, mountinfo still names vpn, and its
     #      NetworkMode still names mid's OLD id, which no running container
     #      has. Such a joiner of nobody may be in anyone's network, so it
@@ -705,8 +705,10 @@ def main():
 
     # 12f. A container that is not in my mountinfo's group at all cannot
     #      be me when my mountinfo shows a volume it does not have: a
-    #      mount-less owner never fits a Docksentry, which always has the
-    #      /docksentry volume.
+    #      mount-less owner never fits a Docksentry that has the named
+    #      /docksentry volume (what the README asks for). A bind of
+    #      /docksentry leaves no volume in mountinfo; then nothing here
+    #      rules a mount-less owner out.
     pts = {"/docksentry": f"/var/lib/docker/volumes/{ANON}/_data",
            "/etc/hostname": f"/var/lib/docker/containers/{VPN_ID}/hostname",
            "/run/docker.sock": "/run/docker.sock"}
