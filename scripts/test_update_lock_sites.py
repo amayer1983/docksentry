@@ -137,6 +137,13 @@ LOCK_OPS = {
     ("telegram_bot.py", "TelegramBot.handle_autoupdates"):
         ("CLAIM", ["claim_update()",
                    "release_update(after=self._run_queued_selfupdate)"]),
+    # The restart-dependents button of /groups <name>: the cascade runs
+    # on a thread, which gives the head's host back when it is done.
+    ("telegram_bot.py", "TelegramBot._cb_restart_deps"):
+        ("CLAIM", ["claim_update(keys=[head])", "release_update(keys=[head])"]),
+    ("telegram_bot.py", "TelegramBot._cb_restart_deps._run"):
+        ("RELEASE", ["release_update(after=self._run_queued_selfupdate, "
+                     "keys=[head])"]),
     # The two chats' cleanup guards claim through the engine's guard
     # and only translate its key (Q2).
     ("telegram_bot.py", "TelegramBot.cleanup_guarded"):
@@ -477,6 +484,9 @@ BUSY_MESSAGES = {
     # 18.11.2026), and now says it was not queued.
     ("telegram_bot.py", "TelegramBot._confirm_major_update",
      "major_confirm_busy"): (1, "claim"),
+    # The restart-dependents button refuses when busy and does not queue.
+    ("telegram_bot.py", "TelegramBot._cb_restart_deps",
+     "lifecycle_busy"): (1, "claim"),
     # claim_or_queue_many's answers for "Update all", /updateall and a
     # busy /update, turned into one message (Q16).
     ("telegram_bot.py", "TelegramBot._queued_answer",
@@ -1248,6 +1258,17 @@ def _queued_selfupdate_waits(w):
     return waits
 
 
+def _restart_deps(w):
+    """The /groups button: a group of two, tapped."""
+    w.tg._store_for(None).save_group("g1", "g1", ["web", "db"], 0)
+    # The cascade itself (a health wait of seconds) is not what is
+    # driven here; the claim around it is.
+    w.tg._restart_group_dependents = w._work("restart dependents",
+                                             "restarted")
+    w.tg._cb_restart_deps({"id": "cb"}, "restart_deps:g1", 1, None, None,
+                          w.local, None)
+
+
 def _telegram_off(w):
     w.row.cfg.bot_token = ""
 
@@ -1268,6 +1289,9 @@ DRIVES = [
     (("telegram_bot.py", "TelegramBot._confirm_major_update"),
      "confirm_major:web", _major,
      lambda w: w.tg._confirm_major_update(w.local, "web")),
+    (("telegram_bot.py", "TelegramBot._cb_restart_deps"),
+     "tap restart_deps:g1", None,
+     lambda w: _restart_deps(w)),
     (("telegram_bot.py", "TelegramBot.handle_autoupdates"),
      "scheduler auto pass, web on auto", _auto,
      lambda w: w.tg.handle_autoupdates([w.pending()], w.local)),
@@ -1622,6 +1646,12 @@ EXPECTED_BUSY = {
          'lock_after': 'held',
          'said': ['⚠️ Another update is running, so the major update of `web` did not '
                   'start. It was not queue…']},
+    (('telegram_bot.py', 'TelegramBot._cb_restart_deps'),
+     'tap restart_deps:g1'):
+        {'keys': ['lifecycle_busy'],
+         'kind': 'REJECT',
+         'lock_after': 'held',
+         'said': ['<api answerCallbackQuery>']},
     (('telegram_bot.py', 'TelegramBot.handle_autoupdates'),
      'scheduler auto pass, web on auto'):
         {'kind': 'SKIP',

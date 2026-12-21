@@ -4481,15 +4481,33 @@ class TelegramBot:
         if not g or len(members) < 2:
             self.answer_callback(callback["id"], "No dependents")
             return
+        head, deps = members[0], members[1:]
+        wait = int(g.get("wait_seconds", 30) or 30)
+        # Everything that changes containers takes the host's update
+        # lock, never waits for it and says "busy" (`claim_update`): the
+        # cascade restarts containers of one host, and an update of the
+        # same stack running beside it would recreate them under it.
+        # Refused, not queued, as the other single actions are (lifecycle,
+        # a confirmed major); the buttons stay, so it can be pressed again.
+        if not self.engine.claim_update(keys=[head]):
+            self.answer_callback(callback["id"], self.t(
+                "lifecycle_busy", action="restart dependents"))
+            return
         self.answer_callback(callback["id"], self.t("group_restarting_deps"))
         if msg_id and chat_id:
             self.remove_buttons(chat_id, msg_id)
-        head, deps = members[0], members[1:]
-        wait = int(g.get("wait_seconds", 30) or 30)
 
         def _run():
-            self.send_message(self._restart_group_dependents(head, deps, checker, max_wait=wait))
-        threading.Thread(target=_run).start()
+            try:
+                self.send_message(self._restart_group_dependents(head, deps, checker, max_wait=wait))
+            finally:
+                self.engine.release_update(after=self._run_queued_selfupdate,
+                                           keys=[head])
+        try:
+            threading.Thread(target=_run).start()
+        except Exception:
+            self.engine.release_update(keys=[head])
+            raise
 
     def _cb_noop(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
         # The ✅ button `_rebuild_keyboard_without` leaves behind for a

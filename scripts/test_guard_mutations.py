@@ -21987,6 +21987,17 @@ GUARDED = [
      '            spent = max(now - began, looks * poll)\n',
      '            spent = looks * poll\n',
      'test_selfupdate_one_instance.py'),
+    ("restart dependents from /groups takes the host's update lock and is refused while it is held",
+     'app/telegram_bot.py',
+     '        if not self.engine.claim_update(keys=[head]):\n            self.answer_callback(callback["id"], self.t(\n                "lifecycle_busy", action="restart dependents"))\n            return\n',
+     '        if False:\n            return\n',
+     'test_telegram_callback_matrix.py'),
+
+    ('the restart-dependents cascade gives the update lock back when it is done',
+     'app/telegram_bot.py',
+     '                self.engine.release_update(after=self._run_queued_selfupdate,\n                                           keys=[head])\n        try:',
+     '                pass\n        try:',
+     'test_telegram_callback_matrix.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

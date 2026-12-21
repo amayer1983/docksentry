@@ -297,6 +297,8 @@ SCENARIOS = [
                             ("tap", "restart_deps:g1")]),
     ("restart_deps one member", [("group", "local", "g1", ["web"]),
                                  ("tap", "restart_deps:g1")]),
+    ("restart_deps lock held", [("group", "local", "g1", ["web", "db"]),
+                                ("lock",), ("tap", "restart_deps:g1")]),
     ("restart_deps unknown", [("tap", "restart_deps:nosuch")]),
     ("restart_deps typed foreign",
      [("group", "local", "g1", ["web", "db"]), ("type", "/groups g1"),
@@ -413,7 +415,8 @@ BRANCH_NOTES = {
         "`_handle_callback` to `run_updates` and is queued. Without "
         "`@host` it is the local host on multi as well.",
     "restart_deps": "`_cb_restart_deps`: local group, needs two members; the "
-        "cascade runs on a thread.",
+        "cascade runs on a thread, under the host's update lock; a busy lock "
+        "refuses it (toast, buttons stay).",
     "noop": "`_cb_noop`: an empty answer, so Telegram's spinner stops "
         "without a toast (D10). Nothing else happens.",
     "unknown data": "no branch: nothing answers.",
@@ -718,7 +721,13 @@ def run_scenario(setup, steps):
                           "raised": raised})
     state = row.state()
     if state["locked"]:
-        row.bot._update_lock.release()
+        try:
+            row.bot._update_lock.release()
+        except RuntimeError:
+            # A claim of one host that nobody gave back (not the whole
+            # lock this harness takes): the row's state already says
+            # `locked`, which is the failure; the harness does not crash.
+            pass
     escapes = list(m.ESCAPES)
     shutil.rmtree(row.data, ignore_errors=True)
     return {"steps": out_steps, "state": state}, escapes
@@ -5772,7 +5781,7 @@ EXPECTED = {
                'locked': False}},
     # ── restart_deps ────────────────────────────────────────────────
     # `_cb_restart_deps`: local group, needs two members; the cascade runs
-    # on a thread.
+    # on a thread, under the host's update lock (a busy lock refuses it).
     ('multi', 'restart_deps:<gid>'): {'steps': [{'do': "group local g1 ['web', 'db']",
                 'out': [],
                 'hosts': {},
@@ -5841,6 +5850,44 @@ EXPECTED = {
                'restores': 0,
                'majors': {},
                'locked': False}},
+    ('multi', 'restart_deps lock held'): {'steps': [{'do': "group local g1 ['web', 'db']",
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'lock', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap restart_deps:g1',
+                'out': ['<toast> ⏳ Updates in progress — restart dependents refused so it '
+                        "can't interfere with a running update. Try again once they "
+                        'finish.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': True}},
+    ('single', 'restart_deps lock held'): {'steps': [{'do': "group local g1 ['web', 'db']",
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'lock', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap restart_deps:g1',
+                'out': ['<toast> ⏳ Updates in progress — restart dependents refused so it '
+                        "can't interfere with a running update. Try again once they "
+                        'finish.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': True}},
     ('multi', 'restart_deps unknown'): {'steps': [{'do': 'tap restart_deps:nosuch',
                 'out': ['<toast> No dependents'],
                 'hosts': {},
