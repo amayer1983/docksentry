@@ -3453,11 +3453,13 @@ class TelegramBot:
         """
         # Robust self-resolution (see _handle_selfupdate / #41) — works even
         # where $HOSTNAME isn't directly inspect-resolvable.
-        # Every exit below PRINTS its reason. This path is the ONLY
-        # selfupdate channel on headless installs (Web UI button with
-        # Telegram off), and its silent `return False`s made a failing
-        # podman pull indistinguishable from "already up to date" —
-        # @LeeNX chased exactly that ghost in #43/#46.
+        # Every exit below PRINTS its reason. Until the Web UI button
+        # went through `selfupdate.start` this was the ONLY self-update
+        # path on headless installs (Web UI button with Telegram off), and
+        # it is still the one whose only reader is the log: its silent
+        # `return False`s made a failing podman pull indistinguishable
+        # from "already up to date" — @LeeNX chased exactly that ghost in
+        # #43/#46.
         from update_checker import UpdateChecker as _UC
         config = _UC.inspect_self()
         if not config:
@@ -3555,6 +3557,12 @@ class TelegramBot:
         # would otherwise have taken this install back to 2.19 overnight.
         # Going back stays possible, on purpose, with a version named.
         older = selfupdate.older_than_running(own_image)
+        if older is None:
+            print(f"Selfupdate check: held back — the version label of "
+                  f"{own_image} could not be read (the daemon gave no "
+                  f"answer), so it is not known whether it is older than "
+                  f"the running version. Asking again at the next check.")
+            return False
         if older:
             print(selfupdate.not_backwards_line(own_image, older, self.config))
             return False
@@ -3571,11 +3579,14 @@ class TelegramBot:
             self.config, config["Name"].lstrip("/"), own_labels,
             new_created)
         if held:
+            import channels
             print(f"Selfupdate check: held back — {own_image} "
                   f"({new_id[:19]}) was built {held[0]} day(s) ago and "
                   f"MIN_IMAGE_AGE_DAYS / docksentry.min-age asks for "
                   f"{held[1]}. Asking again at the next check; "
-                  f"/selfupdate or the Web UI button takes it now.")
+                  + ("/selfupdate or the Web UI button takes it now."
+                     if channels.has_chat_command(self.config) else
+                     "the Web UI button takes it now."))
             return False
         print(f"Selfupdate check: update found {old_id[:19]} -> {new_id[:19]} "
               f"({old_created} -> {new_created}) — starting selfupdate.")

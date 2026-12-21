@@ -569,6 +569,20 @@ def run(ctx, target=None, reply_to=None):
     # and says so. An image with no version label is taken as before.
     older = older_than_running(own_image)
     going_back = ""
+    if older is None:
+        # The label could not be read, so nobody knows whether this image
+        # is older: not the case of an image without one. A version named
+        # by hand is a step back on purpose and goes on; the rest does
+        # not swap onto an image that may be older.
+        if not asked_for_version(target):
+            print(f"Selfupdate: not applied — the version label of "
+                  f"{own_image} could not be read (the daemon gave no "
+                  f"answer), so it is not known whether it is older than "
+                  f"the running version.")
+            ctx.send_message(ctx.t("selfupdate_label_unreadable",
+                                   image=own_image))
+            return
+        older = ""
     if older:
         if asked_for_version(target):
             going_back = older
@@ -757,7 +771,8 @@ def version_line(ctx, target_image):
 
 def older_than_running(image):
     """The version label of `image` when it ranks below the running
-    version, else "".
+    version, else "". None when the label could not be read (the daemon
+    gave no answer): that is not an image without one.
 
     For the automatic self-update, which swaps onto whatever its tag now
     points at: a rolling tag moved backwards would take every install on
@@ -766,8 +781,10 @@ def older_than_running(image):
     compare, and the self-update has always taken those.
     """
     from version import VERSION as _cur
-    from update_checker import UpdateChecker as _UC
+    from update_checker import UpdateChecker as _UC, UnreadableLabel
     new_ver = _UC.image_version_label(image)
+    if isinstance(new_ver, UnreadableLabel):
+        return None
     new_key = changelog.version_key(new_ver)
     if not new_ver or new_key == changelog.version_key(""):
         return ""

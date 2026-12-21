@@ -195,6 +195,15 @@ def compose_fallback_losses(config, image_config=None):
     return ordered + sorted(lost - set(ordered))
 
 
+class UnreadableLabel(str):
+    """The empty answer of `UpdateChecker.image_version_label` when the
+    daemon gave none (a timeout, a refused inspect). It is "" for every
+    caller that treats a missing label as none; the self-update's guard
+    against going backwards tells it apart (`selfupdate.older_than_running`):
+    a label that could not be read is not an image without one."""
+    __slots__ = ()
+
+
 class ContainerListUnavailable(Exception):
     """`docker ps` did not answer, so we do not know what is running.
 
@@ -935,7 +944,8 @@ class UpdateChecker:
     @staticmethod
     def image_version_label(image):
         """The `org.opencontainers.image.version` label of a local image, or
-        "" if absent/unreadable. Docksentry stamps this on its own images
+        "" if absent/unreadable (an `UnreadableLabel`, still "", where the
+        daemon gave no answer). Docksentry stamps this on its own images
         (#39), so the self-update message can show `v1.33.1 → v1.33.2`
         instead of opaque dates + image hashes (#41 follow-up)."""
         try:
@@ -946,9 +956,10 @@ class UpdateChecker:
                 v = r.stdout.strip()
                 if v and v not in ("<no value>", "dev"):
                     return v
-        except subprocess.SubprocessError:
+                return ""
+        except (subprocess.SubprocessError, OSError):
             pass
-        return ""
+        return UnreadableLabel()
 
     def _parse_image(self, image):
         """Parse image reference into registry, repository, tag.

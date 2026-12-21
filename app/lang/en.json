@@ -76,6 +76,7 @@
   "selfupdate_old_tag": "✅ The `:{current}` image tag is up to date — but that's a *fixed version*, and a newer release (`v{latest}`) exists. Your container won't move past `:{current}` on its own. To upgrade:\n• `/selfupdate {latest}` (jump to the new version), or\n• `/selfupdate latest` (rejoin the rolling latest line), or\n• set `image: amayer1983/docksentry:latest` in your compose and `docker compose up -d`.",
   "selfupdate_found": "⏳ *New image found!*",
   "selfupdate_not_backwards": "⏸️ *Nothing changed.* `{image}` now holds v{older}, which is older than the running v{running}. Docksentry does not go back on its own. To go back on purpose: {back}",
+  "selfupdate_label_unreadable": "⏸️ *Nothing changed.* I pulled `{image}` but could not read its version label (the daemon gave no answer), so I cannot tell whether it is older than the running version. Docksentry does not swap onto an image that may be older. Try again in a moment.",
   "selfupdate_going_back": "↩️ *Going back:* {old} → {new}",
   "selfupdate_dates": "🗓️ Image date: {old} → {new}",
   "selfupdate_ids": "🆔 `{old}` → `{new}`",

@@ -73,6 +73,7 @@
   "lifecycle_busy": "⏳ تحديثات قيد التنفيذ — رُفض {action} كي لا يتداخل مع تحديث جارٍ. أعد المحاولة بعد انتهائها.",
   "selfupdate_found": "⏳ *تم العثور على صورة جديدة!*",
   "selfupdate_not_backwards": "⏸️ *لم يتغيّر شيء.* تحتوي `{image}` الآن على v{older} وهي أقدم من v{running} العاملة. لا يعود Docksentry إلى الوراء من تلقاء نفسه. للعودة عمدًا: {back}",
+  "selfupdate_label_unreadable": "⏸️ *لم يتغيّر شيء.* تم سحب `{image}` لكن تعذّرت قراءة وسم إصداره (لم يرد الـ daemon)، فلا يمكن معرفة ما إذا كان أقدم من الإصدار الجاري. لا ينتقل Docksentry إلى صورة قد تكون أقدم. حاول مرة أخرى بعد قليل.",
   "selfupdate_going_back": "↩️ *العودة إلى إصدار أقدم:* {old} → {new}",
   "selfupdate_dates": "🗓️ تاريخ الصورة: {old} → {new}",
   "selfupdate_ids": "🆔 `{old}` → `{new}`",

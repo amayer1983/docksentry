@@ -73,6 +73,7 @@
   "lifecycle_busy": "⏳ 更新の実行中です — 実行中の更新を妨げないよう、{action} を拒否しました。完了後にもう一度お試しください。",
   "selfupdate_found": "⏳ *新しいイメージが見つかりました！*",
   "selfupdate_not_backwards": "⏸️ *変更はありません。* `{image}` は現在 v{older} を指しており、実行中の v{running} より古いバージョンです。Docksentry は自分から古いバージョンに戻ることはありません。意図して戻すには: {back}",
+  "selfupdate_label_unreadable": "⏸️ *何も変更していません。* `{image}` を取得しましたが、バージョンラベルを読み取れませんでした（デーモンから応答がありません）。そのため、実行中のバージョンより古いかどうか分かりません。Docksentry は古い可能性のあるイメージには切り替えません。少し待ってからもう一度お試しください。",
   "selfupdate_going_back": "↩️ *バージョンを戻します:* {old} → {new}",
   "selfupdate_dates": "🗓️ イメージの日付: {old} → {new}",
   "selfupdate_ids": "🆔 `{old}` → `{new}`",

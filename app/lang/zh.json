@@ -73,6 +73,7 @@
   "lifecycle_busy": "⏳ 更新进行中 — 已拒绝执行{action}，以免干扰正在进行的更新。请在更新完成后重试。",
   "selfupdate_found": "⏳ *发现新镜像！*",
   "selfupdate_not_backwards": "⏸️ *未做任何更改。* `{image}` 现在是 v{older},比正在运行的 v{running} 更旧。Docksentry 不会自行回退。如需有意回退:{back}",
+  "selfupdate_label_unreadable": "⏸️ *未作任何更改。* 已拉取 `{image}`，但无法读取其版本标签（守护进程没有应答），因此无法判断它是否比正在运行的版本更旧。Docksentry 不会切换到可能更旧的镜像。请稍后再试。",
   "selfupdate_going_back": "↩️ *回退:* {old} → {new}",
   "selfupdate_dates": "🗓️ 镜像日期: {old} → {new}",
   "selfupdate_ids": "🆔 `{old}` → `{new}`",

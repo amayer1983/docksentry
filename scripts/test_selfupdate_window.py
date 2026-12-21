@@ -439,7 +439,7 @@ for _state, _log, _why in (("gone", WATCH, "a watch log, no helper left"),
 
 
 def auto_now(helper, log, refused=None, running=OLD_ID, min_age=0,
-             labels=None, backend=None):
+             labels=None, backend=None, **cfg_kw):
     """The real `_check_selfupdate_auto_locked` (AUTO_SELFUPDATE only: the
     Web UI button and /selfupdate are one door, `selfupdate.start`, since
     C10). `min_age`: MIN_IMAGE_AGE_DAYS; `labels`: the labels of our own
@@ -448,7 +448,8 @@ def auto_now(helper, log, refused=None, running=OLD_ID, min_age=0,
     _clean()
     calls, swapped = [], []
     cfg = _cfg(deferred_check_file=os.devnull, min_image_age_days=min_age,
-               selfupdate_refused_file=os.path.join(WDIR, "refused.json"))
+               selfupdate_refused_file=os.path.join(WDIR, "refused.json"),
+               **cfg_kw)
     if os.path.exists(cfg.selfupdate_refused_file):
         os.unlink(cfg.selfupdate_refused_file)
     if refused:
@@ -747,6 +748,15 @@ checks["OPS-12: a fresh image is held back by MIN_IMAGE_AGE_DAYS: no swap"] = (
 checks["…it is pulled (the next tick finds it still different)"] = _pulled(_c)
 checks["…and the log says it is held and why"] = (
     "held back" in _p and "MIN_IMAGE_AGE_DAYS" in _p)
+_sw, _c, _p, _ = auto_now("gone", None, min_age=7, bot_token="t",
+                          chat_id="1")
+checks["…with a chat the line names /selfupdate and the button"] = (
+    "/selfupdate or the Web UI button takes it now" in _p)
+_sw, _c, _p, _ = auto_now("gone", None, min_age=7, bot_token="",
+                          chat_id="")
+checks["…without any chat command it names only the button"] = (
+    "held back" in _p and "the Web UI button takes it now" in _p
+    and "/selfupdate" not in _p)
 _sw, _c, _p, _ = auto_now("gone", None, min_age=0)
 checks["…with MIN_IMAGE_AGE_DAYS at 0 it swaps as before"] = _sw
 CREATED[0] = _old_day

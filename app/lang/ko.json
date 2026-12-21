@@ -73,6 +73,7 @@
   "lifecycle_busy": "⏳ 업데이트가 진행 중입니다 — 실행 중인 업데이트를 방해하지 않도록 {action}을(를) 거부했습니다. 끝난 뒤 다시 시도하세요.",
   "selfupdate_found": "⏳ *새 이미지 발견!*",
   "selfupdate_not_backwards": "⏸️ *변경된 것이 없습니다.* `{image}`에는 지금 v{older}가 들어 있으며, 실행 중인 v{running}보다 오래된 버전입니다. Docksentry는 스스로 이전 버전으로 돌아가지 않습니다. 의도적으로 되돌리려면: {back}",
+  "selfupdate_label_unreadable": "⏸️ *변경된 것이 없습니다.* `{image}`를 받았지만 버전 라벨을 읽지 못했습니다(데몬이 응답하지 않았습니다). 그래서 실행 중인 버전보다 오래된 것인지 알 수 없습니다. Docksentry는 더 오래되었을 수 있는 이미지로는 바꾸지 않습니다. 잠시 후 다시 시도하세요.",
   "selfupdate_going_back": "↩️ *이전 버전으로 되돌립니다:* {old} → {new}",
   "selfupdate_dates": "🗓️ 이미지 날짜: {old} → {new}",
   "selfupdate_ids": "🆔 `{old}` → `{new}`",

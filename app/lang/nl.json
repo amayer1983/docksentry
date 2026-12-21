@@ -73,6 +73,7 @@
   "lifecycle_busy": "⏳ Er lopen updates — {action} geweigerd, zodat het een lopende update niet kan verstoren. Probeer het opnieuw zodra ze klaar zijn.",
   "selfupdate_found": "⏳ *Nieuw image gevonden!*",
   "selfupdate_not_backwards": "⏸️ *Niets gewijzigd.* `{image}` bevat nu v{older}, ouder dan de draaiende v{running}. Docksentry gaat niet uit zichzelf terug. Bewust terug: {back}",
+  "selfupdate_label_unreadable": "⏸️ *Niets veranderd.* `{image}` is opgehaald, maar het versielabel kon niet worden gelezen (de daemon antwoordde niet), dus het is niet te zeggen of het ouder is dan de draaiende versie. Docksentry stapt niet over op een image dat ouder kan zijn. Probeer het zo meteen opnieuw.",
   "selfupdate_going_back": "↩️ *Terug:* {old} → {new}",
   "selfupdate_dates": "🗓️ Image-datum: {old} → {new}",
   "selfupdate_ids": "🆔 `{old}` → `{new}`",

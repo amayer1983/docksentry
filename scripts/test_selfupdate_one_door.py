@@ -286,6 +286,23 @@ table("an older beta by number swaps and says it goes back",
 PULLED.update(id=NEWER_ID, label="", pull_rc=0)
 table("an image without a version label is taken as before", None, True,
       "selfupdate_found")
+# a version label that could not be read (the daemon gave no answer) is
+# not an image without one: nothing is swapped onto it unasked, and it is
+# said; a version named by hand is a step on purpose and goes on.
+try:
+    from update_checker import UnreadableLabel as _Unreadable
+except ImportError:                  # an old tree: rows end in FAIL lines
+    _Unreadable = str
+PULLED.update(id=NEWER_ID, label=_Unreadable(), pull_rc=0)
+table("an image whose label could not be read is not swapped onto unasked, "
+      "and it is said", None, False, "selfupdate_label_unreadable",
+      not_key=("selfupdate_found",))
+for _t in ("latest", "stable"):
+    table(f"`{_t}` with a label that could not be read: no swap, said", _t,
+          False, "selfupdate_label_unreadable", not_key=("selfupdate_found",))
+table("a version named by hand goes on though the label could not be read",
+      "3.0.0", True, "selfupdate_found",
+      not_key=("selfupdate_label_unreadable",))
 # pull failed
 PULLED.update(id=NEWER_ID, label="3.0.0", pull_rc=1)
 table("a pull that failed is said, no swap", None, False,

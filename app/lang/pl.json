@@ -73,6 +73,7 @@
   "lifecycle_busy": "⏳ Trwają aktualizacje — {action} odrzucone, żeby nie kolidowało z trwającą aktualizacją. Spróbuj ponownie, gdy się zakończą.",
   "selfupdate_found": "⏳ *Znaleziono nowy obraz!*",
   "selfupdate_not_backwards": "⏸️ *Nic się nie zmieniło.* `{image}` zawiera teraz v{older}, starszą niż działająca v{running}. Docksentry nie cofa się samodzielnie. Aby cofnąć celowo: {back}",
+  "selfupdate_label_unreadable": "⏸️ *Nic się nie zmieniło.* `{image}` został pobrany, ale nie udało się odczytać jego etykiety wersji (demon nie odpowiedział), więc nie wiadomo, czy jest starszy od działającej wersji. Docksentry nie przełącza się na obraz, który może być starszy. Spróbuj ponownie za chwilę.",
   "selfupdate_going_back": "↩️ *Powrót do starszej:* {old} → {new}",
   "selfupdate_dates": "🗓️ Data obrazu: {old} → {new}",
   "selfupdate_ids": "🆔 `{old}` → `{new}`",

@@ -73,6 +73,7 @@
   "lifecycle_busy": "⏳ Güncellemeler sürüyor — çalışan bir güncellemeye karışmasın diye {action} reddedildi. Bitince tekrar deneyin.",
   "selfupdate_found": "⏳ *Yeni imaj bulundu!*",
   "selfupdate_not_backwards": "⏸️ *Hiçbir şey değişmedi.* `{image}` şu an v{older} içeriyor; bu, çalışan v{running} sürümünden eski. Docksentry kendiliğinden geri gitmez. Bilerek geri dönmek için: {back}",
+  "selfupdate_label_unreadable": "⏸️ *Hiçbir şey değişmedi.* `{image}` indirildi, ancak sürüm etiketi okunamadı (daemon yanıt vermedi); bu yüzden çalışan sürümden eski olup olmadığı bilinmiyor. Docksentry eski olabilecek bir imaja geçmez. Biraz sonra tekrar deneyin.",
   "selfupdate_going_back": "↩️ *Geri dönülüyor:* {old} → {new}",
   "selfupdate_dates": "🗓️ İmaj tarihi: {old} → {new}",
   "selfupdate_ids": "🆔 `{old}` → `{new}`",

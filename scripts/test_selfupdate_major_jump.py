@@ -251,6 +251,49 @@ checks["…including one without a chat: the compose tag"] = (
 res, sw, _, _ = _auto("3.0.0-beta.2", "2.20.0-beta.2")
 checks["…nor a 3.0 beta for a 2.20 beta"] = sw is False and res is False
 
+# A label that could not be read is not an image without one: the
+# automatic self-update waits for the next tick, no swap, and says why in
+# the log (an image without a label is taken as before).
+try:
+    from update_checker import UnreadableLabel as _Unreadable
+except ImportError:
+    _Unreadable = str
+res, sw, ann, log = _auto("3.0.0", _Unreadable())
+checks["the automatic self-update does not swap onto an image whose label "
+       "could not be read"] = sw is False and res is False and ann == []
+checks["…the log says the label could not be read and that it asks again"] = (
+    "could not be read" in log and "Asking again" in log)
+res, sw, ann, log = _auto("3.0.0", "")
+checks["…an image without a label is taken as before (control)"] = (
+    sw is True)
+
+
+def _older_with(run):
+    """`older_than_running` against a daemon that answers as `run` does."""
+    import container_backend
+    saved = container_backend.default_backend
+    container_backend.default_backend = lambda *a, **k: types.SimpleNamespace(
+        run=run)
+    try:
+        return selfupdate.older_than_running("amayer1983/docksentry:latest")
+    finally:
+        container_backend.default_backend = saved
+
+
+def _timeout(*a, **k):
+    import subprocess
+    raise subprocess.TimeoutExpired(a[0], 10)
+
+
+checks["older_than_running: a label read that times out is unknown (None), "
+       "not 'not older'"] = _older_with(_timeout) is None
+checks["…an inspect the daemon refuses is unknown too"] = _older_with(
+    lambda *a, **k: _Proc(rc=1)) is None
+checks["…an image with no label is '' (as before)"] = _older_with(
+    lambda *a, **k: _Proc("<no value>\n")) == ""
+checks["…a label that is older than the running version is named"] = (
+    _older_with(lambda *a, **k: _Proc("0.0.1\n")) == "0.0.1")
+
 # An inspect that fails after a good pull reads no image id, and "" is
 # not the running id: that is no update found, it is no answer.
 res, sw, ann, log = _auto("3.0.0", "", inspect=("", 1))

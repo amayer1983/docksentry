@@ -22093,6 +22093,40 @@ GUARDED = [
      '        _not_settled(ctx, waited, reply_to)\n        return\n',
      '        _not_settled(ctx, waited, reply_to)\n        _policy_back_unstopped(ctx, config, own_name)\n        return\n',
      'test_selfupdate_swap_queue.py'),
+    ('a version label the daemon could not read is not an image without one (the guard against going backwards)',
+     'app/selfupdate.py',
+     '    if isinstance(new_ver, UnreadableLabel):\n        return None\n',
+     '    if isinstance(new_ver, UnreadableLabel):\n        return ""\n',
+     'test_selfupdate_major_jump.py'),
+
+    ('an inspect that times out reads an unreadable label',
+     'app/update_checker.py',
+     '        except (subprocess.SubprocessError, OSError):\n            pass\n        return UnreadableLabel()',
+     '        except (subprocess.SubprocessError, OSError):\n            pass\n        return ""',
+     'test_selfupdate_major_jump.py'),
+
+    ('the manual self-update does not swap onto an image whose label could not be read',
+     'app/selfupdate.py',
+     '        if not asked_for_version(target):\n            print(f"Selfupdate: not applied',
+     '        if False:\n            print(f"Selfupdate: not applied',
+     'test_selfupdate_one_door.py'),
+
+    ('the automatic self-update does not swap onto an image whose label could not be read',
+     'app/telegram_bot.py',
+     '        if older is None:\n            print(f"Selfupdate check: held back',
+     '        if False:\n            print(f"Selfupdate check: held back',
+     'test_selfupdate_major_jump.py'),
+
+    ('a version named by hand goes on though its label could not be read',
+     'app/selfupdate.py',
+     '        older = ""\n    if older:',
+     '        return\n    if older:',
+     'test_selfupdate_one_door.py'),
+    ("the automatic self-update's age hold line names /selfupdate only where there is a chat command",
+     'app/telegram_bot.py',
+     '                     if channels.has_chat_command(self.config) else\n                     "the Web UI button takes it now."))',
+     '                     if True else\n                     "the Web UI button takes it now."))',
+     'test_selfupdate_window.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
