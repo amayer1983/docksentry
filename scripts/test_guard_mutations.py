@@ -17566,8 +17566,8 @@ GUARDED = [
      'test_selfupdate_one_instance.py'),
     ('F11: …and not while a helper watches',
      'app/single_instance.py',
-     '            if watching(base):\n                return {}\n',
-     '            if False:\n                return {}\n',
+     '            if watching(base):\n                if running or restarting:\n',
+     '            if False:\n                if running or restarting:\n',
      'test_selfupdate_one_instance.py'),
     ('F11: same data needs a data mount of my own',
      'app/single_instance.py',
@@ -22254,6 +22254,80 @@ GUARDED = [
      'app/selfupdate.py',
      '           else "selfupdate_restarted_outside" if _why == RESTARTED_OUTSIDE\n',
      '           else "selfupdate_restarted_outside" if False\n',
+     'test_selfupdate_watch_way_back.py'),
+    # Review of 70fa060: a daemon restart under live-restore inside the
+    # watch starts `<n>_old` on its lent `always` beside `<n>`.
+    ("<n>_old started beside a running <n> while the helper watches "
+     "stands aside",
+     'app/single_instance.py',
+     '                if running or restarting:\n'
+     '                    # The helper still watches `<n>`, and `<n>` runs: the\n',
+     '                if False:\n'
+     '                    # The helper still watches `<n>`, and `<n>` runs: the\n',
+     'test_selfupdate_watch_way_back.py'),
+    ("…with its policy and no note, not the step-down's `no`",
+     'app/single_instance.py',
+     '                    return _stand_aside(run, mine, base)\n',
+     '                    return _step_down(config, run, mine, base, clock)\n',
+     'test_selfupdate_watch_way_back.py'),
+    ("…the stop goes to my own name, never to <n>",
+     'app/single_instance.py',
+     '        r = run(["stop", mine], timeout=60)\n'
+     '        if getattr(r, "returncode", 1) != 0:\n'
+     '            print(f"Single-instance check: the daemon did not stop {mine}: "\n',
+     '        r = run(["stop", base], timeout=60)\n'
+     '        if getattr(r, "returncode", 1) != 0:\n'
+     '            print(f"Single-instance check: the daemon did not stop {mine}: "\n',
+     'test_selfupdate_watch_way_back.py'),
+    ("…with a handler that hears that stop",
+     'app/single_instance.py',
+     '    before = _exit_on_term()\n    try:\n        r = run(["stop", mine], timeout=60)\n',
+     '    before = None\n    try:\n        r = run(["stop", mine], timeout=60)\n',
+     'test_selfupdate_watch_way_back.py'),
+    ("…a refused stop still ends the start",
+     'app/single_instance.py',
+     '            if _there(run, mine) is False:\n',
+     '            if True:\n',
+     'test_selfupdate_watch_way_back.py'),
+    ("…a rename by the helper's rollback in that moment: I start on",
+     'app/single_instance.py',
+     '            if _there(run, mine) is False:\n',
+     '            if False:\n',
+     'test_selfupdate_watch_way_back.py'),
+    # Review of 70fa060: the death a cut-off watch forgives went unsaid.
+    ("the hard-kill sentence inside an open watch is held, not dropped",
+     'app/main.py',
+     '        _kill_held = hard_kill\n',
+     '        _kill_held = False\n',
+     'test_selfupdate_watch_way_back.py'),
+    ("…said once the watch kept me",
+     'app/main.py',
+     '        if _kill_held:\n            boot_announce(t("startup_hard_kill"))\n',
+     '        if False:\n            boot_announce(t("startup_hard_kill"))\n',
+     'test_selfupdate_watch_way_back.py'),
+    ("…and not before: it waits for the verdict",
+     'app/main.py',
+     '    if watch_open and (whatsnew_msg or _version_due or _kill_held):\n',
+     '    if watch_open and (whatsnew_msg or _version_due):\n',
+     'test_selfupdate_watch_way_back.py'),
+    # Review of 70fa060: the take-back of `<n>_old` after two outside
+    # restarts said "did not stay up".
+    ("a take-back after two restarts from outside has their sentence",
+     'app/single_instance.py',
+     '        if result.get("why") == selfupdate.RESTARTED_OUTSIDE:\n',
+     '        if False:\n',
+     'test_selfupdate_watch_way_back.py'),
+    ("…and the rename advice where the rename was not confirmed",
+     'app/single_instance.py',
+     '            if not result.get("renamed", True):\n'
+     '                text += " " + t("pair_rename_unconfirmed",\n',
+     '            if False:\n'
+     '                text += " " + t("pair_rename_unconfirmed",\n',
+     'test_selfupdate_watch_way_back.py'),
+    ("…in every language",
+     'app/lang/de.json',
+     '  "pair_rename_unconfirmed": ',
+     '  "pair_rename_unconfirmed_x": ',
      'test_selfupdate_watch_way_back.py'),
 ]
 

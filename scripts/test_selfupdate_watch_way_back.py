@@ -63,6 +63,7 @@ exec(compile(_oi, OI, "exec"), go)
 start, NEW_ID, OLD_ID, LOG = go["start"], go["NEW_ID"], go["OLD_ID"], go["LOG"]
 SOURCE, HELPER_ID, Daemon = go["SOURCE"], go["HELPER_ID"], go["Daemon"]
 Bot, CP = go["Bot"], go["CP"]
+acted = go["acted"]
 single_instance = go["single_instance"]
 APP = go["APP"]
 
@@ -275,6 +276,76 @@ checks["…on its owner's policy, not the lent `always`"] = safe(
     lambda: _d.c["ds"]["policy"] == US)
 
 
+# ── a daemon restart under live-restore, inside the watch ────────────
+# With `live-restore` a daemon restart (a package upgrade) leaves the
+# helper and `<n>` running, and starts the stopped `<n>_old` on the
+# `always` it was lent (measured in a throwaway dind, Docker 29.10.2,
+# `dockerd --live-restore`, 21.12.2026: `<n>_old` up beside `<n>` and the
+# helper; on `unless-stopped` it stayed exited). `<n>` runs no new pair
+# check then, so `<n>_old`'s own start is the only one that sees it. It
+# started normally beside `<n>` for as long as the helper watched (up to
+# HEALTH_WAIT_MAX).
+_LR = dict(ds=(NEW_ID, True, US), ds_old=(OLD_ID, True, "always"),
+           ds_updater=HELPER)
+r = start("ds_old", cs=lay(**_LR), prep=[log_text(K.log)])
+_d = r["daemon"]
+checks["live-restore: <n>_old started beside a running <n> while the helper "
+       "watches: it has the daemon stop it by its name, nothing else of the "
+       "start runs"] = (
+    r["error"] is None and r["exit"] == 0 and not r["reached"]
+    and bool(_d.verbs("stop", "ds_old")) and not _d.c["ds_old"]["running"])
+checks["…its `always` stays, so a reboot later in the watch still brings it "
+       "back"] = (
+    not _d.verbs("update") and _d.c["ds_old"]["policy"] == "always")
+checks["…<n> and the helper untouched, no note for <n>"] = (
+    not acted(r, "ds") and _d.c["ds"]["running"]
+    and _d.c["ds_updater"]["running"] and r["note"] is None
+    and not _d.verbs("rm") and not _d.verbs("rename"))
+checks["…with a SIGTERM handler set before that stop"] = (
+    _d.term_at_stop not in (None, signal.SIG_DFL, signal.SIG_IGN))
+r = start("ds_old", cs=lay(**_LR), prep=[log_text(K.log)], refuse={"stop"})
+checks["…a stop the daemon refuses still ends this start: never two on "
+       "one data (`always` brings it back to look again)"] = (
+    r["error"] is None and r["exit"] == 0 and not r["reached"])
+
+
+class _RenamedInStop(Daemon):
+    """The helper's rollback renamed `ds_old` to `ds` in the moment of
+    the stop: the stop by the old name finds nothing."""
+
+    def _run(self, args, *, timeout=None, **kw):
+        if args[:1] == ["stop"] and args[-1] == "ds_old" and "ds_old" in self.c:
+            self.calls.append(list(args))
+            self.c.pop("ds", None)
+            self.c["ds"] = self.c.pop("ds_old")
+            return CP(1, "", "Error response from daemon: No such container: "
+                             "ds_old\n")
+        return super()._run(args, timeout=timeout, **kw)
+
+
+go["Daemon"] = _RenamedInStop
+try:
+    r = start("ds_old", cs=lay(**_LR), prep=[log_text(K.log)])
+finally:
+    go["Daemon"] = Daemon
+checks["…renamed back by the helper's rollback in the moment of the stop: "
+       "it starts on as <n>, not ended"] = (
+    r["error"] is None and r["exit"] is None and r["reached"])
+r = start("ds_old", cs=lay(ds=(NEW_ID, False, US),
+                           ds_old=(OLD_ID, True, "always"),
+                           ds_updater=HELPER), prep=[log_text(K.log)])
+checks["…other way: a <n> that is not running while the helper watches "
+       "(its rollback comes): normal start, nothing touched"] = (
+    r["error"] is None and r["reached"] and not r["daemon"].verbs("stop")
+    and not r["daemon"].verbs("update"))
+r = start("ds_old", cs=lay(ds=(NEW_ID, True, US),
+                           ds_old=(OLD_ID, True, "always")),
+          prep=[log_text(K.log)])
+checks["…other way: no helper (a reboot cut the watch off): <n>_old watches "
+       "<n> as before, it does not just stop"] = (
+    r["error"] is None and bool(stay_looks(r)))
+
+
 # ── one sentence: no "killed … Exit 137" for a crash in the watch ────
 def hard_kill(r):
     return any(EN("startup_hard_kill") in m for m in r["told"])
@@ -282,11 +353,29 @@ def hard_kill(r):
 
 _lay = dict(ds=(NEW_ID, True, US, {"restarts": 1}),
             ds_old=(OLD_ID, False, "always"))
-r = start("ds", full=True, cs=lay(**_lay),
+r = start("ds", full=True, cs=lay(**_lay, ds_updater=HELPER),
           prep=[log_text(K.log), version_file(V)])
 checks["the new version after a death in the watch (count 1, no exit "
-       "marker): no hard-kill sentence, the watch's own sentence covers "
-       "it"] = r["error"] is None and not hard_kill(r)
+       "marker), the helper still watching: no hard-kill sentence at the "
+       "start, the helper's verdict covers it"] = (
+    r["error"] is None and not hard_kill(r))
+r = start("ds", full=True,
+          cs=lay(ds=(NEW_ID, True, US, {"restarts": 1, "looping": True}),
+                 ds_old=(OLD_ID, False, "always")),
+          prep=[log_text(K.log), version_file(V)])
+checks["…a watch a reboot cut off, and the new version does not stay up: "
+       "none either, the take-back says it"] = (
+    r["error"] is None and not hard_kill(r))
+# The death the cut-off watch forgives (one rise of the count,
+# `stays_up(cut_off=True)`): no verdict and no take-back follow, and the
+# start said "started" and "updated" and nothing about it (review of
+# 70fa060, the #62 pattern).
+r = start("ds", full=True, cs=lay(**_lay),
+          prep=[log_text(K.log), version_file(V)])
+checks["…a watch a reboot cut off, one death it forgives and the version "
+       "kept: the hard-kill sentence is said once the watch kept it"] = (
+    r["error"] is None
+    and sum(EN("startup_hard_kill") in m for m in r["told"]) == 1)
 r = start("ds", full=True,
           cs=lay(ds=(NEW_ID, True, US), ds_old=(OLD_ID, False, "always")),
           prep=[log_text(K.log), version_file(V)])
@@ -428,6 +517,39 @@ checks["…the sentence says two restarts from outside, not 'did not stay "
     and "outside" in _msg.split("\n")[0])
 checks["…and keeps the reason line of the log"] = (
     f"({RESTARTED_OUTSIDE})" in _msg)
+
+
+# The same reason on the take-back of `<n>_old` after a cut-off watch
+# (`stays_up` gives it): the start's sentence said "it did not stay up",
+# and its code block "the new container did not stay up
+# (restarted_outside)" (review of 70fa060).
+_res = {"rolled_back": True, "why": RESTARTED_OUTSIDE, "name": "ds",
+        "new": "v3.0.1"}
+for _extra, _label in (({}, ""), ({"before": True}, ", at a later start"),
+                       ({"renamed": False, "running": "ds_old"},
+                        ", the rename not confirmed")):
+    _m = single_instance.message(EN, dict(_res, **_extra))
+    checks[f"take-back of <n>_old after two restarts from outside{_label}: "
+           f"the two-restarts sentence, no 'did not stay up'"] = (
+        EN("selfupdate_restarted_outside", new="v3.0.1", old=f"v{V}") in _m
+        and "did not stay up" not in _m
+        and selfupdate.HELPER_NOT_UP_LINE not in _m)
+_m = single_instance.message(EN, dict(_res, renamed=False, running="ds_old"))
+checks["…and with the rename not confirmed, it says how to rename it"] = (
+    EN("pair_rename_unconfirmed", running="ds_old", name="ds") in _m
+    and "`ds_old`" in _m)
+_m = single_instance.message(EN, dict(_res, why="restarted"))
+checks["…other way: a death is still 'did not stay up', with its log line"] = (
+    EN("pair_rolled_back", name="ds", new="v3.0.1", old=f"v{V}") in _m
+    and f"{selfupdate.HELPER_NOT_UP_LINE} (restarted)" in _m)
+for lang in sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
+                   if f.endswith(".json")):
+    dd = json.load(open(os.path.join(APP, "lang", f"{lang}.json"),
+                        encoding="utf-8"))
+    s_ = dd.get("pair_rename_unconfirmed", "")
+    checks[f"{lang}: the rename sentence names both names"] = (
+        "{running}" in s_ and "{name}" in s_
+        and s_ in dd.get("pair_rolled_back_unrenamed", ""))
 
 
 def stay_rows(*rows, **kw):

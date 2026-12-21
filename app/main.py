@@ -510,6 +510,8 @@ def main():
         _deaths = int(_me.get("RestartCount") or 0)
     except (TypeError, ValueError):
         _deaths = 0
+    # The hard-kill sentence held for the watch's verdict (below).
+    _kill_held = False
     if watch_open and _deaths >= 1:
         # I died in this daemon life while the watch of me was open: the
         # helper's verdict, or `<n>_old`'s take-back, is the sentence
@@ -517,6 +519,10 @@ def main():
         # it, where every measured death was exit 1 (live repeat,
         # 21.12.2026). A first start in this life (count 0, a reboot or a
         # power cut in the watch) still says it.
+        # Held, not dropped: a watch a reboot cut off forgives one death
+        # (`stays_up(cut_off=True)`), and then no verdict and no take-back
+        # follow. It is said once the watch kept me (review of 70fa060).
+        _kill_held = hard_kill
         hard_kill = False
     # The helper's name goes by the name the self-update was for: the
     # one I had before, where I run as `<n>_old`.
@@ -1373,6 +1379,8 @@ def main():
         boot_announce(pair_msg, reply=True)
 
     def _say_whatsnew():
+        if _kill_held:
+            boot_announce(t("startup_hard_kill"))
         if _version_due and watch_open:
             from container_store import atomic_write_json
             atomic_write_json(_version_due, {"version": VERSION})
@@ -1380,7 +1388,7 @@ def main():
             boot_announce(whatsnew_msg, reply=True)
             print(whatsnew_msg)
 
-    if watch_open and (whatsnew_msg or _version_due):
+    if watch_open and (whatsnew_msg or _version_due or _kill_held):
         # Said at my first start inside the helper's watch, before its
         # verdict, "Docksentry updated" came, and "rolled back" after it
         # (live repeat, 21.12.2026). It waits for the watch to keep me

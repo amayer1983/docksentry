@@ -373,7 +373,8 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
     """Look at my own pair and act. Returns what happened:
 
     - `{"step_down": True, ...}`: I am `<n>_old`, `<n>` runs; the caller
-      exits.
+      exits. `aside`: a helper still watches `<n>`, and I had the daemon
+      stop me with my policy and no note (`_stand_aside`).
     - `{"rolled_back": True, "name", "old", "renamed", "running", "new",
       "skipped", "why", "reply_to", ...}`: I was `<n>_old` and took the
       version back (`_take_back`). `renamed` False or None: I may still
@@ -493,6 +494,13 @@ def _check(config, backend, inspect_self, clock):
                  or selfupdate.marker_reply(config)) if proof else None
         if other and (running or restarting or proof) and same_data(other):
             if watching(base):
+                if running or restarting:
+                    # The helper still watches `<n>`, and `<n>` runs: the
+                    # daemon started me beside it. A daemon restart under
+                    # `live-restore` does that, on the `always` I was lent
+                    # (measured, Docker 29.10.2, 21.12.2026), and `<n>`
+                    # runs no new pair check then.
+                    return _stand_aside(run, mine, base)
                 return {}
             # One look at `<n>` was not enough: a restart loop reads as
             # running, not restarting, for most of its life (delta audit
@@ -1317,6 +1325,37 @@ def _step_down(config, run, mine, base, clock):
     return {"step_down": True, "restart_off": off, "name": base, "old": mine}
 
 
+def _stand_aside(run, mine, base):
+    """I am `<n>_old`, a self-update helper still watches `<n>`, and `<n>`
+    runs on my data. I have the daemon stop me by my name and leave
+    everything else as the helper left it: my policy (a reboot later in
+    the watch still brings me back), no note, `<n>` untouched. The
+    helper's rollback starts me again under the name, its keep removes
+    me. A stop by name that finds no `<n>_old` any more is that rollback
+    in the same moment: I run on as `<n>` then."""
+    print(f"Single-instance check: I am {mine}, a self-update helper still "
+          f"watches {base}, and {base} runs on the same data — the daemon "
+          f"started me beside it. Asking the daemon to stop me; the helper "
+          f"decides.")
+    before = _exit_on_term()
+    try:
+        r = run(["stop", mine], timeout=60)
+        if getattr(r, "returncode", 1) != 0:
+            print(f"Single-instance check: the daemon did not stop {mine}: "
+                  f"{(getattr(r, 'stderr', '') or '').strip()[:200]}")
+            if _there(run, mine) is False:
+                print(f"Single-instance check: there is no {mine} any more "
+                      f"— the helper took the version back; starting "
+                      f"normally.")
+                _restore_term(before)
+                return {}
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: the stop of {mine} did not answer "
+              f"({e}).")
+    print(f"Single-instance check: exiting; {base} stays.")
+    return {"step_down": True, "aside": True, "name": base, "old": mine}
+
+
 def _take_back(config, run, mine, base, other, why, my_id=None, asked=None,
                me=None):
     """`<n>` did not stay up beside me, `<n>_old`, and the helper log
@@ -1806,6 +1845,18 @@ def message(t, result):
                      else "selfupdate_cut_short_unrenamed", version=VERSION,
                      name=result.get("name", ""),
                      running=result.get("running", ""))
+        if result.get("why") == selfupdate.RESTARTED_OUTSIDE:
+            # Two restarts from outside after a cut-off watch: the version
+            # never died, so neither "did not stay up" nor the helper's
+            # line for a death (review of 70fa060). The image is not left
+            # out (`remember_refused`), and the sentence says so.
+            text = t("selfupdate_restarted_outside",
+                     new=result.get("new", "?"), old=f"v{VERSION}")
+            if not result.get("renamed", True):
+                text += " " + t("pair_rename_unconfirmed",
+                                name=result.get("name", ""),
+                                running=result.get("running", ""))
+            return text
         # Said at a later start, from the note a stop left
         # (`_left_for_next_start`): not "at this start".
         later = "_before" if result.get("before") else ""

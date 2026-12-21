@@ -771,7 +771,17 @@ checks["F12: …and that handler ends the process, with code 0"] = (
 
 # counter-directions on the ds_old side
 r = start("ds_old", sibling=True, helper=True)
-checks["ds_old with a helper still watching: normal start, nothing touched"] = (
+# Was a normal start beside `ds`: a daemon restart under live-restore
+# starts `ds_old` on its lent `always` while the helper and `ds` run on,
+# and both ran until the helper ended (review of 70fa060, measured).
+checks["ds_old beside a running ds with a helper still watching: the daemon "
+       "stops it by name, its policy and ds untouched, no note"] = (
+    not r["reached"] and r["exit"] == 0
+    and r["daemon"].verbs("stop", "ds_old") and not r["daemon"].verbs("update")
+    and not acted(r, "ds") and r["note"] is None)
+r = start("ds_old", sibling=True, sibling_running=False, helper=True)
+checks["ds_old beside a stopped ds with a helper still watching: normal "
+       "start, nothing touched"] = (
     r["reached"] and r["exit"] is None and not acted(r, "ds_old")
     and not acted(r, "ds") and r["note"] is None)
 r = start("ds_old", sibling=False)
