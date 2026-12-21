@@ -2230,7 +2230,7 @@ def helper_wait_checks():
     while the helper went on and stopped us a little later."""
     import selfupdate
     out = []
-    UNSETTLED = ("⚠️ The self-update is not settled: {} minutes after it "
+    UNSETTLED = ("⚠️ The self-update is not settled: {} seconds after it "
                  "started, the helper has neither stopped Docksentry nor "
                  "reported back")
 
@@ -2277,7 +2277,7 @@ def helper_wait_checks():
     out.append(("C8: a helper that runs for ever: after 5 minutes the "
                 "sentence about a helper that is not settled, on every "
                 "channel",
-                _has(r["said"], UNSETTLED.format("5")) and r["now"] == 300,
+                _has(r["said"], UNSETTLED.format("300")) and r["now"] == 300,
                 f"said {r['said']!r}, now {r['now']!r}"))
     out.append(("C8: …marker and history row stay, the flag is down and "
                 "the lock is given back (never for the life of the "
@@ -2405,10 +2405,11 @@ def helper_wait_checks():
                 "and lock and says nothing about an unsettled helper",
                 flag is True and not _has(said, "not settled"),
                 f"flag {flag!r}, said {said!r}"))
-    # I: the minutes are a figure a person reads: the counter moves in 5 s
-    # steps, 50 s said "0.833333 minutes".
-    for secs, want in ((30, "0.5 minutes"), (50, "0.8 minutes"),
-                       (300, "5 minutes"), (95, "1.6 minutes")):
+    # I: the time is a figure a person reads: the counter moves in 5 s
+    # steps, 50 s said "0.833333 minutes", and rounded minutes then said
+    # "0.8 minutes" with a decimal point in every language. Whole seconds.
+    for secs, want in ((30, "30 seconds"), (50, "50 seconds"),
+                       (300, "300 seconds"), (95, "95 seconds")):
         w = World([P("web", "local")])
         try:
             ctx = w.tg.selfupdate_ctx
@@ -2420,9 +2421,9 @@ def helper_wait_checks():
         finally:
             w.close()
         out.append((f"C8: the unsettled sentence after {secs} s says "
-                    f"'{want}', no long fraction",
+                    f"'{want}', no fraction",
                     _has(said, want + " after it started")
-                    and not any(re.search(r"\d\.\d{2,}", str(x))
+                    and not any(re.search(r"\d\.\d", str(x))
                                 for x in said),
                     f"said {said!r}"))
     return out

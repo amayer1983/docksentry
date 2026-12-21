@@ -1298,8 +1298,10 @@ def _not_settled(ctx, seconds, reply_to=None):
         _stopped_anyway(ctx)
         return
     ctx._swap_in_flight = False
+    # Whole seconds, as the sibling sentences have them: rounded minutes
+    # came out as "0.8 minutes", with a decimal point in every language.
     _say_everywhere(ctx, ctx.t("selfupdate_helper_unsettled",
-                               minutes=f"{round(seconds / 60, 1):g}"),
+                               seconds=f"{round(seconds):d}"),
                     reply_to)
 
 
@@ -1663,6 +1665,16 @@ def canon_image_id(text):
 #: (`_alive_check`). `noanswer` is none: the daemon did not say.
 VERDICTS = ("exited", "restarted", "unhealthy", "gone")
 
+#: The reason for a second restart from outside in the watch (`docker
+#: restart`: a new StartedAt, the count unchanged). It rolls back, as
+#: decided for the beta.3 plan, but it is no verdict on the image: the
+#: version never died (Docker 29.10.2, Podman 4.9.4 and 5.8.9, measured
+#: 21.12.2026: RestartCount 0 after each restart), so nothing leaves it
+#: out afterwards and the sentence says what happened
+#: (`selfupdate_restarted_outside`). Until then it was `restarted`, and a
+#: good image was refused.
+RESTARTED_OUTSIDE = "restarted_outside"
+
 #: `stays_up`'s word for a container that was created and never started
 #: (`docker create` done, the helper died before `docker start`), still so
 #: at the end of the come-up wait. Not a verdict: the image was never
@@ -1765,8 +1777,11 @@ def rollback_message(t, note, running, log_text="", skipped=False):
     since headless installs have nothing else)."""
     # `noanswer`: the daemon never said how the new version did, so not
     # "did not stay up after it started" (pre-tag audit of 3.0, P25).
-    key = ("selfupdate_not_alive_noanswer"
-           if isinstance(note, dict) and note.get("reason") == "noanswer"
+    _why = note.get("reason") if isinstance(note, dict) else None
+    key = ("selfupdate_not_alive_noanswer" if _why == "noanswer"
+           # Two restarts from outside: the version did not die, and the
+           # sentence says so (live repeat, 21.12.2026).
+           else "selfupdate_restarted_outside" if _why == RESTARTED_OUTSIDE
            else "selfupdate_not_alive")
     text = t(key, new=_not_alive_name(note), old=f"v{running}")
     if skipped:
@@ -1777,7 +1792,7 @@ def rollback_message(t, note, running, log_text="", skipped=False):
     # characters, it is put back in front — only a plain word, it goes
     # into a code block on every channel.
     reason = str(note.get("reason") or "") if isinstance(note, dict) else ""
-    if not re.fullmatch(r"[a-z]+", reason):
+    if not re.fullmatch(r"[a-z_]+", reason):
         reason = ""
     line = HELPER_NOANSWER_LINE if reason == "noanswer" else HELPER_NOT_UP_LINE
     if reason and f"{line} ({reason})" not in tail:
@@ -2677,7 +2692,8 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
              sleep=None, timeout=30, come_up=0, verdict=0, cut_off=False,
              unhealthy_ok=False):
     """Does `name` stay up? `(True, "")`, `(False, why)` or `(None,
-    "noanswer")`, with `why` one of the helper's words (`VERDICTS`).
+    "noanswer")`, with `why` one of the helper's words (`VERDICTS`,
+    `RESTARTED_OUTSIDE`, `NOT_STARTED`).
 
     Asked by the start, where the helper was cut off. Not the helper's
     rule (`_alive_check`), which, where the old container was healthy
@@ -2721,9 +2737,10 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
     A restart from outside (`docker restart`: a new StartedAt, the count
     unchanged — measured on Docker 29.10.2 and Podman 4.9.4) is no crash:
     the first one starts the window again and is logged, a second one is
-    `restarted`. A look that is not running with the count unchanged is
-    repeated once (a restart reads like that between its stop and its
-    start), then it is `exited`.
+    not up, as `RESTARTED_OUTSIDE` (no verdict on the image). A look that
+    is not running with the count unchanged is repeated once (a restart
+    reads like that between its stop and its start), then it is
+    `exited`.
 
     `cut_off`: the caller holds the proof of a cut-off watch, so this
     judges a version nobody has judged yet, at a boot. One rise of the
@@ -2835,8 +2852,10 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
                 # A fall is a restart from outside (`podman restart` sets
                 # the count back to 0): it counts with the other outside
                 # restarts, once, and no death after it is forgiven again.
-                if not cut_off or outside:
+                if not cut_off:
                     return False, "restarted"
+                if outside:
+                    return False, RESTARTED_OUTSIDE
                 outside = True
                 print(f"Stays-up check of {name}: restarted from outside, "
                       f"not by a crash — the window starts again.")
@@ -2844,7 +2863,7 @@ def stays_up(run, name, *, seconds=ALIVE_SECONDS, interval=2, clock=None,
             start, looks = clock(), 1
         elif started != first[1]:
             if outside:
-                return False, "restarted"
+                return False, RESTARTED_OUTSIDE
             outside = True
             print(f"Stays-up check of {name}: restarted from outside, not "
                   f"by a crash — the window starts again.")
@@ -2993,9 +3012,10 @@ def _alive_check(qname, note_path, version, image, wait, alive, rollback,
         'if [ "$2" != 0 ]; then why=restarted; break; fi; '
         # A new StartedAt with the count unchanged is somebody's restart
         # from outside: the first one starts the window again, the
-        # second one is a restart as before.
+        # second one rolls back as before, under a reason of its own
+        # that refuses nothing (`RESTARTED_OUTSIDE`).
         'if [ "$3" != "$s0" ]; then '
-        'if [ $ob = 1 ]; then why=restarted; break; fi; '
+        f'if [ $ob = 1 ]; then why={RESTARTED_OUTSIDE}; break; fi; '
         f'ob=1; s0=$3; wa=$w; echo {shlex.quote(HELPER_OUTSIDE_LINE)}; fi; '
         "why=; "
         'if [ "$h0" = healthy ] && [ "$4" != none ]; then '
@@ -3083,14 +3103,21 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     all it does: a helper killed after its stop WITHOUT a reboot or a
     daemon restart (the OOM killer) leaves Docksentry down until the
     daemon starts again; neither Docker nor Podman restarts a container
-    that was stopped by hand before then. The owner's
-    policy goes back right after the new container has started, and on
-    every way back after the old one is started again: a refused stop,
-    a refused rename, a create or start that failed, a verdict against
-    the new version. So `always` never stays beside a `<n>` that runs.
-    After a verdict the policy is back already, so that way back lends
-    `always` again once the new container is removed, up to the old
-    one's start.
+    that was stopped by hand before then. The `always` stays on the
+    stopped old container through the whole watch, beside the new one
+    that runs: a reboot in the watch brings both up, the new one stops
+    the old one at once (`single_instance`), and a new version that dies
+    before its own start code runs is taken back by the old one. When
+    the owner's policy came back right after the new container's start,
+    such a version left no Docksentry at all after a reboot (measured on
+    Docker 29.10.2, Podman 4.9.4 and 5.8.9, 21.12.2026). The owner's
+    policy goes back once the watch kept the new version, before the
+    remove of the old one (a remove that fails leaves it on that
+    policy), and on every way back after the old one is started again: a
+    refused stop, a refused rename, a create or start that failed, a
+    verdict against the new version. A helper that dies in the watch
+    leaves the `always` for the new version's start to settle
+    (`single_instance`).
     A refusal (Podman 4.9 has no `update --restart`) is a log line
     (`HELPER_POLICY_LINE`), nothing more. `always`, `no` and `on-failure`
     are left as their owner set them. The new container is created with
@@ -3139,21 +3166,11 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     # policy on a stopped container would be worth nothing. `{ ...; }`
     # keeps the refusal line of `_policy` from running on a failed start.
     _then_back = f" && {{ {_back}; }}" if _back else ""
-    # After the NEW container started (the `||` before it has exited on a
-    # failure): the owner's policy goes onto the old one.
-    _after_new = f"; {_back}" if _back else ""
     rollback = (
         f"docker rm -f {qname} 2>/dev/null; "
         f"docker rename {qname}_old {qname} 2>/dev/null; "
         f"docker start {qname}{_then_back}"
     )
-    # After a verdict (and a verdict without an answer) the owner's policy
-    # is back on the stopped old container already: a helper that died
-    # between the remove of the new one and the old one's start left
-    # Docksentry down for good. `always` again, once no new one stands
-    # beside it.
-    rollback_after = rollback.replace(
-        "2>/dev/null; ", f"2>/dev/null; {_arm}", 1) if _arm else rollback
     # Two failure points, not one. The rollback above covers a failed
     # `docker run`. It does NOT cover a failed `docker rename`, and that
     # is the more dangerous of the two: `rename` fails when `_old`
@@ -3173,8 +3190,13 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     # read before it is stopped, so a check that was failing already
     # does not decide.
     alive_check = _alive_check(qname, note_path, version, image, wait,
-                               alive, rollback_after, image_id=image_id,
+                               alive, rollback, image_id=image_id,
                                reply_to=reply_to)
+    # Kept: the owner's policy goes back onto the old container before its
+    # remove, so a remove that fails leaves it stopped on that policy, not
+    # on the `always` it was lent.
+    _keep = (f"{{ {_back}; docker rm {qname}_old; }}" if _back
+             else f"docker rm {qname}_old")
     return (
         f"sleep 3; "
         f"docker rm -f {qname}_old >/dev/null 2>&1; "
@@ -3194,10 +3216,9 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
         f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}; "
         f"{_connect}"
         f"docker start {qname} >/dev/null || "
-        f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}"
-        f"{_after_new}; }} && "
+        f"{{ echo 'Selfupdate recreate failed — rolling back'; {rollback}; exit 1; }}; }} && "
         f"{{ {alive_check}; }} && "
-        f"docker rm {qname}_old"
+        f"{_keep}"
     )
 
 

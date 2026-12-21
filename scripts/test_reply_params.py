@@ -467,7 +467,7 @@ for _ev in (False, True):
     _da.asked += [("selfupdate_not_happened", {"error"}),
                   ("selfupdate_not_stopped", {"seconds"}),
                   ("selfupdate_not_confirmed", {"seconds"}),
-                  ("selfupdate_helper_unsettled", {"minutes"}),
+                  ("selfupdate_helper_unsettled", {"seconds"}),
                   ("selfupdate_stopped_instead", set()),
                   ("selfupdate_refused_stopping", set()),
                   ("update_queue_dropped_stopping", {"names"})]

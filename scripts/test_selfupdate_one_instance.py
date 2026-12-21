@@ -282,6 +282,14 @@ class Daemon(container_backend.ContainerBackend):
                           f"stop the container before removing or force "
                           f"remove\n")
             del self.c[name]
+            # `lied:rm`: done, and still a non-zero exit with the
+            # runtime's words about its clean-up (measured on Podman
+            # 4.9.4 in the live repeat of 21.12.2026: the remove event
+            # came, `ps -a` had no such container, rc 1).
+            if "lied:rm" in self.refuse:
+                return CP(1, "", f"Error: cleaning up container "
+                          f"{c['Id']}: unmounting container {c['Id']}: "
+                          f"device or resource busy\n")
             # `lost:<verb>`: done, but the answer never comes (should-fix
             # batch).
             if "lost:rm" in self.refuse:
@@ -1383,8 +1391,11 @@ checks["C3: one restart from outside at +9 s (new StartedAt, count 0) "
     _up is True and _l.t >= 9 + _secs)
 _up, _why, _l = rows((0, "running", 0, 0), (9, "running", 0, 9),
                      (21, "running", 0, 21))
-checks["C3: …a second one is restarted"] = (_up is False
-                                              and _why == "restarted")
+# Since the live repeat of 21.12.2026 under a reason of its own: no
+# verdict on the image.
+checks["C3: …a second one is not up, as a restart from outside"] = (
+    _up is False and _why == getattr(selfupdate, "RESTARTED_OUTSIDE",
+                                     "restarted_outside"))
 _up, _why, _l = rows((0, "running", 0, 0), (7, "exited", 0, 0),
                      (9, "running", 0, 9))
 checks["C3: a look in the gap between its stop and start is repeated "
@@ -1469,8 +1480,9 @@ checks["C3: …a flip of the count between 0 and 1 ends at the second "
        "death, not never"] = _up is False and _l.t <= 20
 _up, _why, _l = rows((0, "running", 1, 0), (5, "running", 0, 5),
                      (10, "running", 1, 10), (15, "running", 0, 15), **_kw)
-checks["C3: …a second fall of the count is a second outside restart: "
-       "restarted"] = _up is False and _why == "restarted"
+checks["C3: …a second fall of the count is a second outside restart"] = (
+    _up is False and _why == getattr(selfupdate, "RESTARTED_OUTSIDE",
+                                     "restarted_outside"))
 _up, _why, _l = rows((0, "running", 1, 0), (5, "running", 0, 5),
                      **{**_kw, "cut_off": False})
 checks["C3, other way: without the proof a fall of the count is "

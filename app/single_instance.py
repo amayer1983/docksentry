@@ -75,13 +75,17 @@ So the start looks at its own pair first, before anything else runs:
   by removing `<n>_old`, the only way back.
 - A helper that died half-way (C7). Its first line names the old
   container and the restart policy its owner gave it, and it lends
-  `always` to an `unless-stopped` install from before its stop until the
-  new container runs. I am `<n>_old`, there is no `<n>`, no helper runs,
+  `always` to an `unless-stopped` install from before its stop until its
+  watch has a verdict. I am `<n>_old`, there is no `<n>`, no helper runs,
   and the line (or the open history row) names my id: I take my name
   back (`_half_swap_back`). I am `<n>` and that old container: my policy
   goes back, and with the helper gone without a word on how it ended the
   swap was cut off (`_cut_short`). I stopped `<n>_old` or found it
-  stopped: its policy goes back (`_old_policy_back`). A `<n>` that was
+  stopped: its policy goes back (`_old_policy_back`), but while the
+  watch of me is open only once I have stayed up: a boot in the watch
+  brings it up beside me on that `always`, and it takes back a version
+  that dies before its own start code runs (with `unless-stopped`
+  nothing came up at all, measured 21.12.2026). A `<n>` that was
   created and never started is taken back without refusing its image
   (`selfupdate.NOT_STARTED`).
 - A take-back (`_take_back`) leaves a note before its remove
@@ -150,6 +154,55 @@ HAND_BACK_PAUSE = 5
 _PAIR = {"on": False}
 _PAIR_LOCK = threading.Lock()
 _SETTLING = threading.Event()
+
+
+#: The verdict on the self-update watch of this start: `done` once it kept
+#: me (`_kept`), and what waits for that (`when_kept`). One start per
+#: process; `check` begins it anew.
+_KEPT = {"done": False, "fns": []}
+_KEPT_LOCK = threading.Lock()
+
+
+def when_kept(fn):
+    """Run `fn` once a self-update watch of me has kept me: now when that
+    is known already, else on the pair thread when it comes (the helper's
+    log ends kept once the helper is gone, or I stayed up after a cut-off
+    watch). A watch that rolls me back removes me, and `fn` never runs;
+    neither does it where nothing ever says so (a helper that runs longer
+    than the pair thread asks). Never raises."""
+    with _KEPT_LOCK:
+        if not _KEPT["done"]:
+            _KEPT["fns"].append(fn)
+            return
+    _call_kept(fn)
+
+
+def _kept():
+    """The self-update watch of me kept me: what waits for that runs."""
+    with _KEPT_LOCK:
+        _KEPT["done"] = True
+        fns, _KEPT["fns"] = _KEPT["fns"], []
+    for fn in fns:
+        _call_kept(fn)
+
+
+def _call_kept(fn):
+    try:
+        fn()
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: what waited for the self-update "
+              f"to keep me failed (non-fatal): {e}")
+
+
+def _kept_by_log(config):
+    """Whether the helper log's last watch ended with the helper keeping
+    the new version (`selfupdate.HELPER_KEPT_LINE` after its watch line).
+    No log, or one without a watch, says nothing."""
+    import selfupdate
+    text = selfupdate.peek_helper_log(
+        getattr(config, "selfupdate_helper_log", None))
+    at = text.rfind(selfupdate.HELPER_WATCH_LINE)
+    return at >= 0 and selfupdate.HELPER_KEPT_LINE in text[at:]
 
 
 def settling():
@@ -362,6 +415,8 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
     - `{}`: nothing to do.
 
     Never raises."""
+    with _KEPT_LOCK:
+        _KEPT["done"], _KEPT["fns"] = False, []
     try:
         return _check(config, backend, inspect_self, clock)
     except _NoAnswer as e:
@@ -700,9 +755,12 @@ def _half_swap_back(config, run, me, mine, base, created=None):
 def _old_policy_back(config, run, other):
     """`<n>_old` (`other`), stopped by me or found stopped: where the
     helper's prep line names it, the `always` the helper lent it goes back
-    to its owner's `unless-stopped` (C7). The helper died between the
-    new container's start and that step; C4 leaves the policy alone until
-    I have settled, and `always` would stand beside me. Never raises."""
+    to its owner's `unless-stopped` (C7). Called where no watch of me is
+    open (the helper kept me and died before its remove of `<n>_old`),
+    and from `_settle_when_up` once I have stayed up after one: while
+    the watch is open, that `always` is the only thing that brings
+    `<n>_old` up at a boot to take back a version that dies before its
+    own start code runs. Never raises."""
     import selfupdate
     try:
         pid, pol, _ = _prep(config)
@@ -748,7 +806,14 @@ def _as_new(config, run, me, mine, same_data, watching, clock,
                     config, run, me, mine, same_data, watching, clock))
             return {}
         result = _stop_old(config, run, mine, old)
-        if result.get("stopped"):
+        if result.get("stopped") and not proof:
+            # With the watch of me open, the `always` the helper lent it
+            # stays until I have stayed up (`_settle_when_up` then sets
+            # `no`): it is what brings `<n>_old` up at the next boot to
+            # take the version back, should I die before my own start
+            # code runs. Given back at once, a reboot with
+            # `unless-stopped` left no Docksentry at all (measured on
+            # Docker 29.10.2, Podman 4.9.4 and 5.8.9, 21.12.2026).
             _old_policy_back(config, run, other)
         # A note it left as its watch ended under this stop came after I
         # read the notes; this start says the stop (delta audit over F12).
@@ -772,10 +837,18 @@ def _as_new(config, run, me, mine, same_data, watching, clock,
     # `settling`: the start leaves the helper log alone meanwhile. It took
     # one older than the helper's longest watch, and the proof went with
     # it while `<n>` was still looping.
+    # Stopped already, and the helper lent it `always`. With the watch of
+    # me open (a helper still watching, or one killed in the watch) that
+    # stays until I have stayed up, the way back for a reboot in which I
+    # die before my own start code runs; then its owner's policy comes
+    # back (`_settle_when_up`, `lent`). Without the watch (a helper killed
+    # after it kept me, before its remove of `<n>_old`) at once.
+    lent = None
     if other and same_data(other):
-        # Stopped already (a helper that died right after the start of
-        # the new container, without a reboot): its lent policy too.
-        _old_policy_back(config, run, other)
+        if proof:
+            lent = other
+        else:
+            _old_policy_back(config, run, other)
     result = {}
     if note and note.get("name") != mine and other and (
             note.get("or_name") == mine):
@@ -802,7 +875,7 @@ def _as_new(config, run, me, mine, same_data, watching, clock,
                   "name": mine, "old": note.get("old") or old}
     if proof and not watching(mine):
         result["settling"] = True
-        _settle_later(config, run, mine, my_id, None, thread)
+        _settle_later(config, run, mine, my_id, None, thread, lent=lent)
     elif proof and not thread:
         # A helper still watches me. It dies in the watch (a kill, OOM)
         # and nobody ever ends the proof: ask on (`_watch_on`).
@@ -811,18 +884,18 @@ def _as_new(config, run, me, mine, same_data, watching, clock,
     return result
 
 
-def _settle_later(config, run, mine, my_id, old, thread):
+def _settle_later(config, run, mine, my_id, old, thread, lent=None):
     """Watch myself (`_settle_when_up`): on this thread when it is the
     pair thread already, else on a thread of its own."""
     if thread:
         _SETTLING.set()
         try:
-            _settle_when_up(config, run, mine, my_id, old)
+            _settle_when_up(config, run, mine, my_id, old, lent=lent)
         finally:
             _SETTLING.clear()
         return
     _start_pair_thread(lambda: _settle_when_up(config, run, mine, my_id,
-                                               old), settle=True)
+                                               old, lent=lent), settle=True)
 
 
 def _start_pair_thread(fn, settle=False):
@@ -859,7 +932,7 @@ def _spawn(fn):
     threading.Thread(target=fn, name="pair-settle", daemon=True).start()
 
 
-def _settle_when_up(config, run, mine, my_id, old=None):
+def _settle_when_up(config, run, mine, my_id, old=None, lent=None):
     """I am `<n>`, started with the helper log's proof that its watch of
     me was cut off, and no helper watches, or I stopped `<n>_old`
     (`old`): I watch myself as `<n>_old`
@@ -879,8 +952,12 @@ def _settle_when_up(config, run, mine, my_id, old=None):
     (delta audit 6 over F15). A log without `h0` (a helper from before
     F16) gets the half minute too. Up, `old` gets the restart policy
     `no` and the proof goes (`selfupdate.close_cut_off_watch`): a later
-    `<n>_old` takes nothing back. Not up, no answer, or I die first:
-    both stay, and `<n>_old` can still go back. Never raises."""
+    `<n>_old` takes nothing back. `lent`: the inspect of a `<n>_old` I
+    found stopped, with the `always` the helper lent it; up, it gets its
+    owner's policy back (`_old_policy_back`) before the proof goes. Not
+    up, no answer, or I die first: all of it stays, and `<n>_old` can
+    still go back, at the next boot too. Up is the verdict that kept me
+    (`_kept`). Never raises."""
     import selfupdate
     try:
         h0 = selfupdate.cut_off_health(config)
@@ -898,6 +975,8 @@ def _settle_when_up(config, run, mine, my_id, old=None):
             if old and _restart_off(run, old):
                 print(f"Single-instance check: I am {mine} and stayed up — "
                       f"{old} stays stopped, its restart policy is no now.")
+            if lent is not None:
+                _old_policy_back(config, run, lent)
         elif old and not selfupdate.same_container(
                 selfupdate.cut_off_watch(config), my_id):
             # No proof of a cut-off watch: `<n>_old` takes nothing back
@@ -936,6 +1015,8 @@ def _settle_when_up(config, run, mine, my_id, old=None):
                   f"stay up — the proof stays for {mine}_old"
                   + (f", and {old} keeps its restart policy." if old
                      else "."))
+        if up:
+            _kept()
     except Exception as e:                                  # noqa: BLE001
         print(f"Single-instance check: watching myself after a cut-off "
               f"self-update failed (non-fatal): {e}")
@@ -955,7 +1036,10 @@ def _watch_on(config, run, me, mine, same_data, watching, clock):
     question that may take its 10 s timeout, so counting looks alone let
     a daemon that answers slowly hold this for about three times as long
     as the log said. The dark phase counts from its first dark look and
-    starts again after an answer. Never raises."""
+    starts again after an answer; so does the phase where the helper is
+    gone and `<n>_old` gets no answer. Once the daemon says the helper is
+    gone and the start's work is done, a log whose watch ended kept is
+    the verdict that kept me (`_kept`). Never raises."""
     import selfupdate
     sleep = SLEEP or time.sleep
     mono = CLOCK or time.monotonic
@@ -963,8 +1047,8 @@ def _watch_on(config, run, me, mine, same_data, watching, clock):
     most_running = 2 * selfupdate.HEALTH_WAIT_MAX // poll + 1
     most_dark = (selfupdate.HEALTH_WAIT_MAX + 120) // poll + 1
     began = mono()
-    looks = dark_looks = 0
-    dark_since = None
+    looks = dark_looks = gone_looks = 0
+    dark_since = gone_since = None
     try:
         while True:
             sleep(poll)
@@ -977,9 +1061,17 @@ def _watch_on(config, run, me, mine, same_data, watching, clock):
             else:
                 dark_looks, dark_since = 0, None
             if helper is False:
+                gone_looks += 1
+                if gone_since is None:
+                    gone_since = mono()
+            else:
+                gone_looks, gone_since = 0, None
+            if helper is False:
                 try:
                     _as_new(config, run, me, mine, same_data, watching,
                             clock, thread=True)
+                    if _kept_by_log(config):
+                        _kept()
                     return
                 except _NoAnswer as e:
                     why = str(e)
@@ -997,9 +1089,12 @@ def _watch_on(config, run, me, mine, same_data, watching, clock):
                 continue
             if helper is False:
                 # `_as_new` had no answer (`_NoAnswer`): the helper is
-                # gone, the pair is what stays dark. Its own bound: the
-                # looks of this phase.
-                if looks < most_dark and now - began < (
+                # gone, the pair is what stays dark. Its own bound,
+                # counted from the first look that found the helper gone:
+                # counted from the start of the whole wait, one look
+                # without an answer after a helper that had run some
+                # 1020 s gave up at once.
+                if gone_looks < most_dark and now - gone_since < (
                         selfupdate.HEALTH_WAIT_MAX + 120):
                     continue
             spent = max(now - began, looks * poll)
@@ -1324,6 +1419,18 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None,
         r = (types.SimpleNamespace(returncode=0) if why == "gone"
              else run(["rm", "-f", base], timeout=60))
         removed = getattr(r, "returncode", 1) == 0
+        if not removed and _there(run, base) is False:
+            # A non-zero exit is asked about once more, as a remove with
+            # no answer is: on Podman 4.9.4 `rm -f` said it failed in its
+            # clean-up while the container was gone (live repeat of
+            # 21.12.2026), and I said "going back failed" and stayed
+            # `<n>_old` beside nothing. No answer to that look is the
+            # refusal it said.
+            removed = True
+            print(f"Single-instance check: the daemon said the remove of "
+                  f"{base} failed "
+                  f"({(getattr(r, 'stderr', '') or '').strip()[:200]}), "
+                  f"but it is gone — going on.")
         there = not removed
         if not removed:
             print(f"Single-instance check: the daemon would not remove "

@@ -93,11 +93,16 @@ checks["…the log names the old container and its policy before the stop"] = (
 checks["…`always` is lent before the stop, by the old container's id"] = safe(
     lambda: upd(o, "always") and upd(o, "always")[0] < idx(
         o, lambda a: a[:1] == ["stop"])[0])
-checks["…and the owner's policy is back right after the new one started"] = (
-    safe(lambda: len(upd(o, US)) >= 1
-         and idx(o, lambda a: a == ["start", "ds"])[0] < upd(o, US)[0]
-         < idx(o, lambda a: a[:1] == ["inspect"]
-               and "{{.RestartCount}}" in " ".join(a))[-1]))
+# Changed knowingly (live repeat, 21.12.2026): the owner's policy came
+# back right after the new one started, and a reboot in the watch with a
+# new version that dies before its start code left no Docksentry. It
+# comes back once the watch kept the new one, before the old one's remove.
+checks["…and the owner's policy is back once the watch kept the new one, "
+       "before the remove of the old one"] = (
+    safe(lambda: len(upd(o, US)) == 1
+         and idx(o, lambda a: a[:1] == ["inspect"]
+                 and "{{.RestartCount}}" in " ".join(a))[-1] < upd(o, US)[0]
+         < idx(o, lambda a: a == ["rm", "ds_old"])[0]))
 checks["…the new container is created with the owner's policy"] = (
     o.policies.get("ds") == US)
 checks["…no `docker update` on anything but the old container"] = all(
@@ -173,6 +178,9 @@ K["rename"] = drive("up", policy=US, own_id=OLD_ID, run_id=NEW_ID,
                     kill_at=["rename", 1, "after"])
 K["create"] = drive("up", policy=US, own_id=OLD_ID, run_id=NEW_ID,
                     kill_at=["create", 1, "after"])
+# Killed after the watch kept the new one, before the owner's policy and
+# the remove of the old one (the second `update` is that policy since the
+# live repeat of 21.12.2026; it came right after the new start before).
 K["start"] = drive("up", policy=US, own_id=OLD_ID, run_id=NEW_ID,
                    kill_at=["update", 2, "before"])
 K["back"] = drive("up", policy=US, own_id=OLD_ID, run_id=NEW_ID,
@@ -193,8 +201,8 @@ checks["killed after the create: <n>_old with `always`, <n> created, never "
     K["create"].gens == {"ds_old": "old", "ds": "new"}
     and K["create"].policies == {"ds_old": "always", "ds": US}
     and K["create"].never_started.get("ds"))
-checks["killed between the start and the policy: <n> runs, <n>_old keeps "
-       "`always` for the start to put right"] = (
+checks["killed between the kept watch and the policy: <n> runs, <n>_old "
+       "keeps `always` for the start to put right"] = (
     K["start"].gens == {"ds_old": "old", "ds": "new"}
     and not K["start"].stopped["ds"]
     and K["start"].policies == {"ds_old": "always", "ds": US})
@@ -477,7 +485,8 @@ _up, _why = selfupdate.stays_up(
 checks["…`created` with a start time of its own is no never-started one"] = (
     _up is False and _why == "exited")
 
-# K5: died between the new start and the policy; a reboot brings both.
+# K5: died after the watch kept the new one, before the policy (no watch
+# is open then); a reboot brings both.
 for running in (True, False):
     r = start("ds", full=True,
               cs=lay(ds=(NEW_ID, True, US),
@@ -489,8 +498,8 @@ for running in (True, False):
     _no = [i for i, a in enumerate(calls) if a[:1] == ["update"]
            and "--restart=no" in a]
     w = "running" if running else "stopped"
-    checks[f"killed between start and policy, <n>_old {w}: the new <n> puts "
-           f"the owner's policy back on it"] = (
+    checks[f"killed between the kept watch and the policy, <n>_old {w}: the "
+           f"new <n> puts the owner's policy back on it"] = (
         r["error"] is None and bool(_us)
         and (not running or r["daemon"].verbs("stop", "ds_old")))
     checks[f"…before anything else changes it ({w})"] = (
@@ -613,9 +622,9 @@ checks["…its start takes the name back, with the owner's policy"] = (
     and r["daemon"].c["ds"].get("policy") == US)
 checks["…and says one sentence, the helper's own"] = (
     one_told(r) == 1 and not cut_told(r))
-# killed in the rollback after a verdict: the owner's policy was back on
-# the old container already, so the way back lends `always` again once the
-# new one is removed.
+# killed in the rollback after a verdict: the old container still has the
+# `always` it was lent (it keeps it through the watch since the live repeat
+# of 21.12.2026), so it comes back at the next daemon start.
 K["vback"] = drive("crash", policy=US, own_id=OLD_ID, run_id=NEW_ID,
                    kill_at=["rename", 2, "before"])
 K["vstart"] = drive("crash", policy=US, own_id=OLD_ID, run_id=NEW_ID,
@@ -627,9 +636,10 @@ checks["killed in a verdict's rollback before the rename back: <n>_old "
 checks["…before the old one's start: <n> stopped with `always`"] = (
     K["vstart"].gens == {"ds": "old"} and K["vstart"].stopped["ds"]
     and K["vstart"].policies.get("ds") == "always")
-checks["…`always` again only after the new one is removed"] = safe(
-    lambda: idx(K["vback"], lambda a: a[:2] == ["rm", "-f"])[-1]
-    < upd(K["vback"], "always")[-1])
+checks["…the `always` lent before the stop is the only policy it had on "
+       "the way: nothing touched it in the watch"] = safe(
+    lambda: [a[1] for a in K["vback"].calls if a[:1] == ["update"]]
+    == ["--restart=always"])
 
 
 def rb_told(r):

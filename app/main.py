@@ -1,6 +1,20 @@
 #!/usr/bin/env python3
 """Docksentry - Main entry point."""
 
+if __name__ == "__main__":
+    # First, before the imports below: a SIGTERM that comes while the
+    # start still loads, or while the pair check waits for its first
+    # daemon answers, ends me at once. As PID 1 with no handler I ignored
+    # it: a `<n>_old` a boot had brought up beside `<n>` ran its whole
+    # half-minute watch after `<n>`'s stop, and `<n>`'s own start waited
+    # for it (measured on Docker 29.10.2, 21.12.2026: 30.4 s, where the
+    # same setup took 0.07 s when the stop came a moment later). The
+    # shutdown handler below replaces it once there is something to shut
+    # down.
+    import os as _os
+    import signal as _signal
+    _signal.signal(_signal.SIGTERM, lambda *_: _os._exit(0))
+
 import json
 import os
 import shutil
@@ -253,6 +267,10 @@ def main():
     # about a network it could not connect are read from it below, and
     # whether the swap failed.
     _log_seen = selfupdate.peek_helper_log(config.selfupdate_helper_log)
+    # The container a self-update helper's watch names with no verdict
+    # yet, read before the pair check can close that watch: is it me,
+    # the hard-kill sentence and "updated" wait (below).
+    _watch_named = selfupdate.cut_off_watch(config)
     pair = single_instance.check(config)
     if pair.get("step_down"):
         sys.exit(0)
@@ -480,7 +498,26 @@ def main():
         own_image_id = str(_me.get("Image") or "")
         own_image_ref = str((_me.get("Config") or {}).get("Image") or "")
     except Exception as e:                                  # noqa: BLE001
+        _me = {}
         print(f"Could not tell which container I am (non-fatal): {e}")
+    # A self-update helper's watch of me was open at this start: its log
+    # names me and no verdict came yet (a helper still watching, or one a
+    # reboot cut off). The watch's verdict is what this start says about
+    # it; "updated" waits for it (below).
+    watch_open = bool(self_id) and selfupdate.same_container(
+        _watch_named, self_id)
+    try:
+        _deaths = int(_me.get("RestartCount") or 0)
+    except (TypeError, ValueError):
+        _deaths = 0
+    if watch_open and _deaths >= 1:
+        # I died in this daemon life while the watch of me was open: the
+        # helper's verdict, or `<n>_old`'s take-back, is the sentence
+        # about it. Said as "killed rather than stopped … Exit 137" beside
+        # it, where every measured death was exit 1 (live repeat,
+        # 21.12.2026). A first start in this life (count 0, a reboot or a
+        # power cut in the watch) still says it.
+        hard_kill = False
     # The helper's name goes by the name the self-update was for: the
     # one I had before, where I run as `<n>_old`.
     _helper_base = (self_name[:-4] if self_name.endswith("_old")
@@ -1208,6 +1245,9 @@ def main():
     # nothing to compare against, and "updated to v1.75.0" would be a
     # plain untruth on a fresh install.
     whatsnew_msg = ""
+    # The version file to write once the watch of me kept me, where it
+    # waits (`watch_open`).
+    _version_due = ""
     try:
         import json as _json
         _prev = ""
@@ -1228,8 +1268,10 @@ def main():
             from whatsnew import summary as _whatsnew
             whatsnew_msg = _whatsnew(_prev, VERSION, t)
         if _vpath and _prev != VERSION:
-            from container_store import atomic_write_json
-            atomic_write_json(_vpath, {"version": VERSION})
+            _version_due = _vpath
+            if not watch_open:
+                from container_store import atomic_write_json
+                atomic_write_json(_vpath, {"version": VERSION})
     except Exception as e:
         print(f"Could not build the what's-new notice (non-fatal): {e}")
 
@@ -1325,9 +1367,26 @@ def main():
     if _taken_back:
         boot_announce(pair_msg, reply=True)
 
-    if whatsnew_msg:
-        boot_announce(whatsnew_msg, reply=True)
-        print(whatsnew_msg)
+    def _say_whatsnew():
+        if _version_due and watch_open:
+            from container_store import atomic_write_json
+            atomic_write_json(_version_due, {"version": VERSION})
+        if whatsnew_msg:
+            boot_announce(whatsnew_msg, reply=True)
+            print(whatsnew_msg)
+
+    if watch_open and (whatsnew_msg or _version_due):
+        # Said at my first start inside the helper's watch, before its
+        # verdict, "Docksentry updated" came, and "rolled back" after it
+        # (live repeat, 21.12.2026). It waits for the watch to keep me
+        # now, and so does the version file, so a start after a watch a
+        # reboot cut off still has it to say; a rollback removes me
+        # before it comes.
+        print("What's new: held back until the self-update's watch has "
+              "kept this version.")
+        single_instance.when_kept(_say_whatsnew)
+    else:
+        _say_whatsnew()
 
     # One-shot migration notice if we just stripped self from auto-update.
     if self_in_autoupdate:

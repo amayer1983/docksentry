@@ -204,7 +204,12 @@ rc = 0
 if cmd == "rm":
     force = "-f" in argv
     n = argv[-1]
-    if n in cs and (force or not view(cs[n])["State"]["Running"]):
+    if (st.get("refuse", {}).get("rm_old") and n.endswith("_old")
+            and not force):
+        # The remove of `<n>_old` after a kept watch, refused.
+        print(st["refuse"]["rm_old"], file=sys.stderr)
+        rc = 1
+    elif n in cs and (force or not view(cs[n])["State"]["Running"]):
         del cs[n]
     elif not force:
         rc = 1
@@ -726,8 +731,9 @@ for shape in ("docker", "podman"):
 # Measured: after an outside restart the new StartedAt is there, the
 # RestartCount stays 0 (Docker 29.10.2; Podman 4.9.4 even sets a count
 # back to 0), and a look between stop and start reads "not running".
-# One of those starts the window again and is logged; a second one is
-# a restart as before; a death is still a death.
+# One of those starts the window again and is logged; a second one
+# rolls back as before, under a reason of its own that refuses nothing
+# (live repeat, 21.12.2026); a death is still a death.
 _ALIVE = selfupdate.__dict__.get("ALIVE_SECONDS", 30)
 e1 = drive("ext1")
 checks["C3: one `docker restart` from outside at +9 s is no crash: the new "
@@ -738,8 +744,10 @@ checks["…the window starts again (the old one goes after the alive time "
 checks["…and the helper log says so, once"] = (
     e1.log.count("restarted from outside") == 1)
 e2 = drive("ext2")
-checks["C3: a second restart from outside is 'restarted', as before"] = (
-    back(e2) and (e2.note or {}).get("reason") == "restarted")
+checks["C3: a second restart from outside rolls back, as "
+       "'restarted_outside'"] = (
+    back(e2) and (e2.note or {}).get("reason") == getattr(
+        selfupdate, "RESTARTED_OUTSIDE", "restarted_outside"))
 eg = drive("gap")
 checks["C3: a look in the gap between stop and start of an outside "
         "restart is repeated once, not 'exited'"] = (
