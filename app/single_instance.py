@@ -84,6 +84,15 @@ So the start looks at its own pair first, before anything else runs:
   stopped: its policy goes back (`_old_policy_back`). A `<n>` that was
   created and never started is taken back without refusing its image
   (`selfupdate.NOT_STARTED`).
+- A take-back (`_take_back`) leaves a note before its remove
+  (`PENDING_NAME`: the ids of `<n>` and of me, the reason, who asked,
+  `<n>`'s policy) and takes it away when it is done. A start that finds
+  it before anything else (`_finish_pending`): not my id in it, or `<n>`
+  is still there, nothing happened and it goes; no answer about `<n>`,
+  it stays for the next start; `<n>` is gone, the take-back is finished
+  once, the rename first where I still run as `<n>_old`. A remove the
+  daemon refused leaves `<n>_old` on `unless-stopped`, not `always`
+  (both would come back at a reboot), where `<n>` is known to be there.
 
 Only the own pair on the local daemon, and only when the other one
 keeps its data where I keep mine (the same mount under `DATA_DIR`): a
@@ -100,6 +109,11 @@ import types
 #: The note a stepped-down `<n>_old` leaves for `<n>`, in the data
 #: directory: the only thing it writes there.
 NOTE_NAME = "pair_stepped_down.json"
+
+#: What `_take_back` is about to do, left before its remove and taken
+#: away when it is done: a start that finds it finishes what a kill left
+#: (`_finish_pending`).
+PENDING_NAME = "pair_take_back_pending.json"
 
 #: My starts while the proof of a cut-off watch of me is open: which one
 #: came after a `/restart` (`_asked_deaths`).
@@ -150,6 +164,30 @@ class _NoAnswer(Exception):
 
 def note_path(config):
     return os.path.join(getattr(config, "data_dir", "") or ".", NOTE_NAME)
+
+
+def pending_path(config):
+    return os.path.join(getattr(config, "data_dir", "") or ".", PENDING_NAME)
+
+
+def _drop_pending(config):
+    try:
+        os.unlink(pending_path(config))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print(f"Could not remove the note of the take-back "
+              f"(non-fatal): {e}")
+
+
+def _forget_note(config):
+    """A new result of the take-back is there: an older note of a stop
+    during one (`_left_for_next_start`) is no longer true, and a start of
+    `<n>` would say it a second time."""
+    try:
+        os.unlink(note_path(config))
+    except OSError:
+        pass
 
 
 def _inspect(run, name):
@@ -356,6 +394,12 @@ def _check(config, backend, inspect_self, clock):
     def watching(base):
         import selfupdate
         return selfupdate.helper_watching(config, base, run=run)
+
+    # A take-back a kill cut off after its remove: finished first, before
+    # anything reads me as `<n>_old` alone (`_finish_pending`).
+    finished = _finish_pending(config, run, me, mine)
+    if finished:
+        return finished
 
     if mine.endswith("_old") and len(mine) > 4:
         base = mine[:-4]
@@ -778,10 +822,20 @@ def _settle_when_up(config, run, mine, my_id, old=None):
                       f"{old} stays stopped, its restart policy is no now.")
         if up and selfupdate.same_container(selfupdate.cut_off_watch(config),
                                             my_id):
-            selfupdate.close_cut_off_watch(config)
-            print(f"Single-instance check: I am {mine} and stayed up after a "
-                  f"self-update whose watch a restart cut off — it is "
-                  f"settled, a later {mine}_old takes nothing back.")
+            # Said only once the log is really gone: a data directory that
+            # is read-only keeps the proof, and "settled" was in the log
+            # beside it.
+            if selfupdate.close_cut_off_watch(config):
+                print(f"Single-instance check: I am {mine} and stayed up "
+                      f"after a self-update whose watch a restart cut off "
+                      f"— it is settled, a later {mine}_old takes nothing "
+                      f"back.")
+            else:
+                print(f"Single-instance check: I am {mine} and stayed up "
+                      f"after a self-update whose watch a restart cut off, "
+                      f"but the proof could not be removed (is the data "
+                      f"directory read-only?) — it stays, so a later "
+                      f"{mine}_old may still take the version back.")
         elif up is False:
             print(f"Single-instance check: I am {mine}, after a self-update "
                   f"whose watch a restart cut off, and did not stay up "
@@ -1130,11 +1184,31 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None,
             "image_id": str((other or {}).get("Image") or ""),
             "reason": why}
     noanswer = False
+    # `<n>` known to be there after a remove that did not happen.
+    there = False
+    # What I am about to do, before the remove: a kill between the remove
+    # and the rest leaves no `<n>`, and the next start finishes it
+    # (`_finish_pending`). The rows are touched only after the remove is
+    # certain, so a remove that does not happen needs nothing undone.
+    try:
+        from container_store import atomic_write_json
+        atomic_write_json(pending_path(config), {
+            "my_id": my_id or (me or {}).get("Id") or "",
+            "other_id": (other or {}).get("Id") or "",
+            "name": base, "old": mine, "ts": time.time(),
+            "reply_to": reply_to,
+            "policy": ((other or {}).get("HostConfig") or {}).get(
+                "RestartPolicy") or {},
+            "note": note})
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not leave a note of the take-back before the remove "
+              f"(non-fatal): {e}")
     term["late"] = True
     try:
         r = (types.SimpleNamespace(returncode=0) if why == "gone"
              else run(["rm", "-f", base], timeout=60))
         removed = getattr(r, "returncode", 1) == 0
+        there = not removed
         if not removed:
             print(f"Single-instance check: the daemon would not remove "
                   f"{base}: {(getattr(r, 'stderr', '') or '').strip()[:200]}"
@@ -1146,6 +1220,7 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None,
         # a word (should-fix batch over aef95b2).
         term["base"] = _there(run, base)
         removed, noanswer = term["base"] is False, term["base"] is not False
+        there = term["base"] is True
         if removed:
             print(f"Single-instance check: no answer to the remove of "
                   f"{base} ({e}), but it is gone — going on.")
@@ -1159,6 +1234,7 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None,
         # it took when the log was older than the helper's longest watch
         # (delta audit over F13). Neither the exit marker nor the
         # version file is mine.
+        policy_ok = True
         if not term["came"]:
             # I run on as `<n>_old`, maybe the only Docksentry, and
             # `<n>`'s start may have left me on `no`: whoever follows the
@@ -1168,10 +1244,23 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None,
             # advice covers that case. A stop in here is `heard()`'s: one
             # known to have `<n>` beside it keeps the policy `<n>`'s
             # start gave it.
-            _take_policy(run, mine, other, my_id)
+            # `<n>` is there and runs, and I run too: both under `always`
+            # would both come back with a reboot. Mine is `unless-stopped`
+            # then; I run, so it brings me back too. Where nobody can say
+            # whether `<n>` is there, I may be the only Docksentry, and
+            # `<n>`'s own policy stays.
+            policy_ok = _take_policy(run, mine, other, my_id,
+                                     still_there=there)
+        # The result is new: an older note of a stop during a remove is
+        # not true any more. A remove nobody could say anything about
+        # leaves its note, the next start finishes what it finds.
+        _forget_note(config)
+        if there or not noanswer:
+            _drop_pending(config)
         return heard({"take_back_refused": True, "name": base, "old": mine,
                       "new": selfupdate._not_alive_name(note),
                       "noanswer": noanswer, "reply_to": reply_to,
+                      "policy_refused": not policy_ok,
                       "old_ran": True, "exit_unknown": True})
     try:
         r = run(["rename", mine, base], timeout=30)
@@ -1196,6 +1285,19 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None,
             print(f"Single-instance check: no answer to the rename of "
                   f"{mine} ({e}) — running on as {mine} if it did not "
                   f"happen.")
+    return heard(_after_rename(config, run, mine, base, other, note, why,
+                               my_id, me, renamed, reply_to))
+
+
+def _after_rename(config, run, mine, base, other, note, why, my_id, me,
+                  renamed, reply_to):
+    """What a take-back does once `<n>` is gone and the rename has been
+    tried (`renamed`: True, False or None): the image left out where it
+    was a verdict, the history row, the policy, the proof closed. The
+    result for the start's sentence. Shared with `_finish_pending`, which
+    does it at the start after a kill; every step is the same when done
+    twice. A new result removes the notes that said an older one."""
+    import selfupdate
     skipped = selfupdate.remember_refused(config, note)
     try:
         from version import VERSION
@@ -1221,14 +1323,117 @@ def _take_back(config, run, mine, base, other, why, my_id=None, asked=None,
                                    selfupdate.restart_policy(me), pol,
                                    base if renamed else mine)
     selfupdate.close_cut_off_watch(config)
-    return heard({"rolled_back": True, "name": base, "old": mine,
-                  "renamed": renamed, "running": base if renamed else mine,
-                  "new": selfupdate._not_alive_name(note),
-                  "skipped": skipped, "why": why, "reply_to": reply_to,
-                  # The exit marker on the shared data is the new
-                  # version's, and so is the version file: no hard kill
-                  # to claim, no update to announce.
-                  "exit_unknown": True, "old_ran": True})
+    _forget_note(config)
+    _drop_pending(config)
+    return {"rolled_back": True, "name": base, "old": mine,
+            "renamed": renamed, "running": base if renamed else mine,
+            "new": selfupdate._not_alive_name(note),
+            "skipped": skipped, "why": why, "reply_to": reply_to,
+            # The exit marker on the shared data is the new
+            # version's, and so is the version file: no hard kill
+            # to claim, no update to announce.
+            "exit_unknown": True, "old_ran": True}
+
+
+def _finish_pending(config, run, me, mine):
+    """The note `_take_back` leaves before its remove (`PENDING_NAME`),
+    found at a start. A kill came in the take-back, or it did not
+    finish:
+
+    - not my container's id in it: it is not mine, dropped, nothing
+      touched;
+    - the container `<n>` it names is still there: the remove never
+      happened, nothing is done, dropped;
+    - no answer about it: left for the next start;
+    - gone: the remove happened, and what follows is finished once. I
+      am `<n>_old` and no container has `<n>`'s name: the rename first
+      (by my id), or I am `<n>` already (killed between the rename and
+      the rest). Then the image left out (only for a verdict), the row,
+      the policy, the take-back sentence (the result is `rolled_back`,
+      so there is no 'updated' message). Where something else holds the
+      name `<n>`, nothing is mine to finish: dropped.
+
+    This runs before everything that would read me as `<n>_old` alone
+    (C7's `_half_swap_back`: 'did not happen' would be wrong here, the
+    remove did happen). None where nothing is finished. `_NoAnswer` is
+    caught; never raises."""
+    import selfupdate
+    path = pending_path(config)
+    if not os.path.exists(path):
+        return None
+    try:
+        try:
+            with open(path, encoding="utf-8") as f:
+                p = json.load(f)
+        except (OSError, ValueError):
+            p = None
+        base = p.get("name") if isinstance(p, dict) else None
+        my_id = (me or {}).get("Id") or ""
+        other_id = str((p or {}).get("other_id") or "") if base else ""
+        if (not isinstance(base, str) or not base or len(other_id) < 12
+                or mine not in (base, base + "_old")
+                or not isinstance(p.get("note"), dict)
+                or not selfupdate.same_container(p.get("my_id"), my_id)):
+            print("Single-instance check: a note of a take-back is not "
+                  "mine — dropped, nothing touched.")
+            _drop_pending(config)
+            return None
+        try:
+            there = _inspect(run, other_id)
+        except _NoAnswer as e:
+            print(f"Single-instance check: a take-back of mine may have "
+                  f"been cut off, and the daemon does not say whether "
+                  f"{base} is gone ({e}) — the note stays for the next "
+                  f"start.")
+            return None
+        if there is not None:
+            print(f"Single-instance check: a note of a take-back, but "
+                  f"{base} is still there — it was never removed, dropped.")
+            _drop_pending(config)
+            return None
+        renamed = True
+        if mine != base:
+            try:
+                held = _inspect(run, base)
+            except _NoAnswer as e:
+                print(f"Single-instance check: no answer whether {base} "
+                      f"exists ({e}) — the note of the take-back stays.")
+                return None
+            if held is not None:
+                print(f"Single-instance check: a note of a take-back, but "
+                      f"something else is called {base} now — dropped, "
+                      f"nothing touched.")
+                _drop_pending(config)
+                return None
+        print(f"Single-instance check: a take-back of mine was cut off "
+              f"after the remove of {base} — finishing it.")
+        if mine != base:
+            try:
+                r = run(["rename", my_id, base], timeout=30)
+                renamed = getattr(r, "returncode", 1) == 0
+                if not renamed:
+                    print(f"Single-instance check: the daemon would not "
+                          f"rename {mine} to {base}: "
+                          f"{(getattr(r, 'stderr', '') or '').strip()[:200]}"
+                          f" — running on as {mine}.")
+            except Exception as e:                          # noqa: BLE001
+                left = _there(run, mine)
+                renamed = None if left is None else not left
+                print(f"Single-instance check: no answer to the rename of "
+                      f"{mine} ({e})"
+                      + (f", but it is {base} now." if renamed else "."))
+        pol = p.get("policy")
+        other = {"HostConfig": {"RestartPolicy": pol if isinstance(
+            pol, dict) else {}}}
+        reply = p.get("reply_to")
+        reply = reply if isinstance(reply, dict) and reply else None
+        return _after_rename(config, run, mine, base, other, p["note"],
+                             str(p["note"].get("reason") or ""), my_id, me,
+                             renamed, reply)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: finishing a cut-off take-back "
+              f"failed (non-fatal): {e}")
+        return None
 
 
 def _left_for_next_start(config, run, now, other, result, my_id=None):
@@ -1276,15 +1481,22 @@ def _left_for_next_start(config, run, now, other, result, my_id=None):
         _take_policy(run, now, other, my_id)
 
 
-def _take_policy(run, now, other, my_id=None):
+def _take_policy(run, now, other, my_id=None, still_there=False):
     """Give my container (`my_id`, else the name `now`) the restart
-    policy `other` (`<n>`) had. Nothing for `no` or none. Never
-    raises."""
+    policy `other` (`<n>`) had. Nothing for `no` or none. True when it
+    went through or there was nothing to do, False when the daemon
+    refused or did not answer (the sentence then leaves the advice about
+    the policy out). `still_there`: `<n>` is known to be there and runs
+    beside me, so an `always` becomes `unless-stopped` (it brings me
+    back at a reboot, as `always` does, and never beside a `<n>` that
+    stays). Never raises."""
     pol = (((other or {}).get("HostConfig") or {}).get("RestartPolicy")
            or {})
     name = str(pol.get("Name") or "")
     if not name or name == "no":
-        return
+        return True
+    if still_there and name == "always":
+        name = "unless-stopped"
     if name == "on-failure" and pol.get("MaximumRetryCount"):
         name += f":{pol['MaximumRetryCount']}"
     target = my_id or now
@@ -1294,9 +1506,12 @@ def _take_policy(run, now, other, my_id=None):
             print(f"Single-instance check: the daemon would not give {now} "
                   f"the restart policy {name}: "
                   f"{(getattr(r, 'stderr', '') or '').strip()[:200]}")
+            return False
     except Exception as e:                                  # noqa: BLE001
         print(f"Single-instance check: no answer to the restart policy of "
               f"{now} ({e})")
+        return False
+    return True
 
 
 def _stop_old(config, run, mine, old):
@@ -1376,8 +1591,13 @@ def message(t, result):
     if result and result.get("take_back_refused"):
         # No answer is not a refusal: the remove may have gone through
         # (delta audit over F13).
-        return t("pair_take_back_noanswer" if result.get("noanswer")
-                 else "pair_take_back_refused", name=result.get("name", ""),
+        key = ("pair_take_back_noanswer" if result.get("noanswer")
+               else "pair_take_back_refused")
+        if result.get("policy_refused"):
+            # The runtime would not set a restart policy (Podman 4.9): the
+            # advice to set one back is no use there.
+            key += "_nopolicy"
+        return t(key, name=result.get("name", ""),
                  old=result.get("old", ""), new=result.get("new", "?"))
     if not result or result.get("step_down") or "stopped" not in result:
         return ""

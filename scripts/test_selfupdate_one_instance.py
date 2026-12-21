@@ -83,6 +83,11 @@ class CP:
         self.returncode, self.stdout, self.stderr = rc, out, err
 
 
+class Killed(BaseException):
+    """The process is gone at that call (SIGKILL, a power cut): nothing
+    after it runs, no `except Exception` answers it (C11)."""
+
+
 class Daemon(container_backend.ContainerBackend):
     """The container daemon, stood in: containers by name, what it was
     asked, and what it refuses."""
@@ -131,6 +136,19 @@ class Daemon(container_backend.ContainerBackend):
         return None, None
 
     def run(self, args, *, timeout=None, **kw):
+        """`before:<verb>` / `after:<verb>` in `refuse`: the process dies
+        before the daemon is asked, or after it did it and before the
+        answer is read (C11)."""
+        verb = args[0]
+        if f"before:{verb}" in self.refuse:
+            self.calls.append(list(args))
+            raise Killed()
+        r = self._run(args, timeout=timeout, **kw)
+        if f"after:{verb}" in self.refuse:
+            raise Killed()
+        return r
+
+    def _run(self, args, *, timeout=None, **kw):
         args = list(args)
         self.calls.append(args)
         _key = "stay" if args[:2] == ["inspect", "--format"] and STAY and (
@@ -224,6 +242,8 @@ class Daemon(container_backend.ContainerBackend):
             return CP(0, "".join(c["Id"] + "\n" for c in self.c.values()
                                  if c["running"]))
         if verb == "update":
+            if "silent:update" in self.refuse:
+                raise subprocess.TimeoutExpired(args, timeout or 10)
             name, c = self.find(args[-1])
             if "update" in self.refuse:
                 return CP(1, "", "Error response from daemon: Not Found\n")
@@ -565,6 +585,8 @@ def start(me, full=False, lang="en", prep=None, **kw):
                 res["exit"] = e.code
             except Reached:
                 res["reached"] = True
+            except Killed:
+                res["killed"] = True
     except Exception as e:                                  # noqa: BLE001
         res["error"] = f"{type(e).__name__}: {e}"
     finally:
@@ -2353,18 +2375,21 @@ checks["F15: a take-back with no stop in it still gives ds_old, now ds, "
 # answer, with no stop in it: ds_old runs on, and ds's start had left it
 # on `no`. Whoever followed the advice (remove ds, rename ds_old) kept
 # the only Docksentry on `no`, and a reboot left it down.
-for _why, _ref in (("gets no answer, nor does whether ds is still there",
-                    {"silent:rm", "dark:rm"}),
-                   ("gets no answer, ds still there", {"silent:rm"}),
-                   ("is refused", {"rm"})):
+# C11: where ds is known to be there it is `unless-stopped`, not `always`
+# (decision of 04.12.); where nobody can say, ds's own policy stays.
+for _why, _ref, _pol in (
+        ("gets no answer, nor does whether ds is still there",
+         {"silent:rm", "dark:rm"}, "always"),
+        ("gets no answer, ds still there", {"silent:rm"}, "unless-stopped"),
+        ("is refused", {"rm"}, "unless-stopped")):
     r = start("ds_old", sibling=True, sibling_looping=True, my_policy="no",
               refuse=_ref, prep=cut_log())
     checks[f"Review of d68d37b: a take-back whose remove {_why}, no stop "
            f"in it: ds_old runs on with ds's restart policy, by its id"] = (
         r["error"] is None and r["reached"] and r["exit"] is None
         and safe(lambda: r["daemon"].c["ds"]["Id"] == NEW_ID
-                 and r["daemon"].c["ds_old"]["policy"] == "always")
-        and r["daemon"].verbs("update") == [["update", "--restart=always",
+                 and r["daemon"].c["ds_old"]["policy"] == _pol)
+        and r["daemon"].verbs("update") == [["update", f"--restart={_pol}",
                                              OLD_ID]])
 r = start("ds_old", sibling=True, sibling_looping=True, refuse={"rm"},
           term_on="rm", my_policy="no", prep=cut_log())
@@ -2947,6 +2972,335 @@ for lang in LANGS:
            f"or advises a rename: `no` comes later, keep the image"] = (
         "`no`" in _t4 and "`docker tag`" in _t4 and "`podman tag`" in _t4
         and "`{old}`" in _t4 and "`{name}`" in _t4)
+
+
+# ── C11: what a take-back leaves behind ────────────────────────────
+PENDING = "pair_take_back_pending.json"
+_NOPOL_REFD = EN0("pair_take_back_refused_nopolicy", name="ds",
+                  old="ds_old", new="v9.9.9")
+_NOPOL_NOANS = EN0("pair_take_back_noanswer_nopolicy", name="ds",
+                   old="ds_old", new="v9.9.9")
+
+
+def _pol(r, name="ds_old"):
+    return safe(lambda: r["daemon"].c[name]["policy"])
+
+
+def _pol_is(r, want, name="ds_old"):
+    try:
+        return r["daemon"].c[name]["policy"] == want
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
+# 1 — a remove refused, or not answered with ds still there: ds_old runs
+# on, so it comes back with a reboot under unless-stopped, not always.
+for _was, _want in (("always", "unless-stopped"),
+                    ("unless-stopped", "unless-stopped"),
+                    ("no", "no")):
+    for _how, _ref in (("refused", {"rm"}), ("not answered, ds still "
+                                               "there", {"silent:rm"})):
+        r = start("ds_old", sibling=True, sibling_looping=True, refuse=_ref,
+                  sibling_policy=_was, my_policy="no", prep=cut_log())
+        checks[f"C11: a remove {_how}, ds has {_was}: ds_old gets {_want}"] = (
+            r["error"] is None and _pol_is(r, _want))
+r = start("ds_old", sibling=True, sibling_looping=True, refuse={"rm"},
+          sibling_policy="on-failure", my_policy="no", prep=cut_log())
+checks["C11: …any other policy is handed on as it was (on-failure)"] = (
+    r["error"] is None and _pol_is(r, "on-failure"))
+# Not touched: a remove nobody can say anything about, with a stop in it.
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"silent:rm", "dark:rm"}, sibling_policy="always",
+          my_policy="no", prep=cut_log())
+checks["C11: a remove with no answer and no answer about ds either keeps "
+       "ds's own policy (I may be the only Docksentry)"] = (
+    r["error"] is None and _pol_is(r, "always"))
+# A take-back that went through still hands over ds's own policy.
+r = start("ds_old", sibling=True, sibling_looping=True,
+          sibling_policy="unless-stopped", my_policy="no", prep=cut_log())
+checks["C11: a take-back that went through hands over ds's own policy"] = (
+    took_back(r) and _pol_is(r, "unless-stopped", "ds"))
+
+# 2 — where the runtime refused the policy (Podman 4.9), the sentence
+# leaves the `docker update --restart` advice out.
+for _how, _ref, _plain, _nopol in (
+        ("refused", {"rm", "update"}, "pair_take_back_refused",
+         _NOPOL_REFD),
+        ("not answered", {"silent:rm", "update"}, "pair_take_back_noanswer",
+         _NOPOL_NOANS)):
+    r = start("ds_old", sibling=True, sibling_looping=True, refuse=_ref,
+              full=True, prep=cut_log())
+    checks[f"C11: a remove {_how} and a runtime that refuses the policy: "
+           f"the sentence has no restart-policy advice"] = (
+        r["error"] is None and _nopol != _plain + "_nopolicy"
+        and any(_nopol in m for m in r["told"])
+        and not any("update --restart" in m for m in r["told"]))
+    r = start("ds_old", sibling=True, sibling_looping=True,
+              refuse=(_ref - {"update"}) | {"silent:update"}, full=True,
+              prep=cut_log())
+    checks[f"C11: a remove {_how} and a runtime that does not answer the "
+           f"policy: the sentence has no restart-policy advice either"] = (
+        r["error"] is None and any(_nopol in m for m in r["told"])
+        and not any("update --restart" in m for m in r["told"]))
+    r = start("ds_old", sibling=True, sibling_looping=True,
+              refuse=_ref - {"update"}, full=True, prep=cut_log())
+    checks[f"C11, other way: a remove {_how}, the policy went through: the "
+           f"advice stays"] = (
+        r["error"] is None and any("update --restart" in m
+                                   for m in r["told"]))
+_cj = {}
+for _lang in LANGS:
+    with open(os.path.join(APP, "lang", f"{_lang}.json"),
+              encoding="utf-8") as f:
+        _cj[_lang] = json.load(f)
+for _lang in LANGS:
+    for _k in ("pair_take_back_refused", "pair_take_back_noanswer"):
+        _t = _cj[_lang].get(_k + "_nopolicy", "")
+        checks[f"C11 {_lang}: {_k}_nopolicy names {{name}}, {{old}}, {{new}} "
+               f"and has no restart-policy advice"] = (
+            bool(_t) and all(x in _t for x in ("`{name}`", "`{old}`",
+                                               "{new}"))
+            and "docker update" not in _t and "`no`" not in _t
+            and (_lang == "en" or _t != _cj["en"].get(_k + "_nopolicy")))
+
+# 3 — a new result removes an older note: nothing is said twice.
+def _stale_note(data):
+    with open(os.path.join(data, NOTE), "w", encoding="utf-8") as f:
+        json.dump({"name": "ds", "or_name": "ds_old", "ts": time.time(),
+                   "rolled_back": {"take_back_refused": True, "name": "ds",
+                                   "old": "ds_old", "new": "v9.9.9",
+                                   "noanswer": True}}, f)
+
+
+for _how, _kw in (("refused", {"refuse": {"rm"}}), ("went through", {})):
+    r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+              prep=(cut_log(), _stale_note), **_kw)
+    checks[f"C11: a take-back that {_how} removes an older note of a "
+           f"remove with no answer"] = (
+        r["error"] is None and r["note"] is None)
+
+# 4 — a note before the remove; a start finds what a kill left.
+_who4 = {"discord_user": "4242"}
+
+
+def _kill_then(first_kw, second_me, second_kw=None, prep2=None, **kw):
+    """ds_old's take-back is killed (`first_kw` = refuse), the next start
+    is `second_me` on the same containers and data."""
+    d = tempfile.mkdtemp(prefix="c11_")
+    try:
+        r1 = start("ds_old", sibling=True, sibling_looping=True, full=True,
+                   dir=d, refuse=first_kw,
+                   prep=(cut_log(), history(CUR_ROW), asked(_who4),
+                         no_marker), **kw)
+        _before = set(os.listdir(d))
+        r2 = start(second_me, full=True, dir=d,
+                   cs=lambda data: r1["daemon"].c,
+                   prep=prep2, **(second_kw or {}))
+        r2["first"], r2["first_files"] = r1, _before
+        return r2
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _finished(r2, renamed_by_second=True):
+    d = r2["daemon"]
+    return (r2["error"] is None and r2["exit"] is None
+            and "ds" in d.c and d.c["ds"]["Id"] == OLD_ID
+            and "ds_old" not in d.c
+            and (r2["refused"] or {}).get("image_id") == "sha256:" + NEW_ID
+            and safe(lambda: r2["history"][-1]["success"] is False)
+            and PENDING not in r2["data"] and LOG not in r2["data"]
+            and any(_ROLLED in m for m in r2["told"])
+            and not updated(r2))
+
+
+r1 = start("ds_old", sibling=True, sibling_looping=True, full=True,
+           refuse={"before:rm"}, prep=(cut_log(), history(CUR_ROW)))
+checks["C11: the remove is preceded by a note: ids of ds, mine, the "
+       "reason, who asked"] = (
+    r1.get("killed") is True and "ds" in r1["daemon"].c
+    and PENDING in r1["data"])
+_d = tempfile.mkdtemp(prefix="c11_")
+r1 = start("ds_old", sibling=True, sibling_looping=True, full=True, dir=_d,
+           refuse={"before:rm"}, prep=(cut_log(), asked(_who4)))
+try:
+    with open(os.path.join(_d, PENDING), encoding="utf-8") as f:
+        _pn = json.load(f)
+except (OSError, ValueError):
+    _pn = {}
+shutil.rmtree(_d, ignore_errors=True)
+checks["C11: …what it names"] = (
+    _pn.get("my_id") == OLD_ID and _pn.get("other_id") == NEW_ID
+    and _pn.get("name") == "ds" and _pn.get("old") == "ds_old"
+    and _pn.get("reply_to") == _who4
+    and (_pn.get("note") or {}).get("reason") == "restarted"
+    and (_pn.get("note") or {}).get("image_id") == "sha256:" + NEW_ID)
+r = start("ds_old", sibling=True, sibling_looping=True, full=True,
+          prep=cut_log())
+checks["C11: a take-back that went through leaves no note"] = (
+    took_back(r) and PENDING not in r["data"])
+for _how, _ref in (("refused", {"rm"}), ("not answered, ds still there",
+                                         {"silent:rm"})):
+    r = start("ds_old", sibling=True, sibling_looping=True, refuse=_ref,
+              full=True, prep=cut_log())
+    checks[f"C11: a remove {_how} leaves no note (nothing was done)"] = (
+        r["error"] is None and PENDING not in r["data"])
+r = start("ds_old", sibling=True, sibling_looping=True,
+          refuse={"silent:rm", "dark:rm"}, full=True, prep=cut_log())
+checks["C11: …a remove nobody can say anything about leaves it for the "
+       "next start"] = r["error"] is None and PENDING in r["data"]
+
+# Killed between the remove and the rename: the next start as ds_old.
+r2 = _kill_then({"after:rm"}, "ds_old")
+checks["C11: killed between remove and rename, next start as ds_old: it "
+       "gets its name, the image is left out, the row is rolled back, the "
+       "take-back is said, no 'updated'"] = _finished(r2)
+checks["C11: …the rename was by my id"] = any(
+    a == ["rename", OLD_ID, "ds"] for a in r2["daemon"].calls)
+r2 = _kill_then({"after:rm"}, "ds_old", my_policy="no",
+                sibling_policy="unless-stopped")
+checks["C11: …ds's own policy (unless-stopped) went to the container that "
+       "runs as ds now"] = _finished(r2) and _pol_is(r2, "unless-stopped",
+                                                    "ds")
+checks["C11: …to who asked, privately"] = _private_to(r2, _ROLLED)
+# Killed between the rename and the history write: the next start as ds.
+r2 = _kill_then({"after:rename"}, "ds")
+checks["C11: killed between rename and the history write, next start as "
+       "ds: the rest is done once"] = _finished(r2)
+checks["C11: …no second rename"] = not r2["daemon"].verbs("rename")
+# Killed before the remove: ds is still there, nothing happened.
+r2 = _kill_then({"before:rm"}, "ds_old")
+checks["C11: killed before the remove: the note goes, the take-back runs "
+       "as it always did"] = (
+    r2["error"] is None and PENDING not in r2["data"]
+    and "ds" in r2["daemon"].c and r2["daemon"].c["ds"]["Id"] == OLD_ID)
+# A note that names another container is not mine.
+def _other_pending(my_id):
+    def prep(data):
+        with open(os.path.join(data, PENDING), "w", encoding="utf-8") as f:
+            json.dump({"my_id": my_id, "other_id": NEW_ID, "name": "ds",
+                       "old": "ds_old", "ts": time.time(),
+                       "policy": {"Name": "always"},
+                       "note": {"version": "9.9.9", "reason": "restarted",
+                                "image_id": "sha256:" + NEW_ID,
+                                "image": "ghcr.io/x/docksentry:latest"}}, f)
+    return prep
+
+
+r = start("ds_old", sibling=False, full=True,
+          prep=(cut_log(), _other_pending("99" * 32)))
+checks["C11: a note with another container id is dropped, nothing done"] = (
+    r["error"] is None and PENDING not in r["data"]
+    and not r["daemon"].verbs("rename") and r["refused"] is None)
+r = start("ds_old", sibling=True, sibling_running=True, full=True,
+          prep=_other_pending(OLD_ID))
+checks["C11: a note whose ds is still there: dropped, nothing done"] = (
+    r["error"] is None and PENDING not in r["data"]
+    and "never removed" in r["out"]
+    and not r["daemon"].verbs("rename") and r["refused"] is None
+    and "ds" in r["daemon"].c)
+r = start("ds_old", sibling=False, full=True, refuse={f"inspect:{NEW_ID}"},
+          prep=_other_pending(OLD_ID))
+checks["C11: no answer about ds: the note stays for the next start, "
+       "nothing done"] = (
+    r["error"] is None and PENDING in r["data"]
+    and not r["daemon"].verbs("rename") and r["refused"] is None)
+r = start("ds_old", sibling=False, full=True,
+          prep=(_other_pending(OLD_ID), cut_log()))
+checks["C11: a note, ds gone, I am ds_old: finished once (the order before "
+       "the helper-less 'alone as ds_old' rule)"] = (
+    r["error"] is None and "ds" in r["daemon"].c
+    and r["daemon"].c["ds"]["Id"] == OLD_ID and PENDING not in r["data"]
+    and any(_ROLLED in m for m in r["told"]))
+def _prep_line_of_mine(data):
+    with open(os.path.join(data, LOG), "w", encoding="utf-8") as f:
+        f.write(f"{selfupdate.HELPER_PREP_LINE} {OLD_ID} always\nds\n")
+
+
+r = start("ds_old", sibling=False, full=True,
+          prep=(_prep_line_of_mine, _other_pending(OLD_ID), history(CUR_ROW)))
+checks["C11: …with the helper's prep line naming me, too: the take-back is "
+       "finished, not 'did not happen' (it comes before the half-swap rule)"] = (
+    r["error"] is None and "ds" in r["daemon"].c
+    and any(_ROLLED in m for m in r["told"])
+    and not any(EN0("selfupdate_cut_short_start", version=_version.VERSION,
+                    name="ds") in m for m in r["told"])
+    and safe(lambda: r["history"][-1]["success"] is False))
+
+
+def _ds_of_another_id(data):
+    cs = containers("ds_old", sibling=False, data=data)
+    cs["ds"] = dict(cs["ds_old"], Id="77" * 32, running=True)
+    return cs
+
+
+r = start("ds_old", cs=_ds_of_another_id, full=True,
+          prep=(_other_pending(OLD_ID), cut_log()))
+checks["C11: a note, but another container holds the name ds now: dropped, "
+       "nothing renamed, nothing refused"] = (
+    r["error"] is None and PENDING not in r["data"]
+    and not r["daemon"].verbs("rename") and r["refused"] is None)
+r = start("ds_old", sibling=False, full=True, refuse={"rename"},
+          prep=(_other_pending(OLD_ID), cut_log()))
+checks["C11: …a rename that is refused is said as not renamed"] = (
+    r["error"] is None and PENDING not in r["data"]
+    and any(_unren in m for m in r["told"]))
+
+# 5 — a private ask kept under my own id where the log has no id yet.
+def _log_no_id(data):
+    with open(os.path.join(data, LOG), "w", encoding="utf-8") as f:
+        f.write(f"ds\n{WATCH}\n")
+
+
+r = start("ds", sibling=False, helper=True, full=True,
+          prep=(_log_no_id, asked(_who4)))
+checks["C11: a fresh private ask, no id in the log yet, the helper runs: "
+       "kept under my own container id"] = (
+    r["error"] is None and (r["watch_reply"] or {}) == {
+        "id": NEW_ID, "reply_to": _who4})
+r = start("ds", sibling=False, helper=False, full=True,
+          prep=(_log_no_id, asked(_who4)))
+checks["C11: …no helper running: not kept (as before)"] = (
+    r["error"] is None and r["watch_reply"] is None)
+r = start("ds", sibling=False, helper=True, full=True,
+          prep=(_log_no_id, asked(None)))
+checks["C11: …no private ask: nothing kept"] = (
+    r["error"] is None and r["watch_reply"] is None)
+
+# 6 — 'settled' only after the log is really gone.
+_d6 = tempfile.mkdtemp(prefix="c11_")
+_cfg6 = types.SimpleNamespace(
+    data_dir=_d6, selfupdate_helper_log=os.path.join(_d6, LOG))
+cut_log()(_d6)
+_up6 = lambda args, timeout=None, **kw: CP(  # noqa: E731
+    0, "running 0 2026-12-03T00:00:00Z none\n")
+_buf6 = io.StringIO()
+os.chmod(_d6, 0o555)
+try:
+    with contextlib.redirect_stdout(_buf6):
+        _l6 = Life()
+        single_instance.CLOCK, single_instance.SLEEP = _l6.clock, _l6.sleep
+        _settle(_cfg6, _l6.run, "ds", NEW_ID)
+finally:
+    single_instance.CLOCK = single_instance.SLEEP = None
+    os.chmod(_d6, 0o755)
+_out6 = _buf6.getvalue()
+checks["C11: a read-only data directory: the log stays and I do not say "
+       "it is settled"] = (
+    os.path.exists(os.path.join(_d6, LOG)) and "it is settled" not in _out6)
+cut_log()(_d6)
+_buf6 = io.StringIO()
+with contextlib.redirect_stdout(_buf6):
+    _l6 = Life()
+    single_instance.CLOCK, single_instance.SLEEP = _l6.clock, _l6.sleep
+    try:
+        _settle(_cfg6, _l6.run, "ds", NEW_ID)
+    finally:
+        single_instance.CLOCK = single_instance.SLEEP = None
+checks["C11, other way: a log that can go: gone, and said"] = (
+    not os.path.exists(os.path.join(_d6, LOG))
+    and "it is settled" in _buf6.getvalue())
+shutil.rmtree(_d6, ignore_errors=True)
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

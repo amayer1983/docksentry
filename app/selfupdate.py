@@ -2251,7 +2251,8 @@ def _watch_reply_path(config):
                         WATCH_REPLY_NAME)
 
 
-def keep_watch_reply(config, reply_to, fresh=True):
+def keep_watch_reply(config, reply_to, fresh=True, own_id="",
+                     helper_base=""):
     """Keep who asked for the self-update, for the start that may take
     the version back (`watch_reply`). Called by every start once it has
     read the self-update marker, which it removes; `fresh` says whether
@@ -2270,10 +2271,21 @@ def keep_watch_reply(config, reply_to, fresh=True):
     or `<n>_old`'s own after a refused take-back, and the take-back that
     followed told the Discord channels (delta audit over F13). Without
     any of it the take-back after a reboot told them what a private
-    /selfupdate kept from them (delta audit over F12). Never raises."""
+    /selfupdate kept from them (delta audit over F12).
+
+    A fresh private ask where the log has no id yet (the helper's `docker
+    run -d` has not written it): where the helper runs, I am the new
+    container it is about to write, and who asked is kept under my own
+    id (`own_id`, `helper_base`: the name its `_updater` hangs on). The
+    private ask was lost there, and a take-back after a reboot in that
+    window went to every channel. Never raises."""
     path = _watch_reply_path(config)
     try:
         cid = cut_off_watch(config)
+        if (fresh and not cid and own_id and helper_base
+                and isinstance(reply_to, dict) and reply_to
+                and helper_running(helper_base) is True):
+            cid = own_id
         if fresh and cid and isinstance(reply_to, dict) and reply_to:
             from container_store import atomic_write_json
             atomic_write_json(path, {"id": cid, "reply_to": reply_to})
@@ -2338,8 +2350,11 @@ def marker_reply(config):
 def close_cut_off_watch(config):
     """The pair a cut-off watch left is settled: its log goes, printed
     once, and so does who asked. A later `<n>_old` finds no proof then
-    (`cut_off_watch`). Never raises."""
+    (`cut_off_watch`). True when both are gone afterwards, False where
+    one stays (a data directory that is read-only: the proof is still
+    there, and whoever says it is settled must not). Never raises."""
     path = getattr(config, "selfupdate_helper_log", None)
+    gone = True
     for p in (path, _watch_reply_path(config)):
         if not p or not os.path.exists(p):
             continue
@@ -2350,8 +2365,10 @@ def close_cut_off_watch(config):
                           + f.read().strip()[-900:])
             os.unlink(p)
         except OSError as e:
+            gone = False
             print(f"Could not clear the cut-off self-update watch "
                   f"(non-fatal): {e}")
+    return gone
 
 
 #: How often an update held by `wait_while_watching` asks again.

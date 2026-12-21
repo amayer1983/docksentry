@@ -590,7 +590,9 @@ def main():
     # earlier start kept, which stays.
     _keep = selfupdate_reply_to if selfupdate_restart else _tied_reply
     selfupdate.keep_watch_reply(
-        config, _keep, fresh=selfupdate_restart or bool(_keep))
+        config, _keep, fresh=selfupdate_restart or bool(_keep),
+        own_id="" if self_name.endswith("_old") else self_id,
+        helper_base=_helper_base)
     # A self-update restart is the start that read a fresh self-update
     # marker, or the one a rollback brought back. The deferred-check
     # marker alone said it until F12 kept that marker through the
