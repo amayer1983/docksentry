@@ -22540,6 +22540,13 @@ GUARDED = [
      '        made = pb.run(lf.stamp(["pod", "create", "--name", POD]),\n',
      '        made = pb.run((["pod", "create", "--name", POD]),\n',
      'test_live_fixtures.py'),
+    # The stand-in the killed-helper rows stand on: under load the id of
+    # the create was missing from the log the rows read (22.12.2026).
+    ("the log of a helper killed right after a call holds what the call printed, whenever it is read",
+     'scripts/test_selfupdate_alive.py',
+     '    sys.stdout.flush()\n    sys.stderr.flush()\n    os.kill(os.getppid(), signal.SIGKILL)\n',
+     '    os.kill(os.getppid(), signal.SIGKILL)\n',
+     'test_selfupdate_half_swap.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

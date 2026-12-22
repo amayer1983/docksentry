@@ -201,6 +201,13 @@ checks["killed after the create: <n>_old with `always`, <n> created, never "
     K["create"].gens == {"ds_old": "old", "ds": "new"}
     and K["create"].policies == {"ds_old": "always", "ds": US}
     and K["create"].never_started.get("ds"))
+# What a call printed before the helper died is in the log when I read
+# it. It was not always: the stand-in wrote it out only as it left, after
+# the kill, and under load the read came first (4 of 180 runs, 12 at a
+# time, 22.12.2026). Every row below that reads this log for the id then
+# ran the row without one.
+checks["…and its log holds the id the create printed, whenever it is read"] = (
+    NEW_ID in K["create"].log.split())
 checks["killed between the kept watch and the policy: <n> runs, <n>_old "
        "keeps `always` for the start to put right"] = (
     K["start"].gens == {"ds_old": "old", "ds": "new"}

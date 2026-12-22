@@ -64,10 +64,21 @@ def save():
 
 
 def killed():
-    """The helper is killed here (SIGKILL: a reboot, the OOM killer)."""
+    """The helper is killed here (SIGKILL: a reboot, the OOM killer).
+    What this call printed is written out first, as the real CLI's line
+    is in the log by the time it returns. I stay until the driver has
+    read what is left and removed its directory: what the log holds at
+    that read is what was written before the kill, however loaded the
+    machine is."""
     save()
-    import signal
+    import signal, time
+    sys.stdout.flush()
+    sys.stderr.flush()
     os.kill(os.getppid(), signal.SIGKILL)
+    for _ in range(1000):
+        if not os.path.exists(ST):
+            break
+        time.sleep(0.01)
     sys.exit(137)
 
 
