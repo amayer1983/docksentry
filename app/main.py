@@ -597,8 +597,13 @@ def main():
     # new version's own start after a host that was down more than an
     # hour, or `<n>_old`'s after a refused take-back (review of 0598f4f).
     _tied_reply = selfupdate.marker_reply(config)
-    _mark = consume_marker(config.selfupdate_marker_file,
-                           "selfupdate marker") or {}
+    # Not the marker of a swap that has not begun: I wrote it, and
+    # somebody restarted me from outside before the helper stopped me. It
+    # is the new version's to read (`selfupdate.marker_waits`); this
+    # start was a stop from outside, and says so.
+    _mark = {} if selfupdate.marker_waits(config, self_id, _helper_base) \
+        else (consume_marker(config.selfupdate_marker_file,
+                             "selfupdate marker") or {})
     try:
         import time as _time
         if _mark and _time.time() - float(_mark.get("ts", 0) or 0) < 3600:
@@ -1142,8 +1147,7 @@ def main():
             boot_announce(selfupdate.rollback_message(
                 t, rolled_back, VERSION, _htext, skipped=refused_kept),
                 reply=True)
-            print("Self-update rolled back, the new version did not stay "
-                  "up — helper output:\n" + _htext)
+            print(selfupdate.rollback_log_line(rolled_back) + "\n" + _htext)
         except Exception as e:                              # noqa: BLE001
             print(f"Could not report the rolled-back self-update "
                   f"(non-fatal): {e}")

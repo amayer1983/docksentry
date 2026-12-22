@@ -199,6 +199,21 @@ def boot(when):
 
 
 cs = st["containers"]
+# `old_up`: [up, down]: the daemon starts the stopped `ds_old` that many
+# seconds after the new container's start (a daemon restart under
+# `live-restore` does, on the `always` the helper lent it: measured on
+# Docker 29.10.2, 21.12.2026), and `ds_old` is stopped again at `down`
+# (its own start has the daemon stop it; None: not yet).
+_ou = st.get("old_up")
+if (_ou and "ds_old" in cs and cs.get("ds", {}).get("gen") == "new"
+        and not cs["ds"].get("never_started")):
+    _t = now - cs["ds"]["t0"]
+    if _t >= _ou[0] and not st.get("old_upped"):
+        cs["ds_old"]["stopped"] = False
+        st["old_upped"] = True
+    if _ou[1] is not None and _t >= _ou[1] and not st.get("old_downed"):
+        cs["ds_old"]["stopped"] = True
+        st["old_downed"] = True
 cmd = argv[0] if argv else ""
 rc = 0
 if cmd == "rm":
@@ -212,6 +227,12 @@ if cmd == "rm":
     elif n in cs and (force or not view(cs[n])["State"]["Running"]):
         del cs[n]
     elif not force:
+        if n in cs:
+            # Docker's words for a running container without -f
+            # (measured 03.12.2026, Docker 29.5.3, rc 1).
+            print("Error response from daemon: cannot remove container \""
+                  + n + "\": container is running: stop the container "
+                  "before removing or force remove", file=sys.stderr)
         rc = 1
 elif cmd == "stop":
     if st.get("refuse", {}).get("stop"):
@@ -431,7 +452,7 @@ def _script(data_dir, hc=OUR_HC, label="3.0.1", reply_to=None, own_hc=None,
 def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
           reply_to=None, run_id=None, images=(), networks=None, mode=None,
           refuse=None, kill_at_start=False, policy=None, own_id=None,
-          kill_at=None):
+          kill_at=None, old_up=None):
     """Run the helper script once. What is left afterwards. `boot`:
     when the new version reaches its start's helper-log block — at the
     helper's first look at it (`inspect`), or between the verdict and
@@ -457,7 +478,7 @@ def drive(profile, old="old_none", shape="docker", hc=OUR_HC, boot=None,
                                          "id": own_id or (
                                              "abc123def456" + "0" * 52),
                                          "policy": policy or ""}},
-                   "kill_at": kill_at,
+                   "kill_at": kill_at, "old_up": old_up,
                    "profile": profile, "shape": shape, "calls": [],
                    "note_path": note, "note_at_start": [],
                    "boot": boot, "run_id": run_id, "images": list(images),
@@ -1156,8 +1177,10 @@ def _start(marker_path, note):
     it leaves, or "no block" when it could not be cut out."""
     if _mblock is None:
         return "no block"
+    # `self_id`, `_helper_base`: who I am, which main.py knows by then;
+    # nobody here, so no marker is one of my own.
     ns = {"consume_marker": consume_marker, "selfupdate": selfupdate,
-          "rolled_back": note,
+          "rolled_back": note, "self_id": "", "_helper_base": "",
           "config": types.SimpleNamespace(selfupdate_marker_file=marker_path)}
     exec(compile(textwrap.dedent(_mblock), "<main.py>", "exec"), ns)
     return ns.get("selfupdate_reply_to")

@@ -67,6 +67,16 @@ So the start looks at its own pair first, before anything else runs:
   start would have done. A helper that died while I ran on left the
   proof for ever, and a `<n>_old` started by hand weeks later took back
   a good version (measured on Docker and Podman).
+- I am `<n>_old`, `<n>` runs, and the daemon says the helper still runs
+  (its log has no verdict): the daemon started me beside a `<n>` that is
+  still watched, as a daemon restart under `live-restore` does on the
+  `always` I was lent. I have the daemon stop me by my name, my policy
+  and everything else untouched (`_stand_aside`); the helper decides.
+  Only on the daemon's word: with no answer about the helper I ask again
+  (`_helper_runs`), and if none comes nothing is touched and I start
+  beside `<n>`. The log alone says "watching" after every reboot in the
+  watch, and stopping myself on it left nothing up beside a `<n>` that
+  dies at every start.
 - A daemon that does not answer one of the questions: nothing happens
   now, one log line. On the `<n>` side the same thread looks again,
   until HEALTH_WAIT_MAX + 120 s. No stepping down on a suspicion.
@@ -147,6 +157,13 @@ SPAWN = None
 HAND_BACK_LOOKS = 2
 HAND_BACK_GAP = 1.5
 HAND_BACK_PAUSE = 5
+
+#: `<n>_old` beside a running `<n>` with a helper log that says
+#: "watching": how often the daemon is asked whether the helper runs
+#: before I go on without an answer, and how far apart (`_helper_runs`).
+#: One question is `selfupdate.helper_running`'s 10 s at most.
+HELPER_ASKS = 3
+HELPER_ASK_GAP = 5
 
 #: The one thread of the pair check (`_start_pair_thread`): on while it
 #: runs. `_SETTLING` while it, or the start, watches me
@@ -373,8 +390,10 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
     """Look at my own pair and act. Returns what happened:
 
     - `{"step_down": True, ...}`: I am `<n>_old`, `<n>` runs; the caller
-      exits. `aside`: a helper still watches `<n>`, and I had the daemon
-      stop me with my policy and no note (`_stand_aside`).
+      exits. `aside`: the daemon says a helper still runs for `<n>`, and
+      I had the daemon stop me with my policy and no note
+      (`_stand_aside`). No answer about the helper is `unknown`, not
+      this.
     - `{"rolled_back": True, "name", "old", "renamed", "running", "new",
       "skipped", "why", "reply_to", ...}`: I was `<n>_old` and took the
       version back (`_take_back`). `renamed` False or None: I may still
@@ -494,14 +513,25 @@ def _check(config, backend, inspect_self, clock):
                  or selfupdate.marker_reply(config)) if proof else None
         if other and (running or restarting or proof) and same_data(other):
             if watching(base):
-                if running or restarting:
-                    # The helper still watches `<n>`, and `<n>` runs: the
-                    # daemon started me beside it. A daemon restart under
-                    # `live-restore` does that, on the `always` I was lent
-                    # (measured, Docker 29.10.2, 21.12.2026), and `<n>`
-                    # runs no new pair check then.
+                if not (running or restarting):
+                    return {}
+                # The helper still watches `<n>`, and `<n>` runs: the
+                # daemon started me beside it. A daemon restart under
+                # `live-restore` does that, on the `always` I was lent
+                # (measured, Docker 29.10.2, 21.12.2026), and `<n>`
+                # runs no new pair check then. Only on the daemon's word
+                # that the helper runs: the log alone says "watching"
+                # after every reboot in the watch, and stopping myself
+                # then left nothing up beside a `<n>` that dies at every
+                # start (`_helper_runs`).
+                helper = _helper_runs(run, base)
+                if helper is True:
                     return _stand_aside(run, mine, base)
-                return {}
+                if helper is None:
+                    raise _NoAnswer(f"whether the self-update helper of "
+                                    f"{base} runs")
+                # No helper runs: the watch below, as after any reboot
+                # that cut it off.
             # One look at `<n>` was not enough: a restart loop reads as
             # running, not restarting, for most of its life (delta audit
             # of 3.0, measured on Docker 29.5.3 and Podman 4.9.3), and I
@@ -1325,14 +1355,40 @@ def _step_down(config, run, mine, base, clock):
     return {"step_down": True, "restart_off": off, "name": base, "old": mine}
 
 
+def _helper_runs(run, base):
+    """What the daemon says about the helper `<base>_updater`
+    (`selfupdate.helper_running`), asked up to `HELPER_ASKS` times,
+    `HELPER_ASK_GAP` s apart, until it answers: True, False, or None
+    when it never did. A stop (SIGTERM) ends me with code 0 meanwhile:
+    `<n>`'s own start may be stopping me."""
+    import selfupdate
+    sleep = SLEEP or time.sleep
+    before = _exit_on_term()
+    try:
+        for n in range(HELPER_ASKS):
+            if n:
+                sleep(HELPER_ASK_GAP)
+            said = selfupdate.helper_running(base, run)
+            if said is not None:
+                return said
+        return None
+    finally:
+        _restore_term(before)
+
+
 def _stand_aside(run, mine, base):
-    """I am `<n>_old`, a self-update helper still watches `<n>`, and `<n>`
-    runs on my data. I have the daemon stop me by my name and leave
+    """I am `<n>_old`, the daemon says a self-update helper still runs
+    for `<n>` and its log has no verdict, and `<n>` runs on my data. I
+    have the daemon stop me by my name and leave
     everything else as the helper left it: my policy (a reboot later in
     the watch still brings me back), no note, `<n>` untouched. The
     helper's rollback starts me again under the name, its keep removes
-    me. A stop by name that finds no `<n>_old` any more is that rollback
-    in the same moment: I run on as `<n>` then."""
+    me once I am stopped. Its remove does not force: a verdict in the
+    seconds I am up finds me running and is refused, and I stay behind
+    until the next self-update removes me, stopped by this stop or, where
+    my check came after the verdict and finds no helper, stepped down. A
+    stop by name that finds no `<n>_old` any more is that rollback in the
+    same moment: I run on as `<n>` then."""
     print(f"Single-instance check: I am {mine}, a self-update helper still "
           f"watches {base}, and {base} runs on the same data — the daemon "
           f"started me beside it. Asking the daemon to stop me; the helper "

@@ -1045,7 +1045,8 @@ def swap(ctx, config, own_name, own_image, reply_to=None):
     # SIGTERM to our old container, which the signal handler records as a
     # generic external stop — without this marker the next boot would
     # mislabel the self-update as "external restart" (#2, @famewolf).
-    write_marker(ctx, own_image, reply_to=reply_to)
+    write_marker(ctx, own_image, reply_to=reply_to,
+                 own_id=str((config or {}).get("Id") or ""))
     # Everything from here to the helper's pull can raise — a run
     # argument that cannot be built, the removal of a leftover helper
     # timing out on a slow daemon — and the marker above and the
@@ -1801,6 +1802,24 @@ def rollback_message(t, note, running, log_text="", skipped=False):
     if tail:
         text += "\n" + t("selfupdate_not_alive_log", detail=tail)
     return text
+
+
+def rollback_log_line(note):
+    """The log line of the start that was rolled back to, in front of the
+    helper's output: what happened by the note's reason, as
+    `rollback_message` says it on the channels. It said "did not stay
+    up" for a version that was restarted from outside and never died,
+    and for a daemon that never said how the version did."""
+    why = note.get("reason") if isinstance(note, dict) else None
+    if why == RESTARTED_OUTSIDE:
+        what = ("the new version was restarted from outside twice while "
+                "it was being checked, it did not crash")
+    elif why == "noanswer":
+        what = ("the daemon gave no answer while the new version was "
+                "checked, so whether it stayed up is not known")
+    else:
+        what = "the new version did not stay up"
+    return f"Self-update rolled back, {what} — helper output:"
 
 
 def mark_rolled_back(path, note, container=None, old=None, own_id=""):
@@ -3193,8 +3212,12 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
                                alive, rollback, image_id=image_id,
                                reply_to=reply_to)
     # Kept: the owner's policy goes back onto the old container before its
-    # remove, so a remove that fails leaves it stopped on that policy, not
-    # on the `always` it was lent.
+    # remove, so a remove that fails leaves it on that policy, not on the
+    # `always` it was lent. The remove is not forced: an old container
+    # that runs at this moment (the daemon started it in the watch, under
+    # `live-restore`) is refused and stays; its own start has it stopped
+    # (`single_instance`), and the next self-update removes it. A forced
+    # remove would take a running Docksentry on the helper's word alone.
     _keep = (f"{{ {_back}; docker rm {qname}_old; }}" if _back
              else f"docker rm {qname}_old")
     return (
@@ -3222,7 +3245,7 @@ def build_script(name, run_parts, image, stop_timeout=60, cmd_parts="",
     )
 
 
-def write_marker(ctx, image, reply_to=None):
+def write_marker(ctx, image, reply_to=None, own_id=""):
     """Record that the imminent restart is a self-update so the next boot
     doesn't mislabel it as an external stop (#2, @famewolf).
 
@@ -3235,15 +3258,57 @@ def write_marker(ctx, image, reply_to=None):
     their local `config` — that dict has no such attribute, and the bug
     where the marker write silently `AttributeError`-ed for every
     self-update (manual *and* auto) since v1.26.2 was exactly that mixup.
+
+    `own_id`: the id of the container that writes it (`by`). The marker
+    is the new container's to read; the one that wrote it leaves it
+    alone while the swap has not begun (`marker_waits`).
     """
     try:
         import time as _time
         from container_store import atomic_write_json
         atomic_write_json(ctx.config.selfupdate_marker_file,
                           {"image": image, "ts": _time.time(),
+                           **({"by": own_id} if own_id else {}),
                            **({"reply_to": reply_to} if reply_to else {})})
     except Exception as e:
         print(f"Could not write selfupdate marker (non-fatal): {e}")
+
+
+def marker_waits(config, own_id, helper_base):
+    """True where the self-update marker is one my own container wrote
+    (`by` is `own_id`) for a swap that has not begun: the helper
+    `<helper_base>_updater` runs, or the daemon does not say, and its log
+    has nothing past its prep line (`after_prep`; no line at all before
+    it). Somebody restarted me from outside in the helper's first
+    seconds. The marker stays then: the new container's start reads it.
+    Read away here, that start took the helper's stop of me for a stop
+    from outside, and said so beside "updated". The line was seen live
+    on Docker 29.10.2, Podman 4.9.4 and 5.8.9 (21.12.2026); that this
+    read is its cause I drove in the stood-in start, not live.
+
+    False for everything else, and the start reads the marker as before:
+    one another container wrote (I am the new one), one that names
+    nobody (a version before this wrote it), no helper (it died, no
+    swap comes), a log past the stop (a swap rolled back to me). Never
+    raises."""
+    try:
+        path = getattr(config, "selfupdate_marker_file", None)
+        if not path or not own_id:
+            return False
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        by = data.get("by") if isinstance(data, dict) else None
+        if not by or not same_container(by, own_id):
+            return False
+        if helper_running(helper_base) is False:
+            return False
+        text = peek_helper_log(
+            getattr(config, "selfupdate_helper_log", None)) or ""
+        if prep_line(text)[0]:
+            return not after_prep(text)
+        return not text.strip()
+    except Exception:                                       # noqa: BLE001
+        return False
 
 
 def host_docker_socket(config):
