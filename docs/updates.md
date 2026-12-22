@@ -47,13 +47,21 @@ Docksentry can't replace the container it runs in, so a short-lived helper does 
 
 **A reboot in between.** The helper is gone then, and Docker or Podman starts what its restart policy says. Where yours is `unless-stopped`, the helper lends `<name>_old` `always` from before the stop until the new version has passed, and gives your policy back right before it removes `<name>_old`. So after a reboot both come up. The new one looks for that at its start: it stops `<name>_old` and keeps it, and says so. If the new version doesn't stay up (it dies a second time, or isn't up within a minute), `<name>_old` takes the name back if the helper's log shows that its watch of that very container was cut off, and says so, privately to whoever asked if they asked in private; without that log it takes nothing back. A version that stays up ends the matter: `<name>_old` stays stopped, on `no` where the runtime allows it, and the next self-update removes it. On Docker, rename it if you want to keep it. On Podman 4.9, where the policy can't be changed, a renamed copy keeps `restart: always` and the boot unit starts it beside `<name>`, so keep its image (`podman tag`) and remove the container.
 
+A restart of the Docker daemon with `live-restore` during the check is a different case: the helper and the new version keep running, and the daemon starts `<name>_old` beside them on the lent `always`. `<name>_old` sees that at its start and has the daemon stop it again; the helper decides as usual. If the helper's verdict falls into just that moment, its remove of the running `<name>_old` is refused, and `<name>_old` stays behind, stopped, until the next self-update removes it.
+
 **Getting back by hand.** If nothing runs, start the version before:
 
 ```bash
 docker start <name>_old
 ```
 
-If the new one runs but loops or is wrong, take the old one back under its name and give it your restart policy again (`always` is what it was lent):
+If the new one runs but loops or is wrong, take the old one back under its name and give it your restart policy again (`always` is what it was lent). Look first:
+
+```bash
+docker ps -a --filter name=<name>
+```
+
+`<name>_old` has to be in that list: without it `<name>` is the only copy, and removing it leaves nothing. And `<name>_updater` must not be: that is the helper, still checking. It leaves by itself, after five minutes at most (15 with a long healthcheck of your own), and a version that loops it takes back itself. While it is there it looks at `<name>` every two seconds. It would take your commands for a new version that vanished or stopped and roll back in the middle of them: its own `docker rm -f <name>` can then hit the old container you have just renamed, before you started it, and nothing is left. It also leaves that image out of the automatic self-update. If you can't wait, remove the helper first with `docker rm -f <name>_updater`. Then:
 
 ```bash
 docker rm -f <name>
@@ -75,6 +83,7 @@ What the self-update does not do, as of 3.0.0-beta.3:
 - On Podman a fixed IP is lost at a recreate: its inspect makes a fixed address and an assigned one look the same, so the container comes back on the network and its aliases with an address from the pool. A network an older version dropped at its recreate has to be connected again by hand.
 - After `systemctl restart podman.socket` every container with the socket mounted needs a restart: the socket is a new file, and they only see "connection refused". That includes Docksentry. A helper that was watching can't see the new container then and ends its check without an answer: the new one keeps running, `<name>_old` stays stopped beside it, and nothing is rolled back.
 - With Telegram as the only surface, an outage of Telegram during the check reads as unhealthy and rolls back (the healthcheck asks Telegram, and a configured Web UI is asked instead). `/selfupdate` takes that image again.
+- Going back to a 2.x (`/selfupdate previous`, or `/selfupdate` with a 2.x version) is run by this helper, with its check, but the 2.x that starts has none of the start checks above, and it removes the helper's log at its first start. After a reboot during that check both come up, and mostly nothing proves the cut-off check any more. `<name>_old`, the 3.0 you came from, then steps back by itself only if `<name>` is already up at its first look and stays up for half a minute. Otherwise both run on the same data until you restart `<name>_old` (its start finds `<name>` up and steps back) or stop it yourself; restarting `<name>` changes nothing. If the reboot came before the 2.x got as far as removing the log, `<name>_old` goes by it as described above: a 2.x that doesn't come up within the minute, or doesn't stay up, is taken back.
 - The update to 3.0.0-beta.3 itself is still run by beta.2's helper. What the helper does now (the create and start with every network, the lent `always`, the watch of an old version that was still `starting`, the take-back rules) acts from the update after that.
 
 
