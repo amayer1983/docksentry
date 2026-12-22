@@ -186,6 +186,64 @@ checks["…and a skipped field alone is not unknown"] = (
     readouts.audit_report({"host_dropped": ["DeviceCgroupRules"]}).unknown
     is False)
 
+# ═══ Podman's own annotations are not findings ════════════════════════
+# On Podman 5 every normal update logged "[audit] HostConfig.Annotations
+# is non-default but not restored on recreate — please report". Measured
+# on Podman 5.8.9 through the Docker-compatible API (throwaway container,
+# 22.12.2026): a container that was started once carries four annotations
+# nobody set, and one more per flag such as --init or --privileged, or the
+# pod it is in. One that was only created has none (null).
+_PODMAN5 = {"io.container.manager": "libpod",
+            "org.opencontainers.image.stopSignal": "15",
+            "org.systemd.property.KillSignal": "15",
+            "org.systemd.property.TimeoutStopUSec": "uint64 10000000"}
+_said = []
+c._debug = lambda *a, **k: _said.append(" ".join(str(x) for x in a))
+
+
+def _annotated(extra=None):
+    del _said[:]
+    return c._audit_inspect_coverage(
+        {"HostConfig": {"Annotations": dict(_PODMAN5, **(extra or {}))},
+         "Config": {}})
+
+
+f = _annotated()
+checks["a plain Podman 5 container audits clean: its own annotations are "
+       "no finding"] = not f["host_unknown"] and not f["host_dropped"]
+checks["…and no 'please report' line is logged for them"] = not any(
+    "Annotations" in ln for ln in _said)
+for _key, _val in (("io.podman.annotations.init", "TRUE"),
+                   ("io.podman.annotations.autoremove", "TRUE"),
+                   ("io.podman.annotations.privileged", "TRUE"),
+                   ("io.podman.annotations.publish-all", "TRUE"),
+                   ("io.podman.annotations.label", "disable"),
+                   ("io.podman.annotations.seccomp", "unconfined"),
+                   ("io.podman.annotations.cid-file", "/tmp/cid.txt"),
+                   ("io.kubernetes.cri-o.SandboxID", "a7" * 32)):
+    f = _annotated({_key: _val})
+    checks[f"…nor is the one Podman writes for a flag or a pod "
+           f"({_key})"] = not f["host_unknown"] and not f["host_dropped"]
+f = _annotated({"foo": "bar"})
+checks["an annotation somebody set is not carried, and /audit says so "
+       "under 'skipped on purpose'"] = f["host_dropped"] == ["Annotations"]
+checks["…not as a field nobody has looked at: no 'please report'"] = (
+    not f["host_unknown"] and not any("Annotations" in ln for ln in _said))
+f = c._audit_inspect_coverage(
+    {"HostConfig": {"Annotations": {"my.key": "v"}}, "Config": {}})
+checks["…the same on Docker, where nothing else is in the field"] = (
+    f["host_dropped"] == ["Annotations"] and not f["host_unknown"])
+del _said[:]
+f = c._audit_inspect_coverage(
+    {"HostConfig": {"Annotations": None, "SomethingNew": {"a": 1}},
+     "Config": {}})
+checks["…other way: a field nobody knows is still reported, with the "
+       "line"] = (
+    f["host_unknown"] == ["SomethingNew"]
+    and any("HostConfig.SomethingNew" in ln and "please report" in ln
+            for ln in _said))
+c._debug = lambda *a, **k: None
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}")

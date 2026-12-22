@@ -6754,7 +6754,27 @@ class UpdateChecker:
         # bindings either way.
         "PublishAllPorts",
         # PortBindings already in HONORED above — listed there
+        # Annotations somebody set (`--annotation`): not carried. The
+        # ones the runtime writes itself are taken out before the audit
+        # looks (`_RUNTIME_ANNOTATIONS`).
+        "Annotations",
     })
+    # The annotations Podman writes into a container by itself. Measured
+    # on Podman 5.8.9 through the Docker-compatible API (22.12.2026): the
+    # first four on each container I started there (one that was only
+    # created has none), `io.podman.annotations.<flag>` for --init,
+    # --rm, --privileged, -P, --cidfile and --security-opt label/seccomp,
+    # the sandbox id for a pod member. With them in the field every
+    # update on Podman 5 logged "[audit] HostConfig.Annotations is
+    # non-default … please report".
+    _RUNTIME_ANNOTATIONS = frozenset({
+        "io.container.manager",
+        "org.opencontainers.image.stopSignal",
+        "org.systemd.property.KillSignal",
+        "org.systemd.property.TimeoutStopUSec",
+        "io.kubernetes.cri-o.SandboxID",
+    })
+    _RUNTIME_ANNOTATION_PREFIX = "io.podman.annotations."
     _HONORED_CONFIG = frozenset({
         "Env", "Labels", "Hostname", "User", "Cmd", "Entrypoint",
         "WorkingDir", "StopSignal", "StopTimeout", "Domainname",
@@ -6842,6 +6862,14 @@ class UpdateChecker:
         """
         host = config.get("HostConfig", {}) or {}
         cfg = config.get("Config", {}) or {}
+        # Only the annotations somebody set count: the runtime's own are
+        # on every container and nobody's to restore.
+        if isinstance(host.get("Annotations"), dict):
+            host = dict(host)
+            host["Annotations"] = {
+                k: v for k, v in host["Annotations"].items()
+                if k not in self._RUNTIME_ANNOTATIONS
+                and not str(k).startswith(self._RUNTIME_ANNOTATION_PREFIX)}
 
         def _is_non_default(value):
             # Truthy in the Python sense, plus also flag negative ints
