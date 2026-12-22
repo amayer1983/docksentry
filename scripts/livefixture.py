@@ -48,10 +48,10 @@ def name(stem):
     return f"{stem}{TAG}"
 
 
-#: Every container a live procedure starts carries this label with the
-#: pid of its run. A run that is killed with -9 cannot clean up after
-#: itself; the next run reads the label, sees that the pid no longer
-#: lives and removes that container - and nothing else.
+#: Every container and every pod a live procedure makes carries this
+#: label with the pid of its run. A run that is killed with -9 cannot
+#: clean up after itself; the next run reads the label, sees that the pid
+#: no longer lives and removes that container or pod - and nothing else.
 LABEL = "ds.live.pid"
 
 #: The CLIs this run has started something with: each one is swept once
@@ -68,6 +68,10 @@ def stamp(args):
     args = list(args)
     if args and args[0] in ("run", "create"):
         args[1:1] = ["--label", f"{LABEL}={os.getpid()}"]
+    elif args[:2] == ["pod", "create"]:
+        # A pod is made of an infra container nobody else labels: the
+        # label goes on the pod, and the sweep removes the pod.
+        args[2:2] = ["--label", f"{LABEL}={os.getpid()}"]
     return args
 
 
@@ -94,12 +98,30 @@ def _labelled(cli, value=None):
     return r.stdout.split() if r.returncode == 0 else []
 
 
+def pods(cli, value=None):
+    """Ids of the pods that carry the label (with `value`, if given).
+
+    Only Podman has pods; any other CLI is not asked.
+    """
+    if not os.path.basename(cli).startswith("podman"):
+        return []
+    flt = f"label={LABEL}" + (f"={value}" if value is not None else "")
+    try:
+        r = subprocess.run([cli, "pod", "ps", "-q", "--filter", flt],
+                           capture_output=True, text=True)
+    except OSError:
+        return []
+    return r.stdout.split() if r.returncode == 0 else []
+
+
 def sweep(cli="docker"):
     """Remove what a run that no longer lives left behind.
 
-    Only containers with this fixture's label whose pid is not alive;
-    never an unlabelled one, never a label with something else in it,
-    never a prune. Returns the ids it removed.
+    Only containers and pods with this fixture's label whose pid is not
+    alive; never an unlabelled one, never a label with something else in
+    it, never a prune. The containers first, with their volumes, then the
+    pods: a pod's infra container cannot be removed by itself, it goes
+    with the pod. Returns the ids it asked the daemon to remove.
     """
     gone = []
     for cid in _labelled(cli):
@@ -115,15 +137,34 @@ def sweep(cli="docker"):
             continue
         subprocess.run([cli, "rm", "-f", "-v", cid], capture_output=True)
         gone.append(cid)
+    for pod in pods(cli):
+        try:
+            r = subprocess.run(
+                [cli, "pod", "inspect", "--format",
+                 '{{index .Labels "%s"}}' % LABEL, pod],
+                capture_output=True, text=True)
+        except OSError:
+            return gone
+        val = (r.stdout or "").strip()
+        if r.returncode != 0 or not val.isdigit() or _alive(int(val)):
+            continue
+        subprocess.run([cli, "pod", "rm", "-f", pod], capture_output=True)
+        gone.append(pod)
     return gone
 
 
 def cleanup():
-    """Remove this run's own containers on every CLI it used."""
+    """Remove this run's own containers and pods on every CLI it used."""
     for cli in _ARMED:
         for cid in _labelled(cli, os.getpid()):
             try:
                 subprocess.run([cli, "rm", "-f", "-v", cid],
+                               capture_output=True)
+            except OSError:
+                pass
+        for pod in pods(cli, os.getpid()):
+            try:
+                subprocess.run([cli, "pod", "rm", "-f", pod],
                                capture_output=True)
             except OSError:
                 pass

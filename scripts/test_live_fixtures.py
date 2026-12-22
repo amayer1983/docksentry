@@ -560,8 +560,44 @@ elif a[:1] == ["rm"]:
     if "-v" not in a:
         st["rm_without_v"] = True
     for n in a[1:]:
-        if not n.startswith("-"):
+        # A pod's infra container does not go by itself (measured on
+        # Podman 5.8.9: the remove is refused, the pod stays whole).
+        if not n.startswith("-") and not st["c"].get(n, {}).get("infra"):
             st["c"].pop(n, None)
+elif a[:2] == ["pod", "create"]:
+    labels, name, i = {}, None, 2
+    while i < len(a):
+        if a[i] == "--label":
+            k, _, v = a[i + 1].partition("=")
+            labels[k] = v
+            i += 2
+        elif a[i] == "--name":
+            name = a[i + 1]
+            i += 2
+        else:
+            i += 1
+    st.setdefault("p", {})[name] = labels
+    # The infra container of the pod, with the pod's labels (as Podman
+    # 5.8.9 makes it; measured 22.12.2026).
+    st["c"][name + "-infra"] = dict(labels, infra=name)
+    out = name
+elif a[:3] == ["pod", "ps", "-q"]:
+    want = a[a.index("--filter") + 1] if "--filter" in a else None
+    for n, labels in st.get("p", {}).items():
+        if want is None:
+            out += n + "\n"
+        else:
+            k, _, v = want[len("label="):].partition("=")
+            if k in labels and (not v or labels[k] == v):
+                out += n + "\n"
+elif a[:2] == ["pod", "inspect"]:
+    key = a[a.index("--format") + 1].split('"')[1]
+    out = st.get("p", {}).get(a[-1], {}).get(key, "")
+elif a[:2] == ["pod", "rm"]:
+    for n in a[2:]:
+        if not n.startswith("-") and n in st.get("p", {}):
+            del st["p"][n]
+            st["c"].pop(n + "-infra", None)
 json.dump(st, open(st_path, "w"))
 print(out.strip())
 sys.exit(rc)
@@ -670,6 +706,120 @@ checks["a run that gets SIGTERM removes its own containers"] = (
 checks["…and still ends by that signal"] = _rc == -_signal.SIGTERM
 
 
+# A pod is not a container: its infra container carries no label of its
+# own making and cannot be removed by itself. The Podman procedure made
+# its pod without a label, so a run killed with -9 left the pod and its
+# infra container for good (measured on Podman 5.8.9 in a throwaway
+# container, 22.12.2026: after the next run's sweep the member and its
+# volume were gone, the pod and `<id>-infra` still there). The stand-in
+# is called `podman` here: only Podman is asked about pods.
+_fpod = os.path.join(_fdir, "podman")
+with open(_fpod, "w", encoding="utf-8") as _f:
+    _f.write(_FAKE)
+os.chmod(_fpod, 0o755)
+
+
+def _fset_pods(pods, containers=None):
+    with open(_fstate, "w", encoding="utf-8") as f:
+        _json.dump({"c": containers or {}, "p": pods, "calls": []}, f)
+
+
+_stamp = getattr(_lf, "stamp")
+_pod_label = _stamp(["pod", "create", "--name", "x"])
+checks["a pod the fixture stamps carries the pid of its run"] = (
+    _pod_label[:2] == ["pod", "create"]
+    and f"{_LABEL}={os.getpid()}" in _pod_label
+    and _pod_label[-2:] == ["--name", "x"])
+_pod_gone = _pod_kept = _pod_verbs = _docker_unasked = False
+try:
+    _fset({})
+    for _pn, _pv in (("deadpod", _dead_pid), ("livepod", str(os.getpid())),
+                     ("oddpod", "not-a-pid")):
+        _sp.run([_fpod, "pod", "create", "--label", f"{_LABEL}={_pv}",
+                 "--name", _pn], capture_output=True)
+    _sp.run([_fpod, "pod", "create", "--name", "plainpod"],
+            capture_output=True)
+    _sp.run([_fpod, "run", "--label", f"{_LABEL}={_dead_pid}", "--name",
+             "member", "alpine"], capture_output=True)
+    _st0 = _fget()
+    _st0["calls"] = []
+    with open(_fstate, "w", encoding="utf-8") as _f:
+        _json.dump(_st0, _f)
+    _lf.sweep(_fpod)
+    _st = _fget()
+    _pod_gone = ("deadpod" not in _st["p"] and "member" not in _st["c"]
+                 and "deadpod-infra" not in _st["c"])
+    _pod_kept = (all(n in _st["p"]
+                     for n in ("livepod", "oddpod", "plainpod"))
+                 and all(n + "-infra" in _st["c"]
+                         for n in ("livepod", "oddpod", "plainpod")))
+    _pod_verbs = (any(c[:3] == ["pod", "rm", "-f"] for c in _st["calls"])
+                  and {c[0] for c in _st["calls"]} <= {"ps", "inspect", "rm",
+                                                        "pod"}
+                  and {c[1] for c in _st["calls"] if c[0] == "pod"}
+                  <= {"ps", "inspect", "rm"})
+    # The same state through a CLI that is not Podman: no `pod` verb.
+    _st0["calls"] = []
+    with open(_fstate, "w", encoding="utf-8") as _f:
+        _json.dump(_st0, _f)
+    _lf.sweep(_fcli)
+    _docker_unasked = not any(c[:1] == ["pod"] for c in _fget()["calls"])
+except Exception as _e:                                    # noqa: BLE001
+    print(f"      → pod sweep: {type(_e).__name__}: {_e}")
+checks["the sweep removes a pod labelled with a pid that is gone, its "
+       "infra container and its member with it"] = _pod_gone
+checks["…and leaves a living run's pod, an unlabelled one and one whose "
+       "label holds no pid"] = _pod_kept
+checks["…with `pod rm -f`, and no other pod verb than ps, inspect and "
+       "rm"] = _pod_verbs
+checks["…a CLI that is not Podman is never asked about pods"] = (
+    _docker_unasked)
+
+_CHILD_POD = (
+    "import os, subprocess, sys, time\n"
+    "sys.path.insert(0, %r)\n"
+    "import livefixture as lf\n"
+    "cli = %r\n"
+    "lf.arm(cli)\n"
+    "subprocess.run([cli] + lf.stamp(['pod', 'create', '--name', 'cpod']),"
+    " capture_output=True)\n"
+    "print('ready', flush=True)\n")
+_fset_pods({"livepod": {_LABEL: str(os.getpid())}},
+           {"livepod-infra": {_LABEL: str(os.getpid()), "infra": "livepod"}})
+_pc = _sp.run([sys.executable, "-c", _CHILD_POD % (_HERE, _fpod)],
+              capture_output=True, text=True)
+_st = _fget()
+checks["a run that ends removes its own pod"] = (
+    "ready" in _pc.stdout and "cpod" not in _st.get("p", {})
+    and any(c[:2] == ["pod", "create"] for c in _st["calls"]))
+checks["…and not the pod of another run that still lives"] = (
+    "livepod" in _st.get("p", {}))
+
+
+def _unstamped_pods(src):
+    """Line numbers of `pod create` argument lists that are not handed
+    to `lf.stamp(...)`: such a pod carries no label, and nothing removes
+    it after a kill."""
+    tree = ast.parse(src)
+    stamped = set()
+    for n in ast.walk(tree):
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr == "stamp"
+                and isinstance(n.func.value, ast.Name)
+                and n.func.value.id in ("lf", "livefixture")):
+            stamped.update(id(a) for a in n.args)
+    out = []
+    for n in ast.walk(tree):
+        if not isinstance(n, (ast.List, ast.Tuple)):
+            continue
+        texts = [e.value for e in n.elts
+                 if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+        if any(a == "pod" and b == "create"
+               for a, b in zip(texts, texts[1:])) and id(n) not in stamped:
+            out.append(n.lineno)
+    return out
+
+
 def _live_sources():
     for f in sorted(os.listdir(_HERE)):
         if not f.endswith(".py") or f == "test_live_fixtures.py":
@@ -713,6 +863,19 @@ checks["no live procedure starts a container with restart always"] = (
     not _always)
 if _always:
     print(f"      → {sorted(set(_always))}")
+# livefixture.py itself only compares against the two words.
+_bare_pods = {f: _unstamped_pods(s) for f, s in _live_sources()
+              if f != "livefixture.py" and _unstamped_pods(s)}
+checks["no live procedure makes a pod without the fixture's label"] = (
+    not _bare_pods)
+if _bare_pods:
+    print(f"      → {_bare_pods}")
+checks["…and the scan finds one that does, and passes one that goes "
+       "through lf.stamp"] = (
+    bool(_unstamped_pods(
+        'pb.run(["pod", "create", "--name", POD], timeout=60)\n'))
+    and not _unstamped_pods(
+        'pb.run(lf.stamp(["pod", "create", "--name", POD]), timeout=60)\n'))
 
 if _sh.which("docker") and _lf.daemon_available():
     _have = _sp.run(["docker", "image", "inspect", "alpine"],

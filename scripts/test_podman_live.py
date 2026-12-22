@@ -222,7 +222,8 @@ if _have_image:
     pb.run(["rm", "-f", "-v", CTR], timeout=30)
     pb.run(["pod", "rm", "-f", POD], timeout=30)
     try:
-        made = pb.run(["pod", "create", "--name", POD], timeout=60).returncode == 0
+        made = pb.run(lf.stamp(["pod", "create", "--name", POD]),
+                      timeout=60).returncode == 0
         made = made and pb.run(
             lf.stamp(["run", "-d", "--pod", POD, "--name", CTR,
                       "alpine:3.19", "sleep", "600"]),
@@ -241,6 +242,13 @@ if _have_image:
             raw = pb.run(["inspect", CTR], timeout=30).stdout
             cfg = _json.loads(raw)[0]
             pod_id = cfg.get("Pod") or ""
+            # The pod carries this run's label, as the member does: its
+            # infra container is a container this procedure makes too,
+            # and without the label nothing removed pod and infra after
+            # a run that was killed.
+            checks["the pod carries the label of this run"] = bool(
+                pod_id) and any(pod_id.startswith(x) for x in
+                                lf.pods("podman", os.getpid()))
             # Thread the daemon's real cgroup version through, which is
             # what the production recreate paths do. Passing None means
             # "could not detect — emit as for v1", and on a cgroup-v2
@@ -300,6 +308,60 @@ if _have_image:
     finally:
         pb.run(["rm", "-f", "-v", CTR, CTR + "_old"], timeout=30)
         pb.run(["pod", "rm", "-f", POD], timeout=60)
+
+    # ── a run that is killed with -9 ─────────────────────────────────
+    # It cannot clean up after itself. A child makes a pod and a member
+    # the way this file does and is killed; what it left is there, and
+    # the sweep every later run begins with removes it: the member, the
+    # pod and the pod's infra container.
+    _KILLED = (
+        "import subprocess, sys, time\n"
+        "sys.path.insert(0, %r)\n"
+        "import livefixture as lf\n"
+        "lf.arm('podman')\n"
+        "pod, ctr = lf.name('ds-selftest-kpod'), lf.name('ds-selftest-kctr')\n"
+        "r = subprocess.run(['podman'] + lf.stamp(\n"
+        "    ['pod', 'create', '--name', pod]), capture_output=True)\n"
+        "ok = r.returncode == 0\n"
+        "r = subprocess.run(['podman'] + lf.stamp(\n"
+        "    ['run', '-d', '--pod', pod, '--name', ctr, '--stop-signal',\n"
+        "     'SIGKILL', 'alpine:3.19', 'sleep', '600']), capture_output=True)\n"
+        "ok = ok and r.returncode == 0\n"
+        "print('ready' if ok else 'failed', pod, ctr, flush=True)\n"
+        "time.sleep(120)\n")
+    _kp = subprocess.Popen(
+        [sys.executable, "-c",
+         _KILLED % os.path.dirname(os.path.abspath(__file__))],
+        stdout=subprocess.PIPE, text=True)
+    _kpod = _kctr = ""
+    try:
+        _words = _kp.stdout.readline().split()
+        _kp.kill()
+        _kp.wait()
+        if len(_words) == 3:
+            _kpod, _kctr = _words[1], _words[2]
+        if _words[:1] == ["ready"]:
+            def _exists(kind, ref):
+                return pb.run([kind, "exists", ref], timeout=30).returncode == 0
+            checks["a run killed with -9 leaves its pod and its member "
+                   "behind"] = (_exists("pod", _kpod)
+                                and _exists("container", _kctr))
+            lf.sweep("podman")
+            checks["…and the next run's sweep removes both, the pod's "
+                   "infra container with it"] = (
+                not _exists("pod", _kpod)
+                and not _exists("container", _kctr))
+        else:
+            print("  (skipping the killed run: the child could not make "
+                  "its pod)")
+    finally:
+        if _kp.poll() is None:
+            _kp.kill()
+            _kp.wait()
+        if _kctr:
+            pb.run(["rm", "-f", "-v", _kctr], timeout=30)
+        if _kpod:
+            pb.run(["pod", "rm", "-f", _kpod], timeout=60)
 else:
     print("  (skipping the recreate: alpine:3.19 unavailable)")
 
