@@ -249,8 +249,12 @@ def main():
                  "NetworkSettings": {"Networks": {}}},
                 tag, cname, image_defaults={"Entrypoint": None, "Cmd": None},
                 inherited=img_cfg)
+            # The fixture's own label (the pid of this run, `lf.LABEL`) is
+            # the container's, not the image's, so it is kept on purpose.
             checks["real: filter drops every inherited field"] = (
-                flags(got, "--label") == [] and flags(got, "--user") == []
+                [x for x in flags(got, "--label")
+                 if not x.startswith(lf.LABEL + "=")] == []
+                and flags(got, "--user") == []
                 and flags(got, "--workdir") == [] and flags(got, "--health-cmd") == []
                 and flags(got, "--stop-signal") == [])
             lf.rm(cname)

@@ -715,19 +715,27 @@ if _always:
     print(f"      → {sorted(set(_always))}")
 
 if _sh.which("docker") and _lf.daemon_available():
-    def _volumes():
-        return set(_sp.run(["docker", "volume", "ls", "-q"],
-                           capture_output=True, text=True).stdout.split())
     _have = _sp.run(["docker", "image", "inspect", "alpine"],
                     capture_output=True).returncode == 0
     if _have:
-        _before = _volumes()
         _n = _lf.name("ds-vol-probe")
         _lf.start(["run", "-d", "--name", _n, "-v", "/ds-anon",
                    "alpine", "sleep", "60"])
+        # The one volume this container made, by name: a count of all
+        # volumes would race with whatever else runs on the machine.
+        _vol = _sp.run(["docker", "inspect", "--format",
+                        "{{range .Mounts}}{{.Name}}{{end}}", _n],
+                       capture_output=True, text=True).stdout.strip()
         _lf.rm(_n)
+        _left = bool(_vol) and _sp.run(
+            ["docker", "volume", "inspect", _vol],
+            capture_output=True).returncode == 0
+        if _left:
+            # A procedure that fails here must not leave the very thing it
+            # measures behind (the mutation run of this check does).
+            _sp.run(["docker", "volume", "rm", _vol], capture_output=True)
         checks["a real container with an anonymous volume leaves no volume"] = (
-            _volumes() == _before)
+            bool(_vol) and not _left)
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
