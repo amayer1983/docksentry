@@ -481,6 +481,12 @@ def merge_pending(prev, updates, failed_checks, host_name, host_of):
 #: Hostnames for which "the own container could not be told apart" was
 #: logged already: once per hostname, not at every look.
 _OWN_AMBIGUOUS_LOGGED = set()
+
+#: What the last `UpdateChecker.inspect_self` of this thread heard where
+#: it returned None: `not_here` True when the daemon answered and has no
+#: container that is me.
+_SELF_SAID = threading.local()
+
 #: What a container's short or full id looks like.
 _HEX_ID = re.compile(r"^(?:[0-9a-f]{12}|[0-9a-f]{64})$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -3363,11 +3369,22 @@ class UpdateChecker:
     @staticmethod
     def inspect_self():
         """Full docker-inspect dict of the running Docksentry container, or
-        None. Routes through resolve_own_id() so it works even where
+        None. Routes through the same resolver as resolve_own_id() so it
+        works even where
         $HOSTNAME isn't directly inspect-resolvable (#41). Used by both
         self-update paths so they no longer rely on a raw
-        `docker inspect $HOSTNAME` that can fail."""
-        oid = UpdateChecker.resolve_own_id()
+        `docker inspect $HOSTNAME` that can fail.
+
+        None has two meanings, and the pair check needs to tell them
+        apart (`single_instance._ask_self`): the daemon gave no answer,
+        or it answered every question and none of its containers is me
+        (an endpoint on another machine, a run outside a container).
+        The second is kept per thread in `_SELF_SAID.not_here` until the
+        next call. Several that fit with none picked is not the second:
+        one of them may be gone at the next look."""
+        oid, ambiguous, definitive = UpdateChecker._resolve_own_full()
+        _SELF_SAID.not_here = bool(
+            not oid and definitive and not ambiguous)
         if not oid:
             return None
         try:
@@ -5287,7 +5304,16 @@ class UpdateChecker:
         A daemon that does not have my container (a remote host) is an
         answer too. No answer is asked again at the next question, and
         holds nothing back meanwhile, as `_would_kill_self`: a daemon
-        that is silent here is not a reason to refuse every update."""
+        that is silent here is not a reason to refuse every update.
+
+        The look at `name` after that is another matter: it is only made
+        on the host that has my container, once the daemon said I run in
+        somebody's network. Where my mode names the owner by the very
+        name asked about, that settles it whatever the look says (the
+        inspect is then only for the words of the refusal). Else a look
+        that times out is not swallowed: `_endpoint_probe` asks once
+        more and then reads it as "unsure", which refuses. One such
+        timeout let the owner's update through (stand-in)."""
         try:
             own_id = self._own_container_id()
             if not own_id:
@@ -5308,12 +5334,16 @@ class UpdateChecker:
             if not mode.startswith("container:"):
                 return None
             ref = mode[len("container:"):]
+        except (subprocess.SubprocessError, ValueError, OSError):
+            return None
+        named = {"Name": f"/{name}"} if ref and ref == name else None
+        try:
             r = self.backend.run(["inspect", name], timeout=10)
             if getattr(r, "returncode", 1) != 0:
-                return None
+                return named
             doc = (json.loads(r.stdout or "[]") or [None])[0]
             if not isinstance(doc, dict):
-                return None
+                return named
             cid = str(doc.get("Id") or "")
             if cid == own_id:
                 return None
@@ -5321,15 +5351,20 @@ class UpdateChecker:
                     doc.get("Name") or "").lstrip("/") or (
                     len(ref) >= 12 and cid.startswith(ref))):
                 return doc
+            return None
+        except subprocess.TimeoutExpired:
+            if named is None:
+                raise
         except (subprocess.SubprocessError, ValueError, OSError):
             pass
-        return None
+        return named
 
     def endpoint_check(self, name):
         """What stopping `name` would do to our connection to its host:
         "carries" (it is the container that serves it), "unsure" (the
-        lookup timed out twice on a tcp:// endpoint, so nothing says it
-        does not), or None.
+        lookup timed out twice, on a tcp:// endpoint or where I run in
+        another container's network, so nothing says it does not), or
+        None.
 
         A slow host is not a dead one: the update's own calls run with
         longer timeouts than the lookup and could still go through, and

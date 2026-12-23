@@ -92,7 +92,9 @@ So the start looks at its own pair first, before anything else runs:
   was the first one, which container I am, the thread asks that again
   first (`_ask_who_again`); as `<n>_old` it then does nothing, and for
   a pair where `<n>` is a version from before this, both run on until
-  one is restarted. No stepping down on a suspicion.
+  one is restarted. No stepping down on a suspicion. A daemon that
+  answers and has no container that is me is not this: one log line,
+  and nothing asks again (`_ask_self`).
 - While I watch myself (`settling`), every self-update door says a
   self-update is still checking this version: the next helper begins
   by removing `<n>_old`, the only way back.
@@ -480,8 +482,16 @@ def _check(config, backend, inspect_self, clock):
     if inspect_self is None:
         from update_checker import UpdateChecker
         inspect_self = UpdateChecker.inspect_self
-    me = inspect_self()
+    me, not_here = _ask_self(inspect_self)
     if not me:
+        if not_here:
+            # An answer, not a silence: nothing to ask again. The thread
+            # below was started here too and asked for 17 minutes at
+            # every start of a Docksentry whose endpoint is another
+            # machine, or that runs outside a container.
+            print(_NOT_HERE_LINE + " — no pair to look at here, starting "
+                  "normally.")
+            return {"unknown": True}
         # Asked again later, as where the daemon gave no answer about
         # `<n>_old` (below): with this question unanswered nothing looked
         # at the pair again for the life of the process, and `<n>` and
@@ -641,6 +651,32 @@ def _pair_questions(config, run, me):
     return same_data, watching
 
 
+#: The log line for a daemon that answered and has no container that is
+#: me (`_ask_self`); the start and the thread that asks again end it in
+#: their own words.
+_NOT_HERE_LINE = ("Single-instance check: the daemon answered and has no "
+                  "container that is me (as where its endpoint is another "
+                  "machine, or where I run outside a container)")
+
+
+def _ask_self(inspect_self):
+    """`(me, not_here)`: my own inspect or None, and whether that None
+    was an answer: the daemon answered every question and none of its
+    containers is me (`UpdateChecker.inspect_self` keeps that for the
+    thread that asked). False for no answer, for several that fit, and
+    for a stand-in that does not say. Raises what `inspect_self`
+    raises."""
+    said = None
+    try:
+        from update_checker import _SELF_SAID as said
+        said.not_here = False
+    except Exception:                                       # noqa: BLE001
+        said = None
+    me = inspect_self()
+    return me, bool(not me and said is not None
+                    and getattr(said, "not_here", False) is True)
+
+
 def _ask_who_again(config, run, inspect_self, clock):
     """The pair thread of a start that got no answer about its own
     container. Every `selfupdate.WATCH_POLL` s it asks again, at most
@@ -648,7 +684,9 @@ def _ask_who_again(config, run, inspect_self, clock):
     looks. With an answer and the name `<n>`, it goes on as the pair
     thread of any start that could not settle (`_watch_on`). As
     `<n>_old` nothing is done here: stepping down or taking back belongs
-    to a start, and `<n>`'s side stops me. Never raises."""
+    to a start, and `<n>`'s side stops me. An answer that the daemon has
+    no container that is me (`_ask_self`) ends it at once: only no
+    answer keeps it asking. Never raises."""
     import selfupdate
     sleep = SLEEP or time.sleep
     mono = CLOCK or time.monotonic
@@ -658,9 +696,12 @@ def _ask_who_again(config, run, inspect_self, clock):
     try:
         for _ in range(most):
             sleep(poll)
-            me = inspect_self()
+            me, not_here = _ask_self(inspect_self)
             if me:
                 break
+            if not_here:
+                print(_NOT_HERE_LINE + " — I stop asking which one I am.")
+                return
             if mono() - began >= selfupdate.HEALTH_WAIT_MAX + 120:
                 me = None
                 break
@@ -735,7 +776,8 @@ def _cut_short(config, run, me, mine):
     (`selfupdate.close_cut_off_watch`), so the next start does not say it
     again. Not where the log names a new container the helper had made
     (`selfupdate.cut_off_watch`): the swap happened and I am back under
-    my name, by hand; the log goes, `{}`. The daemon does not say whether
+    my name, by hand; the history row is settled, then the log goes,
+    `{}`. The daemon does not say whether
     the helper runs, and the log has no words of its own: `{"unknown":
     True}`, the log stays for the next start. The daemon says it runs
     and the log has no words of its own: `{"helper_runs": True}`. Else
@@ -782,6 +824,27 @@ def _cut_short(config, run, me, mine):
                   f"seems. Nothing is said as a swap that was cut off, "
                   f"and no image is left out: I cannot tell which one "
                   f"it was.")
+            # The row first, the log after it: the log is the only thing
+            # that says the new container was made. Closed before the
+            # start settled the row, a kill in between left the row open
+            # with no log, and the next start said "did not happen".
+            # Only a row that carries my id and is still open: with the
+            # log gone no other row is marked "did not happen"
+            # (`settle_history_row`), and the start settles the rest as
+            # before.
+            try:
+                from version import VERSION
+                hist = getattr(config, "history_file", None)
+                if selfupdate.open_row_of(hist, my_id) and (
+                        selfupdate.settle_history_row(
+                            hist, VERSION, mine, my_id, lambda: False,
+                            text) == "rolled_back"):
+                    print("History: the self-update row carries my own id "
+                          "and the helper's log shows the new container "
+                          "was made — marked rolled back, not 'did not "
+                          "happen'")
+            except Exception as e:                          # noqa: BLE001
+                print(f"History fixup failed (non-fatal): {e}")
             selfupdate.close_cut_off_watch(config)
             return {}
         asked = selfupdate.marker_reply(config)
@@ -2105,6 +2168,22 @@ def message(t, result):
                                 name=result.get("name", ""),
                                 running=result.get("running", ""))
             return text
+        why = str(result.get("why") or "")
+        if why.startswith(selfupdate.START_REFUSED + ":"):
+            # The daemon could not start `<n>` (`_start_error`): nobody
+            # saw the version fail. "It did not stay up" and the helper's
+            # line for a death, with my own word for the reason in it,
+            # read as a verdict. Its own sentence, the same at a later
+            # start, and the daemon's words alone in the block under it.
+            text = t("pair_rolled_back_start_refused",
+                     new=result.get("new", "?"), old=f"v{VERSION}")
+            rename = "" if result.get("renamed", True) else " " + t(
+                "pair_rename_unconfirmed", name=result.get("name", ""),
+                running=result.get("running", ""))
+            said = why[len(selfupdate.START_REFUSED) + 1:].strip()
+            block = "\n" + t("pair_rolled_back_log",
+                             detail=said) if said else ""
+            return text + rename + block
         # Said at a later start, from the note a stop left
         # (`_left_for_next_start`): not "at this start".
         later = "_before" if result.get("before") else ""

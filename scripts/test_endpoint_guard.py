@@ -1428,6 +1428,104 @@ c = checker(h, lang="en")
 ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
 checks["…other way: Docksentry in another container's network: this one "
        "is not held"] = ok is True and ("stop", "gluetun") in h.calls
+# The guard's own look at the owner can go unanswered. By then my network
+# mode has said that I run in another container's network on this very
+# host, so no answer about `name` does not mean "not the owner". One such
+# timeout let the update through (stand-in: the pull, the stop of gluetun
+# and the rename followed).
+class _OwnerSlow(Host):
+    """`inspect <name>` as the guard asks it (one name, 10 s) gets no
+    answer `slow_for` times. The update's own calls are other calls."""
+    slow_for = 99
+
+    def run(self, args, timeout=None, **k):
+        if (len(args) == 2 and args[0] == "inspect" and timeout == 10
+                and self.slow_for > 0):
+            self.slow_for -= 1
+            self.calls.append(("inspect?", args[1]))
+            raise subprocess.TimeoutExpired(["docker"] + args, timeout)
+        return super().run(args, timeout=timeout, **k)
+
+
+def vpn_slow(netmode="container:id-gluetun", slow_for=99):
+    h = _OwnerSlow(name="local", endpoint=None, door="docksentry",
+                   containers=vpn_host(netmode).c)
+    h.slow_for = slow_for
+    return h
+
+
+def _guard_asks(h, name):
+    return sum(1 for x in h.calls if x == ("inspect?", name))
+
+
+UNSURE = en("endpoint_guard_unsure", name="gluetun")
+h = vpn_slow()
+c = checker(h, lang="en")
+ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
+checks["behind a VPN container, the look at it gets no answer: its update "
+       "is refused before any pull or stop"] = (
+    ok is False and h.changed("gluetun") == []
+    and h.c["gluetun"]["state"] == "running")
+checks["…with the sentence for a lookup that got no answer in time"] = (
+    UNSURE[:40] in str(msg))
+checks["…after a second try, as every stop-like lookup"] = (
+    _guard_asks(h, "gluetun") == 2)
+for action in ("stop", "restart"):
+    h = vpn_slow()
+    c = checker(h, lang="en")
+    with quiet():
+        outcome, work = lifecycle.plan(
+            action, ["local"], backend_for=lambda _h: h,
+            checker_for=lambda _h: c, store_for=lambda _h: None,
+            partial="gluetun")
+    keys = [getattr(r, "key", "") for r in getattr(outcome, "replies", ())]
+    checks[f"…/{action} of it is refused the same way"] = (
+        work == [] and "endpoint_guard_unsure" in keys
+        and h.changed("gluetun") == [])
+h = vpn_slow(slow_for=1)
+c = checker(h, lang="en")
+ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
+checks["…one look without an answer, the second answers: refused as the "
+       "container whose network I use"] = (
+    ok is False and h.changed("gluetun") == []
+    and "only reports" in str(msg))
+h = vpn_slow(netmode="container:gluetun")
+c = checker(h, lang="en")
+ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
+checks["…my network mode names it by its name: that settles it with no "
+       "answer at all, refused as that container"] = (
+    ok is False and h.changed("gluetun") == []
+    and "only reports" in str(msg) and UNSURE[:40] not in str(msg))
+h = vpn_slow(netmode="container:gluetun")
+c = checker(h, lang="en")
+with quiet():
+    outcome, work = lifecycle.plan(
+        "stop", ["local"], backend_for=lambda _h: h,
+        checker_for=lambda _h: c, store_for=lambda _h: None,
+        partial="gluetun")
+checks["…and so is /stop of it"] = (
+    work == [] and h.changed("gluetun") == []
+    and "endpoint_guard_stop" in [
+        getattr(r, "key", "") for r in getattr(outcome, "replies", ())])
+h = vpn_slow()
+c = checker(h, lang="en")
+ok, msg = update(c, "web", "nginx:1.25")
+checks["…the price: while I am a joiner and the daemon gives no answer "
+       "about a container, that one is held too: nothing says it is not "
+       "the owner"] = ok is False and h.changed("web") == []
+h = vpn_slow()
+c = checker(h, lang="en")
+with quiet():
+    _words = c.endpoint_words("gluetun", "qmcgaw/gluetun")
+checks["…other way: the scan asks once and says nothing, as for every "
+       "lookup that timed out"] = (
+    _words == "" and _guard_asks(h, "gluetun") == 1)
+h = vpn_slow(netmode="bridge")
+c = checker(h, lang="en")
+checks["…other way: with a network of my own that look is never made, "
+       "and nothing is held"] = (
+    c.endpoint_check("gluetun") is None and c.endpoint_check("web") is None
+    and not [x for x in h.calls if x[0] == "inspect?"])
 # Docksentry as a member behind the head of a group with "restart
 # dependents": the recreate of a dependent never had a check for itself.
 h = vpn_host()
