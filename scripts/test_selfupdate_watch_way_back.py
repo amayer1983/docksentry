@@ -507,6 +507,111 @@ checks["…and a death with no self-update watch open still says it"] = (
     r["error"] is None and hard_kill(r))
 
 
+# A power cut in the watch as a boot really leaves it. `<n>_old` keeps
+# the `always` it was lent through the whole watch, so every boot in it
+# brings `<n>_old` up beside me, and I stop it; the row above (found
+# stopped) is not what comes. Live on Docker 29.10.2 (22.12.2026): then
+# nobody said the previous run had ended hard. A missing exit marker
+# alone proves nothing with `<n>_old` up on my data, its start may have
+# read mine away. But it reads it only after its shutdown handler is
+# set, and that handler writes a marker as its first step. One that
+# ended on my stop by itself (exit 0), in its first life since the
+# daemon started, and wrote none never got that far.
+def old_wrote_marker(data, name):
+    if name == "ds_old":
+        stop_marker_at(data)
+
+
+def stop_marker_at(data):
+    with open(os.path.join(data, "last_exit.json"), "w") as f:
+        json.dump({"reason": "signal", "signal": "SIGTERM",
+                   "ts": time.time(), "done": True}, f)
+
+
+def signal_line_of(r):
+    return any(EN("startup_reason_signal", signal="SIGTERM").strip()[:60]
+               in m for m in r["told"])
+
+
+def power_cut(old=None, log=True, marker=False, **kw):
+    return start("ds", full=True,
+                 cs=lay(ds=(NEW_ID, True, US),
+                        ds_old=(OLD_ID, True, "always", old or {})),
+                 prep=([log_text(K.log)] if log else [])
+                 + [version_file(V, marker=marker)], **kw)
+
+
+def old_looks_before_stop(r):
+    """How often the daemon was asked about `ds_old` before its stop."""
+    calls = r["daemon"].calls
+    at = [i for i, a in enumerate(calls) if a[:1] == ["stop"]][0]
+    return sum(1 for a in calls[:at]
+               if a[:1] == ["inspect"] and "ds_old" in a[1:])
+
+
+r = power_cut()
+_cut = r
+checks["a power cut in the watch, both come up, <n>_old ends at once on my "
+       "stop and writes no exit marker: the previous run's hard end is "
+       "said"] = (
+    r["error"] is None and bool(r["daemon"].verbs("stop", "ds_old"))
+    and hard_kill(r))
+checks["…once, at the start"] = (
+    sum(EN("startup_hard_kill") in m for m in r["told"]) == 1)
+checks["…beside the sentence about <n>_old, which I stopped"] = any(
+    EN("pair_old_stopped", name="ds", old="ds_old") in m for m in r["told"])
+r = power_cut(log=False)
+checks["…the same with no watch open: it is about the exit marker, not "
+       "about the watch"] = r["error"] is None and hard_kill(r)
+r = power_cut(on_stop=old_wrote_marker)
+checks["…other way: <n>_old's stop wrote an exit marker, so it had its "
+       "shutdown handler and its start may have read mine: no kill is "
+       "claimed"] = (
+    r["error"] is None and bool(r["daemon"].verbs("stop", "ds_old"))
+    and not hard_kill(r) and not signal_line_of(r))
+r = power_cut(old={"exit": 137})
+checks["…other way: <n>_old was killed when the stop's timeout ran out "
+       "(exit 137), it may have got anywhere meanwhile: none claimed"] = (
+    r["error"] is None and bool(r["daemon"].verbs("stop", "ds_old"))
+    and not hard_kill(r))
+r = power_cut(old={"restarts": 1})
+checks["…other way: <n>_old is not in its first life since the daemon "
+       "started, an earlier one may have read the marker: none "
+       "claimed"] = (
+    r["error"] is None and bool(r["daemon"].verbs("stop", "ds_old"))
+    and not hard_kill(r))
+r = power_cut(dark_nth={"ds_old": {old_looks_before_stop(_cut) + 1}})
+checks["…other way: the daemon does not say how <n>_old ended: none "
+       "claimed"] = (
+    r["error"] is None and bool(r["daemon"].verbs("stop", "ds_old"))
+    and not hard_kill(r))
+r = power_cut(refuse={"stop"})
+checks["…other way: a stop the daemon refused: none claimed"] = (
+    r["error"] is None and not hard_kill(r))
+_boxes = {}
+
+
+def _both_kept(data):
+    _boxes.clear()
+    _boxes.update(lay(ds=(NEW_ID, True, US),
+                      ds_old=(OLD_ID, True, "always"))(data))
+    return _boxes
+
+
+r = start("ds", full=True, cs=_both_kept,
+          prep=[log_text(K.log), version_file(V)],
+          on_stop=lambda data, name: _boxes[name].update(running=True))
+checks["…other way: <n>_old runs again right after the stop answered "
+       "(something started it), its exit code is an older run's: none "
+       "claimed"] = (
+    r["error"] is None and bool(r["daemon"].verbs("stop", "ds_old"))
+    and not hard_kill(r))
+r = power_cut(marker=True)
+checks["…other way: a clean reboot in the watch (my exit marker is there): "
+       "the stop signal from outside is said, no kill"] = (
+    r["error"] is None and not hard_kill(r) and signal_line_of(r))
+
+
 # ── one event, one sentence: a restart while the helper still sleeps ──
 # Live on all three daemons (21.12.2026): `docker restart <n>` in the
 # helper's first seconds, the swap then went through, and the new
@@ -621,6 +726,157 @@ finally:
 checks["the marker a self-update writes names the container that wrote "
        "it"] = _m.get("by") == OLD_ID and bool(_m.get("ts"))
 
+
+
+# ── the helper's log while it still sleeps ───────────────────────────
+# The same restart, the helper's log. The helper's shell opens the log
+# before its first `sleep`, so the restarted old version finds it there
+# and empty. It took an empty log for one nobody writes any more and
+# removed it; the helper wrote on into the removed file. Measured on
+# Docker 29.10.2 (22.12.2026): the file gone 0.46 s after that start,
+# while the helper ran, and never back. Without the log the new version
+# said "updated" at its first start, and after a reboot in the watch
+# `<n>_old` had no proof to take back a version that died at every start.
+PREP_ONLY = K.log.split(selfupdate.HELPER_WATCH_LINE)[0]
+
+
+def helper_goes_on(before):
+    """What the helper writes after that start, into the file it opened:
+    the rest of a watch cut off 10 s in (`K.log`), or what `before` has
+    past that. A start that removed the file took those lines with it."""
+    def prep(data):
+        p = os.path.join(data, LOG)
+        if os.path.exists(p):
+            with open(p, "a", encoding="utf-8") as f:
+                f.write(before[len(K.log):] if before.startswith(K.log)
+                        else K.log[len(before):] if K.log.startswith(before)
+                        else K.log)
+    return prep
+
+
+def restart_in_sleep(then=None, log="", helper=HELPER, refuse=(),
+                     policy=US):
+    """The old version restarted from outside while the helper still
+    sleeps (`log`: what its log holds at that moment). `then`: "new",
+    the new version's first start in the watch, its pair thread held;
+    "boot", a reboot in the watch that brings `<n>_old` up beside a `<n>`
+    that dies at every start. Returns the old start, whether it left the
+    log, the start after it, and the version file after that."""
+    held = []
+    real = single_instance.SPAWN
+    data = tempfile.mkdtemp(prefix="wwb-")
+    try:
+        _cs = dict(ds=(OLD_ID, True, policy))
+        if helper:
+            _cs["ds_updater"] = helper
+        r1 = start("ds", full=True, dir=data, cs=lay(**_cs), refuse=refuse,
+                   prep=[swap_marker(), stop_marker, log_text(log),
+                         version_file(V)])
+        left = os.path.exists(os.path.join(data, LOG))
+        r2 = None
+        if then == "new":
+            single_instance.SPAWN = held.append
+            r2 = start("ds", full=True, dir=data,
+                       cs=lay(ds=(NEW_ID, True, US),
+                              ds_old=(OLD_ID, False, "always"),
+                              ds_updater=HELPER),
+                       prep=[helper_goes_on(log),
+                             version_file("0.0.1", marker=True)])
+            r2["at_start"] = (list(r2["told"]), state_version(data))
+            # The watch keeps the new version: the helper is gone, its
+            # log (where it is there) says kept, the pair thread runs.
+            r2["daemon"].c.pop("ds_updater", None)
+            helper_goes_on(log + K.log[len(log):]
+                           + selfupdate.HELPER_KEPT_LINE + "\n")(data)
+            single_instance.SPAWN = lambda fn: fn()
+            import io
+            import contextlib
+            for fn in held:
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        fn()
+                except Exception as e:                      # noqa: BLE001
+                    print(f"      → the held thread: "
+                          f"{type(e).__name__}: {e}")
+            r2["later"] = list(Bot.told)
+        elif then == "boot":
+            r2 = start("ds_old", full=True, dir=data,
+                       cs=lay(ds=(NEW_ID, True, US, {"looping": True}),
+                              ds_old=(OLD_ID, True, "always")),
+                       prep=[helper_goes_on(log), stop_marker])
+        return r1, left, r2, state_version(data)
+    finally:
+        single_instance.SPAWN = real
+        import shutil
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def state_version(data):
+    try:
+        with open(os.path.join(data, "version_state.json")) as f:
+            return json.load(f).get("version")
+    except (OSError, ValueError):
+        return None
+
+
+def said_updated(told):
+    return any(EN("whatsnew_title", old="0.0.1", new=V) in m for m in told)
+
+
+_r1, _left, _r2, _ver = restart_in_sleep("new")
+checks["the old version restarted from outside while the helper still "
+       "sleeps: the helper's log, still empty, stays where it is"] = (
+    _r1["error"] is None and _left)
+checks["…so the new version's first start finds the watch that names it "
+       "and says no 'Docksentry updated' yet"] = (
+    _r2["error"] is None and not said_updated(_r2["at_start"][0])
+    and _r2["at_start"][1] == "0.0.1")
+checks["…and says it once the watch kept it, once"] = (
+    sum(1 for m in _r2["later"] if said_updated([m])) == 1 and _ver == V)
+_r1, _left, _r2, _ver = restart_in_sleep("boot")
+_d = _r2["daemon"]
+checks["…and after a reboot in the watch <n>_old has the proof: it takes "
+       "the version back from a <n> that dies at every start"] = (
+    _r2["error"] is None and "ds" in _d.c and _d.c["ds"]["Id"] == OLD_ID
+    and "ds_old" not in _d.c)
+checks["…says so"] = any(
+    EN("pair_rolled_back", name="ds", new="?", old=f"v{V}")[:60] in m
+    for m in _r2["told"])
+checks["…and the version that died is left out of the automatic "
+       "self-update"] = bool(_r2["refused"])
+_r1, _left, _r2, _ver = restart_in_sleep(log=PREP_ONLY)
+checks["…the same a moment later, the helper's prep line written and "
+       "nothing after it: the log stays"] = (
+    _r1["error"] is None and _left)
+_r1, _left, _r2, _ver = restart_in_sleep(refuse={"inspect:ds_updater"})
+checks["…the daemon does not say whether the helper runs: the empty log "
+       "stays too, the next start asks again"] = (
+    _r1["error"] is None and _left)
+_r1, _left, _r2, _ver = restart_in_sleep(helper=None)
+checks["…other way: no helper runs (it died in its sleep, nobody writes "
+       "that log): the empty log goes at that start, as before"] = (
+    _r1["error"] is None and not _left)
+_r1, _left, _r2, _ver = restart_in_sleep(helper=(HELPER_ID, False, "no"))
+checks["…other way: a helper that is there and stopped: goes too"] = (
+    _r1["error"] is None and not _left)
+_failed = PREP_ONLY + selfupdate.HELPER_BACKUP_FAILED_LINE + "\n"
+_r1, _left, _r2, _ver = restart_in_sleep(log=_failed, policy="always")
+checks["…other way: the helper's log is past its stop (a rename the "
+       "daemon refused, the helper in its last step): taken and said at "
+       "the start it brought back, as before"] = (
+    _r1["error"] is None and not _left
+    and any(EN("selfupdate_not_happened_start", version=V) in m
+            and selfupdate.HELPER_BACKUP_FAILED_LINE in m
+            for m in _r1["told"]))
+_r1, _left, _r2, _ver = restart_in_sleep(
+    log=K.log.split(selfupdate.HELPER_WATCH_LINE)[0]
+    + selfupdate.HELPER_WATCH_LINE
+    + "\nSelfupdate recreate failed — rolling back\n", policy="always")
+checks["…other way: a create that failed, the helper still at its "
+       "rollback: taken and said too"] = (
+    _r1["error"] is None and not _left
+    and any("rolling back" in m for m in _r1["told"]))
+
 _en = json.load(open(os.path.join(APP, "lang", "en.json"), encoding="utf-8"))
 _de = json.load(open(os.path.join(APP, "lang", "de.json"), encoding="utf-8"))
 checks["en: the hard-kill sentence does not claim a kill or exit 137 it "
@@ -634,14 +890,6 @@ checks["de: …too"] = "abgestürzt" in _de.get("startup_hard_kill", "")
 def updated(told):
     head = EN("whatsnew_title", old="0.0.1", new=V)
     return any(head in m for m in told)
-
-
-def state_version(data):
-    try:
-        with open(os.path.join(data, "version_state.json")) as f:
-            return json.load(f).get("version")
-    except (OSError, ValueError):
-        return None
 
 
 def first_start_in_watch(end):

@@ -408,8 +408,10 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
     - `{"stopped": bool, "restart_off": bool or None, "name", "old"}`: I
       am `<n>` and found `<n>_old` running (or its note); `stopped` False
       means it still runs. `restart_off` None: its policy is left until I
-      have stayed up (`_settle_when_up`). `exit_unknown`: there was no exit marker, and with
-      `<n>_old` up on the same data that is no proof of a hard kill.
+      have stayed up (`_settle_when_up`). `exit_unknown`: there was no
+      exit marker, and with `<n>_old` up on the same data that is no
+      proof of a hard kill, unless it shows that `<n>_old` never read it
+      (`_never_read_marker`).
       `old_ran`: `<n>_old` was up (not just its note), so its start may
       have rewritten the version file with its own version.
     - `settling`: I am `<n>`, the helper log proves a cut-off watch of
@@ -843,7 +845,8 @@ def _as_new(config, run, me, mine, same_data, watching, clock,
                 _start_pair_thread(lambda: _watch_on(
                     config, run, me, mine, same_data, watching, clock))
             return {}
-        result = _stop_old(config, run, mine, old)
+        result = _stop_old(config, run, mine, old,
+                           first_life=_restarts(other) == 0)
         if result.get("stopped") and not proof:
             # With the watch of me open, the `always` the helper lent it
             # stays until I have stayed up (`_settle_when_up` then sets
@@ -1847,10 +1850,46 @@ def _take_policy(run, now, other, my_id=None, still_there=False):
     return True
 
 
-def _stop_old(config, run, mine, old):
+def _never_read_marker(run, old, first_life, wrote):
+    """Whether `<n>_old`, which I just stopped, never got as far as
+    reading the exit marker on our data: only then is a marker that was
+    missing before my stop my own previous run's hard end.
+
+    A start reads the exit marker after it set its shutdown handler
+    (`main`, and so in 2.19.3 and both 3.0 betas before this, read in
+    their main.py), and that handler writes a marker as its first step.
+    So a `<n>_old` that had read mine leaves one of its own when it is
+    stopped (`wrote`). One that left none and ended on the stop by
+    itself, with exit 0, was still before that handler: in its pair
+    check, or earlier. Killed when the stop's timeout ran out (137, or
+    anything but 0), it may have got anywhere meanwhile. Not in its
+    first life since the daemon started (`first_life`), an earlier one
+    may have read it. No answer is not known. All of those: False."""
+    if wrote or not first_life:
+        return False
+    try:
+        ins = _inspect(run, old)
+    except _NoAnswer:
+        return False
+    st = (ins or {}).get("State") or {}
+    if not ins or st.get("Running") or st.get("Restarting"):
+        return False
+    code = st.get("ExitCode")
+    return isinstance(code, int) and not isinstance(code, bool) and code == 0
+
+
+def _stop_old(config, run, mine, old, first_life=False):
     """Stop `<n>_old` and keep it. Its restart policy is left to the
     watch of myself (`_settle_when_up`), except where the stop fails:
-    then it goes to `no` now, as the start's sentence says."""
+    then it goes to `no` now, as the start's sentence says.
+
+    `exit_unknown` in the result: there was no exit marker before the
+    stop, and `<n>_old` may have read it away (`_keep_exit_marker`).
+    Not where it shows that it never did (`_never_read_marker`,
+    `first_life`: its RestartCount was 0 when I looked). After a power
+    cut in the watch every boot brings `<n>_old` up beside me, and the
+    start said nothing about the hard end (measured on Docker 29.10.2
+    and Podman 5.8.9, 22.12.2026)."""
     print(f"Single-instance check: {old} runs beside me on the same data — "
           f"an interrupted self-update brought both up. Stopping it and "
           f"keeping it; its restart policy stays until I have stayed up.")
@@ -1866,13 +1905,23 @@ def _stop_old(config, run, mine, old):
                   f"{(getattr(r, 'stderr', '') or '').strip()[:200]}")
     except Exception as e:                                  # noqa: BLE001
         print(f"Single-instance check: no answer to the stop of {old} ({e})")
+    exit_unknown = not had_marker
     if stopped:
+        # Before the marker goes back to what it was: whether the stop
+        # made `<n>_old` write one.
+        wrote = os.path.exists(getattr(config, "last_exit_file", "") or "")
         put_back()
+        if exit_unknown and _never_read_marker(run, old, first_life, wrote):
+            exit_unknown = False
+            print(f"Single-instance check: there was no exit marker, and "
+                  f"{old} ended on my stop by itself (exit 0) without "
+                  f"writing one — it never got to where a start reads "
+                  f"mine, so my previous run ended without a clean stop.")
     else:
         off = _restart_off(run, old)
     return {"stopped": stopped, "restart_off": off, "name": mine, "old": old,
             "old_ran": True,
-            "exit_unknown": not had_marker}
+            "exit_unknown": exit_unknown}
 
 
 def message(t, result):

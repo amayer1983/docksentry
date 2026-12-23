@@ -373,7 +373,11 @@ class Daemon(container_backend.ContainerBackend):
                 "Image": ("" if c.get("bare") else "sha256:") + c["Id"],
                 "State": dict(
                     {"Running": c["running"],
-                     "Restarting": c.get("restarting", False)},
+                     "Restarting": c.get("restarting", False),
+                     # How its last run ended: 0 for one that ended on
+                     # the stop signal itself, 137 for one the daemon
+                     # killed when the stop's timeout ran out.
+                     "ExitCode": c.get("exit", 0)},
                     # What `docker create` leaves (C7): created, and
                     # Docker's zero time (Podman writes it with spaces).
                     **({"Status": "created",

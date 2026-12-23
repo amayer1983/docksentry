@@ -2632,7 +2632,18 @@ class HelperStillWatching(RuntimeError):
     leave that self-update without a verdict."""
 
 
-def take_helper_log(path, wait_for_helper=True):
+def helper_not_begun(text):
+    """True for a helper log of a swap that has not begun: no line at
+    all, or the prep line and after it nothing but the helper's own
+    policy lines (`after_prep`). The helper's shell opens the log before
+    its first `sleep`, so it is there and empty for the helper's first
+    seconds."""
+    if prep_line(text)[0]:
+        return len(after_prep(text)) == 0
+    return (text or "").strip() == ""
+
+
+def take_helper_log(path, wait_for_helper=True, helper=None):
     """The helper's log, read and removed — "" when there is none.
 
     Since F8 the new version runs while the helper still watches it,
@@ -2644,13 +2655,31 @@ def take_helper_log(path, wait_for_helper=True):
     empty log for `unhealthy`, `exited` and `restarted`). So with
     `wait_for_helper` a log the helper is still writing stays where it
     is, and "" comes back. The rolled-back start passes False: by then
-    the helper has written everything."""
+    the helper has written everything.
+
+    `helper`: a function that says whether the helper runs
+    (`helper_running`: True, False, None for no answer). It is asked
+    only about a log of a swap that has not begun (`helper_not_begun`),
+    and unless the daemon says no helper runs that log stays too.
+    Somebody restarted the old version from outside in the helper's
+    first seconds; its start took the still empty log for one nobody
+    writes, removed it, and the helper wrote the whole swap and its
+    watch into the removed file (measured on Docker 29.10.2, 22.12.2026:
+    gone 0.46 s after that start, the helper running, never back). The
+    new version then had no watch that named it, and `<n>_old` no proof
+    to take back with after a reboot. A log that is past the helper's
+    stop is not asked about: what a helper in its last step wrote (a
+    refused rename, a failed create) is read at the start it brought
+    back, as before."""
     if not path or not os.path.exists(path):
         return ""
     with open(path, encoding="utf-8", errors="replace") as f:
         text = f.read()
     if wait_for_helper and helper_still_watching(
             text, os.path.getmtime(path)):
+        return ""
+    if (wait_for_helper and helper is not None and helper_not_begun(text)
+            and helper() is not False):
         return ""
     os.unlink(path)
     return text

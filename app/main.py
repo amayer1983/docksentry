@@ -473,7 +473,10 @@ def main():
     hard_kill = previous_run_died(config)
     # `<own>_old` ran beside us on the same data (F11): its start may
     # have read and removed the marker our shutdown wrote. A missing
-    # marker is no proof of a kill then, so none is claimed.
+    # marker is no proof of a kill then, so none is claimed. The pair
+    # check leaves this out where `<own>_old` shows that it never got
+    # that far (`single_instance._never_read_marker`): a power cut in
+    # the self-update's watch brings it up beside me at every boot.
     if pair.get("exit_unknown"):
         hard_kill = False
 
@@ -517,8 +520,9 @@ def main():
         # helper's verdict, or `<n>_old`'s take-back, is the sentence
         # about it. Said as "killed rather than stopped … Exit 137" beside
         # it, where every measured death was exit 1 (live repeat,
-        # 21.12.2026). A first start in this life (count 0, a reboot or a
-        # power cut in the watch) still says it.
+        # 21.12.2026). A first start in this life (count 0, a power cut
+        # in the watch) still says it, where the missing exit marker is
+        # known to be mine (`exit_unknown` above).
         # Held, not dropped: a watch a reboot cut off forgives one death
         # (`stays_up(cut_off=True)`), and then no verdict and no take-back
         # follow. It is said once the watch kept me (review of 70fa060).
@@ -1170,13 +1174,20 @@ def main():
         # such a proof: nothing is known then (delta audit over F14).
         # Nor when it is the open prep line of a swap the helper may have
         # cut off half-way (C7): the next start with an answer acts on it.
+        # Nor the log of a swap that has not begun while its helper runs
+        # (`take_helper_log`, `helper`): I am the old version, restarted
+        # from outside in the helper's first seconds, and the helper
+        # writes the swap and its watch into this file.
         _hcontent = ("" if pair.get("take_back_refused")
                      or (pair.get("unknown")
                          and (selfupdate.cut_off_watch(config)
                               or (selfupdate.prep_line(_log_seen)[0]
                                   and not selfupdate.swap_said(_log_seen))))
                      or pair.get("settling") else
-                     selfupdate.take_helper_log(config.selfupdate_helper_log))
+                     selfupdate.take_helper_log(
+                         config.selfupdate_helper_log,
+                         helper=lambda: selfupdate.helper_running(
+                             _helper_base)))
         if _hcontent:
             if "rolling back" in _hcontent:
                 _tail = _hcontent.strip()[-900:]
