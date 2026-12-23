@@ -46,9 +46,11 @@ from monitor import ContainerMonitor                     # noqa: E402
 # The status page shows this machine's memory (/proc/meminfo), and two
 # renders of it are compared byte for byte below. Under load the figure
 # moved between the two renders ("57%" and "4.9G free" against "56%" and
-# "5.0G free"; 9 of 400 runs beside 24 busy loops), and the procedure
-# was red: once as a baseline of the ratchet in a full run. What is
-# compared here is the page, not the machine, so the figures are fixed.
+# "5.0G free"), measured in 9 of 400 runs beside 24 busy loops. The
+# ratchet's baseline of this procedure was red once in a full run; that
+# the memory tile was the cause is my reading, not something I saw: the
+# ratchet does not keep which row was red. What is compared here is the
+# page, not the machine, so the figures are fixed (0 of 400 runs after).
 ContainerMonitor._meminfo = staticmethod(
     lambda: {"MemTotal": 8 * 1024 ** 3, "MemAvailable": 5 * 1024 ** 3})
 
