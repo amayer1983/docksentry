@@ -193,6 +193,150 @@ checks["…and every copy is gone afterwards, not only the first"] = (
 if _left:
     print(f"      → left behind: {_left}")
 
+# ── interrupted: SIGTERM, SIGHUP, a script that never drops, kill -9 ──
+# The copies are 20 MB each; 65 of them sat in /tmp on 23.12.2026, left by
+# runs that were stopped from outside. Each case below is a process of its
+# own with a private TMPDIR, so what is left behind is counted, not
+# assumed. (`_drive` is the real `main()` with a `_red` that only waits,
+# and the real `_tree()`.)
+import signal  # noqa: E402
+import time  # noqa: E402
+
+_PRE = (
+    "import sys, time, os\n"
+    f"sys.path.insert(0, {HERE!r})\n"
+    "import test_guard_mutations as g\n"
+    f"g.ROOT = {_root!r}\n")
+_MAIN = _PRE + (
+    "def red(tree, procedure, timeout=240):\n"
+    "    open(os.environ['READY'], 'a').close()\n"
+    "    time.sleep(3)\n"
+    "    return False\n"
+    "g.GUARDED = [('one', 'app/hostcheck.py', 'def _gone(text):',\n"
+    "              'def _gone(text):  # m', 'test_hostcheck.py')]\n"
+    "g.UNGUARDED, g._red = [], red\n"
+    "sys.exit(g.main())\n")
+_HOLD = _PRE + (
+    "g._tree()\n"
+    "open(os.environ['READY'], 'a').close()\n"
+    "time.sleep(60)\n")
+_ONCE = _PRE + "print(g._tree())\n"
+
+
+def _private():
+    d = tempfile.mkdtemp(prefix="ds-ratchet-int-", dir=_scratch)
+    return d, os.path.join(d, "ready")
+
+
+def _spawn(code, tmp, ready):
+    env = dict(os.environ, TMPDIR=tmp, READY=ready, SUITE_JOBS="4")
+    return subprocess.Popen([sys.executable, "-c", code], env=env,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+
+
+def _wait_for(path, secs=30):
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
+        if os.path.exists(path):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _guardmut(tmp):
+    return sorted(n for n in os.listdir(tmp) if n.startswith("guardmut-"))
+
+
+for _sig in (signal.SIGTERM, signal.SIGHUP):
+    _d, _ready = _private()
+    _tmp_i = os.path.join(_d, "tmp")
+    os.makedirs(_tmp_i)
+    _pr = _spawn(_MAIN, _tmp_i, _ready)
+    _up = _wait_for(_ready)
+    _made = _guardmut(_tmp_i)
+    _pr.send_signal(_sig)
+    try:
+        _rc_i = _pr.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        _pr.kill()
+        _rc_i = None
+    _name = signal.Signals(_sig).name
+    checks[f"{_name} during the run: the ratchet's copies are gone"] = (
+        _up and bool(_made) and _guardmut(_tmp_i) == [])
+    if _guardmut(_tmp_i):
+        print(f"      → left behind after {_name}: {_guardmut(_tmp_i)}")
+    checks[f"…and it ends with the status of that signal, through its "
+           f"finally ({128 + int(_sig)})"] = _rc_i == 128 + int(_sig)
+
+# A script that imports the module and calls `_tree()` and never `_drop`.
+_d, _ready = _private()
+_tmp_i = os.path.join(_d, "tmp")
+os.makedirs(_tmp_i)
+_pr = _spawn(_ONCE, _tmp_i, _ready)
+_pr.wait(timeout=60)
+checks["a script that calls _tree() and never drops it leaves nothing at "
+       "its exit"] = _guardmut(_tmp_i) == []
+
+# kill -9 cannot be caught: the next _tree() of another process takes the
+# copy away, on the mark of the process that made it.
+_d, _ready = _private()
+_tmp_i = os.path.join(_d, "tmp")
+os.makedirs(_tmp_i)
+_pr = _spawn(_HOLD, _tmp_i, _ready)
+_up = _wait_for(_ready)
+_pr.send_signal(signal.SIGKILL)
+_pr.wait(timeout=30)
+_killed = _guardmut(_tmp_i)
+checks["kill -9 leaves its copy, as nothing can catch it"] = (
+    _up and len(_killed) == 1)
+
+
+def _stat_start(pid):
+    with open(f"/proc/{pid}/stat", "rb") as f:
+        return f.read().decode("utf-8", "replace").rsplit(")", 1)[1].split()[19]
+
+
+def _fake_copy(name, mark):
+    path = os.path.join(_tmp_i, name)
+    os.makedirs(os.path.join(path, "repo", "app"))
+    with open(os.path.join(path, "repo", "app", "x.py"), "w") as f:
+        f.write("x = 1\n")
+    if mark is not None:
+        with open(os.path.join(path, ".owner"), "w") as f:
+            f.write(mark + "\n")
+    return path
+
+
+_me = os.getpid()
+_alive = _fake_copy("guardmut-alive", f"{_me} {_stat_start(_me)}")
+_other = subprocess.Popen(["sleep", "60"])
+_other_mark = f"{_other.pid} {_stat_start(_other.pid)}"
+_other_live = _fake_copy("guardmut-another-run", _other_mark)
+_reused = _fake_copy("guardmut-pid-reused", f"{_me} 1")
+_nomark = _fake_copy("guardmut-no-mark", None)
+_junk = _fake_copy("guardmut-unreadable", "not a mark")
+_pr = _spawn(_ONCE, _tmp_i, _ready)
+_pr.wait(timeout=60)
+_left = _guardmut(_tmp_i)
+checks["the next _tree() takes the copy of a killed run away (its mark "
+       "names a pid that is gone)"] = _killed[0] not in _left
+checks["…and the copy whose pid lives on under another start time (a "
+       "reused pid)"] = "guardmut-pid-reused" not in _left
+checks["…other way: not one whose owner lives (this process)"] = (
+    "guardmut-alive" in _left)
+checks["…other way: not one of another run that is still going"] = (
+    "guardmut-another-run" in _left)
+checks["…other way: not one without a mark (the old ones stay)"] = (
+    "guardmut-no-mark" in _left)
+checks["…other way: not one whose mark cannot be read"] = (
+    "guardmut-unreadable" in _left)
+checks["…and the new copy of that script is gone at its exit as well"] = (
+    sorted(_left) == ["guardmut-alive", "guardmut-another-run",
+                      "guardmut-no-mark", "guardmut-unreadable"])
+_other.kill()
+_other.wait()
+
 shutil.rmtree(_scratch, ignore_errors=True)
 
 bad = [k for k, v in checks.items() if not v]

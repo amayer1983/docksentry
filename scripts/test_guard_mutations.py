@@ -43,10 +43,12 @@ unfalsifiable in a copy of the tree, and a check that cannot fail is
 what this file exists to find.
 """
 import ast
+import atexit
 import io
 import os
 import shutil
 import queue
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22882,6 +22884,41 @@ GUARDED = [
      '        return "", False, not unanswered and looked\n',
      '        return "", False, not unanswered\n',
      'test_own_identity.py'),
+    ('the ratchet ends on SIGTERM and SIGHUP through its finally, so its copies go',
+     'scripts/test_guard_mutations.py',
+     '        return [(s, signal.signal(s, end))\n                for s in (signal.SIGTERM, signal.SIGHUP)]\n',
+     '        return []\n',
+     'test_ratchet_copy.py'),
+    ('…SIGHUP as well as SIGTERM',
+     'scripts/test_guard_mutations.py',
+     '                for s in (signal.SIGTERM, signal.SIGHUP)]\n',
+     '                for s in (signal.SIGTERM,)]\n',
+     'test_ratchet_copy.py'),
+    ("a copy that a script made and never dropped goes at the script's exit",
+     'scripts/test_guard_mutations.py',
+     '        atexit.register(_drop_live)\n',
+     '        pass\n',
+     'test_ratchet_copy.py'),
+    ('every copy carries the mark of the process that made it',
+     'scripts/test_guard_mutations.py',
+     '        with open(os.path.join(d, _OWNER_MARK), "w", encoding="utf-8") as f:\n            f.write(f"{os.getpid()} {_start_time(os.getpid()) or \'-\'}\\n")\n',
+     '        pass\n',
+     'test_ratchet_copy.py'),
+    ('the sweep takes only marked copies whose owner is gone, nothing else',
+     'scripts/test_guard_mutations.py',
+     '                and os.path.isfile(mark) and not _owner_lives(mark)):\n',
+     '                and True):\n',
+     'test_ratchet_copy.py'),
+    ('…a mark whose pid lives under another start time is a gone owner',
+     'scripts/test_guard_mutations.py',
+     '    return _start_time(pid) == start\n',
+     '    return _start_time(pid) is not None\n',
+     'test_ratchet_copy.py'),
+    ('…and a mark of a run that is gone is not read as alive',
+     'scripts/test_guard_mutations.py',
+     '    return _start_time(pid) == start\n',
+     '    return True\n',
+     'test_ratchet_copy.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
@@ -22915,6 +22952,102 @@ UNGUARDED = []
 DEBT = 0
 
 
+#: The directories this process made with `_tree` and has not seen go.
+_LIVE = set()
+_OWNER_MARK = ".owner"
+_SWEPT = set()
+_STOPPING = False
+_EXIT_REGISTERED = []
+
+
+def _start_time(pid):
+    """When `pid` started, in clock ticks since boot (field 22 of
+    /proc/<pid>/stat), or None where there is no such process or no
+    /proc. The pair (pid, start time) tells a process from a later one
+    that was given the same pid."""
+    try:
+        with open(f"/proc/{int(pid)}/stat", "rb") as f:
+            data = f.read().decode("utf-8", "replace")
+        # The name in field 2 may hold spaces and brackets: split after
+        # the last ")".
+        return data.rsplit(")", 1)[1].split()[19]
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _mark_owner(d):
+    """The pid and start time of this process, in a file next to the copy
+    (not inside it: what the copy contains is `_program_files`)."""
+    try:
+        with open(os.path.join(d, _OWNER_MARK), "w", encoding="utf-8") as f:
+            f.write(f"{os.getpid()} {_start_time(os.getpid()) or '-'}\n")
+    except OSError:
+        pass
+
+
+def _owner_lives(mark):
+    """Whether the process that wrote `mark` still runs. Anything that
+    cannot be read counts as alive: a copy is only taken away on proof."""
+    try:
+        with open(mark, encoding="utf-8") as f:
+            pid_s, start = f.read().split()[:2]
+        pid = int(pid_s)
+    except (OSError, ValueError):
+        return True
+    if start == "-" or not os.path.exists("/proc/self/stat"):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return True
+        return True
+    return _start_time(pid) == start
+
+
+def _sweep_dead(base):
+    """Remove the `guardmut-*` copies in `base` that carry an owner mark
+    of a process that no longer lives (a run that was killed with SIGKILL,
+    which nothing can catch). Once per directory and process. A directory
+    without a mark is never touched: it is not mine to judge, and the old
+    ones from before the marks stay where they are."""
+    if base in _SWEPT:
+        return
+    _SWEPT.add(base)
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(base, name)
+        mark = os.path.join(path, _OWNER_MARK)
+        if (name.startswith("guardmut-") and os.path.isdir(path)
+                and not os.path.islink(path)
+                and os.path.isfile(mark) and not _owner_lives(mark)):
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def _drop_live():
+    """At exit: every copy this process made and did not drop. The mark
+    is read again, so a directory that is gone and made anew by somebody
+    else is not mine to remove."""
+    for d in list(_LIVE):
+        try:
+            with open(os.path.join(d, _OWNER_MARK), encoding="utf-8") as f:
+                mine = f.read().split()[:1] == [str(os.getpid())]
+        except OSError:
+            mine = False
+        if mine:
+            shutil.rmtree(d, ignore_errors=True)
+        _LIVE.discard(d)
+
+
+def _register_exit():
+    if not _EXIT_REGISTERED:
+        _EXIT_REGISTERED.append(True)
+        atexit.register(_drop_live)
+
+
 def _tree():
     """A copy of the whole program to break, minus history and caches.
 
@@ -22926,7 +23059,11 @@ def _tree():
     as well; a mutation is only evidence if the procedure passed before
     it.
     """
+    _sweep_dead(tempfile.gettempdir())
     d = tempfile.mkdtemp(prefix="guardmut-")
+    _mark_owner(d)
+    _LIVE.add(d)
+    _register_exit()
     repo = os.path.join(d, "repo")
     for rel in _program_files(ROOT):
         src = os.path.join(ROOT, rel)
@@ -23007,6 +23144,8 @@ def _red(tree, procedure, timeout=240):
     certified as a caught mutation. Four entries on `update_checker.py`
     were in that position.
     """
+    if _STOPPING:
+        return None                 # SIGTERM / SIGHUP came: no new runs
     p = os.path.join(tree, "scripts", procedure)
     if not os.path.exists(p):
         return None
@@ -23128,6 +23267,36 @@ def _twins(entries):
     return twins, again
 
 
+def _end_on_signals():
+    """SIGTERM and SIGHUP end `main` through its `finally`, so the copies
+    go: the handler raises SystemExit in the main thread. The pool drains
+    first (what runs finishes, nothing new starts: `_STOPPING`), and the
+    copies are dropped after that. Returns what to put back, or None where
+    signals cannot be set here (not the main thread)."""
+    global _STOPPING
+    _STOPPING = False
+
+    def end(signum, _frame):
+        global _STOPPING
+        _STOPPING = True
+        raise SystemExit(128 + signum)
+    try:
+        return [(s, signal.signal(s, end))
+                for s in (signal.SIGTERM, signal.SIGHUP)]
+    except ValueError:
+        return None
+
+
+def _restore_signals(saved):
+    global _STOPPING
+    _STOPPING = False
+    for s, old in saved or ():
+        try:
+            signal.signal(s, old)
+        except (ValueError, TypeError):
+            pass
+
+
 def main():
     checks = {}
     _same, _named = _twins(GUARDED)
@@ -23139,6 +23308,7 @@ def main():
     workers = suitepool.jobs()
     trees = []
     free = queue.Queue()
+    handlers = _end_on_signals()
 
     def borrow(fn):
         t = free.get()
@@ -23223,6 +23393,7 @@ def main():
     finally:
         for t in trees:
             _drop(t)
+        _restore_signals(handlers)
 
     bad = [k for k, v in checks.items() if not v]
     for k, v in checks.items():
