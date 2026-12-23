@@ -31,8 +31,9 @@ jobs:
   # red. With `needs`, a red suite means no image.
   suite:
     runs-on: ubuntu-latest
-    # 1190 s on 29.11.2026; same headroom as ci.yml.
-    timeout-minutes: 60
+    # Same limit as ci.yml, where the suite took 54 minutes on 998fe54
+    # (1190 s here on 29.11.2026); a tag cut off by it gets no image.
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

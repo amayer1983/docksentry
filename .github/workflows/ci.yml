@@ -32,9 +32,10 @@ jobs:
 
   suite:
     runs-on: ubuntu-latest
-    # 1231 s on 29.11.2026, the longest of the last runs; about three
-    # times that, instead of GitHub's six hours for a hung run.
-    timeout-minutes: 60
+    # 54 minutes on 998fe54, the commit of 3.0.0-beta.3 (1231 s on
+    # 29.11.2026); twice the last run, instead of GitHub's six hours for a
+    # hung run.
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

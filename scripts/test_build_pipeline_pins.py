@@ -260,6 +260,62 @@ for _wf in ("ci.yml", "docker-publish.yml"):
         and "".join(_suite).find("apt-get install")
         < "".join(_suite).find("verify.py"))
 
+# The suite's time limit. It is a setting, not a defect: the suite took
+# 54 of its 60 minutes on the release commit, so a slower runner would
+# have cut the tag's image off. The limit stays at least twice the last
+# run the comment above it writes down, and the two suites (CI and the one
+# in front of the image) carry the same one.
+def suite_budget(text):
+    """(limit in minutes, longest run in minutes the comment above names)."""
+    body = jobs_of(text).get("suite", [])
+    for i, line in enumerate(body):
+        m = re.match(r"^    timeout-minutes:\s*(\d+)\s*$", line)
+        if not m:
+            continue
+        runs, j = [], i - 1
+        while j >= 0 and body[j].lstrip().startswith("#"):
+            note = body[j]
+            runs += [int(n) for n in re.findall(r"(\d+) minutes", note)]
+            runs += [int(n) / 60 for n in re.findall(r"(\d+) s\b", note)]
+            j -= 1
+        return int(m.group(1)), (max(runs) if runs else None)
+    return None, None
+
+
+def budget_faults(budgets):
+    out = []
+    for name, (limit, run) in budgets.items():
+        if limit is None or run is None:
+            out.append(f"{name}: no limit or no measured run in its comment")
+        elif limit < 2 * run:
+            out.append(f"{name}: {limit} minutes is under twice the "
+                       f"{run:g} the comment names")
+    if len({v[0] for v in budgets.values()}) > 1:
+        out.append("the suite jobs carry different limits")
+    return out
+
+
+_BUDGET_OK = ("jobs:\n  suite:\n    runs-on: x\n    # 54 minutes on abc.\n"
+              "    timeout-minutes: 120\n")
+checks["the suite's limit reader: twice the last run passes"] = (
+    suite_budget(_BUDGET_OK) == (120, 54)
+    and budget_faults({"a": suite_budget(_BUDGET_OK),
+                       "b": suite_budget(_BUDGET_OK)}) == [])
+checks["…60 minutes against a run of 54 is named"] = bool(budget_faults(
+    {"a": suite_budget(_BUDGET_OK.replace("120", "60"))}))
+checks["…a comment without a run is named"] = bool(budget_faults(
+    {"a": suite_budget(_BUDGET_OK.replace("54 minutes", "no figure"))}))
+checks["…two different limits are named"] = bool(budget_faults(
+    {"a": suite_budget(_BUDGET_OK),
+     "b": suite_budget(_BUDGET_OK.replace("120", "130"))}))
+_budgets = {wf: suite_budget(_read(os.path.join(WORKFLOWS, wf)) or "")
+            for wf in ("ci.yml", "docker-publish.yml")}
+_bf = budget_faults(_budgets)
+checks["ci.yml and docker-publish.yml: the suite's limit is twice the "
+       "last run, and the same in both"] = not _bf
+for _f in _bf:
+    print(f"      → {_f}")
+
 # The job that pushes is the one place with a write, and it says so
 # itself rather than inheriting it.
 _pub = _read(os.path.join(WORKFLOWS, "docker-publish.yml")) or ""
