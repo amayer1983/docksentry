@@ -20507,7 +20507,7 @@ GUARDED = [
 
     ("a clear no-such-container is an answer, not a reason to ask again",
      "app/update_checker.py",
-     "                if \"no such\" not in (getattr(r, \"stderr\", \"\") or \"\").lower():\n"
+     "                if not _gone(getattr(r, \"stderr\", \"\") or \"\"):\n"
      "                    unanswered.append(ref)\n",
      "                if True:\n"
      "                    unanswered.append(ref)\n",
