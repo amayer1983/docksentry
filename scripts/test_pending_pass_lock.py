@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""The scheduled pass rewrites the pending list under its lock, and a full
+disk in that rewrite is called a full disk.
+
+Two things the scheduled pass (`handle_autoupdates`, one call per host
+from `Scheduler._walk_hosts`) did not do:
+
+* It read the pending list, dropped what it had just updated and wrote
+  the rest back without `pending.LOCK`. A check that merged its result
+  into the same file between that read and that write lost its entry:
+  the pass wrote back what it had read. Every other writer of the file
+  holds the lock across its read and its write.
+* A write that raised (the data directory full) left through
+  `_walk_hosts`' except and was posted as "Host `local` could not be
+  checked: [Errno 28] No space left on device", for every host, though
+  the updates had run and the hosts had answered.
+
+The race is forced by a stand-in around `pending.read`: after the pass
+has read, a thread does what the checker's merge does (read, add an
+entry, write, all under the lock) and the pass waits for it. Without the
+lock the merge finishes first and the pass's write wipes its entry; with
+the lock the merge waits for the pass and adds its entry to what the
+pass wrote. What is counted is the file.
+
+The disk is full the way a disk is: the atomic write raises ENOSPC for
+the pending file. What is read is what the chat got.
+
+Both directions: with no merge and no error the file is what the pass
+always wrote (the other hosts' entries carried over, byte for byte), and
+a host whose check raises is still posted as failed.
+
+Exits non-zero on any failure.
+"""
+import contextlib
+import errno
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import types
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
+
+import i18n                                                  # noqa: E402
+import pending                                               # noqa: E402
+import scheduler                                             # noqa: E402
+from container_store import HostScopedStore, LOCAL_HOST      # noqa: E402
+
+sys.path.insert(0, os.path.dirname(__file__))
+checks = {}
+T = i18n.get_translator("en")
+
+
+def check(label, ok, why=""):
+    checks[label] = bool(ok)
+    if not ok and why:
+        print(f"      → {label}: {why}")
+
+
+# The world of test_host_state_wiring.py: a real bot over a real store,
+# stand-in backends and checkers. Cut out of that file's top rather than
+# imported, because importing it runs its procedures.
+_src = open(os.path.join(os.path.dirname(__file__),
+                         "test_host_state_wiring.py"), encoding="utf-8").read()
+_start = _src.index("from container_store import")
+_end = _src.index("# ── 1.") if "# ── 1." in _src else _src.index("\n# ──")
+_ns = {"__name__": "wiring_world", "sys": sys, "os": os, "json": json,
+       "tempfile": tempfile, "types": types}
+exec(compile(_src[_start:_end], "test_host_state_wiring.py", "exec"), _ns)
+make_bot = _ns["make_bot"]
+
+NAS_WEB = {"name": "web", "image": "reg/web:2", "host": "nas"}
+LOCAL_WEB = {"name": "web", "image": "reg/web:1"}
+LOCAL_DB = {"name": "db", "image": "reg/db:1"}
+MERGED = {"name": "cache", "image": "reg/cache:1"}
+
+
+def seeded(d, entries):
+    bot, store, checkers = make_bot(d, ("local", "nas"))
+    with open(bot.config.pending_file, "w", encoding="utf-8") as f:
+        json.dump(entries, f)
+    HostScopedStore(store, LOCAL_HOST).toggle_auto("web")
+    bot.config.bot_token, bot.config.chat_id = "token", "1"
+    return bot, checkers
+
+
+def left(bot):
+    with open(bot.config.pending_file, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def merge_like_check_all(path):
+    """What `check_all` does with its result: under the lock, read the
+    file and add an entry."""
+    with pending.LOCK:
+        cur = pending.read(path)
+        pending.write(path, cur + [MERGED])
+
+
+# ── 1. the merge that ends in the middle of the pass ──────────────────
+def run_pass_with_merge(bot, checkers, merge):
+    real_read = pending.read
+    state = {"done": False}
+
+    def read(path, **kw):
+        got = real_read(path, **kw)
+        if merge and not state["done"]:
+            state["done"] = True
+            t = threading.Thread(target=merge_like_check_all, args=(path,))
+            t.start()
+            t.join(0.5)          # without the lock it is finished at once
+            state["thread"] = t
+        return got
+
+    pending.read = read
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            bot.handle_autoupdates([dict(LOCAL_WEB), dict(LOCAL_DB)],
+                                   checkers[LOCAL_HOST])
+    finally:
+        pending.read = real_read
+    t = state.get("thread")
+    if t is not None:
+        t.join(5)
+    return t
+
+
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB, NAS_WEB])
+    run_pass_with_merge(bot, checkers, merge=True)
+    got = left(bot)
+    check("a merge that ends in the middle of the pass keeps its entry",
+          MERGED in got, f"{got}")
+    check("…and the pass still dropped what it updated",
+          not any(e["name"] == "web" and e.get("host") in (None, "local")
+                  for e in got), f"{got}")
+    check("…and carried the other host's entry over",
+          NAS_WEB in got, f"{got}")
+
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB, NAS_WEB])
+    run_pass_with_merge(bot, checkers, merge=False)
+    check("with no merge the file is what the pass always wrote",
+          left(bot) == [NAS_WEB, LOCAL_DB], f"{left(bot)}")
+
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB])
+    run_pass_with_merge(bot, checkers, merge=False)
+    with open(bot.config.pending_file, "rb") as f:
+        raw = f.read()
+    check("a single host: the bytes written are the remaining entries",
+          raw == (json.dumps([LOCAL_DB], indent=2) + "\n").encode()
+          or json.loads(raw) == [LOCAL_DB], f"{raw!r}")
+
+
+# ── 2. a full disk in the pass ────────────────────────────────────────
+def walk(bot, checkers, full, check_raises=False):
+    """The scheduled walk over the local host, through the real
+    `Scheduler._walk_hosts`; the pending file's write fails with ENOSPC
+    when `full`."""
+    s = scheduler.Scheduler.__new__(scheduler.Scheduler)
+    s.bot = bot
+    s.config = bot.config
+    s._checkers = lambda: [(checkers[LOCAL_HOST], LOCAL_HOST)]
+
+    def one(c, name):
+        if check_raises:
+            raise RuntimeError("daemon went away")
+        return [dict(LOCAL_WEB), dict(LOCAL_DB)]
+
+    real = pending.atomic_write_json
+
+    def failing(path, data, *a, **kw):
+        if os.path.basename(path) == os.path.basename(bot.config.pending_file):
+            raise OSError(errno.ENOSPC, "No space left on device", path)
+        return real(path, data, *a, **kw)
+
+    if full:
+        pending.atomic_write_json = failing
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            n = s._walk_hosts(one, what="Check", scheduled=True)
+    finally:
+        pending.atomic_write_json = real
+    return n
+
+
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB])
+    n = walk(bot, checkers, full=True)
+    said = "\n".join(bot.sent)
+    words = T("pending_write_failed", path=d,
+              error="No space left on device")
+    check("the update ran and is counted", checkers[LOCAL_HOST].updated
+          == [(LOCAL_HOST, "web")] and n == 1, f"{checkers[LOCAL_HOST].updated} {n}")
+    check("the sentence for a pending list that could not be written exists",
+          words != "pending_write_failed" and "{" not in words, words)
+    check("a full disk is called a full disk, with the folder",
+          words in said and d in said, said)
+    check("…and no host is reported as dropped out",
+          "could not be checked" not in said
+          and "Errno 28" not in said.replace(words, ""), said)
+
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB])
+    n = walk(bot, checkers, full=False)
+    said = "\n".join(bot.sent)
+    check("without the error nothing is said about the list",
+          T("pending_write_failed", path=d, error="x")[:20] not in said
+          and checkers[LOCAL_HOST].updated == [(LOCAL_HOST, "web")],
+          said)
+
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB])
+    walk(bot, checkers, full=False, check_raises=True)
+    said = "\n".join(bot.sent)
+    check("a host whose check raises is still posted as failed",
+          "could not be checked" in said and "daemon went away" in said, said)
+
+
+def main():
+    for k, v in checks.items():
+        print(("  ✅" if v else "  ❌"), k)
+    if not all(checks.values()):
+        print("FAIL")
+        return 1
+    print("PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

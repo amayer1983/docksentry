@@ -6349,9 +6349,21 @@ GUARDED = [
 
     ("the auto-update batch carries the other hosts' pending entries over",
      'app/telegram_bot.py',
-     '                _pending.write(self.config.pending_file, others + remaining)\n',
-     '                _pending.write(self.config.pending_file, remaining)\n',
+     '                        _pending.write(self.config.pending_file,\n                                       others + remaining)\n',
+     '                        _pending.write(self.config.pending_file,\n                                       remaining)\n',
      'test_host_state_wiring.py'),
+
+    ("the scheduled pass reads, filters and writes the pending list under its lock",
+     'app/telegram_bot.py',
+     '                    with _pending.LOCK:\n                        others = [e for e in\n',
+     '                    if True:\n                        others = [e for e in\n',
+     'test_pending_pass_lock.py'),
+
+    ("a pending list the scheduled pass cannot write is said as that, not raised into the host walk",
+     'app/telegram_bot.py',
+     '                except OSError as _e:\n                    self.announce(self.t(\n                        "pending_write_failed",\n',
+     '                except KeyError as _e:\n                    self.announce(self.t(\n                        "pending_write_failed",\n',
+     'test_pending_pass_lock.py'),
 
     # Q7b: the drain after a single update gets the checker the tap was
     # called with, so a queued local key no longer runs on the tapped

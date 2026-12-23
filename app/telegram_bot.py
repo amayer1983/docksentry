@@ -4,6 +4,7 @@
 import collections
 import errno
 import json
+import os
 import re
 import secrets
 import shlex
@@ -2930,10 +2931,28 @@ class TelegramBot:
                 # UpdateChecker.check_all merges its own result in. On a
                 # single-host install nothing is foreign, so this writes
                 # byte-for-byte what it always wrote.
+                #
+                # Read, filter and write are one step under
+                # `pending.LOCK`, like every other writer of the file: a
+                # check that merged its result in between used to lose
+                # its entry to this write. A write that fails (the data
+                # directory full) is said as that. Left to rise it landed
+                # in the scheduler's walk as a host that dropped out,
+                # though the updates had run.
                 import pending as _pending
-                others = [e for e in _pending.read(self.config.pending_file)
-                          if _host_of(e) not in batch_hosts]
-                _pending.write(self.config.pending_file, others + remaining)
+                try:
+                    with _pending.LOCK:
+                        others = [e for e in
+                                  _pending.read(self.config.pending_file)
+                                  if _host_of(e) not in batch_hosts]
+                        _pending.write(self.config.pending_file,
+                                       others + remaining)
+                except OSError as _e:
+                    self.announce(self.t(
+                        "pending_write_failed",
+                        path=os.path.dirname(self.config.pending_file)
+                        or self.config.pending_file,
+                        error=_e.strerror or clip(_e)))
         finally:
             # Release the update mutex if we claimed it for this batch.
             # try/finally guarantees release even if a send_message /

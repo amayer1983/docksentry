@@ -733,6 +733,7 @@
   "recovery_new_not_running": "⚠️ An update to `{name}` was cut off while it waited for the new container, and the new one does not stay up. Both it and `{old}`, the one from before the update, are there. Check which one to keep. `{old}` stays until you remove it yourself, and updates of `{name}` stop while it is there.",
   "update_note_unwritable": "⚠️ Not updated: I can't write my note in {path}, so I didn't start the update of `{name}` — nothing was stopped or renamed.",
   "update_note_nospace": "⚠️ Not updated: {path} is full — no room for my note there, so I didn't start the update of `{name}`; nothing was stopped or renamed. Free up space in {path}, then update it again.",
+  "pending_write_failed": "⚠️ The updates ran, but I couldn't write my list of pending updates in {path} ({error}). Containers that were just updated may still show as pending until the next check. If the disk is full, free up space there.",
   "update_note_late": "⚠️ Not updated: my note in {path} couldn't be written right before the rename, so `{name}` was not renamed. {after}",
   "update_note_late_nospace": "⚠️ Not updated: {path} filled up right before the rename — no room for my note there, so `{name}` was not renamed. {after} Free up space in {path}, then update it again.",
   "update_raised_local_full": "⚠️ The update of `{name}` stopped: {path} is full — that's on the machine Docksentry runs on, not the disk of `{name}`'s host. Free up space in {path}, then look at `{name}` and update it again.",
