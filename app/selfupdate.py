@@ -2660,7 +2660,8 @@ def take_helper_log(path, wait_for_helper=True, helper=None):
     `helper`: a function that says whether the helper runs
     (`helper_running`: True, False, None for no answer). It is asked
     only about a log of a swap that has not begun (`helper_not_begun`),
-    and unless the daemon says no helper runs that log stays too.
+    and while the daemon says the helper runs that log stays too; an
+    empty one also where the daemon gives no answer.
     Somebody restarted the old version from outside in the helper's
     first seconds; its start took the still empty log for one nobody
     writes, removed it, and the helper wrote the whole swap and its
@@ -2678,9 +2679,13 @@ def take_helper_log(path, wait_for_helper=True, helper=None):
     if wait_for_helper and helper_still_watching(
             text, os.path.getmtime(path)):
         return ""
-    if (wait_for_helper and helper is not None and helper_not_begun(text)
-            and helper() is not False):
-        return ""
+    if wait_for_helper and helper is not None and helper_not_begun(text):
+        runs = helper()
+        # No answer: only a log with no line at all is left here. One
+        # with the prep line is the pair check's, which knows whose line
+        # it is and has the start keep the log (`unknown`, C7).
+        if runs is True or (runs is None and not text.strip()):
+            return ""
     os.unlink(path)
     return text
 
