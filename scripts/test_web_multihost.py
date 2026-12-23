@@ -41,6 +41,16 @@ from i18n import get_translator                          # noqa: E402
 from hosts import HostRegistry, ManagedHost              # noqa: E402
 from update_engine import UpdateEngine                   # noqa: E402
 from container_store import ContainerStore, HostScopedStore, host_key  # noqa: E402
+from monitor import ContainerMonitor                     # noqa: E402
+
+# The status page shows this machine's memory (/proc/meminfo), and two
+# renders of it are compared byte for byte below. Under load the figure
+# moved between the two renders ("57%" and "4.9G free" against "56%" and
+# "5.0G free"; 9 of 400 runs beside 24 busy loops), and the procedure
+# was red: once as a baseline of the ratchet in a full run. What is
+# compared here is the page, not the machine, so the figures are fixed.
+ContainerMonitor._meminfo = staticmethod(
+    lambda: {"MemTotal": 8 * 1024 ** 3, "MemAvailable": 5 * 1024 ** 3})
 
 checks = {}
 
