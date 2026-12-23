@@ -81,6 +81,8 @@ Docksentry recognises that container when the endpoint is `tcp://` (`DOCKER_HOST
 
 Docksentry then treats it exactly like a recognised one, members of its network included. The label only adds: `=false` does not release a container that is recognised anyway. It counts on `tcp://` endpoints, like the rest. `docksentry.monitor-only=true` is something else: no updates, but `/stop` and `/restart` still go through, which is not what a proxy needs.
 
+One more container is left alone the same way, whatever the endpoint is: the one whose network Docksentry itself runs in (`network_mode: service:gluetun` on Docksentry). Recreating it takes Docksentry's network away. The messages are the ones above; more under [VPN sidecars](updates.md).
+
 ## Multi-host: how Docksentry reaches the other machines
 
 Two directions, and they need different things. A reverse proxy protects

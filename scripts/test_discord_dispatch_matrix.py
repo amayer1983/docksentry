@@ -1905,6 +1905,9 @@ def main():
 # ── after UX1 (the drain's Telegram status; this stand-in answers
 # ── without a message id, so it is opened and closed, never edited),
 # ── the 2 lock-held /cleanup rows after C1 (queued, not skipped),
+# ── the host column of the 54 stop, restart and lock rows after the
+# ── question whose network Docksentry runs in (one more inspect
+# ── before a stop or restart; only `hosts` changed),
 # ── reviewed ──
 EXPECTED = {
     # ── /status ─────────────────────────────────────────────────────
@@ -5936,7 +5939,7 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web"}, "source": "discord"}']}},
@@ -5944,7 +5947,7 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web"}, "source": "discord"}']}},
@@ -5952,7 +5955,7 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted. @nas  []'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, restart -t '
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, restart -t '
                                  't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
@@ -5961,7 +5964,7 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web", "host": "nas"}, "source": "discord"}']}},
@@ -5972,14 +5975,15 @@ EXPECTED = {
                         '🔁 `web` restarted. @flaky  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120, inspect --format '
+                                   '--format t=5 ×2, restart -t t=120, inspect --format '
                                    '--type t=5, ps -q --no-trunc t=10, inspect --format '
                                    't=20, inspect --format --type t=5, ps -q --no-trunc '
                                    't=10, inspect --format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, restart -t t=120',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                 't=120',
                           'dead': 'ps -a --format',
                           'refused': 'ps -a --format',
-                          'flaky': 'ps -a --format, inspect --format t=5, restart -t '
+                          'flaky': 'ps -a --format, inspect --format t=5 ×2, restart -t '
                                    't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
@@ -5988,7 +5992,7 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web", "host": "all"}, "source": "discord"}']}},
@@ -6003,7 +6007,7 @@ EXPECTED = {
                 'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web", "host": "zzz"}, "source": "discord"}']}},
@@ -6014,8 +6018,8 @@ EXPECTED = {
                         '🔁 `webdav` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120, inspect --format t=5, '
-                                   'restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120, inspect --format '
+                                   't=5, restart -t t=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web*"}, "source": "discord"}']}},
@@ -6026,8 +6030,8 @@ EXPECTED = {
                         '🔁 `webdav` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120, inspect --format t=5, '
-                                   'restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120, inspect --format '
+                                   't=5, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web*"}, "source": "discord"}']}},
@@ -6037,7 +6041,7 @@ EXPECTED = {
                         '🔁 `web` restarted.  []'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, restart -t '
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, restart -t '
                                  't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
@@ -6049,8 +6053,8 @@ EXPECTED = {
                         '🔁 `webdav` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120, inspect --format t=5, '
-                                   'restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120, inspect --format '
+                                   't=5, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web*", "host": "nas"}, "source": "discord"}']}},
@@ -6065,15 +6069,16 @@ EXPECTED = {
                         '🔁 `web` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120, inspect --format t=5, '
-                                   'restart -t t=120, inspect --format --type t=5, ps -q '
-                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, restart -t t=120, inspect --format '
+                                   't=5, restart -t t=120, inspect --format --type t=5, ps '
+                                   '-q --no-trunc t=10, inspect --format t=20, inspect '
                                    '--format --type t=5, ps -q --no-trunc t=10, inspect '
                                    '--format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, restart -t t=120',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                 't=120',
                           'dead': 'ps -a --format',
                           'refused': 'ps -a --format',
-                          'flaky': 'ps -a --format, inspect --format t=5, restart -t '
+                          'flaky': 'ps -a --format, inspect --format t=5 ×2, restart -t '
                                    't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
@@ -6085,8 +6090,8 @@ EXPECTED = {
                         '🔁 `webdav` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120, inspect --format t=5, '
-                                   'restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120, inspect --format '
+                                   't=5, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web*", "host": "all"}, "source": "discord"}']}},
@@ -6104,8 +6109,8 @@ EXPECTED = {
                         '🔁 `webdav` restarted.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120, inspect --format t=5, '
-                                   'restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120, inspect --format '
+                                   't=5, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
                          '"web*", "host": "zzz"}, "source": "discord"}']}},
@@ -6224,7 +6229,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6235,7 +6240,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6246,8 +6251,8 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, inspect --format '
-                                 't=10'}}],
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6258,7 +6263,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6271,16 +6276,16 @@ EXPECTED = {
                         'Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   '--type t=5, ps -q --no-trunc t=10, inspect --format '
-                                   't=20, inspect --format --type t=5, ps -q --no-trunc '
-                                   't=10, inspect --format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, inspect --format '
-                                 't=10',
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format --type t=5, ps -q --no-trunc t=10, inspect '
+                                   '--format t=20, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10',
                           'dead': 'ps -a --format',
                           'refused': 'ps -a --format',
-                          'flaky': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10'}}],
+                          'flaky': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6291,7 +6296,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6309,7 +6314,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6322,8 +6327,8 @@ EXPECTED = {
                         'Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   't=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6336,8 +6341,8 @@ EXPECTED = {
                         'Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   't=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6348,8 +6353,8 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, inspect --format '
-                                 't=10'}}],
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6362,8 +6367,8 @@ EXPECTED = {
                         'Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   't=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6376,17 +6381,17 @@ EXPECTED = {
                         '| Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
                                    '--format t=5, inspect --format t=10, inspect --format '
-                                   't=5, inspect --format t=10, inspect --format --type '
-                                   't=5, ps -q --no-trunc t=10, inspect --format t=20, '
-                                   'inspect --format --type t=5, ps -q --no-trunc t=10, '
-                                   'inspect --format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, inspect --format '
-                                 't=10',
+                                   '--type t=5, ps -q --no-trunc t=10, inspect --format '
+                                   't=20, inspect --format --type t=5, ps -q --no-trunc '
+                                   't=10, inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10',
                           'dead': 'ps -a --format',
                           'refused': 'ps -a --format',
-                          'flaky': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10'}}],
+                          'flaky': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6399,8 +6404,8 @@ EXPECTED = {
                         'Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   't=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -6420,8 +6425,8 @@ EXPECTED = {
                         'Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   't=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'confirmations': ['stop'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -8093,7 +8098,7 @@ EXPECTED = {
                         'with a running update. Try again once they finish.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5'}},
+                                   '--format t=5 ×2'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -8105,7 +8110,7 @@ EXPECTED = {
                         'with a running update. Try again once they finish.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5'}},
+                                   '--format t=5 ×2'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
@@ -8117,7 +8122,7 @@ EXPECTED = {
                         'interfere with a running update. Try again once they finish.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5'}},
+                                   '--format t=5 ×2'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
@@ -8129,7 +8134,7 @@ EXPECTED = {
                         'interfere with a running update. Try again once they finish.  []'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5'}},
+                                   '--format t=5 ×2'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
@@ -8354,7 +8359,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
@@ -8375,7 +8380,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
@@ -8396,8 +8401,8 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, inspect --format '
-                                 't=10'}},
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10'}},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
@@ -8414,7 +8419,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
@@ -8433,16 +8438,16 @@ EXPECTED = {
                         'Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   '--type t=5, ps -q --no-trunc t=10, inspect --format '
-                                   't=20, inspect --format --type t=5, ps -q --no-trunc '
-                                   't=10, inspect --format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, inspect --format '
-                                 't=10',
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format --type t=5, ps -q --no-trunc t=10, inspect '
+                                   '--format t=20, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10',
                           'dead': 'ps -a --format',
                           'refused': 'ps -a --format',
-                          'flaky': 'ps -a --format, inspect --format t=5, inspect --format '
-                                   't=10'}},
+                          'flaky': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                   '--format t=10'}},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
@@ -8469,7 +8474,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
@@ -8488,8 +8493,8 @@ EXPECTED = {
                         'Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   't=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'}},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
@@ -8511,8 +8516,8 @@ EXPECTED = {
                         'Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   't=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'}},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
                         '<edit itok1> ⏳ Confirmed — working on it…  []',
@@ -8532,7 +8537,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': "press stop {'user': '8'}",
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Only the person who ran the command can confirm it.  []']},
@@ -8552,7 +8557,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': "press stop {'user': '8'}",
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Only the person who ran the command can confirm it.  []']},
@@ -8572,7 +8577,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': "press stop {'user': '9'}"}],
      'state': {'pending': ['web@local', 'web@nas'],
                'confirmations': ['stop'],
@@ -8584,7 +8589,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': "press stop {'user': '9'}"}],
      'state': {'pending': ['web@local'],
                'confirmations': ['stop'],
@@ -8596,7 +8601,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'age'},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
@@ -8611,7 +8616,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'age'},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
@@ -8626,7 +8631,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'press cancel',
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Cancelled — nothing was changed.  []']},
@@ -8643,7 +8648,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'press cancel',
                 'out': ['<ack deferred ephemeral>',
                         '<edit> Cancelled — nothing was changed.  []']},
@@ -8660,7 +8665,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'press updateall {} stop',
                 'out': ['<ack deferred ephemeral>',
                         '<edit> ⏳ Working on it — this can take a few minutes.\n'
@@ -8678,7 +8683,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'press updateall {} stop',
                 'out': ['<ack deferred ephemeral>',
                         '<edit> ⏳ Working on it — this can take a few minutes.\n'
@@ -8696,7 +8701,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': "cmd /stop container:'db'",
                 'out': ['<ack deferred ephemeral>',
                         '<edit> ⚠ Stop `db`? It stays down until something starts it '
@@ -8722,7 +8727,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': "cmd /stop container:'db'",
                 'out': ['<ack deferred ephemeral>',
                         '<edit> ⚠ Stop `db`? It stays down until something starts it '
@@ -8748,7 +8753,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'lock'},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',
@@ -8766,7 +8771,7 @@ EXPECTED = {
                         'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}},
+                                   '--format t=5 ×2, inspect --format t=10'}},
                {'do': 'lock'},
                {'do': 'press stop',
                 'out': ['<ack deferred ephemeral>',

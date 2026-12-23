@@ -205,6 +205,9 @@ class Host:
                      + "".join(f"{n}\n" for n in self.ghosts))
         if verb == "inspect" and "--format" in args:
             fmt = args[args.index("--format") + 1]
+            # A daemon finds a container by its id as well as by name.
+            if target.startswith("id-") and target[3:] in self.c:
+                target = target[3:]
             if target not in self.c:
                 return R(1, "", f"Error: No such object: {target}")
             d = self._doc(target)
@@ -1353,6 +1356,99 @@ checks["reported in a group: the next member is not skipped"] = (
     UR.count(res_g).get(UR.UPDATED) == 1
     and not any("aborted" in str(x) for x in res_g))
 checks["reported in a group: no dependent is restarted for it"] = _dep == []
+
+# ── 15. Docksentry behind a VPN container ─────────────────────────────
+# `network_mode: service:gluetun` on Docksentry itself, the Docker socket
+# as a plain unix socket. Since Docksentry tells itself apart from the
+# container whose network it uses, that container was an ordinary one: its
+# update was offered and sent the stop. Recreated, it has a new network
+# namespace and Docksentry keeps running in the old one with loopback
+# only (measured with plain containers on Docker 29.5.3, 23.12.2026).
+def vpn_host(netmode="container:id-gluetun"):
+    return Host(name="local", endpoint=None, door="docksentry", containers={
+        "gluetun": {"state": "running", "image": "qmcgaw/gluetun",
+                    "networks": [("bridge", "172.17.0.2", [])],
+                    "labels": {"com.docker.compose.project": "vpn",
+                               "com.docker.compose.service": "gluetun"}},
+        "docksentry": {"state": "running", "image": "docksentry:3",
+                       "netmode": netmode, "networks": []},
+        "qbit": {"state": "running", "image": "qbit:1",
+                 "netmode": "container:id-gluetun", "networks": []},
+        "web": {"state": "running", "image": "nginx:1.25",
+                "networks": [("bridge", "172.17.0.3", [])]}})
+
+
+h = vpn_host()
+c = checker(h, lang="en")
+ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
+checks["behind a VPN container: its update is refused before any pull or "
+       "stop"] = (ok is False and h.changed("gluetun") == []
+                  and h.c["gluetun"]["state"] == "running")
+checks["…and says that it is only reported, with the command for the "
+       "host"] = ("`gluetun`" in str(msg) and "only reports" in str(msg)
+                  and "compose" in str(msg))
+with quiet():
+    checks["…the scan reports it with that line"] = (
+        "`gluetun`" in c.endpoint_words("gluetun", "qmcgaw/gluetun"))
+for action in ("stop", "restart"):
+    h = vpn_host()
+    c = checker(h, lang="en")
+    with quiet():
+        outcome, work = lifecycle.plan(
+            action, ["local"], backend_for=lambda _h: h,
+            checker_for=lambda _h: c, store_for=lambda _h: None,
+            partial="gluetun")
+    keys = [getattr(r, "key", "") for r in getattr(outcome, "replies", ())]
+    checks[f"…/{action} of it is refused before anyone is asked"] = (
+        work == [] and f"endpoint_guard_{action}" in keys
+        and h.changed("gluetun") == [])
+h = vpn_host()
+c = checker(h, lang="en")
+ok, msg = update(c, "web", "nginx:1.25")
+checks["…a container that has nothing to do with it is still updated"] = (
+    ok is True and ("stop", "web") in h.calls)
+h = vpn_host()
+c = checker(h, lang="en")
+ok, msg = update(c, "qbit", "qbit:1")
+checks["…and so is another container behind the same VPN: it carries "
+       "nothing of mine"] = ok is True and ("stop", "qbit") in h.calls
+h = vpn_host(netmode="container:gluetun")
+c = checker(h, lang="en")
+ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
+checks["…the same where my network mode names it by its name"] = (
+    ok is False and h.changed("gluetun") == [])
+h = vpn_host(netmode="bridge")
+c = checker(h, lang="en")
+ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
+checks["…other way: Docksentry with a network of its own: the VPN "
+       "container is updated like any other"] = (
+    ok is True and ("stop", "gluetun") in h.calls)
+h = vpn_host(netmode="container:id-other")
+c = checker(h, lang="en")
+ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
+checks["…other way: Docksentry in another container's network: this one "
+       "is not held"] = ok is True and ("stop", "gluetun") in h.calls
+# Docksentry as a member behind the head of a group with "restart
+# dependents": the recreate of a dependent never had a check for itself.
+h = vpn_host()
+c = checker(h, lang="en")
+with quiet():
+    try:
+        ok, msg = c.recreate_dependent("docksentry", "gluetun")
+    except Exception as e:                           # noqa: BLE001
+        ok, msg = None, f"raised {e}"
+checks["a recreate of a dependent never takes Docksentry itself"] = (
+    ok is False and h.changed("docksentry") == []
+    and en("upd_refused_self")[:30] in str(msg))
+h = vpn_host()
+c = checker(h, lang="en")
+with quiet():
+    try:
+        ok, msg = c.recreate_dependent("qbit", "gluetun")
+    except Exception as e:                           # noqa: BLE001
+        ok, msg = None, f"raised {e}"
+checks["…other way: another dependent is recreated as before"] = (
+    ("stop", "qbit") in h.calls)
 
 if _old_env is not None:
     os.environ["DOCKER_HOST"] = _old_env

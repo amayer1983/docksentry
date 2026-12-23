@@ -4513,6 +4513,14 @@ class UpdateChecker:
         image = (config.get("Config") or {}).get("Image") or ""
         if not image:
             return False, self._t("upd_dep_no_image")
+        # Never Docksentry itself: behind a VPN container it can be a
+        # member of that container's group, and the stop below would be
+        # of the process that runs this.
+        mine = self._would_kill_self(name)
+        if mine:
+            refused = self._t("upd_refused_self")
+            self._save_history(name, image, False, refused)
+            return False, refused
         # Never the container that carries our connection to this host
         # (`endpoint_refusal`): the stop below would go through it.
         msg = self.endpoint_refusal(name, "recreate")
@@ -5255,8 +5263,65 @@ class UpdateChecker:
         except subprocess.TimeoutExpired:
             raise
         except Exception:                                   # noqa: BLE001
-            return None
-        return (found or {}).get(name)
+            return self._own_network_owner(name)
+        return (found or {}).get(name) or self._own_network_owner(name)
+
+    def _own_network_owner(self, name):
+        """The inspect of `name` when this Docksentry lives in its
+        network namespace (`network_mode: container:<name>`, compose
+        `service:<name>`, Docksentry behind a VPN container), else None.
+
+        Recreating that container gives it a new network namespace, and
+        Docksentry keeps running in the old one with loopback only; a
+        stop or a restart of it takes the interfaces away as well
+        (measured with two plain containers on Docker 29.5.3, before
+        the beta.3 tag: the joiner stays `running` with `lo` alone, and a
+        `docker restart` of the joiner after the owner was recreated
+        fails with "No such container"). So it counts as the container
+        that carries the connection, whatever the endpoint is, and goes
+        the way of `endpoint_guard`: reported, never stopped from here.
+
+        My own NetworkMode is asked once: it cannot change while I run.
+        A daemon that does not have my container (a remote host) is an
+        answer too. No answer is asked again at the next question, and
+        holds nothing back meanwhile, as `_would_kill_self`: a daemon
+        that is silent here is not a reason to refuse every update."""
+        try:
+            own_id = self._own_container_id()
+            if not own_id:
+                return None
+            if not hasattr(self, "_own_netmode_cache"):
+                r = self.backend.run(
+                    ["inspect", "--format", "{{.HostConfig.NetworkMode}}",
+                     own_id], timeout=5)
+                if getattr(r, "returncode", 1) == 0:
+                    self._own_netmode_cache = (r.stdout or "").strip()
+                else:
+                    from hostcheck import _gone
+                    if not _gone(f"{getattr(r, 'stderr', '') or ''} "
+                                 f"{getattr(r, 'stdout', '') or ''}"):
+                        return None
+                    self._own_netmode_cache = ""
+            mode = self._own_netmode_cache
+            if not mode.startswith("container:"):
+                return None
+            ref = mode[len("container:"):]
+            r = self.backend.run(["inspect", name], timeout=10)
+            if getattr(r, "returncode", 1) != 0:
+                return None
+            doc = (json.loads(r.stdout or "[]") or [None])[0]
+            if not isinstance(doc, dict):
+                return None
+            cid = str(doc.get("Id") or "")
+            if cid == own_id:
+                return None
+            if ref and (ref == cid or ref == str(
+                    doc.get("Name") or "").lstrip("/") or (
+                    len(ref) >= 12 and cid.startswith(ref))):
+                return doc
+        except (subprocess.SubprocessError, ValueError, OSError):
+            pass
+        return None
 
     def endpoint_check(self, name):
         """What stopping `name` would do to our connection to its host:

@@ -1286,6 +1286,10 @@ def main():
 # ── (count and host in the heading; only that line changed) ─────────
 # ── the host column of the four not-pending update_one taps, after ──
 # ── UX8 (the tap reads the labels to tell a pin from "not listed") ──
+# ── the host column of 39 stop, lifecycle, update_all, queue-drain ──
+# ── and restart_deps rows, after the question whose network ────────
+# ── Docksentry runs in (one more inspect; a dependent's recreate ───
+# ── asks who I am first; only `hosts` changed) ─────────────────────
 EXPECTED = {
     # ── unauthorised chat ───────────────────────────────────────────
     # `_handle_callback`: `_check_auth` refuses before the audit seam and
@@ -1324,7 +1328,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_cancel:<tok>',
@@ -1351,7 +1355,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_cancel:<tok>',
@@ -1380,7 +1384,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_cancel:<tok> 8',
@@ -1410,7 +1414,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_cancel:<tok> 8',
@@ -1438,7 +1442,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_cancel',
@@ -1457,7 +1461,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_cancel',
@@ -1478,7 +1482,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_cancel 8',
@@ -1508,7 +1512,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_cancel 8',
@@ -1540,7 +1544,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok>',
@@ -1573,7 +1577,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok>',
@@ -1602,8 +1606,8 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, inspect --format '
-                                 't=10'},
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok>',
@@ -1645,7 +1649,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok> 8',
@@ -1675,7 +1679,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok> 8',
@@ -1703,7 +1707,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'age', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
@@ -1726,7 +1730,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'age', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
@@ -2607,10 +2611,13 @@ EXPECTED = {
                         '✅ [web](https://github.com/example/web/releases/latest): updated '
                         '(stand-in)',
                         '*Update Result:* 2 updated'],
-                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
-                                   '--format t=5, inspect --format t=10',
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20, inspect --format, inspect '
+                                   '--format t=10, inspect --format t=5, inspect --format '
+                                   't=10',
                           'nas': 'inspect --format, inspect --format t=10, inspect '
-                                 '--format t=5, inspect --format t=10 ×2, restart t=30'},
+                                 '--format t=5, inspect --format t=10 ×2, inspect --format '
+                                 't=5, restart t=30'},
                 'events': ['update_container@nas:web',
                            'wait_healthy@nas:web max=30',
                            'update_container@local:web'],
@@ -2661,7 +2668,9 @@ EXPECTED = {
                         '❌ `web` dependents: 1 FAILED\n'
                         '   • `media`: Error: No such container: media'],
                 'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
-                                   '--format t=5, inspect --format t=10 ×4, restart t=30'},
+                                   '--format t=5, inspect --format t=10 ×4, inspect '
+                                   '--format --type t=5, ps -q --no-trunc t=10, inspect '
+                                   '--format t=20, inspect --format t=5, restart t=30'},
                 'events': ['update_container@local:web', 'wait_healthy@local:web max=30'],
                 'raised': None}],
      'state': {'pending': None,
@@ -4685,9 +4694,11 @@ EXPECTED = {
                         '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
                         '*Update Result* · `local`: 1 updated'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10 ×2, restart t=30, '
-                                   'inspect --format t=10 ×2, inspect --format t=5 ×2, '
-                                   'inspect --format, inspect --format t=10'},
+                                   '--format, inspect --format t=10 ×2, inspect --format '
+                                   '--type t=5, ps -q --no-trunc t=10, inspect --format '
+                                   't=20, inspect --format t=5, restart t=30, inspect '
+                                   '--format t=10 ×2, inspect --format t=5 ×2, inspect '
+                                   '--format, inspect --format t=10'},
                 'events': ['update_container@local:web',
                            'wait_healthy@local:web max=30',
                            'wait 5s',
@@ -4735,9 +4746,11 @@ EXPECTED = {
                         '✅ All updates completed.',
                         '*Update Result:* 1 updated\n✅ All updates completed.'],
                 'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
-                                   '--format, inspect --format t=10 ×2, restart t=30, '
-                                   'inspect --format t=10 ×2, inspect --format t=5 ×2, '
-                                   'inspect --format, inspect --format t=10'},
+                                   '--format, inspect --format t=10 ×2, inspect --format '
+                                   '--type t=5, ps -q --no-trunc t=10, inspect --format '
+                                   't=20, inspect --format t=5, restart t=30, inspect '
+                                   '--format t=10 ×2, inspect --format t=5 ×2, inspect '
+                                   '--format, inspect --format t=10'},
                 'events': ['update_container@local:web',
                            'wait_healthy@local:web max=30',
                            'wait 5s',
@@ -5465,7 +5478,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -5480,7 +5493,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local'],
@@ -5495,7 +5508,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok>',
@@ -5517,7 +5530,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok>',
@@ -5539,7 +5552,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_cancel:<tok>',
@@ -5567,7 +5580,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_cancel:<tok>',
@@ -5595,7 +5608,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok> 8',
@@ -5622,7 +5635,7 @@ EXPECTED = {
                         'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None},
                {'do': 'tap stop_go:<tok> 8',
@@ -5657,7 +5670,7 @@ EXPECTED = {
                         'still works.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -5678,7 +5691,7 @@ EXPECTED = {
                         'still works.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'},
+                                   '--format t=5 ×2, inspect --format t=10'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local'],
@@ -5713,7 +5726,7 @@ EXPECTED = {
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'},
+                                   '--format t=5 ×2, restart -t t=120'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -5726,7 +5739,7 @@ EXPECTED = {
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'},
+                                   '--format t=5 ×2, restart -t t=120'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local'],
@@ -5791,7 +5804,9 @@ EXPECTED = {
                 'out': ['<toast> Restarting dependents…',
                         '<unbutton>',
                         '🔁 `web` dependents restarted: `db`'],
-                'hosts': {'local': 'inspect --format t=10, restart t=30'},
+                'hosts': {'local': 'inspect --format t=10, inspect --format --type t=5, ps '
+                                   '-q --no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5, restart t=30'},
                 'events': ['wait_healthy@local:web max=5'],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -5809,7 +5824,9 @@ EXPECTED = {
                 'out': ['<toast> Restarting dependents…',
                         '<unbutton>',
                         '🔁 `web` dependents restarted: `db`'],
-                'hosts': {'local': 'inspect --format t=10, restart t=30'},
+                'hosts': {'local': 'inspect --format t=10, inspect --format --type t=5, ps '
+                                   '-q --no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5, restart t=30'},
                 'events': ['wait_healthy@local:web max=5'],
                 'raised': None}],
      'state': {'pending': ['web@local'],
@@ -5934,7 +5951,9 @@ EXPECTED = {
                 'out': ['<toast> Restarting dependents…',
                         '<unbutton>',
                         '🔁 `web` dependents restarted: `db`'],
-                'hosts': {'local': 'inspect --format t=10, restart t=30'},
+                'hosts': {'local': 'inspect --format t=10, inspect --format --type t=5, ps '
+                                   '-q --no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5, restart t=30'},
                 'events': ['wait_healthy@local:web max=5'],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -5967,7 +5986,9 @@ EXPECTED = {
                 'out': ['<toast> Restarting dependents…',
                         '<unbutton>',
                         '🔁 `web` dependents restarted: `db`'],
-                'hosts': {'local': 'inspect --format t=10, restart t=30'},
+                'hosts': {'local': 'inspect --format t=10, inspect --format --type t=5, ps '
+                                   '-q --no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5, restart t=30'},
                 'events': ['wait_healthy@local:web max=5'],
                 'raised': None}],
      'state': {'pending': ['web@local'],
@@ -6024,7 +6045,7 @@ EXPECTED = {
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'},
+                                   '--format t=5 ×2, restart -t t=120'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -6053,7 +6074,7 @@ EXPECTED = {
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'},
+                                   '--format t=5 ×2, restart -t t=120'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local'],
@@ -6115,7 +6136,7 @@ EXPECTED = {
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'},
+                                   '--format t=5 ×2, restart -t t=120'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local', 'web@nas'],
@@ -6149,7 +6170,7 @@ EXPECTED = {
                 'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'},
+                                   '--format t=5 ×2, restart -t t=120'},
                 'events': [],
                 'raised': None}],
      'state': {'pending': ['web@local'],

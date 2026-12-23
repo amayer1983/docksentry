@@ -2049,6 +2049,9 @@ def check():
 # ── the 268 D12 targeting rows from core-split before D12 (b0ff731) ──
 # ── the 13 /check rows after UX2 (count and host in the heading, ─────
 # ── no `@host` on the line of a one-host message) ───────────────────
+# ── the host column of the 16 /stop and /restart rows, from core-split ──
+# ── after the question whose network Docksentry runs in (one more ───
+# ── inspect before a stop or restart; only `hosts` changed) ──────────
 EXPECTED = {
     # ── /status ─────────────────────────────────────────────────────
     # :3661 `startswith('/status ')` for a name or glob, :3776 `==
@@ -3440,28 +3443,28 @@ EXPECTED = {
         raised=None),
     ('multi', '/stop web'): dict(
         out=['⚠ Stop `web`? It stays down until something starts it again.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, inspect --format t=10'},
         events=[],
         raised=None),
     ('single', '/stop web'): dict(
         out=['⚠ Stop `web`? It stays down until something starts it again.  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, inspect --format t=10'},
         events=[],
         raised=None),
     ('multi', '/stop web*'): dict(
         out=['⚠ Stop 2 containers matching `web*`?\nThey stay down until something starts them again.\n`web`, `webdav`\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=[],
         raised=None),
     ('single', '/stop web*'): dict(
         out=['⚠ Stop 2 containers matching `web*`?\nThey stay down until something starts them again.\n`web`, `webdav`  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, inspect --format t=10, inspect --format t=5, inspect --format t=10'},
         events=[],
         raised=None),
     ('multi', '/stop web @nas'): dict(
         out=['⚠ Stop `web`? It stays down until something starts it again.  [2 buttons]'],
         hosts={'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20',
-               'nas': 'ps -a --format, inspect --format t=5, inspect --format t=10'},
+               'nas': 'ps -a --format, inspect --format t=5 ×2, inspect --format t=10'},
         events=[],
         raised=None),
     ('single', '/stop web @nas'): dict(
@@ -3471,11 +3474,11 @@ EXPECTED = {
         raised=None),
     ('multi', '/stop web @all'): dict(
         out=['⚠ Stop 3 containers matching `web`?\nThey stay down until something starts them again.\n`web`, `web`, `web`  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, inspect --format t=10, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20',
-               'nas': 'ps -a --format, inspect --format t=5, inspect --format t=10',
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, inspect --format t=10, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20',
+               'nas': 'ps -a --format, inspect --format t=5 ×2, inspect --format t=10',
                'dead': 'ps -a --format',
                'refused': 'ps -a --format',
-               'flaky': 'ps -a --format, inspect --format t=5, inspect --format t=10'},
+               'flaky': 'ps -a --format, inspect --format t=5 ×2, inspect --format t=10'},
         events=[],
         raised=None),
     ('single', '/stop web @all'): dict(
@@ -3536,7 +3539,7 @@ EXPECTED = {
     ('multi', '/stop @NAS web'): dict(
         out=['⚠ Stop `web`? It stays down until something starts it again.  [2 buttons]'],
         hosts={'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20',
-               'nas': 'ps -a --format, inspect --format t=5, inspect --format t=10'},
+               'nas': 'ps -a --format, inspect --format t=5 ×2, inspect --format t=10'},
         events=[],
         raised=None),
     ('single', '/stop @NAS web'): dict(
@@ -3546,7 +3549,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/stop web\t @local  '): dict(
         out=['⚠ Stop `web`? It stays down until something starts it again.  [2 buttons]'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, inspect --format t=10'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, inspect --format t=10'},
         events=[],
         raised=None),
     ('single', '/stop web\t @local  '): dict(
@@ -3569,28 +3572,28 @@ EXPECTED = {
         raised=None),
     ('multi', '/restart web'): dict(
         out=['🔁 `web` restarted.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, restart -t t=120'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web'): dict(
         out=['🔁 `web` restarted.'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, restart -t t=120'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, restart -t t=120'},
         events=[],
         raised=None),
     ('multi', '/restart web*'): dict(
         out=['*restart — 2 match(es) for* `web*`*:*\n🔁 `web` restarted.\n🔁 `webdav` restarted.\n\nℹ️ Local host only — add `@<host>` or `@all` for the others.'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, restart -t t=120, inspect --format t=5, restart -t t=120'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, restart -t t=120, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web*'): dict(
         out=['*restart — 2 match(es) for* `web*`*:*\n🔁 `web` restarted.\n🔁 `webdav` restarted.'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, restart -t t=120, inspect --format t=5, restart -t t=120'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, restart -t t=120, inspect --format t=5, restart -t t=120'},
         events=[],
         raised=None),
     ('multi', '/restart web @nas'): dict(
         out=['🔁 `web` restarted. @nas'],
         hosts={'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20',
-               'nas': 'ps -a --format, inspect --format t=5, restart -t t=120'},
+               'nas': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web @nas'): dict(
@@ -3602,11 +3605,11 @@ EXPECTED = {
         out=['🔁 `web` restarted.',
              '🔁 `web` restarted. @nas',
              '🔁 `web` restarted. @flaky'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, restart -t t=120, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20',
-               'nas': 'ps -a --format, inspect --format t=5, restart -t t=120',
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, restart -t t=120, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20',
+               'nas': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120',
                'dead': 'ps -a --format',
                'refused': 'ps -a --format',
-               'flaky': 'ps -a --format, inspect --format t=5, restart -t t=120'},
+               'flaky': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web @all'): dict(
@@ -3667,7 +3670,7 @@ EXPECTED = {
     ('multi', '/restart @NAS web'): dict(
         out=['🔁 `web` restarted. @nas'],
         hosts={'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20',
-               'nas': 'ps -a --format, inspect --format t=5, restart -t t=120'},
+               'nas': 'ps -a --format, inspect --format t=5 ×2, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart @NAS web'): dict(
@@ -3677,7 +3680,7 @@ EXPECTED = {
         raised=None),
     ('multi', '/restart web\t @local  '): dict(
         out=['🔁 `web` restarted.'],
-        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5, restart -t t=120'},
+        hosts={'local': 'ps -a --format, inspect --format --type t=5, ps -q --no-trunc t=10, inspect --format t=20, inspect --format t=5 ×2, restart -t t=120'},
         events=[],
         raised=None),
     ('single', '/restart web\t @local  '): dict(

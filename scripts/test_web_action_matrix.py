@@ -1542,6 +1542,9 @@ def main():
 # ── `webhook_url`, redacted (A28) ──────────────────────────────────
 # ── after F9: the 10 self-update button rows ask first whether a ────
 # ── helper still watches (`hosts` only, P17) ────────────────────────
+# ── the host column of the 13 lifecycle rows, after the question ────
+# ── whose network Docksentry runs in (one more inspect before a ─────
+# ── stop or restart; only `hosts` changed) ──────────────────────────
 EXPECTED = {
     # ── gate ────────────────────────────────────────────────────────
     # do_POST :2257 — /login first, then `_check_auth` (:938, Basic or
@@ -5687,8 +5690,8 @@ EXPECTED = {
                         '<log> Lifecycle stop web: 🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   't=5, stop -t t=90, inspect --format t=5'}}],
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, stop -t t=90, inspect --format t=5'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -5700,8 +5703,8 @@ EXPECTED = {
                         '<log> Lifecycle stop web: 🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   't=5, stop -t t=90, inspect --format t=5'}}],
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, stop -t t=90, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -5713,8 +5716,8 @@ EXPECTED = {
                         '<log> Lifecycle stop web: 🟥 `web` stopped.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10, inspect --format '
-                                   't=5, stop -t t=90, inspect --format t=5'}}],
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, stop -t t=90, inspect --format t=5'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -5726,7 +5729,7 @@ EXPECTED = {
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "web"}, "source": "web", "target": '
@@ -5738,7 +5741,7 @@ EXPECTED = {
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "web"}, "source": "web", "target": '
@@ -5750,7 +5753,7 @@ EXPECTED = {
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, restart -t t=120'}}],
+                                   '--format t=5 ×2, restart -t t=120'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "web"}, "source": "web", "target": '
@@ -5833,7 +5836,7 @@ EXPECTED = {
                 'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
                                    'inspect --format t=20',
-                          'nas': 'ps -a --format, inspect --format t=5, restart -t '
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, restart -t '
                                  't=120'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
@@ -6051,7 +6054,7 @@ EXPECTED = {
                         '`/protect web`). Restart still works.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10'}}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -6066,7 +6069,7 @@ EXPECTED = {
                         '`/protect web`). Restart still works.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -6081,7 +6084,7 @@ EXPECTED = {
                         '`/protect web`). Restart still works.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5, inspect --format t=10'}}],
+                                   '--format t=5 ×2, inspect --format t=10'}}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "stop", "name": "web"}, "source": "web", "target": '
@@ -6096,7 +6099,7 @@ EXPECTED = {
                         'finish.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5'}},
+                                   '--format t=5 ×2'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
@@ -6111,7 +6114,7 @@ EXPECTED = {
                         'finish.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5'}},
+                                   '--format t=5 ×2'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
@@ -6126,7 +6129,7 @@ EXPECTED = {
                         'finish.'],
                 'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
                                    '--no-trunc t=10, inspect --format t=20, inspect '
-                                   '--format t=5'}},
+                                   '--format t=5 ×2'}},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
