@@ -10,7 +10,9 @@ rest of the French file already says "auto-mise à jour". Turkish, Korean
 and Polish said "automatic update" (otomatik güncelleme, 자동 업데이트,
 automatyczna aktualizacja) in `selfupdate_restarting`, where their own
 other self-update keys say "kendini güncelleme", "자체 업데이트" and
-"samoaktualizacja".
+"samoaktualizacja". Italian said "aggiornamento automatico" in
+`selfupdate_helper_unsettled`, where its other self-update keys say
+"auto-aggiornamento".
 
 Measured on the JSON files, not argued.
 """
@@ -52,6 +54,22 @@ for code, bad, good in (("tr", "otomatik güncelleme", "kendini güncelleme"),
     v = load(code)["selfupdate_restarting"].lower()
     checks[f"{code}: selfupdate_restarting says self-update, not automatic "
            f"update"] = bad not in v and good in v
+
+# Italian: `selfupdate_helper_unsettled` said "aggiornamento automatico"
+# twice, the word of the per-container auto-update (`autoupdate_on`:
+# "aggiornamento automatico attivato"). It told the reader that a new
+# automatic update stays refused while the helper runs; refused is a new
+# self-update. The other Italian self-update sentences say
+# "auto-aggiornamento".
+it = load("it")
+_v = it.get("selfupdate_helper_unsettled", "").lower()
+checks["it: selfupdate_helper_unsettled says auto-aggiornamento, not "
+       "aggiornamento automatico"] = (
+    "aggiornamento automatico" not in _v
+    and _v.count("auto-aggiornamento") == 2)
+checks["it: …and that is not the word of the per-container auto-update "
+       "(control)"] = (
+    "aggiornamento automatico" in it.get("autoupdate_on", "").lower())
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
