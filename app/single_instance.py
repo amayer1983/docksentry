@@ -844,7 +844,14 @@ def _cut_short(config, run, me, mine):
                           "was made — marked rolled back, not 'did not "
                           "happen'")
             except Exception as e:                          # noqa: BLE001
-                print(f"History fixup failed (non-fatal): {e}")
+                # The row could not be settled (a history file that cannot
+                # be written). The log is the only thing that says the new
+                # container was made, so it stays and the next start
+                # settles the row; closed here, that start would find an
+                # open row and no log and call the swap "did not happen".
+                print(f"History fixup failed (non-fatal): {e}; the "
+                      f"helper's log stays for the next start")
+                return {}
             selfupdate.close_cut_off_watch(config)
             return {}
         asked = selfupdate.marker_reply(config)

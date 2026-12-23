@@ -1662,6 +1662,50 @@ checks["…and the next start does not say the swap never took place"] = (
     and str(last_row(r2).get("detail", "")).endswith("rolled back"))
 
 
+# The history file cannot be written (the disk is full). The helper's log
+# is the only thing that says the new container was made, and it was
+# closed all the same: the next start found a row still open and no log,
+# and said the swap never took place.
+def by_hand_disk_full():
+    """The by-hand start with `update_history.json` unwritable, and the
+    next start on the same data with the disk back."""
+    import errno
+    import shutil
+    import container_store
+    data = tempfile.mkdtemp(prefix="wwb-")
+    real_write = container_store.atomic_write_json
+
+    def full(path, *a, **kw):
+        if str(path).endswith("update_history.json"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_write(path, *a, **kw)
+    container_store.atomic_write_json = full
+    try:
+        first = by_hand(US, dir=data)
+    finally:
+        container_store.atomic_write_json = real_write
+    try:
+        return first, start("ds", full=True, cs=lay(ds=(OLD_ID, True, US)),
+                            dir=data)
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+
+r, r2 = by_hand_disk_full()
+checks["taken back by hand, the history file cannot be written: the "
+       "helper's log stays for the next start"] = (
+    r["error"] is None and LOG in r["data"]
+    and not any(CUT_SHORT[:50] in m for m in r["told"]))
+checks["…and the next start, the disk back, settles the row as rolled "
+       "back and closes the log; it does not say the swap never took "
+       "place"] = (
+    r2["error"] is None and LOG not in r2["data"]
+    and not any(NOT_HAPPENED[:40] in m for m in r2["told"])
+    and not any(CUT_SHORT[:50] in m for m in r2["told"])
+    and "did not happen" not in str(last_row(r2).get("detail", ""))
+    and str(last_row(r2).get("detail", "")).endswith("rolled back"))
+
+
 def rolled_row(data):
     open_row()(data)
     path = os.path.join(data, "update_history.json")

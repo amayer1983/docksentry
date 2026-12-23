@@ -22822,6 +22822,11 @@ GUARDED = [
      '                if selfupdate.open_row_of(hist, my_id) and (\n',
      '                if False and (\n',
      'test_selfupdate_watch_way_back.py'),
+    ("taken back by hand: a history file that cannot be written keeps the helper's log for the next start",
+     'app/single_instance.py',
+     '                      f"helper\'s log stays for the next start")\n                return {}\n',
+     '                      f"helper\'s log stays for the next start")\n',
+     'test_selfupdate_watch_way_back.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
