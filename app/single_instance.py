@@ -6,7 +6,9 @@ version as `<own>` and has a `--rm` helper watch it before `<own>_old`
 goes (F8). A host reboot or a Docker restart inside that watch kills the
 helper. With `restart: always` (or Podman's boot unit for it) both
 containers come back up, on the same data directory: both poll Telegram,
-both schedule updates. Not with Docker's `unless-stopped`: the helper's
+both schedule updates. (Both, where they can run at once: the two have
+the same published ports, and with one the daemon starts only one of
+them, which one is chance; measured on Docker 29.10.2, 23.12.2026.) Not with Docker's `unless-stopped`: the helper's
 `docker stop` leaves `<own>_old` down at the next daemon start (measured
 for the delta audit over F13 in a throwaway Docker-in-Docker, Docker
 29.10.0; `always` brings it up), so then only `<own>` comes back, and nothing goes back on its own; a
@@ -32,8 +34,12 @@ So the start looks at its own pair first, before anything else runs:
   they asked in private. With that proof a `<n>` not running at my
   first look is watched too: it gets `selfupdate.COME_UP_SECONDS` to
   come up (at a boot the daemon may start it after me), and one that
-  does not is not up. Without it nothing is touched and
-  I start beside it, one log line (delta audit over F12: a `<n>_old`
+  does not is not up. One the daemon itself could not start (its
+  `State.Error`, RestartCount 0: I hold the published port it needs) is
+  taken back too, so one Docksentry runs under its name, but that is
+  no verdict: its image is not left out, and the sentence shows the
+  daemon's words (`_start_error`). Without the proof nothing is touched
+  and I start beside it, one log line (delta audit over F12: a `<n>_old`
   Podman kept came up at a later boot and took back a good `<n>`).
 - I am `<n>` and `<n>_old` runs: it is stopped at once, never removed —
   it is the only copy of the version before. Its restart policy and the
@@ -76,10 +82,17 @@ So the start looks at its own pair first, before anything else runs:
   (`_helper_runs`), and if none comes nothing is touched and I start
   beside `<n>`. The log alone says "watching" after every reboot in the
   watch, and stopping myself on it left nothing up beside a `<n>` that
-  dies at every start.
+  dies at every start. The same word decides for a `<n>` that is not
+  running: the helper runs, its rollback comes and I do nothing; no
+  helper, I watch `<n>` as after any cut-off watch; no answer, nothing
+  is touched.
 - A daemon that does not answer one of the questions: nothing happens
   now, one log line. On the `<n>` side the same thread looks again,
-  until HEALTH_WAIT_MAX + 120 s. No stepping down on a suspicion.
+  until HEALTH_WAIT_MAX + 120 s. Where the question without an answer
+  was the first one, which container I am, the thread asks that again
+  first (`_ask_who_again`); as `<n>_old` it then does nothing, and for
+  a pair where `<n>` is a version from before this, both run on until
+  one is restarted. No stepping down on a suspicion.
 - While I watch myself (`settling`), every self-update door says a
   self-update is still checking this version: the next helper begins
   by removing `<n>_old`, the only way back.
@@ -90,7 +103,9 @@ So the start looks at its own pair first, before anything else runs:
   and the line (or the open history row) names my id: I take my name
   back (`_half_swap_back`). I am `<n>` and that old container: my policy
   goes back, and with the helper gone without a word on how it ended the
-  swap was cut off (`_cut_short`). I stopped `<n>_old` or found it
+  swap was cut off (`_cut_short`); not where its log shows that it had
+  made the new container: then somebody took me back by hand, and
+  nothing is said as a swap that was cut off. I stopped `<n>_old` or found it
   stopped: its policy goes back (`_old_policy_back`), but while the
   watch of me is open only once I have stayed up: a boot in the watch
   brings it up beside me on that `always`, and it takes back a version
@@ -426,6 +441,10 @@ def check(config, backend=None, inspect_self=None, clock=time.time):
       prep line names me and the daemon does not say whether the helper
       runs (C7): its log stays for the next start. With `cut_short`
       where that was found before the failure.
+    - `helper_runs` (True), beside the rest: I am `<n>`, the helper's
+      prep line names me, and the daemon said the helper runs. The
+      caller keeps the helper's log where its own later question about
+      the helper gets no answer.
     - `{"half_swap": True, "renamed", "name", "old", "running",
       "reply_to", "said_by_log"}`: I came up as `<n>_old`, `<n>` is not
       there, and the helper that swapped me is gone half-way: I took my
@@ -463,19 +482,17 @@ def _check(config, backend, inspect_self, clock):
         inspect_self = UpdateChecker.inspect_self
     me = inspect_self()
     if not me:
+        # Asked again later, as where the daemon gave no answer about
+        # `<n>_old` (below): with this question unanswered nothing looked
+        # at the pair again for the life of the process, and `<n>` and
+        # `<n>_old` ran on side by side.
+        _start_pair_thread(lambda: _ask_who_again(
+            config, run, inspect_self, clock))
         raise _NoAnswer("no answer about my own container")
     mine = _name(me)
     if not mine:
         raise _NoAnswer("my own container has no name")
-    data_dir = (getattr(config, "data_dir", "") or "").rstrip("/") or "/"
-    home = _data_home(me, data_dir)
-
-    def same_data(other):
-        return home is not None and _data_home(other, data_dir) == home
-
-    def watching(base):
-        import selfupdate
-        return selfupdate.helper_watching(config, base, run=run)
+    same_data, watching = _pair_questions(config, run, me)
 
     # A take-back a kill cut off after its remove: finished first, before
     # anything reads me as `<n>_old` alone (`_finish_pending`).
@@ -515,23 +532,27 @@ def _check(config, backend, inspect_self, clock):
                  or selfupdate.marker_reply(config)) if proof else None
         if other and (running or restarting or proof) and same_data(other):
             if watching(base):
-                if not (running or restarting):
-                    return {}
-                # The helper still watches `<n>`, and `<n>` runs: the
-                # daemon started me beside it. A daemon restart under
-                # `live-restore` does that, on the `always` I was lent
-                # (measured, Docker 29.10.2, 21.12.2026), and `<n>`
-                # runs no new pair check then. Only on the daemon's word
-                # that the helper runs: the log alone says "watching"
-                # after every reboot in the watch, and stopping myself
-                # then left nothing up beside a `<n>` that dies at every
-                # start (`_helper_runs`).
+                # Only on the daemon's word that the helper runs
+                # (`_helper_runs`): the log alone says "watching" after
+                # every reboot in the watch. Stopping myself on it left
+                # nothing up beside a `<n>` that dies at every start;
+                # and leaving a `<n>` that is not running to a helper
+                # that is not there took nothing back, and the start
+                # called the swap one that never happened.
                 helper = _helper_runs(run, base)
-                if helper is True:
-                    return _stand_aside(run, mine, base)
                 if helper is None:
                     raise _NoAnswer(f"whether the self-update helper of "
                                     f"{base} runs")
+                if helper is True:
+                    if not (running or restarting):
+                        # Its rollback comes; nothing of mine to do.
+                        return {}
+                    # The helper still watches `<n>`, and `<n>` runs:
+                    # the daemon started me beside it. A daemon restart
+                    # under `live-restore` does that, on the `always` I
+                    # was lent (measured, Docker 29.10.2, 21.12.2026),
+                    # and `<n>` runs no new pair check then.
+                    return _stand_aside(run, mine, base)
                 # No helper runs: the watch below, as after any reboot
                 # that cut it off.
             # One look at `<n>` was not enough: a restart loop reads as
@@ -551,6 +572,14 @@ def _check(config, backend, inspect_self, clock):
                     come_up=selfupdate.COME_UP_SECONDS if proof else 0,
                     cut_off=proof)
                 if up is False and proof:
+                    refused = _start_error(run, base)
+                    if refused:
+                        # Not a verdict on the version: the daemon could
+                        # not start `<n>` (`_start_error`). I take the
+                        # name back all the same, one Docksentry under
+                        # its name, but its image is not left out, and
+                        # the sentence shows the daemon's words.
+                        why = f"{selfupdate.START_REFUSED}: {refused}"
                     # The stop stays heard through the take-back: the
                     # handler went back to the default right after the
                     # watch, and a stop from `<n>`'s next life that came
@@ -596,6 +625,90 @@ def _check(config, backend, inspect_self, clock):
     return result
 
 
+def _pair_questions(config, run, me):
+    """`(same_data, watching)` for my inspect `me`: whether another
+    container keeps its data where I keep mine, and whether a self-update
+    helper still watches (`selfupdate.helper_watching`)."""
+    data_dir = (getattr(config, "data_dir", "") or "").rstrip("/") or "/"
+    home = _data_home(me, data_dir)
+
+    def same_data(other):
+        return home is not None and _data_home(other, data_dir) == home
+
+    def watching(base):
+        import selfupdate
+        return selfupdate.helper_watching(config, base, run=run)
+    return same_data, watching
+
+
+def _ask_who_again(config, run, inspect_self, clock):
+    """The pair thread of a start that got no answer about its own
+    container. Every `selfupdate.WATCH_POLL` s it asks again, at most
+    HEALTH_WAIT_MAX + 120 s, on the clock as well as on the number of
+    looks. With an answer and the name `<n>`, it goes on as the pair
+    thread of any start that could not settle (`_watch_on`). As
+    `<n>_old` nothing is done here: stepping down or taking back belongs
+    to a start, and `<n>`'s side stops me. Never raises."""
+    import selfupdate
+    sleep = SLEEP or time.sleep
+    mono = CLOCK or time.monotonic
+    poll = max(int(selfupdate.WATCH_POLL), 1)
+    most = (selfupdate.HEALTH_WAIT_MAX + 120) // poll + 1
+    began = mono()
+    try:
+        for _ in range(most):
+            sleep(poll)
+            me = inspect_self()
+            if me:
+                break
+            if mono() - began >= selfupdate.HEALTH_WAIT_MAX + 120:
+                me = None
+                break
+        else:
+            me = None
+        mine = _name(me) if me else ""
+        if not mine:
+            print(f"Single-instance check: gave up asking which container "
+                  f"I am after {max(mono() - began, 0):.0f} s — my pair "
+                  f"was not looked at.")
+            return
+        if mine.endswith("_old") and len(mine) > 4:
+            print(f"Single-instance check: the daemon answers again, I am "
+                  f"{mine} — nothing done from here; {mine[:-4]} looks at "
+                  f"the pair at its own start.")
+            return
+        same_data, watching = _pair_questions(config, run, me)
+        _watch_on(config, run, me, mine, same_data, watching, clock)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Single-instance check: asking again which container I am "
+              f"failed (non-fatal): {e}")
+
+
+def _start_error(run, name):
+    """The daemon's own words for why it could not start `name`
+    (`State.Error`), where `name` is not running and has not been up in
+    this daemon life (RestartCount 0); "" for anything else, and for no
+    answer.
+
+    `<n>` and `<n>_old` have the same published ports. At a daemon start
+    only one of them gets them, which one is chance (measured, Docker
+    29.10.2 in a throwaway daemon, 23.12.2026: six starts, three each);
+    the other stays `exited` with "... port is already allocated" in
+    `State.Error`, RestartCount 0, and is not tried again. Where I hold
+    the ports, a `<n>` that is not up says nothing about its version. Not
+    measured on Podman: where the field is empty, nothing changes."""
+    try:
+        ins = _inspect(run, name)
+    except _NoAnswer:
+        return ""
+    st = (ins or {}).get("State") or {}
+    if not ins or st.get("Running") or st.get("Restarting"):
+        return ""
+    if _restarts(ins) != 0:
+        return ""
+    return " ".join(str(st.get("Error") or "").split())[:300]
+
+
 def _prep(config):
     """`(id, policy, log text)` of the helper's prep line
     (`selfupdate.prep_line`) in the helper log as it is now."""
@@ -620,9 +733,13 @@ def _cut_short(config, run, me, mine):
     verdict, no failed create, no refused rename, not kept): it died
     before the swap. `{"cut_short": True, "reply_to"}`, and its log goes
     (`selfupdate.close_cut_off_watch`), so the next start does not say it
-    again. The daemon does not say whether the helper runs, and the log
-    has no words of its own: `{"unknown": True}`, the log stays for the
-    next start. Else `{}`. Never raises."""
+    again. Not where the log names a new container the helper had made
+    (`selfupdate.cut_off_watch`): the swap happened and I am back under
+    my name, by hand; the log goes, `{}`. The daemon does not say whether
+    the helper runs, and the log has no words of its own: `{"unknown":
+    True}`, the log stays for the next start. The daemon says it runs
+    and the log has no words of its own: `{"helper_runs": True}`. Else
+    `{}`. Never raises."""
     import selfupdate
     try:
         my_id = me.get("Id") or ""
@@ -642,7 +759,30 @@ def _cut_short(config, run, me, mine):
             # answer about the helper it stays for the next start, which
             # looks again (main keeps it for an unknown pair).
             return {"unknown": True}
+        if helper is True and not selfupdate.swap_said(text):
+            # The daemon said the helper runs. The start asks once more
+            # before it takes the log (`selfupdate.take_helper_log`); a
+            # question that gets no answer there must not undo this one
+            # (`helper_runs`, read in main).
+            return {"helper_runs": True}
         if helper is not False or selfupdate.swap_said(text):
+            return {}
+        made = selfupdate.cut_off_watch(config)
+        if made and not selfupdate.same_container(made, my_id):
+            # The helper had made the new container and was watching it:
+            # the swap did happen, and I run under my name again with no
+            # helper and no verdict. Somebody took me back by hand (the
+            # commands in docs/updates.md), or a take-back was cut off
+            # after its rename. "Cut off before the new version started"
+            # was said here, and the history row read "did not happen".
+            print(f"Single-instance check: I am {mine}, the container a "
+                  f"self-update swapped out, back under my name; its "
+                  f"helper had made the new container ({made[:12]}) and "
+                  f"is gone without a verdict — taken back by hand, it "
+                  f"seems. Nothing is said as a swap that was cut off, "
+                  f"and no image is left out: I cannot tell which one "
+                  f"it was.")
+            selfupdate.close_cut_off_watch(config)
             return {}
         asked = selfupdate.marker_reply(config)
         print(f"Single-instance check: I am {mine}, the container the "
@@ -846,7 +986,8 @@ def _as_new(config, run, me, mine, same_data, watching, clock,
                     config, run, me, mine, same_data, watching, clock))
             return {}
         result = _stop_old(config, run, mine, old,
-                           first_life=_restarts(other) == 0)
+                           first_life=(not thread
+                                       and _restarts(other) == 0))
         if result.get("stopped") and not proof:
             # With the watch of me open, the `always` the helper lent it
             # stays until I have stayed up (`_settle_when_up` then sets
@@ -1886,7 +2027,9 @@ def _stop_old(config, run, mine, old, first_life=False):
     `exit_unknown` in the result: there was no exit marker before the
     stop, and `<n>_old` may have read it away (`_keep_exit_marker`).
     Not where it shows that it never did (`_never_read_marker`,
-    `first_life`: its RestartCount was 0 when I looked). After a power
+    `first_life`: its RestartCount was 0 when I looked, and I am the
+    start, not the pair thread: the thread comes long after my start
+    read the marker, and a missing one says nothing there). After a power
     cut in the watch every boot brings `<n>_old` up beside me, and the
     start said nothing about the hard end (measured on Docker 29.10.2
     and Podman 5.8.9, 22.12.2026)."""

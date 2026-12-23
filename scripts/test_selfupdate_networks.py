@@ -277,6 +277,36 @@ checks["the sentence does not claim the self-update went through (it is "
     "went through" not in _en["selfupdate_network_missing"]
     and "ist durch" not in _de["selfupdate_network_missing"])
 
+
+# The log gets it too. With the Web UI as the only way in, or with the
+# missing network being the way out, no channel takes the sentence, and
+# it is said once: the container log then had no word about the network
+# or the command, at that start or at any later one.
+def log_lines(r):
+    return [ln for ln in r["out"].splitlines()
+            if ln.startswith("Self-update: the new container is not in "
+                             "the network")]
+
+
+r = start("ds", full=True, helper=True, prep=log_of(NEW_ID, LINE))
+checks["the start prints the missing network and the command that adds it "
+       "into the log, while the helper still watches"] = (
+    r["error"] is None and len(log_lines(r)) == 1
+    and "backend" in log_lines(r)[0]
+    and "docker network connect backend ds" in log_lines(r)[0]
+    and "network backend not found" in log_lines(r)[0])
+r = start("ds", full=True, helper=True,
+          prep=log_of(NEW_ID, LINE, CMDLINE))
+checks["…with the helper's own arguments where its log has them"] = (
+    len(log_lines(r)) == 1 and "docker network connect --alias web --ip "
+    "10.0.0.5 backend ds" in log_lines(r)[0])
+r = start("ds", full=True, helper=True, prep=log_of(OLD_ID, LINE))
+checks["…other way: a log about another container: no such line"] = (
+    not log_lines(r))
+r = start("ds", full=True, helper=True, prep=log_of(NEW_ID))
+checks["…other way: no network line in the helper's log: no such line"] = (
+    not log_lines(r))
+
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'✅' if v else '❌'} {k}")

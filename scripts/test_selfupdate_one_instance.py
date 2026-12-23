@@ -386,9 +386,19 @@ class Daemon(container_backend.ContainerBackend):
                                       "0001-01-01T00:00:00Z")}
                        if c.get("created") and not c["running"] else {})),
                 "HostConfig": {"RestartPolicy": {"Name": c["policy"]}},
-                "Mounts": ([] if c.get("source") is None else
-                           [{"Type": "bind", "Source": c["source"],
-                             "Destination": c["data"]}]),
+                # The Docker socket first, as every Docksentry container
+                # has it; then the data mount (`tmpfs`: one with no
+                # source), then whatever else the row gives it.
+                "Mounts": ([{"Type": "bind",
+                             "Source": "/var/run/docker.sock",
+                             "Destination": "/var/run/docker.sock"}]
+                           + ([{"Type": "tmpfs", "Source": "",
+                                "Destination": c["data"]}]
+                              if c.get("tmpfs") else
+                              [] if c.get("source") is None else
+                              [{"Type": "bind", "Source": c["source"],
+                                "Destination": c["data"]}])
+                           + list(c.get("mounts") or ())),
                 "Config": {"Hostname": c["Id"][:12],
                            "Image": "ghcr.io/x/docksentry:latest",
                            "Labels": {"org.opencontainers.image.version":
@@ -923,9 +933,17 @@ r = start("ds_old", sibling=True, silent=True)
 checks["ds_old with a daemon that does not answer: normal start"] = (
     r["reached"] and r["exit"] is None and not acted(r, "ds_old")
     and r["note"] is None)
+# The pair thread asks again who I am (it runs in place here, and gives
+# up after its bound with a line of its own).
 checks["…and says so in one log line"] = (
-    sum("Single-instance check" in ln for ln in r["out"].splitlines()) == 1
+    sum("Single-instance check" in ln and "gave up asking" not in ln
+        for ln in r["out"].splitlines()) == 1
     and "did not answer" in r["out"])
+checks["…the thread that asks again gives up after its bound, nothing "
+       "touched"] = (
+    sum("gave up asking which container I am" in ln
+        for ln in r["out"].splitlines()) == 1
+    and not acted(r, "ds_old") and not acted(r, "ds"))
 
 # ── F13: going back only on proof of a cut-off watch of this ds ─────
 # The take-back ran on any ds_old beside a ds that failed the watch, with
@@ -1553,10 +1571,55 @@ r = start("ds", sibling=True, sibling_source="/srv/other")
 checks["ds beside a ds_old on other data: nothing touched"] = (
     r["reached"] and not acted(r, "ds_old")
     and r["daemon"].c["ds_old"]["running"] is True)
+# Which mount is the data's. A real container has more than one: the
+# socket, and maybe a mount above the data directory or one whose path
+# is longer. The stand-in gave each container the data mount alone, so
+# picking it was never asked for.
+def with_mounts(sibling_source, tmpfs=False):
+    def cs(data):
+        more = [
+            # Longer than the data directory's path, and not above it.
+            {"Type": "bind", "Source": "/srv/shared/registry-credentials",
+             "Destination": data + "-registry-credentials"},
+            # Above the data directory, listed after it.
+            {"Type": "bind", "Source": "/srv/shared/tmp",
+             "Destination": os.path.dirname(data)}]
+        out = containers("ds", sibling=True, data=data,
+                         sibling_source=sibling_source)
+        for c in out.values():
+            c["mounts"] = [] if tmpfs else more
+            c["tmpfs"] = tmpfs
+        return out
+    return cs
+
+
+r = start("ds", cs=with_mounts("/srv/other-data"))
+checks["ds beside a ds_old on other data, both with the socket, a mount "
+       "above the data directory and one with a longer path: the data "
+       "mount is the one compared, nothing touched"] = (
+    r["error"] is None and r["reached"] and not acted(r, "ds_old")
+    and r["daemon"].c["ds_old"]["running"] is True)
+r = start("ds", cs=with_mounts(SOURCE))
+checks["…other way: the same mounts and the same data: ds_old is "
+       "stopped"] = (
+    r["error"] is None and bool(r["daemon"].verbs("stop", "ds_old")))
+r = start("ds_old", cs=lambda data: {
+    k: dict(v, running=True) for k, v in with_mounts("/srv/other-data")(
+        data).items()})
+checks["…ds_old beside a ds on other data with those mounts does not "
+       "step down"] = (
+    r["error"] is None and r["reached"] and r["exit"] is None
+    and not acted(r, "ds_old") and not acted(r, "ds"))
+r = start("ds", cs=with_mounts(SOURCE, tmpfs=True))
+checks["a data directory on a mount with no source (tmpfs) is nobody's "
+       "shared data: nothing touched"] = (
+    r["error"] is None and r["reached"] and not acted(r, "ds_old")
+    and r["daemon"].c["ds_old"]["running"] is True)
 r = start("ds", sibling=True, silent=True)
 checks["ds with a daemon that does not answer: normal start, one log line"] = (
     r["reached"] and r["exit"] is None
-    and sum("Single-instance check" in ln for ln in r["out"].splitlines()) == 1)
+    and sum("Single-instance check" in ln and "gave up asking" not in ln
+            for ln in r["out"].splitlines()) == 1)
 
 # ── what the start of ds says ──────────────────────────────────────
 EN = get_translator("en")

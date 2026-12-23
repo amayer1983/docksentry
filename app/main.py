@@ -705,6 +705,16 @@ def main():
                 selfupdate.mark_rolled_back(
                     config.history_file, rolled_back, container=self_name,
                     old=_NEW_VERSION, own_id=self_id)
+            elif not self_id and selfupdate.prep_line(_log_seen)[0]:
+                # The daemon did not say who I am at this start. The
+                # helper's log does: its first line names the container
+                # it took the version back to, and the row carries that
+                # id. Left open, the next start read the row as a swap
+                # that never took place, and said so.
+                selfupdate.mark_rolled_back(
+                    config.history_file, rolled_back, container="",
+                    old=_NEW_VERSION,
+                    own_id=selfupdate.prep_line(_log_seen)[0])
         elif (pair.get("rolled_back") or pair.get("take_back_refused")
               or (pair.get("unknown") and not pair.get("cut_short"))):
             pass
@@ -715,12 +725,21 @@ def main():
                 config.history_file, _NEW_VERSION, self_name, self_id,
                 lambda: selfupdate.helper_running(_helper_base),
                 _log_seen, undone=bool(pair.get("half_swap")
-                                       or pair.get("cut_short")))
+                                       or pair.get("cut_short")),
+                as_old=bool(self_name) and self_name != _helper_base)
             if row_outcome == "filled":
                 print(f"History: patched selfupdate entry with new version v{_NEW_VERSION}")
             elif row_outcome == "not_happened":
                 print("History: the self-update did not happen — the row "
                       "carries my own container id and no helper runs")
+            elif row_outcome == "rolled_back":
+                print("History: the self-update row carries my own id and "
+                      "the helper's log shows the new container was made "
+                      "— marked rolled back, not 'did not happen'")
+            elif row_outcome == "beside":
+                print("History: the self-update row carries my own id, but "
+                      "I run as the renamed old container — the swap went "
+                      "further than 'did not happen'; left as it is")
             elif row_outcome == "open":
                 print("History: the self-update row carries my own id and "
                       "the helper may still be at work — left as it is")
@@ -1164,6 +1183,18 @@ def main():
     # While the helper still watches this very start (F8) the log stays:
     # what it decides goes in there, for the start that comes after.
     _said_failure = False
+
+    def _helper_now():
+        """Whether the helper runs, for `take_helper_log`. The pair
+        check asked a moment ago; where it heard that the helper runs
+        (`helper_runs`) and this question gets no answer, or none can be
+        asked because the daemon did not say who I am, it still runs:
+        the log of a swap that has not begun went on such a look, with
+        the helper about to write the whole swap into it."""
+        runs = selfupdate.helper_running(_helper_base)
+        if runs is None and pair.get("helper_runs"):
+            return True
+        return runs
     try:
         # Not while the log is the proof of a cut-off watch nobody has
         # settled: after a take-back the daemon would not finish (the
@@ -1186,8 +1217,7 @@ def main():
                      or pair.get("settling") else
                      selfupdate.take_helper_log(
                          config.selfupdate_helper_log,
-                         helper=lambda: selfupdate.helper_running(
-                             _helper_base)))
+                         helper=_helper_now))
         if _hcontent:
             if "rolling back" in _hcontent:
                 _tail = _hcontent.strip()[-900:]
@@ -1232,11 +1262,19 @@ def main():
             # The helper's own arguments (alias, fixed address, links)
             # where its log has them; else the bare command.
             _args = selfupdate.network_commands(_log_seen)
+            _cmds = {_net: (f"{_cli} {_args[_net]}" if _net in _args
+                            else f"{_cli} network connect {_net} {_target}")
+                     for _net, _why in _missing}
+            # In the log too, with the command: it is said once, and
+            # where no channel takes it (the Web UI alone, or the missing
+            # network is the way out) the log is all there is.
+            for _net, _why in _missing:
+                print(f"Self-update: the new container is not in the "
+                      f"network {_net} ({(_why or '?')[:200]}). Add it "
+                      f"with: {_cmds[_net]}")
             boot_announce("\n".join(
                 t("selfupdate_network_missing", network=_net,
-                  error=(_why or "?")[:200],
-                  command=(f"{_cli} {_args[_net]}" if _net in _args
-                           else f"{_cli} network connect {_net} {_target}"))
+                  error=(_why or "?")[:200], command=_cmds[_net])
                 for _net, _why in _missing), reply=True)
     except Exception as e:                                  # noqa: BLE001
         print(f"Could not report the missing networks (non-fatal): {e}")

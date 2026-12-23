@@ -699,6 +699,12 @@ checks["…other way: a marker another container wrote (the version before "
 _r1, _left, _r2 = restarted_before_swap(by=None)
 checks["…other way: a marker that names nobody (an older version wrote "
        "it) is read as before"] = _r1["error"] is None and not _left
+_r1, _left, _r2 = restarted_before_swap(
+    log=K.log.split(selfupdate.HELPER_WATCH_LINE)[0])
+checks["…the same a moment later, the helper's prep line in its log and "
+       "nothing after it: the marker still waits for the new version"] = (
+    _r1["error"] is None and _left and signal_line(_r1)
+    and _r2["error"] is None and not signal_line(_r2))
 # The marker as the real `swap` writes it, read right after the write:
 # this swap's helper is refused (`_script`), and the marker is taken
 # back with it.
@@ -755,7 +761,7 @@ def helper_goes_on(before):
 
 
 def restart_in_sleep(then=None, log="", helper=HELPER, refuse=(),
-                     policy=US):
+                     policy=US, **kw):
     """The old version restarted from outside while the helper still
     sleeps (`log`: what its log holds at that moment). `then`: "new",
     the new version's first start in the watch, its pair thread held;
@@ -771,7 +777,7 @@ def restart_in_sleep(then=None, log="", helper=HELPER, refuse=(),
             _cs["ds_updater"] = helper
         r1 = start("ds", full=True, dir=data, cs=lay(**_cs), refuse=refuse,
                    prep=[swap_marker(), stop_marker, log_text(log),
-                         version_file(V)])
+                         version_file(V)], **kw)
         left = os.path.exists(os.path.join(data, LOG))
         r2 = None
         if then == "new":
@@ -852,6 +858,31 @@ _r1, _left, _r2, _ver = restart_in_sleep(refuse={"inspect:ds_updater"})
 checks["…the daemon does not say whether the helper runs: the empty log "
        "stays too, the next start asks again"] = (
     _r1["error"] is None and _left)
+# The prep-line log and one question without an answer, whichever it is.
+# The start asks the daemon about the helper several times (the pair
+# check, the rollback note, the marker, the history row, the log itself)
+# and about itself three times. The log went where the pair check's look
+# was answered and the one in front of the unlink was not.
+_base = restart_in_sleep(log=PREP_ONLY)[0]["daemon"].asked_of
+_gone = []
+for _ref, _n in sorted(_base.items()):
+    for _k in range(1, _n + 1):
+        _r1, _left, _r2, _ver = restart_in_sleep(
+            log=PREP_ONLY, dark_nth={_ref: {_k}})
+        if _r1["error"] is not None or not _left:
+            _gone.append((_ref[:12], _k, _r1["error"]))
+if _gone:
+    print(f"      → the log went with no answer to: {_gone}")
+checks["…the prep-line log stays whichever single question of that start "
+       "gets no answer: about the helper (the pair check heard that it "
+       "runs), or about my own container"] = (
+    _base.get("ds_updater", 0) >= 2 and len(_base) >= 2 and not _gone)
+_r1, _left, _r2, _ver = restart_in_sleep(
+    log=PREP_ONLY, helper=None,
+    dark_nth={"ds_updater": set(range(2, 9))})
+checks["…other way: the pair check heard that no helper runs, later "
+       "questions get no answer: the swap was cut off, that log goes"] = (
+    _r1["error"] is None and not _left)
 _r1, _left, _r2, _ver = restart_in_sleep(helper=None)
 checks["…other way: no helper runs (it died in its sleep, nobody writes "
        "that log): the empty log goes at that start, as before"] = (
@@ -1091,6 +1122,44 @@ for _cut in (False, True):
         _up is False and _why == RESTARTED_OUTSIDE)
 _up, _why = stay_rows((0, 0, 0), (9, 1, 9))
 checks["…a death is still 'restarted'"] = _up is False and _why == "restarted"
+
+
+# The one death a cut-off watch forgives, seen while it is down: a look
+# that finds the container stopped with the count risen and not
+# `restarting`. The branch in `stays_up` is written for what Podman shows
+# in a loop (one `stopped`, never `restarting`); nothing drove it.
+def stay_states(*rows, **kw):
+    """`rows`: (from second, status, RestartCount, started second)."""
+    t = [0.0]
+
+    def run(args, timeout=None, **_):
+        row = [x for x in rows if x[0] <= t[0]][-1]
+        return CP(0, f"{row[1]} {row[2]} 2026-12-03T09:00:{row[3]:06.3f}Z "
+                     f"none\n")
+    return selfupdate.stays_up(run, "ds", clock=lambda: t[0],
+                               sleep=lambda s: t.__setitem__(0, t[0] + s),
+                               **kw)
+
+
+_DOWN_ONCE = ((0, "running", 0, 0), (4, "exited", 1, 0),
+              (6, "running", 1, 5))
+_up, _why = stay_states(*_DOWN_ONCE, cut_off=True,
+                        come_up=selfupdate.COME_UP_SECONDS)
+checks["stays_up with the proof: one death, seen while the container is "
+       "down (count 1, not `restarting`), is forgiven: it comes up again "
+       "and stays"] = _up is True and _why == ""
+_up, _why = stay_states(*_DOWN_ONCE)
+checks["…other way: without the proof the same look is `exited`"] = (
+    _up is False and _why == "exited")
+_up, _why = stay_states((0, "running", 0, 0), (4, "exited", 2, 0),
+                        (6, "running", 2, 5), cut_off=True,
+                        come_up=selfupdate.COME_UP_SECONDS)
+checks["…other way: down with a count of 2 is two deaths: `restarted`"] = (
+    _up is False and _why == "restarted")
+_up, _why = stay_states((0, "running", 0, 0), (4, "exited", 1, 0),
+                        cut_off=True, come_up=selfupdate.COME_UP_SECONDS)
+checks["…other way: down after that one death and not back within the "
+       "come-up time: `exited`"] = _up is False and _why == "exited"
 for lang in sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
                    if f.endswith(".json")):
     dd = json.load(open(os.path.join(APP, "lang", f"{lang}.json"),
@@ -1149,6 +1218,84 @@ _reached, _rc = early_term()
 checks["a SIGTERM while the start waits for its first daemon answer ends "
        "it with code 0 (a handler is there from the first line)"] = (
     _reached and _rc == 0)
+
+
+# …and once the start is through, a SIGTERM is the shutdown handler's:
+# it writes the exit marker the next start reads, sets what the
+# self-update asks about a stop (`selfupdate.stopping`), and ends the
+# services in order. The early handler above made the loss of that
+# registration silent: the process still ends with code 0.
+def late_term():
+    """main.py in a process of its own (no docker on the path, ntfy as
+    its only channel), a SIGTERM once it says it has started. `(reached,
+    return code, what it printed, the exit marker)`."""
+    import shutil
+    import threading
+    tmp = tempfile.mkdtemp(prefix="wwb-term-")
+    fbin = os.path.join(tmp, "bin")
+    data = os.path.join(tmp, "data")
+    os.makedirs(fbin)
+    os.makedirs(data)
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("BOT_TOKEN", "CHAT_ID", "WEB_UI", "DISCORD",
+                                "WEBHOOK", "SMTP", "NTFY", "GOTIFY",
+                                "MATRIX", "APPRISE", "CHANNEL_",
+                                "DOCKER_HOST"))}
+    env.update(PATH=fbin, DATA_DIR=data, HOME=data, PYTHONUNBUFFERED="1",
+               PYTHONDONTWRITEBYTECODE="1",
+               NTFY_URL="https://ntfy.invalid/t")
+    p = subprocess.Popen([sys.executable, os.path.join(APP, "main.py")],
+                         env=env, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+    seen = []
+
+    def _read():
+        for raw in p.stdout:
+            seen.append(raw.decode("utf-8", "replace"))
+    reader = threading.Thread(target=_read, daemon=True)
+    reader.start()
+    try:
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 40 and p.poll() is None:
+            if any("Docksentry started" in x for x in seen):
+                break
+            time.sleep(0.1)
+        reached = any("Docksentry started" in x for x in seen)
+        time.sleep(0.5)
+        p.send_signal(signal.SIGTERM)
+        try:
+            rc = p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            rc = None
+        reader.join(5)
+        try:
+            with open(os.path.join(data, "last_exit.json"),
+                      encoding="utf-8") as f:
+                marker = json.load(f)
+        except (OSError, ValueError):
+            marker = None
+        return reached, rc, "".join(seen), marker
+    finally:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+_reached, _rc, _out, _marker = late_term()
+if not _reached:
+    print(f"      → the start did not get to 'Docksentry started': "
+          f"{_out[-300:]!r}")
+checks["a SIGTERM after the start is through goes to the shutdown "
+       "handler: it leaves the exit marker of a finished stop"] = (
+    _reached and isinstance(_marker, dict)
+    and _marker.get("reason") == "signal"
+    and _marker.get("signal") == "SIGTERM" and _marker.get("done") is True)
+checks["…and the services are shut down in order before the process "
+       "ends"] = (
+    _reached and _rc is not None and "Shutdown complete." in _out)
 
 
 # ── a remove that answered "failed" and went through ─────────────────
@@ -1249,6 +1396,438 @@ for lang in sorted(f[:-5] for f in os.listdir(os.path.join(APP, "lang"))
     s = dd.get("selfupdate_helper_unsettled", "")
     checks[f"{lang}: the not-settled sentence counts seconds"] = (
         "{seconds}" in s and "{minutes}" not in s)
+
+
+# ── the pair thread stops <n>_old: no word about my previous run ─────
+# The thread looks at the pair long after my start read the exit marker
+# away. A missing marker says nothing about my previous run there, and
+# the log line claimed it had ended without a clean stop.
+def thread_stops_old():
+    """`ds` starts with its exit marker there, `ds_old` beside it, the
+    helper watching; then the helper is gone, its log says kept, and the
+    held pair thread runs."""
+    import contextlib
+    import io
+    import shutil
+    held = []
+    real = single_instance.SPAWN
+    data = tempfile.mkdtemp(prefix="wwb-")
+    try:
+        single_instance.SPAWN = held.append
+        r = start("ds", full=True, dir=data,
+                  cs=lay(ds=(NEW_ID, True, US),
+                         ds_old=(OLD_ID, True, "always"),
+                         ds_updater=HELPER),
+                  prep=[log_text(K.log), version_file("0.0.1", marker=True)])
+        d = r["daemon"]
+        d.c.pop("ds_updater", None)
+        with open(os.path.join(data, LOG), "a", encoding="utf-8") as f:
+            f.write(selfupdate.HELPER_KEPT_LINE + "\n")
+        before = len(d.calls)
+        buf = io.StringIO()
+        single_instance.SPAWN = lambda fn: fn()
+        for fn in held:
+            try:
+                with contextlib.redirect_stdout(buf):
+                    fn()
+            except Exception as e:                          # noqa: BLE001
+                print(f"      → the held thread: {type(e).__name__}: {e}")
+        after = d.calls[before:]
+        stop = [i for i, a in enumerate(after) if a[:1] == ["stop"]]
+        return r, d, buf.getvalue(), (
+            after[stop[0] + 1:] if stop else None), len(held)
+    finally:
+        single_instance.SPAWN = real
+        shutil.rmtree(data, ignore_errors=True)
+
+
+_r, _d, _out, _after_stop, _held = thread_stops_old()
+checks["pair thread: <n>_old still runs when the helper is gone: the "
+       "thread stops it"] = (
+    _r["error"] is None and _held == 1 and _after_stop is not None
+    and _d.verbs("stop", "ds_old") and not _d.c["ds_old"]["running"])
+checks["…and its log says nothing about my previous run: the exit marker "
+       "went at my start, long before"] = (
+    _after_stop is not None and "no exit marker" not in _out
+    and "without a clean stop" not in _out)
+checks["…nor asks the daemon how <n>_old ended"] = (
+    _after_stop is not None
+    and not [a for a in _after_stop
+             if a[:1] == ["inspect"] and "--format" not in a
+             and a[-1] == "ds_old"])
+
+
+# ── <n>_old at a boot: the helper question, on the daemon's word ─────
+def open_row(cid=OLD_ID):
+    """The history row as `selfupdate.save_history` writes it."""
+    def prep(data):
+        with open(os.path.join(data, "update_history.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump([{"timestamp": "2026-12-22 10:00:00",
+                        "container": "ds",
+                        "image": "ghcr.io/x/docksentry:latest",
+                        "success": True, "container_id": cid,
+                        "detail": f"🗓️ a → b (selfupdate v{V} → ?)"}], f)
+    return prep
+
+
+NOT_HAPPENED = EN("selfupdate_not_happened_start", version=V)
+
+
+def last_row(r):
+    return (r["history"] or [{}])[-1]
+
+
+def boot_as_old(ds, **kw):
+    return start("ds_old", full=True,
+                 cs=lay(ds=ds, ds_old=(OLD_ID, True, "always")),
+                 prep=[log_text(K.log), open_row()], **kw)
+
+
+r = boot_as_old((NEW_ID, False, US), dark_nth={"ds_updater": {1}})
+_d = r["daemon"]
+checks["a reboot in the watch, <n> not up at <n>_old's first look, and the "
+       "first question about the helper gets no answer: asked again, no "
+       "helper runs, and <n>_old takes the version back"] = (
+    r["error"] is None and "ds" in _d.c and _d.c["ds"]["Id"] == OLD_ID
+    and "ds_old" not in _d.c and len(helper_asks(r)) >= 2)
+checks["…it says the take-back, never 'the swap never took place'"] = (
+    any(EN("pair_rolled_back", name="ds", new="v9.9.9", old=f"v{V}")[:60]
+        in m for m in r["told"])
+    and not any(NOT_HAPPENED[:40] in m for m in r["told"]))
+checks["…and the history row says rolled back, not 'did not happen'"] = (
+    last_row(r).get("success") is False
+    and str(last_row(r).get("detail", "")).endswith("rolled back"))
+r = boot_as_old((NEW_ID, False, US, {"up_after": 3}),
+                dark_nth={"ds_updater": {1}})
+checks["…the same with a <n> the daemon starts a moment later and that "
+       "stays up: watched, and <n>_old steps down"] = (
+    r["error"] is None and r["exit"] == 0
+    and r["daemon"].c["ds"]["Id"] == NEW_ID
+    and r["daemon"].c["ds_old"]["policy"] == "no"
+    and not r["daemon"].verbs("rm"))
+r = boot_as_old((NEW_ID, False, US), refuse={"inspect:ds_updater"})
+checks["…no answer about the helper at all: nothing touched, the helper's "
+       "log stays for the next start, and nothing is said or written "
+       "about a swap that did not happen"] = (
+    r["error"] is None and r["reached"]
+    and not [a for a in r["daemon"].calls
+             if a[0] in ("rm", "rename", "stop", "update", "start")]
+    and LOG in r["data"]
+    and not any(NOT_HAPPENED[:40] in m for m in r["told"])
+    and last_row(r).get("success") is True)
+r = start("ds_old", full=True,
+          cs=lay(ds=(NEW_ID, False, US), ds_old=(OLD_ID, True, "always"),
+                 ds_updater=HELPER),
+          prep=[log_text(K.log), open_row()])
+checks["…other way: the daemon says the helper runs and <n> is not up: its "
+       "rollback comes, <n>_old starts and touches nothing"] = (
+    r["error"] is None and r["reached"]
+    and not [a for a in r["daemon"].calls
+             if a[0] in ("rm", "rename", "stop", "update", "start")]
+    and last_row(r).get("success") is True
+    and not any(NOT_HAPPENED[:40] in m for m in r["told"]))
+
+
+# ── "did not happen" is not said by a renamed old container ──────────
+# The open row always carries the old container's id. Running as
+# `<n>_old` beside a `<n>` with the helper gone, that read as "the swap
+# never took place … updates can be started again", beside a `<n>` that
+# kept restarting.
+r = start("ds_old", full=True,
+          cs=lay(ds=(NEW_ID, True, US, {"looping": True}),
+                 ds_old=(OLD_ID, True, "always")),
+          prep=[open_row()])
+checks["<n>_old beside a <n> that keeps restarting, the helper's log gone: "
+       "nothing touched, and the start does not say the swap never took "
+       "place"] = (
+    r["error"] is None and r["reached"]
+    and not [a for a in r["daemon"].calls
+             if a[0] in ("rm", "rename", "stop", "update", "start")]
+    and not any(NOT_HAPPENED[:40] in m for m in r["told"]))
+checks["…and the history row is left as it is"] = (
+    last_row(r).get("success") is True
+    and str(last_row(r).get("detail", "")).endswith("→ ?)"))
+r = start("ds", full=True, cs=lay(ds=(OLD_ID, True, US)),
+          prep=[open_row()])
+checks["…other way: under my own name, my id in the row and no helper, no "
+       "log: the swap did not happen, said and written as before"] = (
+    r["error"] is None
+    and any(NOT_HAPPENED[:40] in m for m in r["told"])
+    and "did not happen" in str(last_row(r).get("detail", "")))
+
+
+# ── taken back by hand (the four commands of docs/updates.md) ────────
+# The watch was cut off, somebody removed `<n>`, renamed `<n>_old` back
+# and started it. The helper's log still names me as the old container
+# and the new one as made. The start said the self-update had been cut
+# off before the new version started, and the row read "did not happen".
+CUT_SHORT = EN("selfupdate_cut_short_start", version=V, name="ds")
+
+
+def by_hand(policy, log=None, **kw):
+    return start("ds", full=True, cs=lay(ds=(OLD_ID, True, policy)),
+                 prep=[log_text(K.log if log is None else log), open_row(),
+                       version_file("9.9.9")], **kw)
+
+
+for _pol in ("always", US):
+    r = by_hand(_pol)
+    checks[f"taken back by hand ({_pol}): the start does not say the "
+           f"self-update was cut off before the new version started"] = (
+        r["error"] is None
+        and not any(CUT_SHORT[:50] in m for m in r["told"])
+        and not any(NOT_HAPPENED[:40] in m for m in r["told"]))
+    checks[f"…({_pol}) the history row says rolled back, not 'did not "
+           f"happen'"] = (
+        last_row(r).get("success") is False
+        and str(last_row(r).get("detail", "")).endswith("rolled back")
+        and "did not happen" not in str(last_row(r).get("detail", "")))
+    checks[f"…({_pol}) my owner's policy is back and the helper's log is "
+           f"closed, so the next start says nothing about it either"] = (
+        r["daemon"].c["ds"]["policy"] == US and LOG not in r["data"])
+r = by_hand(US, log=PREP_ONLY)
+checks["…other way: a helper that died before it stopped me (its prep "
+       "line and nothing after it): cut off before the new version "
+       "started, said and written so"] = (
+    r["error"] is None and any(CUT_SHORT[:50] in m for m in r["told"])
+    and "did not happen" in str(last_row(r).get("detail", "")))
+r = by_hand(US, log=K.log.split(NEW_ID)[0])
+checks["…other way: a helper that died after its watch line, before the "
+       "new container was made: cut off before the new version started "
+       "too"] = (
+    r["error"] is None and any(CUT_SHORT[:50] in m for m in r["told"])
+    and "did not happen" in str(last_row(r).get("detail", "")))
+
+
+# ── the start the helper rolled back to, with no word on who I am ────
+def after_rollback(**kw):
+    def note(data):
+        with open(os.path.join(data, "selfupdate_rolled_back.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"version": "9.9.9", "image": "repo/ds:9.9.9",
+                       "image_id": "sha256:" + "ef" * 32,
+                       "reason": "exited"}, f)
+    return start("ds", full=True, cs=lay(ds=(OLD_ID, True, US)),
+                 prep=[note, log_text(_CRASH.log), open_row()], **kw)
+
+
+_CRASH = drive("crash", policy=US, own_id=OLD_ID, run_id=NEW_ID)
+_ctl = after_rollback()
+checks["the start the helper rolled back to marks the row rolled back "
+       "(control)"] = (
+    _ctl["error"] is None
+    and str(last_row(_ctl).get("detail", "")).endswith("rolled back"))
+_open = []
+for _ref, _n in sorted(_ctl["daemon"].asked_of.items()):
+    for _k in range(1, _n + 1):
+        r = after_rollback(dark_nth={_ref: {_k}})
+        if r["error"] is not None or not str(
+                last_row(r).get("detail", "")).endswith("rolled back"):
+            _open.append((_ref[:12], _k, r["error"],
+                          str(last_row(r).get("detail", ""))[-24:]))
+if _open:
+    print(f"      → the row was not marked with no answer to: {_open}")
+checks["…also where one question of that start gets no answer, whichever "
+       "it is: the helper's log names the container it went back to"] = (
+    len(_ctl["daemon"].asked_of) >= 1 and not _open)
+
+
+# ── a <n> the daemon could not start at the boot ─────────────────────
+# `<n>` and `<n>_old` have the same published ports, so a daemon start
+# brings up only one of them (measured, Docker 29.10.2, 23.12.2026: the
+# other stays exited with the reason in State.Error, RestartCount 0).
+# Where `<n>_old` got them, `<n>` not coming up says nothing about its
+# version: the image was left out and the sentence said it did not stay
+# up.
+PORT = ("failed to set up container networking: driver failed programming "
+        "external connectivity on endpoint ds (9f0a3b3c): Bind for "
+        "0.0.0.0:8080 failed: port is already allocated")
+_ins0 = Daemon._ins
+
+
+def _ins_with_error(name, c):
+    out = _ins0(name, c)
+    if c.get("error"):
+        out["State"]["Error"] = c["error"]
+    return out
+
+
+Daemon._ins = staticmethod(_ins_with_error)
+try:
+    r = boot_as_old((NEW_ID, False, US, {"error": PORT}))
+    _d = r["daemon"]
+    checks["a reboot in the watch, <n>_old got the published port and the "
+           "daemon could not start <n>: <n>_old takes the name back"] = (
+        r["error"] is None and "ds" in _d.c and _d.c["ds"]["Id"] == OLD_ID
+        and "ds_old" not in _d.c)
+    checks["…that image is not left out of the automatic self-update: "
+           "nobody saw it fail"] = r["refused"] is None
+    checks["…and the sentence shows the daemon's own words for it"] = any(
+        "port is already allocated" in m for m in r["told"])
+    checks["…without the line about the image being left out"] = not any(
+        EN("selfupdate_not_alive_skip")[:40] in m for m in r["told"])
+    r = boot_as_old((NEW_ID, False, US))
+    checks["…other way: a <n> that is not up and no word from the daemon "
+           "why: taken back and left out, as before"] = (
+        r["error"] is None and r["daemon"].c["ds"]["Id"] == OLD_ID
+        and bool(r["refused"]))
+    r = boot_as_old((NEW_ID, False, US, {"error": PORT, "restarts": 2}))
+    checks["…other way: a <n> that was up in this daemon life and died "
+           "(RestartCount above 0): an old error does not excuse it"] = (
+        r["error"] is None and r["daemon"].c["ds"]["Id"] == OLD_ID
+        and bool(r["refused"]))
+finally:
+    Daemon._ins = staticmethod(_ins0)
+
+
+# ── no answer about my own container at the start ────────────────────
+# Both come up after a reboot in the watch, and the daemon is still busy
+# when the start asks who it is. Nothing looked at the pair again in
+# that process: `<n>` and `<n>_old` ran on side by side.
+def silent_boot(me, n, helper_log=True):
+    """A start of `me` with both up; the daemon gives no answer to the
+    first `n` calls. The pair thread is held and run afterwards."""
+    import contextlib
+    import io
+    import shutil
+    held = []
+    real = single_instance.SPAWN
+    data = tempfile.mkdtemp(prefix="wwb-")
+    count = {"n": 0}
+    real_run = Daemon._run
+
+    def _run(self, args, *, timeout=None, **kw):
+        count["n"] += 1
+        if count["n"] <= n:
+            self.calls.append(list(args))
+            raise subprocess.TimeoutExpired(args, timeout or 10)
+        return real_run(self, args, timeout=timeout, **kw)
+    Daemon._run = _run
+    try:
+        single_instance.SPAWN = held.append
+        r = start(me, full=True, dir=data,
+                  cs=lay(ds=(NEW_ID, True, US),
+                         ds_old=(OLD_ID, True, "always")),
+                  prep=([log_text(K.log)] if helper_log else [])
+                  + [version_file(V, marker=True)])
+        buf = io.StringIO()
+        single_instance.SPAWN = lambda fn: fn()
+        # The thread asks who I am as the start did: by the hostname the
+        # start had (the harness takes it back after `main`).
+        _host = os.environ.get("HOSTNAME")
+        os.environ["HOSTNAME"] = r["daemon"].c[me]["Id"][:12]
+        _cb = go["container_backend"]
+        _backend = _cb._default_backend
+        _cb._default_backend = r["daemon"]
+        try:
+            for fn in held:
+                try:
+                    with contextlib.redirect_stdout(buf):
+                        fn()
+                except Exception as e:                      # noqa: BLE001
+                    print(f"      → the held thread: "
+                          f"{type(e).__name__}: {e}")
+        finally:
+            _cb._default_backend = _backend
+            if _host is None:
+                os.environ.pop("HOSTNAME", None)
+            else:
+                os.environ["HOSTNAME"] = _host
+        return r, len(held), buf.getvalue()
+    finally:
+        Daemon._run = real_run
+        single_instance.SPAWN = real
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def dark_calls_to_self(me):
+    """How many daemon calls the start of `me` makes before the pair
+    check has its answer about its own container."""
+    r, _, _ = silent_boot(me, 0)
+    for i, a in enumerate(r["daemon"].calls):
+        if a[:1] == ["inspect"] and "--format" not in a:
+            return i + 1
+    return 0
+
+
+_n = dark_calls_to_self("ds")
+r, _held, _out = silent_boot("ds", _n)
+_d = r["daemon"]
+checks["a boot with both up and no answer about my own container: the "
+       "start goes on, nothing touched"] = (
+    _n >= 1 and r["error"] is None and r["reached"]
+    and "no answer about my own container" in r["out"])
+checks["…and one thread asks again; with an answer it stops <n>_old "
+       "beside me"] = (
+    _held == 1 and bool(_d.verbs("stop", "ds_old"))
+    and not _d.c["ds_old"]["running"] and _d.c["ds"]["running"])
+checks["…never removed: <n>_old is the only copy of the version before"] = (
+    "ds_old" in _d.c and not _d.verbs("rm"))
+r, _held, _out = silent_boot("ds_old", dark_calls_to_self("ds_old"))
+_d = r["daemon"]
+checks["…the same start as <n>_old: it asks again too, and does nothing "
+       "from the thread: stepping down belongs to a start"] = (
+    r["error"] is None and r["reached"] and _held == 1
+    and not [a for a in _d.calls
+             if a[0] in ("rm", "rename", "stop", "update", "start")]
+    and "nothing done from here" in _out)
+
+
+# ── two branches nothing held ────────────────────────────────────────
+# A swap known undone leaves the open row of another container alone.
+def settled_undone(cid):
+    d = tempfile.mkdtemp(prefix="wwb-")
+    try:
+        open_row(cid)(d)
+        path = os.path.join(d, "update_history.json")
+        out = selfupdate.settle_history_row(
+            path, V, "ds", OLD_ID, lambda: False, "", undone=True)
+        with open(path, encoding="utf-8") as f:
+            return out, json.load(f)[-1]
+    finally:
+        import shutil
+        shutil.rmtree(d, ignore_errors=True)
+
+
+_out, _row = settled_undone("12" * 32)
+checks["a swap known undone: the open row of another container is left "
+       "as it is"] = (
+    _out == "" and _row["success"] is True
+    and _row["detail"].endswith("→ ?)"))
+_out, _row = settled_undone(OLD_ID)
+checks["…other way: my own row is marked 'did not happen'"] = (
+    _out == "not_happened" and _row["success"] is False)
+
+
+# "Did not happen" and its sisters reach whoever asked in private.
+def say_everywhere(reply_to):
+    told, private = [], []
+    ctx = types.SimpleNamespace(
+        t=EN, _swap_in_flight=True,
+        tell=lambda text, skip=(): told.append((text, tuple(skip))),
+        send_message=lambda text, **k: private.append(text))
+    real = selfupdate._being_stopped
+    selfupdate._being_stopped = lambda: False
+    try:
+        selfupdate._not_confirmed(ctx, 30, reply_to)
+    finally:
+        selfupdate._being_stopped = real
+    return told, private
+
+
+from notifier import DISCORD_CHANNELS  # noqa: E402
+_told, _private = say_everywhere({"discord_user": "42"})
+_text = EN("selfupdate_not_confirmed", seconds="30")
+checks["'not confirmed' after a private request: the asker hears it"] = (
+    _private == [_text])
+checks["…and the Discord channels are left out of the announcement"] = (
+    len(_told) == 1 and _told[0][0] == _text
+    and set(_told[0][1]) == set(DISCORD_CHANNELS))
+_told, _private = say_everywhere(None)
+checks["…other way: nobody asked in private: every channel, and no "
+       "private copy"] = (
+    _private == [] and len(_told) == 1 and _told[0][1] == ())
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

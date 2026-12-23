@@ -1417,7 +1417,8 @@ _FILLED_ROW = re.compile(r"\(selfupdate (v\S+) → (v\S+)\)$")
 
 
 def settle_history_row(path, version, own_name="", own_id="",
-                       helper_runs=None, log_text="", undone=False):
+                       helper_runs=None, log_text="", undone=False,
+                       as_old=False):
     """What a start does with the history row the self-update wrote as
     `→ ?` (`save_history`), now that the new process knows its version.
     One of:
@@ -1437,7 +1438,19 @@ def settle_history_row(path, version, own_name="", own_id="",
     - `"open"`: the row carries my id but the helper still runs, or the
       daemon gave no answer about it (`helper_runs()` is not False): the
       swap may be about to happen, and the row stays as it is.
+    - `"beside"`: the row carries my id, no helper runs, and I run under
+      the name `<n>_old` (`as_old`) without the caller knowing the swap
+      undone: the helper did rename me, so the swap went further than
+      "did not happen", and how it ended is not mine to say from here.
+      The row stays as it is. It was marked "did not happen", and the
+      start said so, beside a `<n>` that kept restarting.
     - `""`: no such row.
+
+    A row with my id, no helper, and a log in which the helper had made
+    the new container (`_log_new_id`, an id that is not mine) with no
+    verdict after it: the swap did happen, and I run again. Somebody
+    took the old container back by hand (docs/updates.md). The row is
+    `"rolled_back"`, not "did not happen".
 
     `undone`: the caller knows the swap did not complete (C7: I am the
     old container and the helper that swapped me is gone, or the new one
@@ -1526,7 +1539,11 @@ def settle_history_row(path, version, own_name="", own_id="",
                 # says what it did, and it is gone. Not known that the
                 # swap did not happen; the row stays as it is.
                 return "open"
-            outcome = "not_happened"
+            if as_old:
+                return "beside"
+            made = _log_new_id(log_text)
+            outcome = ("rolled_back" if made and not _same_id(made, own_id)
+                       else "not_happened")
         if outcome == "not_happened":
             _mark_not_happened(row)
         elif outcome == "rolled_back":
@@ -1684,6 +1701,14 @@ RESTARTED_OUTSIDE = "restarted_outside"
 #: even with `always`; Podman's boot unit does when its policy is `always`
 #: (both measured for the beta.3 plan).
 NOT_STARTED = "not_started"
+
+#: The first word of the reason where the daemon itself could not start
+#: the new container after a cut-off watch (`single_instance.
+#: _start_error`), followed by `: <the daemon's words>`. Not a verdict:
+#: the helper's own start of it had gone through, so the image starts;
+#: what kept it down is the host (a published port the old container
+#: holds, measured on Docker 29.10.2). Nothing refuses the image.
+START_REFUSED = "start_refused"
 
 
 def remember_refused(config, note):
@@ -2661,7 +2686,9 @@ def take_helper_log(path, wait_for_helper=True, helper=None):
     (`helper_running`: True, False, None for no answer). It is asked
     only about a log of a swap that has not begun (`helper_not_begun`),
     and while the daemon says the helper runs that log stays too; an
-    empty one also where the daemon gives no answer.
+    empty one also where the daemon gives no answer. A log with the prep
+    line and no answer goes here; the start's `helper` counts the pair
+    check's own look for that case (main.py, `_helper_now`).
     Somebody restarted the old version from outside in the helper's
     first seconds; its start took the still empty log for one nobody
     writes, removed it, and the helper wrote the whole swap and its

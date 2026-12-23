@@ -388,9 +388,6 @@ checks["web, telegram off, queued: the run after the hand-over is in the "
     say("selfupdate_dequeued") in _log_q
     and say("selfupdate_checking") in _log_q
     and say("selfupdate_up_to_date") in _log_q)
-_main_src = open(os.path.join(APP, "main.py"), encoding="utf-8").read()
-checks["main.py: the shared self-update context prints where Telegram is off"] = (
-    "su_ctx.mirror_to_log = lambda: not channels.telegram_answers(bot)" in _main_src)
 newer()
 
 # Web, Telegram off: every answer is in the log, and reached the channels
@@ -547,6 +544,67 @@ checks["sixteen languages carry the three new texts with their "
        "placeholders"] = len(_langs) == 16 and all(
     all(p in d.get(k, "") for p in ph) for d in _langs.values()
     for k, ph in _need.items())
+
+
+# ── main.py's own wiring of the log copy ─────────────────────────────
+# The doors above set `mirror_to_log` themselves. What main.py puts on
+# the one shared context was held by a search for the line in its
+# source, and a line that is commented out still matches. Driven now:
+# the real `main.main()` (daemon and front ends stood in, the definitions
+# of test_selfupdate_one_instance.py), then the context it built answers.
+def wired_context():
+    """`(what the log gets with Telegram off, …with Telegram on, error)`
+    for one answer through the context main.py built."""
+    P = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     "test_selfupdate_one_instance.py")
+    src = open(P, encoding="utf-8").read().split(
+        "# ── I am ds_old, ds runs: I step down")[0]
+    g = {"__name__": "one_instance_defs", "__file__": P}
+    with contextlib.redirect_stdout(io.StringIO()):
+        exec(compile(src, P, "exec"), g)
+    made = []
+    real = selfupdate.Context
+
+    class Recorded(real):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            made.append(self)
+    selfupdate.Context = Recorded
+    try:
+        r = g["start"]("ds", full=True)
+    finally:
+        selfupdate.Context = real
+    if r["error"] or len(made) != 1:
+        return None, None, r["error"] or f"{len(made)} contexts"
+    ctx = made[0]
+
+    def said():
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ctx.send_message("an answer of the self-update")
+            ctx.tell("an event of the self-update")
+        return buf.getvalue()
+    off = said()
+    # The bot main.py asks about, switched on.
+    bots = [c.cell_contents for c in (getattr(
+        ctx.mirror_to_log, "__closure__", None) or ())
+        if isinstance(c.cell_contents, g["Bot"])]
+    for b in bots:
+        b.enabled = True
+        b.config = types.SimpleNamespace(channel_telegram_enabled=True)
+    on = said() if bots else None
+    return off, on, None
+
+
+_off, _on, _err = wired_context()
+if _err:
+    print(f"      → the start for main.py's wiring: {_err}")
+checks["main.py: the context it builds prints every answer and event "
+       "where Telegram is off"] = (
+    _err is None and "an answer of the self-update" in (_off or "")
+    and "an event of the self-update" in (_off or ""))
+checks["main.py: …and not where Telegram takes them"] = (
+    _err is None and _on == "")
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
