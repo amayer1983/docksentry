@@ -5250,7 +5250,9 @@ class UpdateChecker:
 
     def _endpoint_carrier(self, name):
         """The inspect of `name` when it carries this checker's connection
-        to its host (`endpoint_guard`), else None.
+        to its host (`endpoint_guard`), or when I run in its network
+        (`_own_network_owner`), else None. The second is asked on every
+        kind of endpoint: who I am, and once per host my network mode.
 
         A lookup that fails reads as None: a refused or unreachable host
         fails the update at its first call all the same, before anything

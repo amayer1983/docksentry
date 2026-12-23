@@ -196,6 +196,39 @@ checks["I open: running as ds_old with the helper of ds still running: "
        "the row stays open"] = (
     hrow(r)["success"] is True and hrow(r)["detail"].endswith("→ ?)")
     and not sentences(r))
+# Since a renamed old container leaves such a row alone in any case, the
+# row no longer shows which helper was asked. The log does: with the
+# helper of `ds` at work the row is the helper's, and the start has
+# nothing to say about a swap that "went further".
+BESIDE = "I run as the renamed old container"
+checks["I open: …and the log says nothing about the row: it is the "
+       "helper's while that one works (asked by the name the self-update "
+       "was for)"] = BESIDE not in r["out"]
+r = run("I beside", [sig, ver(V), hist(row(V, "?", OLD_ID))], me="ds_old",
+        sibling=True, sibling_looping=True)
+checks["I beside: …other way: as ds_old beside a ds, no helper: the row "
+       "is left and the log says why"] = (
+    r["error"] is None and hrow(r)["success"] is True
+    and hrow(r)["detail"].endswith("→ ?)") and BESIDE in r["out"]
+    and not hear(r, NOT_HAPPENED))
+
+# The pair check did not get an answer about the helper: nothing is known
+# about the swap, and the row is left to the start that gets one. A
+# second question a moment later would be answered here ("no helper"),
+# and the row would read "did not happen" on it.
+PREP = f"{selfupdate.HELPER_PREP_LINE} {NEW_ID} unless-stopped\n"
+r = run("P", [w(LOG, PREP), sig, ver(V), hist(row(V, "?", NEW_ID))],
+        dark_nth={"ds_updater": {1}})
+checks["P: the pair check got no answer about the helper: the row is left "
+       "open, not settled on a second question"] = (
+    r["error"] is None and hrow(r)["success"] is True
+    and hrow(r)["detail"].endswith("→ ?)"))
+checks["P: …and nothing says the swap never took place"] = (
+    not hear(r, NOT_HAPPENED))
+r = run("P2", [w(LOG, PREP), sig, ver(V), hist(row(V, "?", NEW_ID))])
+checks["P2: …other way: every question answered, no helper: the swap was "
+       "cut off, the row says it did not happen"] = (
+    hrow(r)["success"] is False and "did not happen" in hrow(r)["detail"])
 
 # The pair's take-back is the one that speaks and marks; this does not.
 r = run("T", [cut_log(), sig, ver(V), hist(row(V, "?", OLD_ID))],
@@ -426,6 +459,11 @@ checks["V1: a verdict log without a note: the row says rolled back, not "
     and "did not happen" not in hrow(r)["detail"])
 checks["V1: …and no sentence says the swap never took place"] = (
     not hear(r, NOT_HAPPENED))
+r = run("V1b", [w(LOG, VERDICT), ver(V), hist(row(V, "?"))])
+checks["V1b: …the same for a row from before the rows had an id: rolled "
+       "back, not filled in as a success"] = (
+    r["error"] is None and hrow(r)["success"] is False
+    and hrow(r)["detail"].endswith("— rolled back"))
 r = run("V2", [ver(V), hist(row(V, "?", NEW_ID) | {"helper_log": False})])
 checks["V2: a helper that had no data mount (no log at all): the row is not "
        "turned into 'did not happen'"] = (
