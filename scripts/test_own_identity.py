@@ -854,6 +854,71 @@ def main():
     checks["a clear 'no such container' is not asked again"] = (
         len(d.calls) == n1)
 
+    # 15. Only a clear "no such container" / "no such object" is an
+    #     answer. The CLI also says "no such file or directory" (the
+    #     socket is gone) and "no such host" (a name that does not
+    #     resolve) with exit 1: those are no answer about me, and the
+    #     next question is asked again (measured with the real docker CLI
+    #     by the reviewer at edba913, not re-run here).
+    class AskFails(Daemon):
+        """The question about one reference (`--type container`) gets
+        `err`; everything else is the daemon's."""
+        def __init__(self, err, *containers):
+            super().__init__(*containers)
+            self.err = err
+
+        def run(self, args, *, timeout=None, **kw):
+            if args[:1] == ["inspect"] and "--type" in args \
+                    and "--format" in args:
+                self.calls.append(list(args))
+                return CP(1, "", self.err)
+            return super().run(args, timeout=timeout, **kw)
+
+    for err, label in (
+            ("error during connect: Get \"http://%2Fvar%2Frun%2Fdocker.sock"
+             "/v1.45/containers/x/json\": dial unix /var/run/docker.sock: "
+             "connect: no such file or directory", "no such file"),
+            ("error during connect: dial tcp: lookup dockerhost: no such "
+             "host", "no such host")):
+        d = AskFails(err, ins("app", "8b" * 32, hostname="app"))
+        with World(d, mount=NEW_ID, real_host="zz"):
+            full, _ = quiet(UpdateChecker._resolve_own_full)
+        checks[f"the daemon's '{label}' is no answer about me: not "
+               f"definitive, asked again"] = (
+            full == ("", False, False))
+    d = AskFails("Error response from daemon: No such container: x",
+                 ins("app", "8b" * 32, hostname="app"))
+    with World(d, mount=NEW_ID, real_host="zz"):
+        full, _ = quiet(UpdateChecker._resolve_own_full)
+    checks["…other way: 'No such container' is an answer: definitive, not "
+           "asked again"] = full == ("", False, True)
+    d = AskFails("Error: no such object: x",
+                 ins("app", "8b" * 32, hostname="app"))
+    with World(d, mount=NEW_ID, real_host="zz"):
+        full, _ = quiet(UpdateChecker._resolve_own_full)
+    checks["…and so is 'no such object' (Podman)"] = full == ("", False, True)
+
+    # 16. The hostname scan's own inspect can fail too, and then nothing
+    #     was looked at: no container that is me is not an answer.
+    class ScanFails(Daemon):
+        def run(self, args, *, timeout=None, **kw):
+            if (args[:1] == ["inspect"] and "--type" not in args
+                    and "{{.Id}}|{{.Config.Hostname}}" in args):
+                self.calls.append(list(args))
+                return CP(1, "", "Error response from daemon: daemon busy")
+            return super().run(args, timeout=timeout, **kw)
+
+    d = ScanFails(ins("app", "8b" * 32, hostname="app"))
+    with World(d, real_host="box"):
+        full, _ = quiet(UpdateChecker._resolve_own_full)
+    checks["the hostname scan's inspect exits non-zero: not definitive, "
+           "asked again"] = full == ("", False, False)
+    d = Daemon(ins("app", "8b" * 32, hostname="app"))
+    with World(d, real_host="box"):
+        full, _ = quiet(UpdateChecker._resolve_own_full)
+    checks["…other way: a scan that ran and found nobody is definitive"] = (
+        full == ("", False, True))
+
     for k, v in checks.items():
         print(("  ✅" if v else "  ❌"), k)
     bad = [k for k, v in checks.items() if not v]

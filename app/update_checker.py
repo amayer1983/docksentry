@@ -292,6 +292,12 @@ def registry_scheme(host, insecure_list):
     return "http" if name_matches(host, insecure_list or []) else "https"
 
 
+def _is_long_hex(text):
+    """12 or more hex digits: a container id (or the start of one). A name
+    that looks like that counts as an id, the safe side."""
+    return bool(re.fullmatch(r"[0-9a-fA-F]{12,}", text or ""))
+
+
 def name_matches(name, patterns):
     """Whether `name` matches any of `patterns`.
 
@@ -3166,7 +3172,11 @@ class UpdateChecker:
                 unanswered.append(ref)
                 return "", ""
             if getattr(r, "returncode", 1) != 0:
-                if "no such" not in (getattr(r, "stderr", "") or "").lower():
+                # Only a clear "no such container" / "no such object" is an
+                # answer. "no such file or directory" (the socket is gone)
+                # and "no such host" are the CLI talking about itself.
+                from hostcheck import _gone
+                if not _gone(getattr(r, "stderr", "") or ""):
                     unanswered.append(ref)
                 return "", ""
             fid, _, hn = (getattr(r, "stdout", "") or "").strip().partition(
@@ -3320,6 +3330,10 @@ class UpdateChecker:
                      *ids], timeout=20)
         except (subprocess.SubprocessError, OSError):
             return "", False, False
+        # An inspect that exits non-zero looked at nothing, or at part of
+        # the containers (one gone since the `ps`): where nobody fits,
+        # that is no answer. A match in the part that came back still counts.
+        looked = getattr(r, "returncode", 1) == 0
         rows = []
         for line in (r.stdout or "").splitlines():
             fid, _, hn = line.partition("|")
@@ -3343,7 +3357,7 @@ class UpdateChecker:
                           f"hostname {host!r} and mine could not be told "
                           f"apart from them — treating it as unknown.")
                 return "", True, not unanswered
-        return "", False, not unanswered
+        return "", False, not unanswered and looked
 
     @staticmethod
     def own_env_hostname():
@@ -5337,12 +5351,29 @@ class UpdateChecker:
         except (subprocess.SubprocessError, ValueError, OSError):
             return None
         named = {"Name": f"/{name}"} if ref and ref == name else None
+        # A ref that is a name (not 12+ hex) and not the name asked about
+        # is another container: no look at `name` can change that. `name`
+        # is a container's name wherever it comes from (every caller opens
+        # it from `ps {{.Names}}`, the pending list or a dependents list),
+        # but one that is itself 12+ hex counts as an id, the safe side.
+        if named is None and not _is_long_hex(ref) and not _is_long_hex(name):
+            return None
         try:
             r = self.backend.run(["inspect", name], timeout=10)
             if getattr(r, "returncode", 1) != 0:
+                from hostcheck import _gone
+                if _gone(f"{getattr(r, 'stderr', '') or ''} "
+                         f"{getattr(r, 'stdout', '') or ''}"):
+                    return named
+                # No clear "no such container": a busy daemon, a
+                # refused call, a half answer. Not an answer about `name`.
+                if named is None:
+                    raise subprocess.TimeoutExpired(["inspect", name], 10)
                 return named
             doc = (json.loads(r.stdout or "[]") or [None])[0]
             if not isinstance(doc, dict):
+                if named is None:
+                    raise subprocess.TimeoutExpired(["inspect", name], 10)
                 return named
             cid = str(doc.get("Id") or "")
             if cid == own_id:
@@ -5355,9 +5386,11 @@ class UpdateChecker:
         except subprocess.TimeoutExpired:
             if named is None:
                 raise
+            return named
         except (subprocess.SubprocessError, ValueError, OSError):
-            pass
-        return named
+            if named is None:
+                raise subprocess.TimeoutExpired(["inspect", name], 10)
+            return named
 
     def endpoint_check(self, name):
         """What stopping `name` would do to our connection to its host:

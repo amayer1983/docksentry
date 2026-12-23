@@ -171,7 +171,7 @@ class Host:
             nets[net] = {"IPAddress": ip, "Aliases": list(aliases),
                          "DNSNames": [n] + list(aliases)}
         return {
-            "Id": f"id-{n}", "Name": f"/{n}",
+            "Id": c.get("id", f"id-{n}"), "Name": f"/{n}",
             "State": {"Running": c["state"] == "running",
                       "Status": c["state"]},
             "Config": {"Image": c.get("image", f"{n}:latest"), "Env": [],
@@ -1364,16 +1364,24 @@ checks["reported in a group: no dependent is restarted for it"] = _dep == []
 # update was offered and sent the stop. Recreated, it has a new network
 # namespace and Docksentry keeps running in the old one with loopback
 # only (measured with plain containers on Docker 29.5.3, 23.12.2026).
-def vpn_host(netmode="container:id-gluetun"):
+# A network mode that names its owner by an id names it as Docker does: 12
+# or more hex digits. The stand-in used "id-gluetun", which no daemon makes,
+# and which reads as a name now.
+GL_ID = "9c1f04ab77d3" + "e" * 52
+OTHER_ID = "5a0b3c9d1e2f" + "d" * 52
+
+
+def vpn_host(netmode=None):
+    netmode = netmode or "container:" + GL_ID
     return Host(name="local", endpoint=None, door="docksentry", containers={
-        "gluetun": {"state": "running", "image": "qmcgaw/gluetun",
+        "gluetun": {"state": "running", "image": "qmcgaw/gluetun", "id": GL_ID,
                     "networks": [("bridge", "172.17.0.2", [])],
                     "labels": {"com.docker.compose.project": "vpn",
                                "com.docker.compose.service": "gluetun"}},
         "docksentry": {"state": "running", "image": "docksentry:3",
                        "netmode": netmode, "networks": []},
         "qbit": {"state": "running", "image": "qbit:1",
-                 "netmode": "container:id-gluetun", "networks": []},
+                 "netmode": "container:" + GL_ID, "networks": []},
         "web": {"state": "running", "image": "nginx:1.25",
                 "networks": [("bridge", "172.17.0.3", [])]}})
 
@@ -1423,7 +1431,7 @@ ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
 checks["…other way: Docksentry with a network of its own: the VPN "
        "container is updated like any other"] = (
     ok is True and ("stop", "gluetun") in h.calls)
-h = vpn_host(netmode="container:id-other")
+h = vpn_host(netmode="container:" + OTHER_ID)
 c = checker(h, lang="en")
 ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
 checks["…other way: Docksentry in another container's network: this one "
@@ -1447,7 +1455,7 @@ class _OwnerSlow(Host):
         return super().run(args, timeout=timeout, **k)
 
 
-def vpn_slow(netmode="container:id-gluetun", slow_for=99):
+def vpn_slow(netmode=None, slow_for=99):
     h = _OwnerSlow(name="local", endpoint=None, door="docksentry",
                    containers=vpn_host(netmode).c)
     h.slow_for = slow_for
@@ -1510,9 +1518,10 @@ checks["…and so is /stop of it"] = (
 h = vpn_slow()
 c = checker(h, lang="en")
 ok, msg = update(c, "web", "nginx:1.25")
-checks["…the price: while I am a joiner and the daemon gives no answer "
-       "about a container, that one is held too: nothing says it is not "
-       "the owner"] = ok is False and h.changed("web") == []
+checks["…the price: while my network mode names the owner by an id and "
+       "the daemon gives no answer about a container, that one is held "
+       "too: nothing says it is not the owner"] = (
+    ok is False and h.changed("web") == [])
 h = vpn_slow()
 c = checker(h, lang="en")
 with quiet():
@@ -1526,6 +1535,115 @@ checks["…other way: with a network of my own that look is never made, "
        "and nothing is held"] = (
     c.endpoint_check("gluetun") is None and c.endpoint_check("web") is None
     and not [x for x in h.calls if x[0] == "inspect?"])
+# The look at `name` can fail in other ways than a timeout: a daemon that
+# is busy, an answer that is no JSON or no container, a call that raises.
+# Where my mode names the owner by an id, none of those says that `name`
+# is not the owner; only a clear "no such container" does.
+class _OwnerOdd(Host):
+    """`inspect <name>` as the guard asks it (one name, 10 s) is answered
+    the way `how` says, every time. The update's own calls are other
+    calls."""
+    how = None
+
+    def run(self, args, timeout=None, **k):
+        if (len(args) == 2 and args[0] == "inspect" and timeout == 10
+                and self.how):
+            self.calls.append(("inspect?", args[1]))
+            if self.how == "rc":
+                return R(1, "", "Error response from daemon: daemon busy")
+            if self.how == "nojson":
+                return R(0, "not json")
+            if self.how == "list3":
+                return R(0, "[3]")
+            if self.how == "oserror":
+                raise OSError("broken pipe")
+            if self.how == "valueerror":
+                raise ValueError("no")
+            if self.how == "suberror":
+                raise subprocess.SubprocessError("no")
+            if self.how == "gone":
+                return R(1, "", f"Error: No such object: {args[1]}")
+        return super().run(args, timeout=timeout, **k)
+
+
+def vpn_odd(how, netmode=None):
+    h = _OwnerOdd(name="local", endpoint=None, door="docksentry",
+                  containers=vpn_host(netmode).c)
+    h.how = how
+    return h
+
+
+for _how in ("rc", "nojson", "list3", "oserror", "valueerror", "suberror"):
+    h = vpn_odd(_how)
+    c = checker(h, lang="en")
+    ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
+    checks[f"my mode names the owner by an id, the look at it fails "
+           f"({_how}): its update is refused before any pull or stop, "
+           f"as 'unsure', after a second try"] = (
+        ok is False and h.changed("gluetun") == []
+        and UNSURE[:40] in str(msg) and _guard_asks(h, "gluetun") == 2)
+h = vpn_odd("rc")
+c = checker(h, lang="en")
+with quiet():
+    outcome, work = lifecycle.plan(
+        "stop", ["local"], backend_for=lambda _h: h,
+        checker_for=lambda _h: c, store_for=lambda _h: None,
+        partial="gluetun")
+checks["…and /stop of it is refused the same way"] = (
+    work == [] and "endpoint_guard_unsure" in [
+        getattr(r, "key", "") for r in getattr(outcome, "replies", ())])
+h = vpn_odd("rc")
+c = checker(h, lang="en")
+ok, msg = update(c, "web", "nginx:1.25")
+checks["…and so is another container: nothing says it is not the owner"] = (
+    ok is False and h.changed("web") == [])
+h = vpn_odd("gone")
+c = checker(h, lang="en")
+ok, msg = update(c, "web", "nginx:1.25")
+checks["…other way: a clear 'no such container' is an answer, asked once: "
+       "not the owner, updated"] = (
+    ok is True and ("stop", "web") in h.calls
+    and _guard_asks(h, "web") == 1)
+
+# Where my mode names the owner by the very name asked about, that settles
+# it whatever the look says; the look is only for the words of the refusal.
+for _how, _what in (("rc", "a non-zero exit"), ("list3", "no container "
+                                                         "in the answer"),
+                    ("oserror", "a call that raises")):
+    h = vpn_odd(_how, netmode="container:gluetun")
+    c = checker(h, lang="en")
+    ok, msg = update(c, "gluetun", "qmcgaw/gluetun")
+    checks[f"my mode names it by its name, the look gives {_what}: still "
+           f"refused as that container, not as 'unsure'"] = (
+        ok is False and h.changed("gluetun") == []
+        and "only reports" in str(msg) and UNSURE[:40] not in str(msg))
+
+# A ref that is a name and not the name asked about: another container,
+# said before any look at `name`.
+h = vpn_slow(netmode="container:gluetun")
+c = checker(h, lang="en")
+ok, msg = update(c, "web", "nginx:1.25")
+checks["my mode names a container by its name: another container is "
+       "updated, with no look at it and no refusal"] = (
+    ok is True and ("stop", "web") in h.calls and _guard_asks(h, "web") == 0)
+checks["…its check says nothing and asks nothing"] = (
+    c.endpoint_check("web") is None and _guard_asks(h, "web") == 0)
+h = vpn_odd("rc", netmode="container:gluetun")
+c = checker(h, lang="en")
+with quiet():
+    outcome, work = lifecycle.plan(
+        "stop", ["local"], backend_for=lambda _h: h,
+        checker_for=lambda _h: c, store_for=lambda _h: None, partial="web")
+checks["…/stop of another container is not refused either"] = (
+    work == [("local", ["web"])] and _guard_asks(h, "web") == 0)
+h = vpn_slow(netmode="container:gluetun")
+h.c["abcdef012345"] = {"state": "running", "image": "x:1", "networks": []}
+c = checker(h, lang="en")
+ok, msg = update(c, "abcdef012345", "x:1")
+checks["…other way: a container whose name is 12 hex digits counts as an "
+       "id: the look is made, and two timeouts refuse"] = (
+    ok is False and _guard_asks(h, "abcdef012345") == 2)
+
 # Docksentry as a member behind the head of a group with "restart
 # dependents": the recreate of a dependent never had a check for itself.
 h = vpn_host()
