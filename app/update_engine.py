@@ -1471,8 +1471,11 @@ class UpdateEngine:
         keys = list(dict.fromkeys(keys))
         running = self.updating
         # The same keys as a batch that is running: one answer for the
-        # batch, nothing queued behind it.
-        if _in_running_batch(self, keys):
+        # batch, nothing queued behind it. Not in a swap or a stop: there
+        # the queue's own refusal is the truer answer, the rest of the
+        # batch goes with the process.
+        if (not getattr(self, "_swap_in_flight", False)
+                and not _being_stopped() and _in_running_batch(self, keys)):
             return False, [(k, "update_batch_running", {}) for k in keys]
         # Pinned and excluded keys stay off the queue and are answered
         # for themselves (Q16f); the rest goes on as before. One pin read
@@ -3534,6 +3537,22 @@ class UpdateEngine:
                          or functools.partial(
                              UpdateEngine._wait_after_last_recreate, self)
                          )(u_host, u["name"])
+                        # A pin or an exclusion set during the wait holds
+                        # as it does for a single update, which asks
+                        # again after waiting. The first answer above
+                        # came before up to ten minutes of cooldown.
+                        # Pins and the setting only: a label changes
+                        # with a recreate, and nothing of this container
+                        # was recreated during the wait.
+                        _hk = (u_host, u["name"])
+                        why = None if auto else self.held_back(
+                            host_key(u_host, u["name"]), checker=u_checker)
+                        if why is not None:
+                            _say(update_result.about(
+                                u, update_result.KEPT, why))
+                            if held is not None:
+                                held[_hk] = why
+                            continue
                     success, msg = u_checker.update_container(
                         u["name"], u["image"],
                         netns_name=u.get("netns_name"), **compose_kwargs)

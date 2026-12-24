@@ -99,6 +99,22 @@ checks["a request with a key outside the batch is queued as before"] = (
 checks["…and the one inside is answered for itself, as before"] = (
     got.get("a") == "update_same_running")
 
+# In a stop the rest of the batch goes with the process: the stop's own
+# answer, not "already running".
+import selfupdate  # noqa: E402
+e = engine()
+e.claim_or_queue_many(["a", "b", "c"])
+e._updating = {"a": "2"}
+selfupdate.stopping.set()
+try:
+    _c5, out5 = e.claim_or_queue_many(["a", "b", "c"])
+finally:
+    selfupdate.stopping.clear()
+checks["a second 'Update all' in a stop gets the stop's answer"] = (
+    dict(answers(out5)) == {"a": "update_same_running",
+                            "b": "update_refused_stopping",
+                            "c": "update_refused_stopping"})
+
 # A batch of one is not a batch: a second tap on that container is the
 # same one, as it has always been told.
 e = engine()
@@ -171,6 +187,15 @@ for k in ("db", "app", "x"):
 e.enqueue_update("web")
 checks["a group of three: the head goes before both, order kept"] = (
     e._update_queue == ["x", "web", "app", "db"])
+# A queued member of another group is not moved behind this head.
+GG = {"g1": {"name": "G1", "containers": ["web", "db"], "wait_seconds": 0},
+      "g2": {"name": "G2", "containers": ["api", "cache"],
+             "wait_seconds": 0}}
+e = engine(GG)
+e.enqueue_update("cache")
+e.enqueue_update("web")
+checks["a member of another group is not moved behind the head"] = (
+    e._update_queue == ["cache", "web"])
 # Another host's container of the same name is another container.
 e = engine(G)
 e.enqueue_update("nas/db")
@@ -188,14 +213,19 @@ checks["an unreadable group list leaves the queue as it was"] = (
 
 
 # ── 3. "Update all" waits for the cooldown ───────────────────────────
-def batch(entries, *, auto, last=None, cooldown=30, now=5.0, ask=True):
+def batch(entries, *, auto, last=None, cooldown=30, now=5.0, ask=True,
+          first_cooldown=False, pin_in_wait=None, held=None, updated=None):
     """`ask` is "Update all" asking for the wait (`wait_cooldown`). A
     tree that does not know the argument gives `None` for the sleeps:
     red, not a traceback."""
     clock = [now]
     sleeps = []
+    pinned = set()
 
     class _Updater:
+        def _get_pinned(self):
+            return pinned
+
         def netns_target_name(self, name):
             return None
 
@@ -206,6 +236,8 @@ def batch(entries, *, auto, last=None, cooldown=30, now=5.0, ask=True):
             return {}
 
         def update_container(self, name, image, **k):
+            if updated is not None:
+                updated.append(name)
             return True, "ok"
 
     b = UpdateEngine.__new__(UpdateEngine)
@@ -217,7 +249,9 @@ def batch(entries, *, auto, last=None, cooldown=30, now=5.0, ask=True):
     b.store = types.SimpleNamespace(
         get_groups=lambda: {},
         get_ask_before_major=lambda: [],
-        get_cooldown=lambda name: cooldown if name == "tapped" else 0)
+        get_cooldown=lambda name: (
+            cooldown if name == "tapped" or (
+                first_cooldown and name == "one") else 0))
     b.notifier = None
     b.t = get_translator("en")
     b.send_message = lambda *a, **k: None
@@ -232,12 +266,14 @@ def batch(entries, *, auto, last=None, cooldown=30, now=5.0, ask=True):
     def sleep(s):
         sleeps.append(s)
         clock[0] += s
+        if pin_in_wait:
+            pinned.add(pin_in_wait)
     b._sleep = sleep
     if last is not None:
         b._last_recreate = {last: (last, None, "tapped", 0.0)}
     try:
         UpdateEngine._process_update_batch(
-            b, entries, _Updater(), auto=auto,
+            b, entries, _Updater(), auto=auto, held=held,
             **({"wait_cooldown": True} if ask else {}))
     except TypeError:
         return None, b
@@ -248,8 +284,18 @@ E = [{"name": "one", "image": "i"}, {"name": "two", "image": "i"}]
 s, _b = batch([dict(u) for u in E], auto=False, last="local")
 checks["'Update all' 5 s after a recreate waits the rest of the cooldown"] = (
     s == [25.0])
+# The first entry has a cooldown of its own, so a second wait would be
+# there to take if the once-per-host rule were gone.
+s, _b = batch([dict(u) for u in E], auto=False, last="local",
+              first_cooldown=True)
 checks["…once, before its first entry on that host, not again"] = (
-    s is not None and len(s) == 1)
+    s == [25.0])
+# A pin set during the wait holds the entry, as for a single update.
+_held, _up = {}, []
+s, _b = batch([dict(u) for u in E], auto=False, last="local",
+              pin_in_wait="one", held=_held, updated=_up)
+checks["a pin set during the wait keeps that entry back"] = (
+    _up == ["two"] and _held == {("local", "one"): "pinned"})
 s, _b = batch([dict(u) for u in E], auto=False, last="local", now=40.0)
 checks["…and not at all when the cooldown is over"] = s == []
 s, _b = batch([dict(u) for u in E], auto=False, last="nas")
