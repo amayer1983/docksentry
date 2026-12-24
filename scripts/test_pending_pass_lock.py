@@ -158,6 +158,51 @@ with tempfile.TemporaryDirectory() as d:
     check("a single host: the bytes written are the remaining entries",
           raw == json.dumps([LOCAL_DB]).encode(), f"{raw!r}")
 
+# A file that cannot be read at the end (gone during the batch): the only
+# thing left to write is what the batch did not process.
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB])
+    chk = checkers[LOCAL_HOST]
+    real_update = chk.update_container
+
+    def update_and_lose_file(name, image, **kw):
+        out = real_update(name, image, **kw)
+        if os.path.exists(bot.config.pending_file):
+            os.remove(bot.config.pending_file)
+        return out
+
+    chk.update_container = update_and_lose_file
+    with contextlib.redirect_stdout(io.StringIO()):
+        bot.handle_autoupdates([dict(LOCAL_WEB), dict(LOCAL_DB)], chk)
+    chk.update_container = real_update
+    check("a file gone during the batch: the pass writes what it did not "
+          "process", os.path.exists(bot.config.pending_file)
+          and left(bot) == [LOCAL_DB], f"{os.listdir(d)}")
+
+# A major update held back stays in the list as the check wrote it. What
+# the batch adds to its own copies in memory (the link, the network owner's
+# name) is not written: this differs from what the pass wrote before, which
+# was that enriched copy. Nothing reads those two keys from the list; they
+# are asked again at the next batch.
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB])
+
+    def batch(ups, chk, **kw):
+        for u in ups:
+            u["source_url"] = "https://example/" + u["name"]
+            u["netns_name"] = "vpn"
+        return [], 0, [("web", "1", "2", LOCAL_HOST)]
+
+    bot._process_update_batch = batch
+    with contextlib.redirect_stdout(io.StringIO()):
+        bot.handle_autoupdates([dict(LOCAL_WEB), dict(LOCAL_DB)],
+                               checkers[LOCAL_HOST])
+    with open(bot.config.pending_file, "rb") as f:
+        raw = f.read()
+    check("an entry held back as major stays as the check wrote it, "
+          "without what the batch added in memory",
+          json.loads(raw) == [LOCAL_WEB, LOCAL_DB], f"{raw!r}")
+
 
 # ── 1b. the merge that ends while the batch is updating ───────────────
 # The window is the minutes of the batch, not the gap between the pass's
@@ -206,7 +251,7 @@ with tempfile.TemporaryDirectory() as d:
 
 
 # ── 2. a full disk in the pass ────────────────────────────────────────
-def walk(bot, checkers, full, check_raises=False):
+def walk(bot, checkers, full, check_raises=False, scheduled=True):
     """The scheduled walk over the local host, through the real
     `Scheduler._walk_hosts`; the pending file's write fails with ENOSPC
     when `full`."""
@@ -231,7 +276,7 @@ def walk(bot, checkers, full, check_raises=False):
         pending.atomic_write_json = failing
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            n = s._walk_hosts(one, what="Check", scheduled=True)
+            n = s._walk_hosts(one, what="Check", scheduled=scheduled)
     finally:
         pending.atomic_write_json = real
     return n
@@ -282,6 +327,39 @@ with tempfile.TemporaryDirectory() as d:
     check("both hosts' updates ran", n2 == 2, f"{n2}")
     check("a full disk is said once per pass, not once per host",
           times == 1, f"{times} x in {bot.sent}")
+
+with tempfile.TemporaryDirectory() as d:
+    # The pass that resumes after a restart (`scheduled=False`) goes through
+    # the same walk: two hosts, the disk full for both, said once.
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB, NAS_WEB])
+    s = scheduler.Scheduler.__new__(scheduler.Scheduler)
+    s.bot, s.config = bot, bot.config
+    s._checkers = lambda: [(checkers[LOCAL_HOST], LOCAL_HOST),
+                           (checkers["nas"], "nas")]
+    real = pending.atomic_write_json
+
+    def failing(path, data, *a, **kw):
+        if os.path.basename(path) == os.path.basename(bot.config.pending_file):
+            raise OSError(errno.ENOSPC, "No space left on device", path)
+        return real(path, data, *a, **kw)
+
+    pending.atomic_write_json = failing
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            s._walk_hosts(
+                lambda c, name: [dict(LOCAL_WEB if name == LOCAL_HOST
+                                      else NAS_WEB)],
+                what="Deferred check", scheduled=False)
+    finally:
+        pending.atomic_write_json = real
+    words = T("pending_write_failed", path=d, error="No space left on device")
+    said = "\n".join(bot.sent)
+    check("a resumed pass: both updates ran, a full disk is said once and "
+          "as a full disk",
+          checkers[LOCAL_HOST].updated == [(LOCAL_HOST, "web")]
+          and checkers["nas"].updated == [("nas", "web")]
+          and said.count(words) == 1 and "could not be checked" not in said,
+          f"{checkers[LOCAL_HOST].updated} {checkers['nas'].updated} {said}")
 
 with tempfile.TemporaryDirectory() as d:
     bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB])

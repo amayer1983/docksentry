@@ -23029,6 +23029,21 @@ GUARDED = [
      "        if not looked:\n            return \"\", False, False\n",
      "        if False:\n            return \"\", False, False\n",
      "test_own_identity.py"),
+    ("a file the pass cannot read at its end gets what the batch did not process",
+     "app/telegram_bot.py",
+     "                            others = []\n                            mine = remaining\n",
+     "                            others = []\n                            mine = []\n",
+     "test_pending_pass_lock.py"),
+    ("the pass writes the file's own entries, not its in-memory copies",
+     "app/telegram_bot.py",
+     "                                       others + mine)\n",
+     "                                       others + remaining)\n",
+     "test_pending_pass_lock.py"),
+    ("a resumed pass says a full disk once, as a full disk",
+     "app/scheduler.py",
+     "        self._pending_full_said(set())\n",
+     "        self._pending_full_said(set() if scheduled else None)\n",
+     "test_pending_pass_lock.py"),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

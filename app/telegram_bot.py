@@ -2932,8 +2932,14 @@ class TelegramBot:
                 # and with them their Web UI badges and buttons (#7). Carry
                 # the foreign entries over verbatim, exactly the way
                 # UpdateChecker.check_all merges its own result in. On a
-                # single-host install nothing is foreign, so this writes
-                # byte-for-byte what it always wrote.
+                # single-host install nothing is foreign; what is written is
+                # the file's own entries. One difference from before, which
+                # I measured with a stand-in batch: an entry held back as a
+                # major update used to be written from the in-memory copy
+                # the batch had added the link and the network owner's name
+                # to, and is now written as the check left it. I found no
+                # reader of either key in the list, and both are asked
+                # again at the next batch.
                 #
                 # Read, filter and write are one step under
                 # `pending.LOCK`, like every other writer of the file.
