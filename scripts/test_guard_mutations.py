@@ -15311,8 +15311,16 @@ GUARDED = [
      'test_hardkill_report.py'),
     ('an update whose stop was lost says so and keeps its note while a /stop by hand ends beside it',
      'app/update_checker.py',
-     '        return getattr(self._stop_local, "lost", None)\n',
-     '        return self.__dict__.get("_lost_shared")\n',
+     '        return getattr(self._stop_local, "lost", None)\n'
+     '\n'
+     '    @_stop_lost.setter\n'
+     '    def _stop_lost(self, value):\n'
+     '        self._stop_local.lost = value\n',
+     '        return self.__dict__.get("_lost_shared")\n'
+     '\n'
+     '    @_stop_lost.setter\n'
+     '    def _stop_lost(self, value):\n'
+     '        self.__dict__["_lost_shared"] = value\n',
      'test_stop_lost_update.py'),
     ('why a note could not be written is the writing thread\'s own',
      'app/update_checker.py',

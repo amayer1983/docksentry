@@ -623,9 +623,10 @@ class UpdateChecker:
         """Whether the stop THIS thread last made ended in a kill: exit
         code 137 after a stop that answered 0 (`_stopped_how`) — a stop
         that timed out and was then killed is not counted. A
-        thread's own, because the restart-dependents button stops another
-        container on the same checker in parallel; a shared flag let that
-        stop clear this one's note or add one that was not true."""
+        thread's own, because a /stop by hand stops another container on
+        the same checker beside an update (restart-dependents claims the
+        host and does not); a shared flag let that stop clear this one's
+        note or add one that was not true."""
         return getattr(self._stop_local, "forced", False)
 
     @_stop_forced.setter
@@ -649,8 +650,11 @@ class UpdateChecker:
     @property
     def _note_error(self):
         """Why THIS thread's last note could not be written (`_mark_inflight`,
-        `_note_unwritable`), for `_note_full`. A thread's own, for the same
-        reason as `_stop_lost`."""
+        `_note_unwritable`), for `_note_full`. A thread's own like the two
+        above, but not because anything was seen to cross: its writers all
+        run on the update's own thread under a claim, and a /stop by hand
+        never writes it. It keeps a thread that is added later from
+        reading another's error."""
         return getattr(self._stop_local, "note_error", None)
 
     @_note_error.setter

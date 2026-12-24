@@ -69,8 +69,8 @@ ok, detail = mk(exit_code=143)._stop_container("x", inspect_config={"Config": {}
 checks["stop 143 (clean SIGTERM) → plain 'stopped'"] = ok and detail == "stopped"
 
 # ── the force-kill flag is the calling thread's own ──────────────────────
-# The restart-dependents button stops another container on the same
-# checker from its own thread. A flag on the checker let that stop clear
+# A /stop by hand stops another container on the same checker from its
+# own thread, beside an update. A flag on the checker let that stop clear
 # this one's note (or add a false one) between the stop and the read.
 import threading  # noqa: E402
 u = mk(exit_code=137)
@@ -102,8 +102,9 @@ checks["…and another thread's force-kill does not mark this thread's "
 # `_stop_lost` is read right after the stop by the update (and by the
 # dependents restart); `_note_error` is read by `_note_full` after a
 # failed note. Both were plain attributes on the checker: a /stop by hand
-# or a dependents restart on the same checker could end between the write
-# and the read and the update reported the other thread's stop.
+# on the same checker could end between the write and the read and the
+# update reported the other thread's stop (shown for `_stop_lost`; nothing
+# crossing was shown for `_note_error`, it follows the same rule).
 import errno  # noqa: E402
 import tempfile  # noqa: E402
 
