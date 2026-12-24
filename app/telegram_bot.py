@@ -199,6 +199,56 @@ def _auto_pass_of(bot):
     return (getattr(_AUTO_PASS, "by_bot", None) or {}).get(id(bot))
 
 
+def _asked_majors(bot, entries, host_of):
+    """Of `entries`, the `(host, name)` whose major update waits for its
+    confirmation right now (the host's major-pending store). A store
+    that cannot be read has none."""
+    from update_engine import host_store
+    out, names = set(), {}
+    for u in entries:
+        h = host_of(u)
+        if h not in names:
+            try:
+                get = getattr(host_store(bot, h), "get_pending_major", None)
+                names[h] = set(get() or ()) if get is not None else set()
+            except Exception:                               # noqa: BLE001
+                names[h] = set()
+        if u.get("name") in names[h]:
+            out.add((h, u["name"]))
+    return out
+
+
+def _still_pending(bot, auto_updates, host_of, asked=()):
+    """Of a put-back batch, what is still to do at its second try.
+
+    Between the host's check and this second try other hosts were
+    checked, and whoever held the lock then may have updated one of
+    these containers. I opened every door that updates: a tap and a
+    drained entry (`run_keys`), Telegram's and Discord's "Update all",
+    Discord's /update and the Web UI's batch each take what they ran off
+    the pending list, so what is still on it is still to do. A confirmed
+    major update does not: its entry stays on the list until the next
+    check. `asked` is who had a confirmation waiting when the batch was
+    put back; one of those whose request is gone was confirmed or
+    declined meanwhile, and is left alone.
+
+    Returns None when the file gives no list: then nothing says these
+    are still open, and nothing is updated on a guess."""
+    import pending as _pending
+    with _pending.LOCK:
+        fresh = _pending.load(bot.config.pending_file)
+    if fresh is None:
+        return None
+    still = {(host_of(e), e.get("name")) for e in fresh
+             if isinstance(e, dict)}
+    left = [u for u in auto_updates if (host_of(u), u["name"]) in still]
+    if asked:
+        waiting = _asked_majors(bot, left, host_of)
+        left = [u for u in left if (host_of(u), u["name"]) not in asked
+                or (host_of(u), u["name"]) in waiting]
+    return left
+
+
 def split_for_telegram(text, limit=TELEGRAM_LIMIT):
     """One message per chunk, each of which renders on its own.
 
@@ -2784,7 +2834,7 @@ class TelegramBot:
     def _process_update_batch(self, *a, **k):
         return self.engine._process_update_batch(*a, **k)
 
-    def handle_autoupdates(self, updates, checker):
+    def handle_autoupdates(self, updates, checker, again=None):
         """Split updates into auto-update and manual, handle accordingly.
 
         Returns the number of containers that were successfully auto-updated
@@ -2801,6 +2851,15 @@ class TelegramBot:
         `updates` (#7), so the auto-update list and the maintenance windows
         consulted are that host's — turning auto-update on for `nginx`
         on the NAS must not start auto-updating the local `nginx` too.
+
+        A batch that finds the update lock held is put back when the
+        scheduler's walk keeps a place for it (`_auto_put_back`), and the
+        walk calls again once its other hosts are through, with itself
+        as `again`. That second try waits for a cleanup's prune, updates
+        only what is still on the pending list, and leaves out the
+        "updates available" message the first call already sent. Still
+        refused, it says "skipped", as a call outside a walk does at
+        once.
         """
         from update_engine import host_store
         from container_store import LOCAL_HOST
@@ -2834,15 +2893,41 @@ class TelegramBot:
         # retries); the manual flow handles those containers anyway. The
         # notification sections below run regardless — they don't touch
         # containers.
+        #
+        # Since beta.4 the first "no" inside the scheduler's walk is not
+        # the last word: "next tick" is the next cron match, usually a
+        # day later, and a cleanup's prune or a queued update that held
+        # the lock at that moment cost every host of the pass its batch
+        # (measured: two of two with a prune stood still, two of two with
+        # a drainer inside its first entry). The batch is put back, and
+        # the walk tries it once more after its other hosts.
         auto_lock_held = False
+        _put = getattr(self, "_auto_put_back", None)
         if auto_updates:
             if self.engine.claim_update():
                 auto_lock_held = True
+            elif (again is not None
+                  and self.engine.claim_update_behind_prune(again)):
+                auto_lock_held = True
+            elif _put is not None and again is None:
+                _put.back(updates, checker,
+                          _asked_majors(self, auto_updates, _host_of))
+                print("Auto-update put back: another update flow is "
+                      "running (trying again at the end of this pass)")
+                auto_updates = []
             else:
                 print("Auto-update skipped: another update flow is running "
                       "(will retry next tick)")
                 auto_updates = []
         try:
+            if again is not None and auto_updates:
+                _left = _still_pending(self, auto_updates, _host_of,
+                                       getattr(again, "asked", ()))
+                if _left is None:
+                    print("Auto-update skipped: the pending list could "
+                          "not be read for the second try (will retry "
+                          "next tick)")
+                auto_updates = _left or []
             if auto_updates:
                 # Name them, do not just count them (#56, @LeeNX): "I
                 # prefer knowing what is about to change or upgrade at a
@@ -3136,7 +3221,9 @@ class TelegramBot:
         # version exists, alongside the dedicated "held back" note above.
         notify_list = (manual_updates + [b[0] for b in policy_blocked]
                        + [b[0] for b in age_blocked])
-        if notify_list:
+        # Not on the second try of a put-back batch: the first call said
+        # these, and nothing in this list changes with the batch.
+        if notify_list and again is None:
             self.notify_updates(notify_list, auto=True)
 
         return success_count

@@ -37,6 +37,25 @@ the cleanup and the disk check.
 - the other direction: outside a pass, a release still starts the
   drainer at once, and so does a hold that is let go.
 
+The hold stops a new drainer, not one that already runs, and that one
+holds its host while the pass claims every host: measured before
+beta.4, a pass that began while a drainer was inside its first entry
+skipped both of two hosts. Since then a batch that finds the lock held
+is put back and tried once more after the walk's last host:
+
+- a drainer that is through by then: every put-back batch runs, in the
+  walk's order, nothing says "skipped", the cleanups run;
+- a drainer still at work then, or somebody's update holding the lock
+  through the whole pass: "skipped", once per host, in the old words,
+  and nothing waited;
+- what the drainer updated meanwhile is not updated a second time, a
+  major update answered meanwhile is left alone, and a pending list
+  that cannot be read updates nothing;
+- the "updates available" message of a put-back host is sent once;
+- a walk that breaks after its first host still gives that host's
+  batch its second try, and a second try that raises is that host's
+  error and leaves the next one to run.
+
 Exits non-zero on any failure.
 """
 import contextlib
@@ -450,6 +469,312 @@ check("two holds (a pass and a deferred check) need both let go",
       still and went and w.events.count("drain:tapped") == 1,
       f"held after one {still}, started after two {went}, "
       f"events {w.events}")
+
+# ── a drainer that already runs when the pass begins ─────────────────
+# The hold keeps a new drainer back; one that runs goes on, as decided.
+# It holds its host, the pass claims every host, and so each host's
+# batch found the lock held and was "skipped" until the next cron match
+# (measured before beta.4 with a drainer stood still in its first entry:
+# two of two). Now the walk puts such a batch back and tries it once
+# more after its last host.
+SKIP = ("Auto-update skipped: another update flow is running "
+        "(will retry next tick)")
+WEB = {"name": "web", "image": "nginx:1", "host": "local"}
+DB = {"name": "db", "image": "pg:1", "host": "local"}
+
+
+def _auto_skips(log):
+    return [line for line in log.splitlines()
+            if line.startswith("Auto-update skipped")]
+
+
+def _seed(w, entries=(WEB, DB)):
+    """The pending file as the hosts' checks leave it."""
+    with open(w.cfg.pending_file, "w", encoding="utf-8") as f:
+        json.dump([dict(e) for e in entries], f)
+
+
+def _busy_drainer(w, key="q1", work=None):
+    """A drainer inside its first entry: a tap holds the host, `key` is
+    queued behind it, and the tap's release starts the drainer, whose
+    work waits for the event this returns."""
+    go, inside = threading.Event(), threading.Event()
+
+    def drain_one(k):
+        w.ev(f"drain:{k}")
+        inside.set()
+        go.wait(20)
+        if work is not None:
+            work(k)
+        return None
+    w.eng._drain_one = drain_one
+    with contextlib.redirect_stdout(io.StringIO()):
+        w.eng.claim_or_queue("tap")
+        w.eng.claim_or_queue(key)
+        w.eng.release_update(keys=["tap"])
+    inside.wait(10)
+    return go
+
+
+def _through_at_c(w, go):
+    """The drainer finishes while the last host is being checked."""
+    def check_all():
+        w.ev("check:c")
+        go.set()
+        _settle(w)
+        return []
+    w.hosts[2][0].check_all = check_all
+
+
+def _slept(w):
+    out = []
+    w.eng._sleep = out.append
+    return out
+
+
+w = _world(tap_on="nobody")
+_seed(w)
+_told = []
+w.bot.notify_updates = lambda upd, **k: _told.append(
+    sorted(u["name"] for u in upd))
+# Host a also has an update nobody put on auto: that one is only said.
+w.hosts[0][0].updates.append({"name": "cache", "image": "redis:7",
+                              "host": "local"})
+_waits = _slept(w)
+_through_at_c(w, _busy_drainer(w))
+log = run_pass(w)
+ev = list(w.events)
+check("a pass that meets a running drainer runs each host's batch after "
+      "its last host",
+      [e for e in ev if e.startswith(("check:", "batch:"))]
+      == ["check:a", "check:b", "check:c", "batch:web", "batch:db"],
+      f"events {ev}")
+check("…and says of none that it was skipped",
+      not _auto_skips(log), f"said {_auto_skips(log)}")
+check("…and both cleanups still run after them",
+      ev.count("cleanup") == 2 and ev.index("cleanup") > ev.index("batch:db")
+      if "batch:db" in ev else False, f"events {ev}")
+check("…the drainer's own entry ran once",
+      ev.count("drain:q1") == 1, f"events {ev}")
+check("…a host whose batch was put back says its other updates once",
+      _told == [["cache"]], f"told {_told}")
+check("…and a drainer is not waited for",
+      _waits == [], f"slept {_waits}")
+
+# The other direction: the drainer is still inside its entry when the
+# walk is through. The second try is the last one.
+w = _world(tap_on="nobody")
+_seed(w)
+_waits = _slept(w)
+_go = _busy_drainer(w)
+_disk = w.s._check_disk_space
+
+
+def _let_drainer_end():
+    # After the walk: the row is over, the drainer may end.
+    _go.set()
+    _settle(w)
+    return _disk()
+
+
+w.s._check_disk_space = _let_drainer_end
+log = run_pass(w)
+ev = list(w.events)
+check("a drainer still at work after the last host: skipped, once per "
+      "host, in the old words",
+      _auto_skips(log) == [SKIP, SKIP]
+      and not [e for e in ev if e.startswith("batch:")],
+      f"said {_auto_skips(log)}, events {ev}")
+check("…and the pass waited for nothing",
+      _waits == [], f"slept {_waits}")
+
+# Somebody's own update holds the lock through the whole pass.
+w = _world(tap_on="nobody")
+_seed(w)
+_waits = _slept(w)
+w.eng.claim_update()
+_disk2 = w.s._check_disk_space
+_eng2 = w.eng
+
+
+def _update_ends():
+    with contextlib.redirect_stdout(io.StringIO()):
+        _eng2.release_update()
+    return _disk2()
+
+
+w.s._check_disk_space = _update_ends
+log = run_pass(w)
+ev = list(w.events)
+check("an update that holds the lock through the pass still makes it "
+      "skip, once per host, in the old words",
+      _auto_skips(log) == [SKIP, SKIP]
+      and not [e for e in ev if e.startswith("batch:")],
+      f"said {_auto_skips(log)}, events {ev}")
+check("…without waiting for it",
+      _waits == [], f"slept {_waits}")
+with open(w.cfg.pending_file, encoding="utf-8") as _f:
+    _left = sorted(e["name"] for e in json.load(_f))
+check("…and what it skipped stays pending",
+      _left == ["db", "web"], f"pending {_left}")
+
+# What the drainer updated while the pass went round is not updated a
+# second time: its entry was `web`, and a finished update takes its
+# container off the pending list.
+w = _world(tap_on="nobody")
+_seed(w)
+
+
+def _web_done(_k):
+    _seed(w, (DB,))
+
+
+_through_at_c(w, _busy_drainer(w, key="web", work=_web_done))
+log = run_pass(w)
+ev = list(w.events)
+check("a container the drainer updated meanwhile is not updated again",
+      ev.count("drain:web") == 1 and "batch:web" not in ev, f"events {ev}")
+check("…the other host's batch runs, and nothing says skipped",
+      "batch:db" in ev and not _auto_skips(log),
+      f"events {ev}, said {_auto_skips(log)}")
+
+# A confirmed major update does not take its entry off the pending
+# list (it stays until the next check), so the list alone would hand
+# that container to the second try. Whose confirmation waited when the
+# batch was put back and waits no longer was answered meanwhile.
+def _major_world(answered):
+    w = _world(tap_on="nobody")
+    _seed(w)
+    # Both on host a, so they are one batch.
+    w.hosts[0][0].updates.append(dict(DB))
+    w.hosts[1][0].updates = []
+    w.bot.store.add_pending_major("web", {"image": "nginx:1",
+                                          "old_version": "1",
+                                          "new_version": "2"})
+    go = _busy_drainer(w)
+
+    def check_all():
+        w.ev("check:c")
+        go.set()
+        _settle(w)
+        if answered:
+            w.bot.store.remove_pending_major("web")
+        return []
+    w.hosts[2][0].check_all = check_all
+    log = run_pass(w)
+    return list(w.events), log
+
+
+ev, log = _major_world(answered=True)
+check("a major update confirmed or declined between the two tries is "
+      "left alone at the second",
+      "batch:db" in ev and not [e for e in ev if e.startswith("batch:")
+                                and "web" in e],
+      f"events {ev}")
+ev, log = _major_world(answered=False)
+check("…and one whose confirmation still waits stays in the batch, for "
+      "the batch's own gate",
+      "batch:web,db" in ev, f"events {ev}")
+
+# No pending list at the second try: nothing says what is still open.
+w = _world(tap_on="nobody")
+_seed(w)
+_go = _busy_drainer(w)
+
+
+def _c_loses_file():
+    w.ev("check:c")
+    _go.set()
+    _settle(w)
+    os.remove(w.cfg.pending_file)
+    return []
+
+
+w.hosts[2][0].check_all = _c_loses_file
+log = run_pass(w)
+ev = list(w.events)
+check("a pending list that cannot be read at the second try updates "
+      "nothing",
+      not [e for e in ev if e.startswith("batch:")], f"events {ev}")
+check("…and the log says that, not that an update was running",
+      len(_auto_skips(log)) == 2 and SKIP not in _auto_skips(log)
+      and all("pending list" in x for x in _auto_skips(log)),
+      f"said {_auto_skips(log)}")
+
+# A walk that breaks after its first host: that host's batch was put
+# back, and the way out still gives it its second try.
+w = _world(tap_on="nobody")
+_seed(w)
+_go = _busy_drainer(w)
+_hosts = list(w.hosts)
+
+
+def _breaks_after_a():
+    yield _hosts[0]
+    _go.set()
+    _settle(w)
+    raise RuntimeError("host list blew up")
+
+
+w.s._checkers = _breaks_after_a
+try:
+    log = run_pass(w)
+except RuntimeError:
+    log = ""
+_settle(w)
+ev = list(w.events)
+check("a walk that breaks after its first host still tries that host's "
+      "put-back batch",
+      "batch:web" in ev and ev.index("batch:web") > ev.index("drain:q1"),
+      f"events {ev}")
+
+# A put-back batch that raises at its second try is that host's error,
+# as a batch that raises in the walk is: said, and the next one runs.
+w = _world(tap_on="nobody")
+_seed(w)
+_through_at_c(w, _busy_drainer(w))
+_batch = w.bot._process_update_batch
+
+
+def _web_raises(updates, checker, **k):
+    if [u["name"] for u in updates] == ["web"]:
+        w.ev("batch:web raises")
+        raise RuntimeError("daemon went away")
+    return _batch(updates, checker, **k)
+
+
+w.bot._process_update_batch = _web_raises
+_dropped = []
+w.s._host_failed = lambda name, err: _dropped.append((name, str(err)))
+try:
+    log = run_pass(w)
+except RuntimeError as _e:
+    log = f"the pass itself raised: {_e}"
+_settle(w)
+ev = list(w.events)
+check("a put-back batch that raises at its second try does not take the "
+      "next one with it",
+      "batch:web raises" in ev and "batch:db" in ev
+      and ev.index("batch:db") > ev.index("batch:web raises"),
+      f"events {ev}, log {log[-200:]!r}")
+check("…and is said as that host's error, in the log and to the channels",
+      "Scheduled check error on a: daemon went away" in log
+      and _dropped == [("a", "daemon went away")],
+      f"told {_dropped}, log {log[-300:]!r}")
+check("…with the lock given back",
+      not w.eng.update_claimed, "the lock is still held")
+
+# The counter-check to all of it: no drainer, nobody holding the lock.
+w = _world(tap_on="nobody")
+_seed(w)
+_waits = _slept(w)
+log = run_pass(w)
+ev = list(w.events)
+check("with the lock free every batch runs in its host's turn, as before",
+      [e for e in ev if e.startswith(("check:", "batch:"))]
+      == ["check:a", "batch:web", "check:b", "batch:db", "check:c"]
+      and not _auto_skips(log) and _waits == [],
+      f"events {ev}, said {_auto_skips(log)}, slept {_waits}")
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

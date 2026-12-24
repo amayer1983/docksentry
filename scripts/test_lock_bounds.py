@@ -413,6 +413,15 @@ for k, v in sorted(every.items()):
         k in EXPECT and v == EXPECT[k][0])
 for k, v in sorted(EXPECT.items()):
     checks[f"`{k}` on the list is still driven"] = k in every
+# One claim waits instead of answering no: the scheduled pass's second
+# try, behind a cleanup's prune (`claim_update_behind_prune`). Its limit
+# is the limit that prune is given, so the pass never waits longer than
+# one prune may take.
+import update_engine as _ue  # noqa: E402
+checks["the scheduled pass waits for a prune no longer than one prune "
+       "is given"] = (
+    every.get(UC + "cleanup_images: image prune")
+    == {getattr(_ue, "PRUNE_WAIT_MAX", None)})
 
 # ── the scan ─────────────────────────────────────────────────────────
 POPEN_OK = {("event_watcher.py", "subprocess.Popen")}

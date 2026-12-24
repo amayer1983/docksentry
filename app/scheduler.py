@@ -217,6 +217,24 @@ def _told_ok(r):
     return r.key != "cleanup_error"
 
 
+class _PutBack:
+    """What one walk over the hosts keeps of the batches that found the
+    update lock held: `handle_autoupdates` puts them here instead of
+    skipping them, and the walk tries each once more after its last host
+    (`Scheduler._try_again`). `waited` is how many seconds this walk has
+    waited behind a cleanup's prune so far, all hosts together; `asked`
+    is, for the batch being tried again, whose major update waited for a
+    confirmation when it was put back."""
+
+    def __init__(self):
+        self.batches = []
+        self.waited = 0.0
+        self.asked = ()
+
+    def back(self, updates, checker, asked=()):
+        self.batches.append((updates, checker, frozenset(asked)))
+
+
 class Scheduler:
     def __init__(self, config, checker, bot, hosts=None, engine=None):
         self.config = config
@@ -398,6 +416,44 @@ class Scheduler:
         except (AttributeError, TypeError):
             pass
 
+    def _put_back(self, value):
+        """Hand the bot this walk's place for batches that found the lock
+        held (None: none). A bot that cannot carry it skips them at
+        once, as before."""
+        try:
+            self.bot._auto_put_back = value
+        except (AttributeError, TypeError):
+            pass
+
+    def _try_again(self, put, seen, *, what, scheduled):
+        """The second and last try for every batch this walk put back,
+        in the walk's order; returns what they auto-updated.
+
+        By now the walk's other hosts are checked and updated, which is
+        the time a queued update that was running had to finish. Nothing
+        waits here except for a cleanup's prune, and that within one
+        limit for the whole walk (`claim_update_behind_prune`); a lock
+        still held is the "skipped" the first try used to say. A batch
+        that raises is that host's error, as in the walk. No host is
+        checked after these, so a failure on a batch's last container
+        goes out with the pass's closing line (the walk's `more` says
+        "none follows" by now)."""
+        batches, put.batches = put.batches, []
+        applied = 0
+        for updates, host_checker, asked in batches:
+            host_name = next((n for c, n in seen if c is host_checker), None)
+            put.asked = asked
+            try:
+                done = self.bot.handle_autoupdates(updates, host_checker,
+                                                   again=put)
+                applied += done or 0
+            except Exception as e:
+                where = f" on {host_name}" if host_name else ""
+                print(f"{what} error{where}: {e}")
+                if scheduled:
+                    self._post(self._host_failed, host_name, e)
+        return applied
+
     def _walk_hosts(self, check, *, what, scheduled):
         """`check(checker, host_name)` on every host of `_checkers()`, one
         after the other, and each host's updates to `handle_autoupdates`
@@ -410,11 +466,16 @@ class Scheduler:
         what was auto-updated (the return value, for the cleanup after
         it) and tells the channels when a host drops out and when it is
         back. The resumed pass only logs, as it always has.
+
+        A host's batch that finds the update lock held is put back and
+        tried once more after the last host (`_try_again`).
         """
         # One pass's worth of "already said": the full-disk sentence of
         # `handle_autoupdates` is the same for every host, so it is said
         # once per walk.
         self._pending_full_said(set())
+        put, seen = _PutBack(), []
+        self._put_back(put)
         try:
             applied = 0
             # The host list is read one host at a time, as it always was: a
@@ -447,6 +508,7 @@ class Scheduler:
                     except StopIteration:
                         break
                 host_checker, host_name = item
+                seen.append((host_checker, host_name))
                 try:
                     updates = check(host_checker, host_name)
                     if updates:
@@ -469,9 +531,22 @@ class Scheduler:
                     print(f"{what} error{where}: {e}")
                     if scheduled:
                         self._post(self._host_failed, host_name, e)
+            again = self._try_again(put, seen, what=what,
+                                    scheduled=scheduled)
+            if scheduled:
+                applied += again
             return applied
         finally:
-            self._pending_full_said(None)
+            try:
+                if put.batches:
+                    # The walk is leaving on an error (a host list that
+                    # broke after its first hosts): what those put back
+                    # still gets its second try, or its "skipped".
+                    self._try_again(put, seen, what=what,
+                                    scheduled=scheduled)
+            finally:
+                self._pending_full_said(None)
+                self._put_back(None)
 
     def start(self):
         self.running = True

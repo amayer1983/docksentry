@@ -1332,12 +1332,17 @@ def no_copies():
           and calls("check_selfupdate_auto") == ["_tick"],
           f"_tick from {calls('_tick')}, self-update from "
           f"{calls('check_selfupdate_auto')}")
+    # `_try_again` is the walk's own second try for a batch that found
+    # the lock held; nobody but the walk calls it.
     check("both passes walk the hosts through _walk_hosts, and only it "
           "hands updates on",
           sorted(calls("_walk_hosts")) == ["_resume_deferred_check", "_tick"]
-          and calls("handle_autoupdates") == ["_walk_hosts"],
+          and sorted(calls("handle_autoupdates")) == ["_try_again",
+                                                      "_walk_hosts"]
+          and calls("_try_again") == ["_walk_hosts"],
           f"walk from {calls('_walk_hosts')}, handed on from "
-          f"{calls('handle_autoupdates')}")
+          f"{calls('handle_autoupdates')}, second try from "
+          f"{calls('_try_again')}")
 
 
 def main():

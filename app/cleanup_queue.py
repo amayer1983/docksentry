@@ -582,6 +582,11 @@ def _gate(engine, entry):
                 if not _take(engine, entry):
                     engine.release_update()
                     return
+                # From here it is the prune that holds the lock: a
+                # scheduled pass that begins now waits for it
+                # (`claim_update_behind_prune`), and the release below
+                # takes the mark back.
+                engine._pruning = True
                 go = [n for n in entry.hosts if n not in down]
                 replies, broke = [], None
                 try:

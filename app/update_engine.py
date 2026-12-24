@@ -589,6 +589,26 @@ def _forget_batches(engine, hosts=None):
         print(f"Could not forget the running batch: {clip(e)}")
 
 
+#: How long a scheduled pass waits for a cleanup's prune that holds the
+#: lock (`claim_update_behind_prune`), in seconds, over all its hosts
+#: together: the limit one `docker image prune` is given
+#: (`cleanup_images`). The pass still runs on the scheduler's thread, so
+#: it waits no longer than the prune itself may take on one host.
+PRUNE_WAIT_MAX = 180
+#: …and how long between two looks.
+PRUNE_WAIT_POLL = 2
+
+
+def _prune_over(engine):
+    """The whole lock goes back: a cleanup's prune that held it is over
+    (`cleanup_guarded`, the gate of `cleanup_queue`). Never raises."""
+    try:
+        if getattr(engine, "_pruning", False):
+            engine._pruning = False
+    except Exception:                                       # noqa: BLE001
+        pass
+
+
 def _in_running_batch(engine, keys):
     """True when `keys` are the very keys of a batch that holds its
     hosts' claim right now: the same "Update all" asked again. A
@@ -1215,6 +1235,47 @@ class UpdateEngine:
             return False
         return lock.try_hosts(names)
 
+    def claim_update_behind_prune(self, walk=None):
+        """`claim_update` for the batch a scheduled pass put back: a
+        cleanup's prune that holds the lock is waited for, anything else
+        is not. `walk` is the pass's walk over its hosts; its `waited`
+        is the seconds it has waited here so far, and what this claim
+        waits is added to it.
+
+        A prune holds every host for as long as `docker image prune`
+        takes, and a pass that began meanwhile lost each host's batch to
+        it until the next cron match, usually a day later (measured with
+        a prune stood still: two of two batches). `hold_drain` cannot
+        help, the prune already has the lock. So this one claim waits:
+        `PRUNE_WAIT_MAX` seconds for the whole pass, counted in what was
+        slept and carried in `walk.waited` from host to host, a look
+        every `PRUNE_WAIT_POLL`. The rule that a claim never waits stays for
+        everybody else, and for this one whenever the holder is not a
+        prune: an update somebody started, a drainer, a self-update can
+        take as long as a pull does.
+
+        `_pruning` is set under the whole lock and cleared by the release
+        (`_prune_over`) just before the lock is free, so one more look
+        follows a turn that still saw it: otherwise a look between those
+        two lines would give up on a lock that is free a moment later.
+        Not while this process is being stopped.
+        """
+        waited = getattr(walk, "waited", 0.0)
+        seen = False
+        while True:
+            pruning = bool(getattr(self, "_pruning", False))
+            if self.claim_update():
+                return True
+            if (not (pruning or seen) or _being_stopped()
+                    or waited >= PRUNE_WAIT_MAX):
+                return False
+            seen = pruning
+            step = min(PRUNE_WAIT_POLL, PRUNE_WAIT_MAX - waited)
+            _wait(step, self)
+            waited += step
+            if walk is not None:
+                walk.waited = waited
+
     def host_busy(self, name):
         """True while `name` is held — on its own, or with everything.
         Only looks, like `update_claimed`."""
@@ -1286,6 +1347,7 @@ class UpdateEngine:
         # What the claim ran there is over (UX6).
         _forget_jobs(self, _claim_host_names(keys, hosts))
         _forget_batches(self, _claim_host_names(keys, hosts))
+        _prune_over(self)
         if after is None:
             # A self-update queued behind this claim starts from here
             # even when the caller hands nothing on (F4, A02). Measured
@@ -2814,6 +2876,10 @@ class UpdateEngine:
             return None, "cleanup_busy"
         if not self.claim_update():
             return None, "cleanup_busy"
+        # A scheduled pass that begins now waits for this prune instead
+        # of skipping its hosts (`claim_update_behind_prune`); the
+        # release takes the mark back.
+        self._pruning = True
         try:
             return checker.cleanup_images()
         finally:

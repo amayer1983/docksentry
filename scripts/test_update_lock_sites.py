@@ -134,8 +134,12 @@ LOCK_OPS = {
         ("CLAIM", ["claim_update(keys=[container_key])",
                    "release_update(after=self._run_queued_selfupdate, "
                    "keys=[container_key])"]),
+    # The second claim is the try the scheduler's walk gives a batch it
+    # put back: it waits for a cleanup's prune, within a limit (driven
+    # by test_cleanup_queue.py and test_scheduler_pass_queue.py).
     ("telegram_bot.py", "TelegramBot.handle_autoupdates"):
         ("CLAIM", ["claim_update()",
+                   "claim_update_behind_prune(again)",
                    "release_update(after=self._run_queued_selfupdate)"]),
     # The restart-dependents button of /groups <name>: the cascade runs
     # on a thread, which gives the head's host back when it is done.
@@ -249,6 +253,9 @@ LOCK_OPS = {
         ("DOOR", ["acquire(blocking=False)", "locked", "try_hosts"]),
     ("update_engine.py", "UpdateEngine.release_update"):
         ("DOOR", ["release", "release_hosts"]),
+    # The one claim that waits, and only for a cleanup's prune.
+    ("update_engine.py", "UpdateEngine.claim_update_behind_prune"):
+        ("DOOR", ["claim_update()"]),
     ("update_engine.py", "UpdateEngine.update_claim"):
         ("DOOR", ["claim_update(keys=keys, hosts=hosts)",
                   "release_update(after=after, keys=keys, hosts=hosts)"]),
@@ -759,6 +766,8 @@ DOOR_GUARDED = "cleanup_guarded"
 #: Claim, or queue and say why not (Q7): a claim of the caller's,
 #: whatever object it is spelled on, like `claim_update`.
 DOOR_QUEUE = ("claim_or_queue", "claim_or_queue_many")
+#: …and its claim that waits for a prune (the scheduled pass's second try).
+DOOR_WAIT = "claim_update_behind_prune"
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
@@ -945,6 +954,9 @@ def enumerate_sites(app=None):
                         ops[(rel, qual)].append(_door_form(n))
                         mentions.add((rel, qual))
                     elif c in DOOR_QUEUE:
+                        ops[(rel, qual)].append(_door_form(n))
+                        mentions.add((rel, qual))
+                    elif c == DOOR_WAIT:
                         ops[(rel, qual)].append(_door_form(n))
                         mentions.add((rel, qual))
                     if c in QUEUE_CALLEES:

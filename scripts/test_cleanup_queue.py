@@ -1561,6 +1561,297 @@ _stay20.set()
 for _t in _th20:
     _t.join()
 
+# ═════ 21. a scheduled pass that begins inside a prune waits for it ═════
+# The pass's hold keeps a prune from starting; one that already holds
+# the lock is not stopped by it. Measured before beta.4 with the gate's
+# prune stood still: the pass that began then lost the batch of both of
+# its hosts ("Auto-update skipped"), until the next cron match. Now the
+# batch is put back, the walk tries it once more after its last host,
+# and that try waits for a prune: 180 s for the whole pass, the limit
+# one `docker image prune` has, counted in what the engine's sleep was
+# asked for. The real `Scheduler._walk_hosts` under the pass's hold,
+# the real `handle_autoupdates` on a stand-in bot, the real gate and
+# `cleanup_guarded`; stood in are the hosts' checks, the batch's own
+# work and the sleeps.
+import json as _json  # noqa: E402
+from telegram_bot import TelegramBot as _TB  # noqa: E402
+
+SKIP21 = ("Auto-update skipped: another update flow is running "
+          "(will retry next tick)")
+
+
+class _Ck21:
+    """What the walk checks one host with: one update, on auto."""
+
+    def __init__(self, name, ev):
+        self.name, self.ev = name, ev
+
+    def check_all(self):
+        self.ev.append(("check", self.name))
+        return [{"name": "web", "image": "nginx:1", "host": self.name}]
+
+    def get_container_labels(self, name):
+        return {}
+
+    def label_bool(self, labels, key):
+        return None
+
+
+def _world21():
+    """`build()` with a scheduler on it whose pass auto-updates `web` on
+    both hosts, a prune of `local` that stands still until `leave`, and
+    the engine's sleep written down."""
+    eng, w, reg, cfg, clk = build()
+    cfg.auto_update_all = True
+    x = types.SimpleNamespace(eng=eng, w=w, reg=reg, cfg=cfg, clk=clk,
+                              ev=[], slept=[], got=[],
+                              entered=threading.Event(),
+                              leave=threading.Event(), on_sleep=None)
+    real = reg.get("local").checker.cleanup_images
+
+    def stands_still():
+        x.entered.set()
+        x.leave.wait(30)
+        return real()
+    reg.get("local").checker.cleanup_images = stands_still
+
+    def sleep(sec):
+        x.slept.append(sec)
+        if x.on_sleep is not None:
+            x.on_sleep(x)
+    eng._sleep = sleep
+
+    bot = types.SimpleNamespace(
+        config=cfg, engine=eng, enabled=True, notifier=None,
+        store=types.SimpleNamespace(get_autoupdate=lambda: set(),
+                                    get_update_windows=lambda: {}),
+        t=lambda k, **kw: en(k, **kw),
+        _run_queued_selfupdate=lambda: None,
+        send_message=lambda text, **k: None,
+        announce=lambda text, **k: None,
+        _display_name=lambda u: f"`{u['name']}`",
+        notify_updates=lambda upd, **k: None,
+        _policy_decision=lambda u, c: None,
+        _age_decision=lambda u, c: None)
+
+    def batch(items, checker, *, auto, **_k):
+        with w.lock:
+            x.ev.append(("batch", items[0]["host"], tuple(w.pruned)))
+        return ([f"ok {u['name']}" for u in items], len(items), [])
+    bot._process_update_batch = batch
+    bot.handle_autoupdates = lambda updates, checker, **kw: (
+        _TB.handle_autoupdates(bot, updates, checker, **kw))
+    sch = object.__new__(_sched.Scheduler)
+    sch.bot, sch.config, sch.engine = bot, cfg, eng
+    cks = [(_Ck21(h, x.ev), h) for h in ("local", "nas")]
+    sch._checkers = lambda: list(cks)
+    x.s = sch
+    with open(cfg.pending_file, "w", encoding="utf-8") as f:
+        _json.dump([{"name": "web", "image": "nginx:1", "host": h}
+                    for h in ("local", "nas")], f)
+    return x
+
+
+def _gate_prunes21(x):
+    """The queued cleanup's gate reaches its prune and stands in it."""
+    quiet(x.eng.claim_or_queue, "web")
+    attempt(quiet, ask, x.eng, x.reg, ["local", "nas"], x.got)
+    quiet(x.eng.release_update, keys=["web"])
+    return x.entered.wait(10)
+
+
+def _pass21(x):
+    """One pass: the hold, the walk, the hold's end. Returns what the
+    walk counted, the log's "skipped" lines and the batches."""
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        x.s._hold_queue()
+        try:
+            n = attempt(x.s._walk_hosts, lambda c, _n: c.check_all(),
+                        what="Scheduled check", scheduled=True)
+        finally:
+            x.s._let_queue_go()
+    said = [ln for ln in log.getvalue().splitlines()
+            if ln.startswith("Auto-update skipped")]
+    return n, said, [e for e in x.ev if e[0] == "batch"]
+
+
+def _free21(eng, timeout=10.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and eng.update_claimed:
+        time.sleep(0.005)
+    return not eng.update_claimed
+
+
+def _prune_ends21(x):
+    # At the pass's first look: the prune comes to its end meanwhile.
+    if len(x.slept) == 1:
+        x.leave.set()
+        _free21(x.eng)
+
+
+# The gate's prune holds the lock when the pass begins, and ends while
+# the pass waits.
+x = _world21()
+_in21 = _gate_prunes21(x)
+x.on_sleep = _prune_ends21
+_n21, _said21, _b21 = _pass21(x)
+x.leave.set()
+settle(x.eng, x.got)
+checks["a pass that begins inside the gate's prune runs both hosts' "
+       "batches after it"] = (
+    _in21 and _b21 == [("batch", "local", ("local", "nas")),
+                       ("batch", "nas", ("local", "nas"))])
+checks["…counts them, and says of none that it was skipped"] = (
+    _n21 == (True, 2) and _said21 == [])
+checks["…after one look of two seconds, the prune being over by then"] = (
+    x.slept == [2])
+checks["…and the prune's mark is gone with its release"] = (
+    getattr(x.eng, "_pruning", None) is False)
+# An update somebody started holds the lock at the next pass. The prune
+# is long over: nothing is waited for.
+quiet(x.eng.claim_update)
+x.on_sleep = None
+_n21b, _said21b, _b21b = _pass21(x)
+quiet(x.eng.release_update)
+checks["after a prune has run, an update that holds the lock is not "
+       "taken for one: the pass skips without waiting"] = (
+    _said21b == [SKIP21, SKIP21] and len(_b21b) == 2 and x.slept == [2])
+
+# The bound: a prune that does not end. One limit for the whole pass.
+x = _world21()
+_in21c = _gate_prunes21(x)
+_n21c, _said21c, _b21c = _pass21(x)
+_pruned21c = list(x.w.pruned)
+x.leave.set()
+settle(x.eng, x.got)
+checks["a prune that outlasts the pass's wait: skipped, once per host, "
+       "in the old words"] = (
+    _in21c and _said21c == [SKIP21, SKIP21] and _b21c == []
+    and _n21c == (True, 0) and _pruned21c == [])
+checks["…after 180 seconds for both hosts together, a look every two"] = (
+    sum(x.slept) == 180 and set(x.slept) == {2})
+checks["…which is the engine's own limit for it"] = (
+    getattr(sys.modules.get("update_engine"), "PRUNE_WAIT_MAX", None)
+    == 180)
+
+# A /cleanup that found the lock free prunes at once (`cleanup_guarded`),
+# on the asker's thread: the same wait.
+x = _world21()
+_th21 = threading.Thread(
+    target=lambda: attempt(quiet, ask, x.eng, x.reg, ["local", "nas"],
+                           x.got), daemon=True)
+_th21.start()
+_in21d = x.entered.wait(10)
+x.on_sleep = _prune_ends21
+_n21d, _said21d, _b21d = _pass21(x)
+x.leave.set()
+_th21.join(10)
+checks["a pass that begins inside a /cleanup's own prune waits for that "
+       "one too"] = (
+    _in21d and _n21d == (True, 2) and _said21d == []
+    and [b[:2] for b in _b21d] == [("batch", "local"), ("batch", "nas")]
+    and x.slept == [2])
+
+# The other direction: no prune, an update holds the lock. No wait.
+x = _world21()
+quiet(x.eng.claim_update)
+_n21e, _said21e, _b21e = _pass21(x)
+quiet(x.eng.release_update)
+checks["an update that holds the lock is not waited for: skipped at the "
+       "end of the walk, nothing slept"] = (
+    _said21e == [SKIP21, SKIP21] and _b21e == [] and x.slept == [])
+# …and nothing holding it: every batch in its host's turn.
+x = _world21()
+_n21f, _said21f, _b21f = _pass21(x)
+checks["with the lock free each host's batch runs right after its "
+       "check"] = (
+    _n21f == (True, 2) and _said21f == [] and x.slept == []
+    and [e[:2] for e in x.ev] == [("check", "local"), ("batch", "local"),
+                                  ("check", "nas"), ("batch", "nas")])
+
+# The claim itself, with the lock's states set by hand. The release
+# takes the mark back a moment before the lock is free: a look that
+# lands between the two is followed by one more.
+_walk21 = types.SimpleNamespace(waited=0.0)
+
+
+def _claim21(eng, walk):
+    fn = getattr(eng, "claim_update_behind_prune", None)
+    return attempt(fn, walk) if fn is not None else (False, "no such claim")
+
+
+x = _world21()
+quiet(x.eng.claim_update)
+x.eng._pruning = True
+
+
+def _mark_then_lock(x):
+    if len(x.slept) == 1:
+        x.eng._pruning = False          # the mark goes…
+    elif len(x.slept) == 2:
+        x.eng._update_lock.release()    # …the lock a look later
+
+
+x.on_sleep = _mark_then_lock
+_r21g = _claim21(x.eng, _walk21)
+checks["a look between the mark's end and the lock's is followed by one "
+       "more, which claims"] = (
+    _r21g == (True, True) and x.slept == [2, 2] and _walk21.waited == 4
+    and x.eng.update_claimed)
+quiet(x.eng.release_update)
+
+# The mark gone and the lock still held: somebody else has it now. One
+# more look, then no.
+x = _world21()
+quiet(x.eng.claim_update)
+x.eng._pruning = True
+
+
+def _mark_only(x):
+    if len(x.slept) == 1:
+        x.eng._pruning = False
+
+
+x.on_sleep = _mark_only
+_w21h = types.SimpleNamespace(waited=0.0)
+_r21h = _claim21(x.eng, _w21h)
+checks["…and when the lock stays held after the mark is gone, that look "
+       "is the last"] = (
+    _r21h == (True, False) and x.slept == [2, 2])
+quiet(x.eng.release_update)
+
+# What an earlier host of the walk waited counts against the limit.
+x = _world21()
+quiet(x.eng.claim_update)
+x.eng._pruning = True
+_w21i = types.SimpleNamespace(waited=177.0)
+_r21i = _claim21(x.eng, _w21i)
+checks["what the walk has waited before counts: 177 s in, three more and "
+       "no further"] = (
+    _r21i == (True, False) and x.slept == [2, 1] and _w21i.waited == 180)
+quiet(x.eng.release_update)
+
+# A stop while the pass waits: the wait ends at its next look.
+x = _world21()
+quiet(x.eng.claim_update)
+x.eng._pruning = True
+
+
+def _stop21(x):
+    selfupdate.stopping.set()
+
+
+x.on_sleep = _stop21
+try:
+    _r21j = _claim21(x.eng, types.SimpleNamespace(waited=0.0))
+finally:
+    selfupdate.stopping.clear()
+checks["Docksentry stopped while the pass waits for a prune: the wait "
+       "ends at the next look"] = (
+    _r21j == (True, False) and x.slept == [2])
+attempt(quiet, x.eng._update_lock.release)
+
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'PASS' if v else 'FAIL'} {k}", file=_OUT)
