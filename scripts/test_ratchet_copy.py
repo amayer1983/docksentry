@@ -221,6 +221,36 @@ _HOLD = _PRE + (
     "open(os.environ['READY'], 'a').close()\n"
     "time.sleep(60)\n")
 _ONCE = _PRE + "print(g._tree())\n"
+# A mark that names another process: at exit that copy is not mine to take.
+_FOREIGN = _PRE + (
+    "d = g._tree()\n"
+    "open(os.path.join(os.path.dirname(d), '.owner'), 'w').write('1 -\\n')\n")
+# Twelve entries on a pool of four, through the real `_red` and a second fake
+# checkout whose procedure counts the runs on a mutated copy in a file and
+# holds each for two seconds; the baseline and the control pass at once.
+_root2 = os.path.join(_scratch, "root2")
+shutil.copytree(_root, _root2)
+with open(os.path.join(_root2, "scripts", "test_hostcheck.py"), "w",
+          encoding="utf-8") as _f:
+    _f.write(
+        "import os, sys, time\n"
+        "if '# m' in open('app/hostcheck.py').read():\n"
+        "    open(os.environ['STARTED'], 'a').write('x\\n')\n"
+        "    open(os.environ['READY'], 'a').close()\n"
+        "    time.sleep(2)\n"
+        "    print('FAIL')\n"
+        "    sys.exit(1)\n"
+        "print('PASS')\n")
+_POOL = (
+    "import sys\n"
+    f"sys.path.insert(0, {HERE!r})\n"
+    "import test_guard_mutations as g\n"
+    f"g.ROOT = {_root2!r}\n"
+    "g.GUARDED = [('p%d' % i, 'app/hostcheck.py', 'def _gone(text):',\n"
+    "              'def _gone(text):  # m%d' % i, 'test_hostcheck.py')\n"
+    "             for i in range(12)]\n"
+    "g.UNGUARDED = []\n"
+    "sys.exit(g.main())\n")
 
 
 def _private():
@@ -269,6 +299,36 @@ for _sig in (signal.SIGTERM, signal.SIGHUP):
     checks[f"…and it ends with the status of that signal, through its "
            f"finally ({128 + int(_sig)})"] = _rc_i == 128 + int(_sig)
 
+# The pool, not only the main thread: SIGTERM while four copies are being
+# judged. What runs finishes, nothing new starts (`_STOPPING`): four of the
+# twelve entries began, not all of them, and the ratchet ends with 143.
+_d, _ready = _private()
+_tmp_i = os.path.join(_d, "tmp")
+os.makedirs(_tmp_i)
+_started = os.path.join(_d, "started")
+_env = dict(os.environ, TMPDIR=_tmp_i, READY=_ready, STARTED=_started,
+            SUITE_JOBS="4")
+_pr = subprocess.Popen([sys.executable, "-c", _POOL], env=_env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+_up = _wait_for(_ready)
+_pr.send_signal(signal.SIGTERM)
+try:
+    _rc_p = _pr.wait(timeout=90)
+except subprocess.TimeoutExpired:
+    _pr.kill()
+    _rc_p = None
+try:
+    with open(_started, encoding="utf-8") as f:
+        _n_started = len(f.read().split())
+except OSError:
+    _n_started = -1
+checks["SIGTERM while the pool judges: no entry begins after it (at most "
+       "the four that were running)"] = _up and 1 <= _n_started <= 4
+if not (_up and 1 <= _n_started <= 4):
+    print(f"      → {_n_started} of 12 entries began")
+checks["…and the copies of all four workers are gone, rc 143"] = (
+    _guardmut(_tmp_i) == [] and _rc_p == 128 + int(signal.SIGTERM))
+
 # A script that imports the module and calls `_tree()` and never `_drop`.
 _d, _ready = _private()
 _tmp_i = os.path.join(_d, "tmp")
@@ -316,6 +376,9 @@ _other_live = _fake_copy("guardmut-another-run", _other_mark)
 _reused = _fake_copy("guardmut-pid-reused", f"{_me} 1")
 _nomark = _fake_copy("guardmut-no-mark", None)
 _junk = _fake_copy("guardmut-unreadable", "not a mark")
+_done = subprocess.Popen(["true"])
+_done.wait()
+_stranger = _fake_copy("somebody-elses-dir", f"{_done.pid} 1")
 _pr = _spawn(_ONCE, _tmp_i, _ready)
 _pr.wait(timeout=60)
 _left = _guardmut(_tmp_i)
@@ -334,8 +397,20 @@ checks["…other way: not one whose mark cannot be read"] = (
 checks["…and the new copy of that script is gone at its exit as well"] = (
     sorted(_left) == ["guardmut-alive", "guardmut-another-run",
                       "guardmut-no-mark", "guardmut-unreadable"])
+checks["…other way: not a directory without the prefix, whatever its "
+       "mark says"] = os.path.isdir(_stranger)
 _other.kill()
 _other.wait()
+
+# At its exit a process takes its own copies away, and only those: a copy
+# whose mark names somebody else by then is left.
+_d, _ready = _private()
+_tmp_i = os.path.join(_d, "tmp")
+os.makedirs(_tmp_i)
+_pr = _spawn(_FOREIGN, _tmp_i, _ready)
+_pr.wait(timeout=60)
+checks["a copy whose mark names another process at my exit is not "
+       "removed"] = len(_guardmut(_tmp_i)) == 1
 
 shutil.rmtree(_scratch, ignore_errors=True)
 

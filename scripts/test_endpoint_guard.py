@@ -1644,6 +1644,14 @@ checks["…other way: a container whose name is 12 hex digits counts as an "
        "id: the look is made, and two timeouts refuse"] = (
     ok is False and _guard_asks(h, "abcdef012345") == 2)
 
+h = vpn_slow(netmode="container:gluetun")
+h.c["abcdef01234"] = {"state": "running", "image": "x:1", "networks": []}
+c = checker(h, lang="en")
+ok, msg = update(c, "abcdef01234", "x:1")
+checks["…and one of 11 hex digits is a name: no look, updated (the line "
+       "for an id is 12)"] = (
+    ok is True and _guard_asks(h, "abcdef01234") == 0)
+
 # Docksentry as a member behind the head of a group with "restart
 # dependents": the recreate of a dependent never had a check for itself.
 h = vpn_host()

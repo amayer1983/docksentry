@@ -23003,6 +23003,27 @@ GUARDED = [
      '        if False:\n'
      '            return self.t("lifecycle_busy", action="restart")\n',
      'test_restart_self_claim.py'),
+    # Should-fix batch, D0: what the ratchet's own copies rely on.
+    ("after SIGTERM no entry begins on the pool",
+     "scripts/test_guard_mutations.py",
+     "    if _STOP" "PING:\n        return None",
+     "    if False:\n        return None",
+     "test_ratchet_copy.py"),
+    ("the sweep takes only directories the ratchet named",
+     "scripts/test_guard_mutations.py",
+     '        if (name.startswith("guard' 'mut-") and os.path.isdir(path)\n',
+     '        if (True and os.path.isdir(path)\n',
+     "test_ratchet_copy.py"),
+    ("at exit the ratchet removes only copies whose mark still names it",
+     "scripts/test_guard_mutations.py",
+     "        if mi" "ne:\n            shutil.rmtree(d, ignore_errors=True)\n",
+     "        if True:\n            shutil.rmtree(d, ignore_errors=True)\n",
+     "test_ratchet_copy.py"),
+    ("a name of 6 to 11 hex digits is a name, not an id",
+     "app/update_checker.py",
+     '[0-9a-fA-F]{12,}',
+     '[0-9a-fA-F]{6,}',
+     "test_endpoint_guard.py"),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
