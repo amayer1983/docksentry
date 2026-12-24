@@ -22,8 +22,9 @@ Until P1 two writers finishing at the same moment each read the old list
 and the later one won; with one update at a time that was a check racing
 an update, and with hosts updating side by side it is two updates, every
 time two of them end close together. The scheduled pass was the last one
-without it, so a check ending in the middle of the pass could lose its
-entry; since beta.4 it holds the lock too.
+without it; since beta.4 it holds the lock too, and takes out of the list
+it reads there only what its batch processed, so an entry a check merged
+in while the batch ran stays.
 """
 import json
 import os

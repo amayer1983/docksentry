@@ -483,7 +483,7 @@ TG_SECTIONS = [
     # it ran, through the shared removal (`pending.remove`), and the file
     # goes once nothing is left.
     ("Telegram run_updates' removal", _run, ("self._remove_from_pending(",)),
-    ("Telegram auto-update rewrite", _auto, ("_pending.read(",
+    ("Telegram auto-update rewrite", _auto, ("_pending.load(",
                                             "_pending.write(")),
 ]
 # …and Telegram's single update no longer touches the file at all.

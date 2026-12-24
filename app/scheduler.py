@@ -389,6 +389,15 @@ class Scheduler:
         from hosts import host_checkers
         return host_checkers(self.hosts, self.checker)
 
+    def _pending_full_said(self, value):
+        """Hand the bot this pass's memory of what it already said about
+        a full disk (None: none). A bot that cannot carry it says it
+        every time, as before."""
+        try:
+            self.bot._pending_full_said = value
+        except (AttributeError, TypeError):
+            pass
+
     def _walk_hosts(self, check, *, what, scheduled):
         """`check(checker, host_name)` on every host of `_checkers()`, one
         after the other, and each host's updates to `handle_autoupdates`
@@ -402,60 +411,67 @@ class Scheduler:
         it) and tells the channels when a host drops out and when it is
         back. The resumed pass only logs, as it always has.
         """
-        applied = 0
-        # The host list is read one host at a time, as it always was: a
-        # list that fails after its first host still has that host's pass.
-        # Whether another host follows is only asked when a batch ends
-        # (`more`), by reading one host ahead.
-        source = iter(self._checkers())
-        ahead = []
+        # One pass's worth of "already said": the full-disk sentence of
+        # `handle_autoupdates` is the same for every host, so it is said
+        # once per walk.
+        self._pending_full_said(set())
+        try:
+            applied = 0
+            # The host list is read one host at a time, as it always was: a
+            # list that fails after its first host still has that host's pass.
+            # Whether another host follows is only asked when a batch ends
+            # (`more`), by reading one host ahead.
+            source = iter(self._checkers())
+            ahead = []
 
-        def more():
-            if not ahead:
-                try:
-                    ahead.append(("host", next(source)))
-                except StopIteration:
-                    ahead.append(("end", None))
-                except Exception as e:                      # noqa: BLE001
-                    ahead.append(("error", e))
-            return ahead[0][0] == "host"
+            def more():
+                if not ahead:
+                    try:
+                        ahead.append(("host", next(source)))
+                    except StopIteration:
+                        ahead.append(("end", None))
+                    except Exception as e:                      # noqa: BLE001
+                        ahead.append(("error", e))
+                return ahead[0][0] == "host"
 
-        while True:
-            if ahead:
-                kind, item = ahead.pop()
-                if kind == "end":
-                    break
-                if kind == "error":
-                    raise item
-            else:
+            while True:
+                if ahead:
+                    kind, item = ahead.pop()
+                    if kind == "end":
+                        break
+                    if kind == "error":
+                        raise item
+                else:
+                    try:
+                        item = next(source)
+                    except StopIteration:
+                        break
+                host_checker, host_name = item
                 try:
-                    item = next(source)
-                except StopIteration:
-                    break
-            host_checker, host_name = item
-            try:
-                updates = check(host_checker, host_name)
-                if updates:
-                    # Whether another host follows decides when a failure
-                    # on this one's last container is said (live_status).
-                    goes_on = getattr(self.bot, "auto_pass_goes_on", None)
-                    if goes_on is not None:
-                        goes_on(more)
-                    done = self.bot.handle_autoupdates(updates, host_checker)
+                    updates = check(host_checker, host_name)
+                    if updates:
+                        # Whether another host follows decides when a failure
+                        # on this one's last container is said (live_status).
+                        goes_on = getattr(self.bot, "auto_pass_goes_on", None)
+                        if goes_on is not None:
+                            goes_on(more)
+                        done = self.bot.handle_autoupdates(updates, host_checker)
+                        if scheduled:
+                            applied += done or 0
+                    # If no updates, stay quiet (--quiet behavior)
                     if scheduled:
-                        applied += done or 0
-                # If no updates, stay quiet (--quiet behavior)
-                if scheduled:
-                    self._post(self._host_recovered, host_name)
-            except Exception as e:
-                # One unreachable or misbehaving host must not stop the
-                # others from being checked (#7) — report it and carry
-                # on down the list.
-                where = f" on {host_name}" if host_name else ""
-                print(f"{what} error{where}: {e}")
-                if scheduled:
-                    self._post(self._host_failed, host_name, e)
-        return applied
+                        self._post(self._host_recovered, host_name)
+                except Exception as e:
+                    # One unreachable or misbehaving host must not stop the
+                    # others from being checked (#7) — report it and carry
+                    # on down the list.
+                    where = f" on {host_name}" if host_name else ""
+                    print(f"{what} error{where}: {e}")
+                    if scheduled:
+                        self._post(self._host_failed, host_name, e)
+            return applied
+        finally:
+            self._pending_full_said(None)
 
     def start(self):
         self.running = True

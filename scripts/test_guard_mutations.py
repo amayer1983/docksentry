@@ -6349,20 +6349,38 @@ GUARDED = [
 
     ("the auto-update batch carries the other hosts' pending entries over",
      'app/telegram_bot.py',
-     '                        _pending.write(self.config.pending_file,\n                                       others + remaining)\n',
-     '                        _pending.write(self.config.pending_file,\n                                       remaining)\n',
+     '                        _pending.write(self.config.pending_file,\n                                       others + mine)\n',
+     '                        _pending.write(self.config.pending_file,\n                                       mine)\n',
      'test_host_state_wiring.py'),
 
     ("the scheduled pass reads, filters and writes the pending list under its lock",
      'app/telegram_bot.py',
-     '                    with _pending.LOCK:\n                        others = [e for e in\n',
-     '                    if True:\n                        others = [e for e in\n',
+     '                    with _pending.LOCK:\n                        fresh = _pending.load(',
+     '                    if True:\n                        fresh = _pending.load(',
      'test_pending_pass_lock.py'),
 
     ("a pending list the scheduled pass cannot write is said as that, not raised into the host walk",
      'app/telegram_bot.py',
-     '                except OSError as _e:\n                    self.announce(self.t(\n                        "pending_write_failed",\n',
-     '                except KeyError as _e:\n                    self.announce(self.t(\n                        "pending_write_failed",\n',
+     '                except OSError as _e:\n                    # Said once per scheduled pass',
+     '                except KeyError as _e:\n                    # Said once per scheduled pass',
+     'test_pending_pass_lock.py'),
+
+    ("the scheduled pass takes out of the pending list only what its batch processed, not its stale copy",
+     'app/telegram_bot.py',
+     '                            mine = [e for e, o in zip(fresh, _own)\n',
+     '                            mine = remaining or [e for e, o in zip(fresh, _own)\n',
+     'test_pending_pass_lock.py'),
+
+    ("a full disk is said once per scheduled pass, not once per host",
+     'app/telegram_bot.py',
+     '                    if _said is None or _key not in _said:\n',
+     '                    if True:\n',
+     'test_pending_pass_lock.py'),
+
+    ("the host walk opens the once-per-pass memory of the full-disk sentence",
+     'app/scheduler.py',
+     '        self._pending_full_said(set())\n',
+     '        self._pending_full_said(None)\n',
      'test_pending_pass_lock.py'),
 
     # Q7b: the drain after a single update gets the checker the tap was
@@ -14616,10 +14634,10 @@ GUARDED = [
      "test_scheduler_pass_core.py"),
     ("the pass resumed after a self-update reports a dead host to nobody",
      "app/scheduler.py",
-     "                if scheduled:\n"
-     "                    self._post(self._host_failed, host_name, e)\n",
-     "                if True:\n"
-     "                    self._post(self._host_failed, host_name, e)\n",
+     "                    if scheduled:\n"
+     "                        self._post(self._host_failed, host_name, e)\n",
+     "                    if True:\n"
+     "                        self._post(self._host_failed, host_name, e)\n",
      "test_scheduler_pass_core.py"),
     ("…and asks check_all straight, without the memory of dead hosts",
      "app/scheduler.py",

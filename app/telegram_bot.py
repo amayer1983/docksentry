@@ -2933,26 +2933,48 @@ class TelegramBot:
                 # byte-for-byte what it always wrote.
                 #
                 # Read, filter and write are one step under
-                # `pending.LOCK`, like every other writer of the file: a
-                # check that merged its result in between used to lose
-                # its entry to this write. A write that fails (the data
+                # `pending.LOCK`, like every other writer of the file.
+                # What goes out of the list read there is only what this
+                # batch processed: `updates` is from before the batch,
+                # minutes ago, and an entry a check merged in meanwhile
+                # (or carried over for a container it could not
+                # re-verify) is not in it. `remaining` is only for a file
+                # that cannot be read. A write that fails (the data
                 # directory full) is said as that. Left to rise it landed
                 # in the scheduler's walk as a host that dropped out,
                 # though the updates had run.
                 import pending as _pending
                 try:
                     with _pending.LOCK:
-                        others = [e for e in
-                                  _pending.read(self.config.pending_file)
-                                  if _host_of(e) not in batch_hosts]
+                        fresh = _pending.load(self.config.pending_file)
+                        if fresh is None:
+                            others = []
+                            mine = remaining
+                        else:
+                            _own = [isinstance(e, dict)
+                                    and _host_of(e) in batch_hosts
+                                    for e in fresh]
+                            others = [e for e, o in zip(fresh, _own)
+                                      if not o]
+                            mine = [e for e, o in zip(fresh, _own)
+                                    if o and (_host_of(e), e.get("name"))
+                                    not in processed]
                         _pending.write(self.config.pending_file,
-                                       others + remaining)
+                                       others + mine)
                 except OSError as _e:
-                    self.announce(self.t(
-                        "pending_write_failed",
-                        path=os.path.dirname(self.config.pending_file)
-                        or self.config.pending_file,
-                        error=_e.strerror or clip(_e)))
+                    # Said once per scheduled pass, not once per host: the
+                    # walk opens `_pending_full_said`, the same folder and
+                    # error are the same sentence.
+                    _said = getattr(self, "_pending_full_said", None)
+                    _key = (self.config.pending_file, _e.errno)
+                    if _said is None or _key not in _said:
+                        if _said is not None:
+                            _said.add(_key)
+                        self.announce(self.t(
+                            "pending_write_failed",
+                            path=os.path.dirname(self.config.pending_file)
+                            or self.config.pending_file,
+                            error=_e.strerror or clip(_e)))
         finally:
             # Release the update mutex if we claimed it for this batch.
             # try/finally guarantees release even if a send_message /

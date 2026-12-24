@@ -15,7 +15,11 @@ from `Scheduler._walk_hosts`) did not do:
   checked: [Errno 28] No space left on device", for every host, though
   the updates had run and the hosts had answered.
 
-The race is forced by a stand-in around `pending.read`: after the pass
+The window of minutes (a check ending while the batch updates) and the
+gap between the pass's read and write are both driven; the first is the
+one a lock around the old read-modify-write does not close.
+
+The race in the gap is forced by a stand-in around `pending.load`: after the pass
 has read, a thread does what the checker's merge does (read, add an
 entry, write, all under the lock) and the pass waits for it. Without the
 lock the merge finishes first and the pass's write wipes its entry; with
@@ -82,6 +86,7 @@ def seeded(d, entries):
     with open(bot.config.pending_file, "w", encoding="utf-8") as f:
         json.dump(entries, f)
     HostScopedStore(store, LOCAL_HOST).toggle_auto("web")
+    HostScopedStore(store, "nas").toggle_auto("web")
     bot.config.bot_token, bot.config.chat_id = "token", "1"
     return bot, checkers
 
@@ -101,11 +106,11 @@ def merge_like_check_all(path):
 
 # ── 1. the merge that ends in the middle of the pass ──────────────────
 def run_pass_with_merge(bot, checkers, merge):
-    real_read = pending.read
+    real_read = pending.load
     state = {"done": False}
 
-    def read(path, **kw):
-        got = real_read(path, **kw)
+    def read(path):
+        got = real_read(path)
         if merge and not state["done"]:
             state["done"] = True
             t = threading.Thread(target=merge_like_check_all, args=(path,))
@@ -114,13 +119,13 @@ def run_pass_with_merge(bot, checkers, merge):
             state["thread"] = t
         return got
 
-    pending.read = read
+    pending.load = read
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             bot.handle_autoupdates([dict(LOCAL_WEB), dict(LOCAL_DB)],
                                    checkers[LOCAL_HOST])
     finally:
-        pending.read = real_read
+        pending.load = real_read
     t = state.get("thread")
     if t is not None:
         t.join(5)
@@ -131,7 +136,7 @@ with tempfile.TemporaryDirectory() as d:
     bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB, NAS_WEB])
     run_pass_with_merge(bot, checkers, merge=True)
     got = left(bot)
-    check("a merge that ends in the middle of the pass keeps its entry",
+    check("a merge landing between the pass's read and write keeps its entry",
           MERGED in got, f"{got}")
     check("…and the pass still dropped what it updated",
           not any(e["name"] == "web" and e.get("host") in (None, "local")
@@ -151,8 +156,53 @@ with tempfile.TemporaryDirectory() as d:
     with open(bot.config.pending_file, "rb") as f:
         raw = f.read()
     check("a single host: the bytes written are the remaining entries",
-          raw == (json.dumps([LOCAL_DB], indent=2) + "\n").encode()
-          or json.loads(raw) == [LOCAL_DB], f"{raw!r}")
+          raw == json.dumps([LOCAL_DB]).encode(), f"{raw!r}")
+
+
+# ── 1b. the merge that ends while the batch is updating ───────────────
+# The window is the minutes of the batch, not the gap between the pass's
+# read and its write: a check that ends while a container is being
+# updated merges its entry in, and the pass's end must not take it out.
+def run_pass_merging_during_update(bot, checkers, file_before_end=None):
+    chk = checkers[LOCAL_HOST]
+    real_update = chk.update_container
+
+    def update_container(name, image, **kw):
+        out = real_update(name, image, **kw)
+        t = threading.Thread(target=merge_like_check_all,
+                             args=(bot.config.pending_file,))
+        t.start()
+        t.join(5)
+        return out
+
+    chk.update_container = update_container
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            bot.handle_autoupdates([dict(LOCAL_WEB), dict(LOCAL_DB)], chk)
+    finally:
+        chk.update_container = real_update
+
+
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB, NAS_WEB])
+    run_pass_merging_during_update(bot, checkers)
+    got = left(bot)
+    check("a new entry merged during the batch survives the batch's end",
+          MERGED in got, f"{got}")
+    check("…and the pass still dropped what it updated, kept the rest",
+          LOCAL_WEB not in got and LOCAL_DB in got and NAS_WEB in got,
+          f"{got}")
+
+# An entry that is only in the file (what a check carries over when it
+# could not re-verify it) is not the pass's to drop.
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB, MERGED])
+    with contextlib.redirect_stdout(io.StringIO()):
+        bot.handle_autoupdates([dict(LOCAL_WEB), dict(LOCAL_DB)],
+                               checkers[LOCAL_HOST])
+    got = left(bot)
+    check("an entry only in the file survives the pass",
+          MERGED in got and LOCAL_WEB not in got, f"{got}")
 
 
 # ── 2. a full disk in the pass ────────────────────────────────────────
@@ -202,6 +252,36 @@ with tempfile.TemporaryDirectory() as d:
     check("…and no host is reported as dropped out",
           "could not be checked" not in said
           and "Errno 28" not in said.replace(words, ""), said)
+
+with tempfile.TemporaryDirectory() as d:
+    # Two hosts, each with one auto-update, the disk full for both: the
+    # sentence is said once for the pass, the updates all ran.
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB, NAS_WEB])
+    s = scheduler.Scheduler.__new__(scheduler.Scheduler)
+    s.bot, s.config = bot, bot.config
+    s._checkers = lambda: [(checkers[LOCAL_HOST], LOCAL_HOST),
+                           (checkers["nas"], "nas")]
+    real = pending.atomic_write_json
+
+    def failing(path, data, *a, **kw):
+        if os.path.basename(path) == os.path.basename(bot.config.pending_file):
+            raise OSError(errno.ENOSPC, "No space left on device", path)
+        return real(path, data, *a, **kw)
+
+    pending.atomic_write_json = failing
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            n2 = s._walk_hosts(
+                lambda c, name: [dict(LOCAL_WEB if name == LOCAL_HOST
+                                      else NAS_WEB)],
+                what="Check", scheduled=True)
+    finally:
+        pending.atomic_write_json = real
+    words = T("pending_write_failed", path=d, error="No space left on device")
+    times = sum(m.count(words) for m in bot.sent)
+    check("both hosts' updates ran", n2 == 2, f"{n2}")
+    check("a full disk is said once per pass, not once per host",
+          times == 1, f"{times} x in {bot.sent}")
 
 with tempfile.TemporaryDirectory() as d:
     bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB])
