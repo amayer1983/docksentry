@@ -2432,25 +2432,53 @@ class UpdateChecker:
         Returns (success: bool, message: str). Message is multi-line and
         includes the reclaim total, list of removed image tags (truncated),
         and a note about backup activity if relevant.
+
+        With the backup on, an image whose copy could not be written
+        stays (my decision of 24.12.2026). `image prune -a` cannot leave
+        one image out, so when a copy failed, or the step could not run
+        at all (the backup folder full, not creatable), the prune goes
+        without `-a`: untagged leftovers only. Every image this step
+        copies carries a tag, so it stays, and so does every other
+        tagged image for this run. The result says so. Until then the
+        failure was a debug line, the prune removed the image without a
+        copy and the answer was the green total alone (measured with a
+        save that fails and with a folder that cannot be made).
         """
         grace = grace_hours(self.config.cleanup_grace_hours)
 
+        # Why a copy is missing, in the words of whatever failed; empty
+        # when every copy was written (or none was asked for).
+        backup_failed = ""
         backup_msg = ""
         if self.config.cleanup_backup_local_only:
             try:
-                backed_up = self._backup_local_unused_images()
+                failed = []
+                backed_up = self._backup_local_unused_images(failed=failed)
                 if backed_up:
                     backup_msg = self._t(
                         "cleanup_backed_up", count=len(backed_up),
                         dir=self.config.cleanup_backup_dir)
-                self._prune_old_backups()
+                if failed:
+                    backup_failed = failed[0][1]
             except Exception as e:
                 self._debug(f"  Backup step failed: {e}")
-                # Continue with prune anyway — backups are nice-to-have
+                backup_failed = (getattr(e, "strerror", None) or clip(e)
+                                 or type(e).__name__)
+            try:
+                # Old tarballs go either way; that is not a copy failing.
+                self._prune_old_backups()
+            except Exception as e:
+                self._debug(f"  Pruning old backups failed: {e}")
+        backup_warn = ""
+        if backup_failed:
+            backup_warn = "\n" + self._t(
+                "cleanup_backup_failed", dir=self.config.cleanup_backup_dir,
+                error=backup_failed)
 
         try:
             result = self.backend.image_prune(
-                all=True, force=True, until=f"{grace}h", timeout=180)
+                all=not backup_failed, force=True, until=f"{grace}h",
+                timeout=180)
             if result.returncode != 0:
                 return False, self._t("cleanup_failed",
                                       error=clip(result.stderr))
@@ -2460,7 +2488,8 @@ class UpdateChecker:
                                for l in lines if l.startswith("Untagged: ")})
 
             if not space_line:
-                return True, self._t("cleanup_none") + backup_msg
+                return True, (self._t("cleanup_none") + backup_msg
+                              + backup_warn)
             # Docker says "Total reclaimed space: 662.9MB" in English no
             # matter what language the reader has set. Keep the number,
             # say the sentence ourselves (#63).
@@ -2480,16 +2509,18 @@ class UpdateChecker:
                     preview += ", " + self._t("cleanup_more",
                                               count=len(untagged) - 6)
                 msg += "\n" + self._t("cleanup_removed", images=preview)
-            return True, msg
+            return True, msg + backup_warn
         except Exception as e:
             return False, self._t("cleanup_error", error=clip(e))
 
-    def _backup_local_unused_images(self):
+    def _backup_local_unused_images(self, failed=None):
         """Save unused, locally-built images (no RepoDigests) as tarballs.
 
         Returns list of (image_id, tarball_path) for what was backed up.
         Images that would be pulled-back-from-registry instead of needing
         local restore are skipped — they're considered "safe to delete".
+        `failed`, a list, gets `(image_id, error)` for every image whose
+        save failed; a folder that cannot be made raises, as before.
         """
         os.makedirs(self.config.cleanup_backup_dir, exist_ok=True)
 
@@ -2542,6 +2573,9 @@ class UpdateChecker:
                 self._debug(f"  Backed up: {repo_tags[0]} → {tarball}")
             else:
                 self._debug(f"  Backup failed for {img_id}: {clip(save.stderr)}")
+                if failed is not None:
+                    failed.append((img_id, clip(save.stderr)
+                                   or f"exit {save.returncode}"))
         return backed_up
 
     def _prune_old_backups(self):

@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "无事可做。",
   "checkimages_grace_held": "⏳ {total} 个未使用镜像中有 {held} 个比 {hours} 小时宽限期（`CLEANUP_GRACE_HOURS`）更新，因此 `/cleanup` 暂时保留它们 — 这就是它可能报告 0 B 的原因。",
   "cleanup_backed_up": " 已备份 {count} 个本地镜像 → {dir}。",
+  "cleanup_backup_failed": "⚠️ 把本地镜像备份到 {dir} 失败了（{error}），所以这次清理没有动任何带标签的镜像，只处理了没有标签的残留。如果磁盘已满，请在那里腾出空间或关闭备份，然后再运行一次清理。",
   "cleanup_removed": "已删除：{images}",
   "cleanup_more": "还有 {count} 个",
   "cleanup_error": "❌ 清理错误：{error}",

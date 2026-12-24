@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "Nie ma nic do zrobienia.",
   "checkimages_grace_held": "⏳ {held} z {total} nieużywanych obrazów jest młodszych niż {hours}-godzinna karencja (`CLEANUP_GRACE_HOURS`), więc `/cleanup` je na razie zostawi — dlatego może zgłosić 0 B.",
   "cleanup_backed_up": " Zapisano kopię {count} lokalnego obrazu → {dir}.",
+  "cleanup_backup_failed": "⚠️ Kopia zapasowa lokalnych obrazów w {dir} nie powiodła się ({error}), więc to czyszczenie nie ruszyło żadnego obrazu z tagiem, tylko pozostałości bez tagu. Jeśli dysk jest pełny, zwolnij tam miejsce albo wyłącz kopię zapasową, a potem uruchom czyszczenie ponownie.",
   "cleanup_removed": "Usunięto: {images}",
   "cleanup_more": "+{count} więcej",
   "cleanup_error": "❌ Błąd czyszczenia: {error}",

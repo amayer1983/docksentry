@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "Niets te doen.",
   "checkimages_grace_held": "⏳ {held} van de {total} ongebruikte images zijn jonger dan de {hours} uur respijt (`CLEANUP_GRACE_HOURS`), dus `/cleanup` laat ze voorlopig staan — daarom kan het 0 B melden.",
   "cleanup_backed_up": " {count} lokale image(s) geback-upt → {dir}.",
+  "cleanup_backup_failed": "⚠️ De back-up van lokale images naar {dir} is mislukt ({error}), dus deze opruiming heeft geen enkele image met tag aangeraakt, alleen restanten zonder tag. Is de schijf vol, maak daar dan ruimte vrij of zet de back-up uit, en ruim daarna opnieuw op.",
   "cleanup_removed": "Verwijderd: {images}",
   "cleanup_more": "+{count} meer",
   "cleanup_error": "❌ Opruimfout: {error}",

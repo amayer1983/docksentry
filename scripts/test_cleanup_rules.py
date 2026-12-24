@@ -308,6 +308,163 @@ _checker(_b, cleanup_backup_local_only=True).cleanup_images()
 checks["a failed backup step does not cancel the prune"] = (
     len(_b.prunes) == 1)
 
+# ── an image whose copy could not be written stays ───────────────────
+# `image prune -a` cannot leave one image out. So when a copy failed the
+# prune goes without `-a`: untagged leftovers only, and every image the
+# backup step copies carries a tag. That a prune without `-a` keeps a
+# tagged unused image and removes an untagged one I measured against a
+# real daemon (Docker 29.10.2, throwaway dind); here it is the call that
+# is read, and the answer.
+import i18n  # noqa: E402
+
+_EN = i18n.get_translator("en")
+
+
+def _cleanup(backend, **cfg):
+    c = _checker(backend, cleanup_backup_local_only=True, **cfg)
+    c._t = _EN
+    ok, msg = c.cleanup_images()
+    return c, ok, msg
+
+
+def _warning(c, error):
+    return _EN("cleanup_backup_failed", dir=c.config.cleanup_backup_dir,
+               error=error)
+
+
+_b = _Backend(images=["sha256:local"], used=[],
+              inspect={"sha256:local": LOCAL}, save_ok=False)
+_c, _ok, _msg = _cleanup(_b)
+checks["the sentence for a backup that failed exists"] = (
+    _warning(_c, "x") != "cleanup_backup_failed"
+    and "{" not in _warning(_c, "x"))
+checks["a copy that could not be written: the prune leaves tagged images "
+       "alone (no `all`)"] = (
+    len(_b.prunes) == 1 and _b.prunes[0]["all"] is False)
+checks["…still forced and still behind the grace period"] = (
+    len(_b.prunes) == 1 and _b.prunes[0]["force"] is True
+    and _b.prunes[0]["until"] == "24h")
+checks["…the copy was tried before the prune"] = (
+    _b.order[:2] == ["save", "prune"])
+checks["…and the answer says so, with the folder and the daemon's words"] = (
+    _ok is True and _msg.endswith("\n" + _warning(_c, "no space left"))
+    and _c.config.cleanup_backup_dir in _msg)
+checks["…and does not call it a backup taken"] = (
+    _EN("cleanup_backed_up", count=1, dir=_c.config.cleanup_backup_dir)
+    not in _msg)
+if not checks["…and the answer says so, with the folder and the daemon's "
+              "words"]:
+    print(f"      → {_msg!r}")
+
+# One copy written, one not: still without `all` (the prune cannot tell
+# them apart), the written one is counted, the failure is said.
+class _SecondSaveFails(_Backend):
+    def image_save(self, img_id, path, timeout=None):
+        self._save_ok = img_id == "sha256:one"
+        return super().image_save(img_id, path, timeout)
+
+
+_b = _SecondSaveFails(
+    images=["sha256:one", "sha256:two"], used=[],
+    inspect={"sha256:one": {"RepoDigests": [], "RepoTags": ["one:1"]},
+             "sha256:two": {"RepoDigests": [], "RepoTags": ["two:1"]}})
+_c, _ok, _msg = _cleanup(_b)
+checks["one copy of two failed: no `all`, the written copy is counted and "
+       "the failure is said"] = (
+    len(_b.saves) == 2 and len(_b.prunes) == 1
+    and _b.prunes[0]["all"] is False
+    and _EN("cleanup_backed_up", count=1,
+            dir=_c.config.cleanup_backup_dir) in _msg
+    and _msg.endswith("\n" + _warning(_c, "no space left")))
+
+# The folder cannot be made (a file sits where it should be): no copy
+# can be written at all. The same: no `all`, and the answer says it.
+_b = _Backend(images=["sha256:local"], used=[],
+              inspect={"sha256:local": LOCAL})
+_blocked = os.path.join(tempfile.mkdtemp(prefix="cleanup-"), "backups")
+with open(_blocked, "w") as _f:
+    _f.write("not a folder")
+_c, _ok, _msg = _cleanup(_b, cleanup_backup_dir=_blocked)
+checks["a backup folder that cannot be made: no copy, the prune leaves "
+       "tagged images alone, the answer says so"] = (
+    _b.saves == [] and len(_b.prunes) == 1 and _b.prunes[0]["all"] is False
+    and _b.prunes[0]["until"] == "24h" and _ok is True
+    and _EN("cleanup_backup_failed", dir=_blocked, error="File exists")
+    in _msg)
+if not checks["a backup folder that cannot be made: no copy, the prune "
+              "leaves tagged images alone, the answer says so"]:
+    print(f"      → prunes {_b.prunes}, {_msg!r}")
+
+# A prune that freed nothing answers through another sentence; the
+# failure is said there too.
+class _FreedNothing(_Backend):
+    def image_prune(self, **kw):
+        r = super().image_prune(**kw)
+        r.stdout = ""
+        return r
+
+
+_b = _FreedNothing(images=["sha256:local"], used=[],
+                   inspect={"sha256:local": LOCAL}, save_ok=False)
+_c, _ok, _msg = _cleanup(_b)
+checks["a copy that could not be written and nothing freed: said there "
+       "too"] = (
+    _ok is True and _b.prunes[0]["all"] is False
+    and _msg == _EN("cleanup_none") + "\n" + _warning(_c, "no space left"))
+_b = _FreedNothing(images=["sha256:reg"], used=[],
+                   inspect={"sha256:reg": REGISTRY})
+_c, _ok, _msg = _cleanup(_b)
+checks["…and with nothing failed that answer is the old one"] = (
+    _ok is True and _msg == _EN("cleanup_none"))
+
+# The other direction, each with its own reason for `all` to stay on:
+# every copy written; nothing to copy; the setting off.
+_b = _Backend(images=["sha256:local"], used=[],
+              inspect={"sha256:local": LOCAL})
+_c, _ok, _msg = _cleanup(_b)
+checks["every copy written: the prune takes unused tagged images too "
+       "(`all`), and nothing is said about a failure"] = (
+    len(_b.prunes) == 1 and _b.prunes[0]["all"] is True
+    and _b.prunes[0]["until"] == "24h"
+    and _warning(_c, "x")[:30] not in _msg
+    and _EN("cleanup_backed_up", count=1,
+            dir=_c.config.cleanup_backup_dir) in _msg)
+
+_b = _Backend(images=["sha256:reg"], used=[],
+              inspect={"sha256:reg": REGISTRY})
+_c, _ok, _msg = _cleanup(_b)
+checks["nothing to copy: `all`, and nothing is said about a failure"] = (
+    len(_b.prunes) == 1 and _b.prunes[0]["all"] is True
+    and _warning(_c, "x")[:30] not in _msg)
+
+_b = _Backend(images=["sha256:local"], used=[],
+              inspect={"sha256:local": LOCAL}, save_ok=False)
+_c = _checker(_b, cleanup_backup_local_only=False)
+_c._t = _EN
+_ok, _msg = _c.cleanup_images()
+checks["the setting off: `all`, no copy tried, nothing said about a "
+       "failure"] = (
+    _b.saves == [] and len(_b.prunes) == 1 and _b.prunes[0]["all"] is True
+    and _warning(_c, "x")[:30] not in _msg)
+
+# Old tarballs that cannot be cleared away are not a copy that failed.
+_b = _Backend(images=["sha256:local"], used=[],
+              inspect={"sha256:local": LOCAL})
+_c = _checker(_b, cleanup_backup_local_only=True)
+_c._t = _EN
+
+
+def _boom():
+    raise OSError("retention went wrong")
+
+
+_c._prune_old_backups = _boom
+_ok, _msg = _c.cleanup_images()
+checks["old backups that cannot be cleared do not count as a failed "
+       "copy"] = (
+    len(_b.prunes) == 1 and _b.prunes[0]["all"] is True
+    and _warning(_c, "x")[:30] not in _msg)
+
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(f"  {'✅' if v else '❌'} {k}")

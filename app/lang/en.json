@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "Nothing to do.",
   "checkimages_grace_held": "⏳ {held} of {total} unused images are younger than the {hours}h grace (`CLEANUP_GRACE_HOURS`), so `/cleanup` will leave them for now — that is why it can report 0 B.",
   "cleanup_backed_up": " Backed up {count} local image(s) → {dir}.",
+  "cleanup_backup_failed": "⚠️ The backup of local images to {dir} failed ({error}), so this cleanup did not touch any tagged image, only untagged leftovers. If the disk is full, free up space there or switch the backup off, then run the cleanup again.",
   "cleanup_removed": "Removed: {images}",
   "cleanup_more": "+{count} more",
   "cleanup_error": "❌ Cleanup error: {error}",

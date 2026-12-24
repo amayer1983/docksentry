@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "Yapılacak bir şey yok.",
   "checkimages_grace_held": "⏳ Kullanılmayan {total} imajdan {held} tanesi {hours} saatlik bekleme süresinden (`CLEANUP_GRACE_HOURS`) daha yeni, bu yüzden `/cleanup` şimdilik bırakır — 0 B bildirmesinin nedeni bu.",
   "cleanup_backed_up": " {count} yerel imaj yedeklendi → {dir}.",
+  "cleanup_backup_failed": "⚠️ Yerel imajların {dir} içine yedeklenmesi başarısız oldu ({error}), bu yüzden bu temizlik etiketli hiçbir imaja dokunmadı, yalnızca etiketsiz kalıntılara. Disk doluysa orada yer açın ya da yedeklemeyi kapatın, sonra temizliği yeniden çalıştırın.",
   "cleanup_removed": "Kaldırıldı: {images}",
   "cleanup_more": "+{count} daha",
   "cleanup_error": "❌ Temizleme hatası: {error}",

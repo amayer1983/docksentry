@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "Nada que hacer.",
   "checkimages_grace_held": "⏳ {held} de {total} imágenes sin usar son más recientes que el margen de {hours} h (`CLEANUP_GRACE_HOURS`), así que `/cleanup` las dejará por ahora — por eso puede informar 0 B.",
   "cleanup_backed_up": " {count} imagen(es) local(es) respaldada(s) → {dir}.",
+  "cleanup_backup_failed": "⚠️ El respaldo de las imágenes locales en {dir} falló ({error}), así que esta limpieza no tocó ninguna imagen con etiqueta, solo restos sin etiqueta. Si el disco está lleno, libera espacio allí o desactiva el respaldo, y vuelve a ejecutar la limpieza.",
   "cleanup_removed": "Eliminado: {images}",
   "cleanup_more": "+{count} más",
   "cleanup_error": "❌ Error de limpieza: {error}",

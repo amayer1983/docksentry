@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "할 일이 없습니다.",
   "checkimages_grace_held": "⏳ 사용하지 않는 이미지 {total}개 중 {held}개가 {hours}시간 유예(`CLEANUP_GRACE_HOURS`)보다 최근이라 `/cleanup`이 지금은 남겨둡니다 — 0 B로 보고되는 이유입니다.",
   "cleanup_backed_up": " 로컬 이미지 {count}개를 백업했습니다 → {dir}",
+  "cleanup_backup_failed": "⚠️ 로컬 이미지를 {dir}에 백업하지 못했습니다({error}). 그래서 이번 정리는 태그가 있는 이미지는 건드리지 않고 태그 없는 찌꺼기만 다뤘습니다. 디스크가 가득 찼다면 그곳에 공간을 확보하거나 백업을 끈 다음 정리를 다시 실행하세요.",
   "cleanup_removed": "삭제됨: {images}",
   "cleanup_more": "외 {count}개",
   "cleanup_error": "❌ 정리 오류: {error}",

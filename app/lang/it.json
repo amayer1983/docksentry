@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "Niente da fare.",
   "checkimages_grace_held": "⏳ {held} delle {total} immagini inutilizzate sono più recenti del margine di {hours} h (`CLEANUP_GRACE_HOURS`), quindi `/cleanup` le lascia per ora — ecco perché può riportare 0 B.",
   "cleanup_backed_up": " {count} immagine/i locale/i salvata/e → {dir}.",
+  "cleanup_backup_failed": "⚠️ Il backup delle immagini locali in {dir} non è riuscito ({error}), quindi questa pulizia non ha toccato nessuna immagine con tag, solo i resti senza tag. Se il disco è pieno, libera spazio lì o disattiva il backup, poi esegui di nuovo la pulizia.",
   "cleanup_removed": "Rimosso: {images}",
   "cleanup_more": "+{count} altri",
   "cleanup_error": "❌ Errore di pulizia: {error}",

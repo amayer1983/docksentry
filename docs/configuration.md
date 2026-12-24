@@ -141,7 +141,7 @@ Reclaiming space, and warning before it runs out.
 |----------|---------|-------------|
 | `AUTO_CLEANUP` ⚙ | `false` | Run image cleanup after every successful auto-update |
 | `CLEANUP_BACKUP_DAYS` ⚙ | `7` | How long backup tarballs are kept (1–365 days) |
-| `CLEANUP_BACKUP_LOCAL_ONLY` ⚙ | `false` | Before deletion, save unused locally-built images (no registry digest) to `cleanup-backups/` in the [data directory](#where-the-data-lives) |
+| `CLEANUP_BACKUP_LOCAL_ONLY` ⚙ | `false` | Before deletion, save unused locally-built images (no registry digest) to `cleanup-backups/` in the [data directory](#where-the-data-lives). If one of those copies can't be written (the folder is full, say), that cleanup removes untagged leftovers only and leaves every tagged image where it is, and its result says so |
 | `CLEANUP_GRACE_HOURS` ⚙ | `24` | Cleanup only removes images unused for at least this long (0–8760h; 0 means no grace at all) |
 | `DISK_WARN_AUTO_CLEANUP` ⚙ | `false` | Automatically run cleanup when disk warning fires |
 | `DISK_WARN_PERCENT` ⚙ | `85` | Notify when disk usage exceeds this percentage (1–100). A value outside the range is reported in the log and the nearest allowed one is used; a value that is not a number is reported too, and the default `85` is used. The Settings page takes the same range. |

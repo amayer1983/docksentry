@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "कुछ करने को नहीं।",
   "checkimages_grace_held": "⏳ {total} अप्रयुक्त इमेज में से {held} {hours} घंटे की छूट (`CLEANUP_GRACE_HOURS`) से नई हैं, इसलिए `/cleanup` उन्हें अभी छोड़ देगा — इसीलिए वह 0 B बता सकता है।",
   "cleanup_backed_up": " {count} स्थानीय इमेज का बैकअप लिया → {dir}।",
+  "cleanup_backup_failed": "⚠️ स्थानीय इमेज का {dir} में बैकअप विफल रहा ({error}), इसलिए इस सफ़ाई ने टैग वाली किसी इमेज को नहीं छुआ, सिर्फ़ बिना टैग के बचे हिस्सों को। अगर डिस्क भरी है, तो वहाँ जगह खाली करें या बैकअप बंद करें, फिर सफ़ाई दोबारा चलाएँ।",
   "cleanup_removed": "हटाया गया: {images}",
   "cleanup_more": "+{count} और",
   "cleanup_error": "❌ क्लीनअप त्रुटि: {error}",

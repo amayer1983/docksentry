@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "することはありません。",
   "checkimages_grace_held": "⏳ 未使用イメージ {total} 件のうち {held} 件が {hours} 時間の猶予（`CLEANUP_GRACE_HOURS`）より新しいため、`/cleanup` は今回は残します — 0 B と報告されるのはこのためです。",
   "cleanup_backed_up": " ローカルイメージ {count} 件をバックアップしました → {dir}",
+  "cleanup_backup_failed": "⚠️ ローカルイメージの {dir} へのバックアップに失敗しました（{error}）。そのため今回のクリーンアップはタグ付きのイメージには触れず、タグのない残りだけを対象にしました。ディスクがいっぱいの場合は、そこに空きを作るかバックアップをオフにしてから、もう一度クリーンアップを実行してください。",
   "cleanup_removed": "削除しました: {images}",
   "cleanup_more": "他 {count} 件",
   "cleanup_error": "❌ クリーンアップエラー: {error}",

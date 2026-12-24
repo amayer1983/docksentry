@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "Nichts zu tun.",
   "checkimages_grace_held": "⏳ {held} von {total} ungenutzten Images sind jünger als die {hours}-Stunden-Karenz (`CLEANUP_GRACE_HOURS`), `/cleanup` lässt sie also noch stehen — darum kann es 0 B melden.",
   "cleanup_backed_up": " {count} lokale(s) Image(s) gesichert → {dir}.",
+  "cleanup_backup_failed": "⚠️ Die Sicherung lokaler Images nach {dir} ist fehlgeschlagen ({error}), deshalb hat dieses Aufräumen kein Image mit Tag angefasst, nur Reste ohne Tag. Ist die Platte voll, schaff dort Platz oder schalte die Sicherung ab und räume dann noch einmal auf.",
   "cleanup_removed": "Entfernt: {images}",
   "cleanup_more": "+{count} weitere",
   "cleanup_error": "❌ Fehler beim Aufräumen: {error}",

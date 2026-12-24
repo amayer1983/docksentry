@@ -1189,6 +1189,7 @@
   "chan_nothing_to_do": "Nada a fazer.",
   "checkimages_grace_held": "⏳ {held} das {total} imagens não usadas são mais recentes que a carência de {hours} h (`CLEANUP_GRACE_HOURS`), então `/cleanup` as deixa por ora — por isso pode relatar 0 B.",
   "cleanup_backed_up": " {count} imagem(ns) local(is) salva(s) → {dir}.",
+  "cleanup_backup_failed": "⚠️ O backup das imagens locais em {dir} falhou ({error}), por isso esta limpeza não tocou em nenhuma imagem com tag, apenas em restos sem tag. Se o disco estiver cheio, liberte espaço aí ou desative o backup, e depois execute a limpeza de novo.",
   "cleanup_removed": "Removido: {images}",
   "cleanup_more": "+{count} mais",
   "cleanup_error": "❌ Erro de limpeza: {error}",
