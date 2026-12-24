@@ -5489,10 +5489,11 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             update_banner = ""
             if _upd in ("started", "gone", "pinlist", "queued",
                         "already_queued", "queue_full", "same_running",
+                        "batch_running",
                         "host_unknown", "pending_unreadable", "held",
                         "pinned", "restarting", "stopping", "refused"):
                 _calm = _upd in ("started", "queued", "already_queued",
-                                 "same_running")
+                                 "same_running", "batch_running")
                 _kind = "card" if _calm else "card-warn"
                 if _upd == "started":
                     _icon = _ICONS["arrow_up"]
@@ -8819,7 +8820,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 for hname, hchecker, entries in batches:
                     r, _sc, _mp = engine._process_update_batch(
                         entries, hchecker, auto=False, held=held,
-                        snapshot_fails_entry=True)
+                        snapshot_fails_entry=True,
+                        wait_cooldown=len(targets) > 1)
                     updated += _sc if isinstance(_sc, int) else 0
                     results.extend(r)
                 # Drop the processed containers from pending (atomic); the file
@@ -8900,6 +8902,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             them back off a link anybody can type.
             """
             answers = [a for _k, a, _p in outcomes]
+            if "update_batch_running" in answers:
+                # The batch that runs now has all of them.
+                return "/?update=batch_running"
             if "update_refused_pin_list" in answers:
                 # The pin list could not be read: refused as a whole,
                 # the same answer the handlers give before claiming.

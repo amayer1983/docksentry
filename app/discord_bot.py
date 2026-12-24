@@ -2400,6 +2400,9 @@ class DiscordBot:
         line on where its result will show up (`_result_where`). A pinned
         or excluded container was kept off the queue and says so; an
         unreadable pin list refuses the whole request (Q16f)."""
+        if any(a == "update_batch_running" for _k, a, _p in outcomes):
+            # The batch that runs now has all of them: said once.
+            return [self.t("update_batch_running")]
         if any(a == "update_refused_pin_list" for _k, a, _p in outcomes):
             return [self.t("update_refused_pin_list")]
         if any(a == "update_refused_selfupdate" for _k, a, _p in outcomes):
@@ -2750,7 +2753,7 @@ class DiscordBot:
                 held = {}
                 results, _ok, _major = self.engine._process_update_batch(
                     entries, checker, auto=False, held=held,
-                    snapshot_fails_entry=True)
+                    snapshot_fails_entry=True, wait_cooldown=True)
                 lines.extend(self._result_lines(results))
                 updated += _ok if isinstance(_ok, int) else 0
                 unwritten = self._drop_pending(

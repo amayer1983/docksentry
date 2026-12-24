@@ -26,6 +26,7 @@ cleanup still take every host at once.
 
 import collections
 import contextlib
+import functools
 import os
 import threading
 import time
@@ -103,6 +104,63 @@ def _place_on_host(queue, key):
         if k == key:
             return place
     return place
+
+
+def _group_places(engine, keys):
+    """`{key: (group id, place)}` for the keys that are in a group on
+    their host. Read before the queue's lock is taken. A module
+    function, like `_members_behind`, for the engines the tests borrow
+    the queue with. A host whose groups cannot be read gives nothing:
+    the order is a courtesy."""
+    from container_store import split_host_key
+    out = {}
+    keys = list(dict.fromkeys(keys))
+    for h in dict.fromkeys(split_host_key(k)[0] for k in keys):
+        try:
+            groups = host_store(engine, h).get_groups() or {}
+        except Exception:                               # noqa: BLE001
+            continue
+        position = {}
+        for gid, g in groups.items():
+            for pos, cname in enumerate(g.get("containers") or []):
+                position[cname] = (gid, pos)
+        for k in keys:
+            host, name = split_host_key(k)
+            if host == h and name in position:
+                out[k] = position[name]
+    return out
+
+
+def _members_behind(queue, added, places):
+    """A member queued earlier goes behind its group's head queued now.
+
+    For each key just added that is in a group (`places`: key -> (group
+    id, place)): the entries of the same group on the same host that
+    stand before it and have a later place in the group move to right
+    behind it, in their group order. Nothing else changes its place.
+    Called under the queue's lock."""
+    for k in added:
+        if k not in places or k not in queue:
+            continue
+        gid, pos = places[k]
+        host = _host_of_key(k)
+        idx = queue.index(k)
+        movers = []
+        for q in queue[:idx]:
+            if q in added:
+                continue        # a request's own order is `_in_group_order`'s
+            qp = places.get(q)
+            if qp is None:
+                continue
+            if _host_of_key(q) == host and qp[0] == gid and qp[1] > pos:
+                movers.append(q)
+        if not movers:
+            continue
+        movers.sort(key=lambda q: places[q][1])
+        for q in movers:
+            queue.remove(q)
+        at = queue.index(k) + 1
+        queue[at:at] = movers
 
 
 def _host_busy(engine, name):
@@ -498,6 +556,53 @@ def _forget_jobs(engine, hosts=None):
         print(f"Could not forget the running update: {clip(e)}")
 
 
+def _note_batch(engine, keys):
+    """The claim just taken is a batch of these `keys` (a request with
+    more than one container). Remembered per host until the claim goes
+    back, so a second "Update all" for the same containers can be told
+    once that the batch is running. Never raises."""
+    lock = getattr(engine, "_update_queue_lock", None)
+    if lock is None or len(keys) < 2:
+        return
+    try:
+        with lock:
+            batches = getattr(engine, "_batch_keys", None)
+            if batches is None:
+                batches = engine._batch_keys = {}
+            for h in {_host_of_key(k) for k in keys}:
+                batches[h] = frozenset(keys)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not note the running batch: {clip(e)}")
+
+
+def _forget_batches(engine, hosts=None):
+    """The claim on `hosts` (None: all) went back: its batch is over."""
+    lock = getattr(engine, "_update_queue_lock", None)
+    if lock is None:
+        return
+    try:
+        with lock:
+            batches = getattr(engine, "_batch_keys", None) or {}
+            for h in (list(batches) if hosts is None else hosts):
+                batches.pop(h, None)
+    except Exception as e:                                  # noqa: BLE001
+        print(f"Could not forget the running batch: {clip(e)}")
+
+
+def _in_running_batch(engine, keys):
+    """True when `keys` are the very keys of a batch that holds its
+    hosts' claim right now: the same "Update all" asked again. A
+    request for some of them, or for more, is not: those are queued
+    (Q16i), as they were."""
+    lock = getattr(engine, "_update_queue_lock", None)
+    if lock is None:
+        return False
+    with lock:
+        batches = getattr(engine, "_batch_keys", None) or {}
+        return bool(keys) and all(
+            batches.get(_host_of_key(k)) == frozenset(keys) for k in keys)
+
+
 class _DrainStatus:
     """One drain run's status message in Telegram (UX1).
 
@@ -798,6 +903,7 @@ class UpdateEngine:
         main.py raises `selfupdate.stopping` before anything else, so an
         entry is either on the queue before the stop's drop takes this
         lock, or refused here."""
+        places = _group_places(self, [key] + list(self._update_queue))
         with self._update_queue_lock:
             if getattr(self, "_swap_in_flight", False):
                 return -2
@@ -815,6 +921,7 @@ class UpdateEngine:
             # stranded from the previous day looked on my
             # own instance on 23.10.2026.
             self._queued_at[key] = time.time()
+            _members_behind(self._update_queue, [key], places)
             return _place_on_host(self._update_queue, key)
 
     def enqueue_updates(self, keys):
@@ -829,6 +936,8 @@ class UpdateEngine:
         key named twice is one entry.
         """
         out = {}
+        places = _group_places(self, 
+            list(dict.fromkeys(keys)) + list(self._update_queue))
         with self._update_queue_lock:
             if getattr(self, "_swap_in_flight", False):
                 # As `enqueue_update`: none of it while a swap runs (-2).
@@ -850,6 +959,8 @@ class UpdateEngine:
             for k in new:
                 self._update_queue.append(k)
                 self._queued_at[k] = now
+            _members_behind(self._update_queue, new, places)
+            for k in new:
                 out[k] = _place_on_host(self._update_queue, k)
         return out
 
@@ -1174,6 +1285,7 @@ class UpdateEngine:
             swap = False
         # What the claim ran there is over (UX6).
         _forget_jobs(self, _claim_host_names(keys, hosts))
+        _forget_batches(self, _claim_host_names(keys, hosts))
         if after is None:
             # A self-update queued behind this claim starts from here
             # even when the caller hands nothing on (F4, A02). Measured
@@ -1354,9 +1466,14 @@ class UpdateEngine:
         refuses every new key (-3), answered `update_refused_stopping`.
         """
         if self.claim_update(keys=keys):
+            _note_batch(self, list(dict.fromkeys(keys)))
             return True, []
         keys = list(dict.fromkeys(keys))
         running = self.updating
+        # The same keys as a batch that is running: one answer for the
+        # batch, nothing queued behind it.
+        if _in_running_batch(self, keys):
+            return False, [(k, "update_batch_running", {}) for k in keys]
         # Pinned and excluded keys stay off the queue and are answered
         # for themselves (Q16f); the rest goes on as before. One pin read
         # per host for the whole request.
@@ -3048,7 +3165,7 @@ class UpdateEngine:
                               checker_of=None, on_result=None, marks=True,
                               proactive_cleanup=True,
                               snapshot_fails_entry=False, held=None,
-                              progress=None):
+                              progress=None, wait_cooldown=None):
         """Shared per-container update engine for BOTH the scheduled-auto
         path (handle_autoupdates) and the manual path (run_updates /
         "Update all"). This is the single source of truth that stops the
@@ -3299,6 +3416,13 @@ class UpdateEngine:
         # failure on one host must not abort a same-named group on another.
         group_aborted = set()
         prev_group = None
+        # "Update all" asks for the cooldown after the last recreate on a
+        # host to be waited out before its first entry there, as a
+        # single update does (`wait_cooldown`). Off by default: the
+        # scheduled pass does not wait (decision 4), and `run_keys` and
+        # the single taps wait on their own or never did.
+        wait_cooldown = bool(wait_cooldown) and not auto
+        waited_hosts = set()
 
         for idx, u in enumerate(updates):
             gp = _gp(u)
@@ -3404,6 +3528,12 @@ class UpdateEngine:
                 if marks:
                     self.mark_updating(_u_key, u.get("new_version") or "")
                 try:
+                    if wait_cooldown and u_host not in waited_hosts:
+                        waited_hosts.add(u_host)
+                        (getattr(self, "_wait_after_last_recreate", None)
+                         or functools.partial(
+                             UpdateEngine._wait_after_last_recreate, self)
+                         )(u_host, u["name"])
                     success, msg = u_checker.update_container(
                         u["name"], u["image"],
                         netns_name=u.get("netns_name"), **compose_kwargs)

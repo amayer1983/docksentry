@@ -166,6 +166,7 @@ class FakeEngine:
     def __init__(self):
         self._update_lock = threading.Lock()
         self.batches = []
+        self.waits = []
         self.claims = 0
         # The engine's queue, for claim_or_queue_many (Q14).
         self._update_queue = []
@@ -212,10 +213,12 @@ class FakeEngine:
     update_claimed = UpdateEngine.update_claimed
 
     def _process_update_batch(self, updates, checker, *, auto, held=None,
-                              snapshot_fails_entry=False):
+                              snapshot_fails_entry=False,
+                              wait_cooldown=False):
         # Record WHICH checker recreated WHICH containers — the whole
         # point of the routing under test.
         assert self._update_lock.locked(), "batch ran without the update lock"
+        self.waits.append(wait_cooldown)
         self.batches.append((checker.name,
                              [(u.get("host"), u["name"]) for u in updates]))
         return ([f"ok {u['name']}" for u in updates], len(updates), [])
@@ -627,6 +630,18 @@ m5e.h._page_status()
 checks["…and with nothing said, ?update=refused shows no card"] = (
     "card-warn" not in m5e.h.rendered[-1])
 
+# D5: a second "Update all" for the batch that runs is one answer.
+m5f = build(tempfile.mkdtemp())
+checks["a second 'Update all' goes to its own banner"] = (
+    m5f.h._queue_redirect([("web", "update_batch_running", {}),
+                           ("db", "update_batch_running", {})])
+    == "/?update=batch_running")
+m5f.h.path = "/?update=batch_running"
+m5f.h._page_status()
+checks["…which says the batch is already running, calmly"] = (
+    "already running" in m5f.h.rendered[-1].lower()
+    and "card-warn" not in m5f.h.rendered[-1])
+
 # ── 6. updates: right pending entries, right checker, one lock ────────
 
 m5 = build(tempfile.mkdtemp(), pending=PENDING)
@@ -659,6 +674,9 @@ checks["a mixed batch removes both hosts' entries, keyed by host"] = (
     sorted(m7.bot.removed) == [("local", "web"), ("nas", "plex")])
 checks["the update lock is released again afterwards"] = (
     not m7.bot.engine._update_lock.locked())
+checks["a bulk of two asks each host's batch to wait out the cooldown (D5)"] = (
+    m7.bot.engine.waits == [True, True])
+checks["a single row's update does not (D5)"] = m6.bot.engine.waits == [False]
 
 m8 = build(tempfile.mkdtemp(), pending=PENDING)
 m8.bot.engine.claim_update()

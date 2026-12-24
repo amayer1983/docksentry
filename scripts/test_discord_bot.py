@@ -212,6 +212,7 @@ class FakeEngine:
         self._update_lock = threading.Lock()
         self.update_running = False
         self.batches = []
+        self.waits = []
         self._update_queue = []
         self._queued_at = {}
         self._update_queue_lock = threading.Lock()
@@ -237,8 +238,10 @@ class FakeEngine:
         return [k for k, _w in self.queued_updates()]
 
     def _process_update_batch(self, updates, checker, *, auto, held=None,
-                              snapshot_fails_entry=False):
+                              snapshot_fails_entry=False,
+                              wait_cooldown=False):
         self.batches.append(([u["name"] for u in updates], checker, auto))
+        self.waits.append(wait_cooldown)
         return ([f"✅ `{u['name']}`: updated" for u in updates],
                 len(updates), [])
 
@@ -833,6 +836,8 @@ checks["/update with no host acts on the LOCAL host only"] = (
 checks["/update drops just that host's pending entry"] = (
     _pending_keys() == [("nas", "plex"), ("nas", "web")])
 checks["/update reports the result"] = "updated" in out
+checks["/update, a single tap, does not ask the batch to wait (D5)"] = (
+    engine.waits[-1:] == [False])
 
 engine.batches.clear()
 out = call("update", container="web", host="nas")
@@ -1016,6 +1021,8 @@ checks["/updateall with no host previews only the local host"] = (
 out = press(confirm_id)
 checks["the button press runs the update"] = (
     len(engine.batches) == 1 and engine.batches[0][0] == ["web"])
+checks["…as 'Update all', which waits out the cooldown (D5)"] = (
+    engine.waits[-1:] == [True])
 checks["…on the local host only"] = engine.batches[0][1] is LOCAL_CHECKER
 checks["…clearing only the local pending entry"] = (
     _pending_keys() == [("nas", "plex"), ("nas", "web")])

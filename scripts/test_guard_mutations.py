@@ -1979,8 +1979,10 @@ GUARDED = [
     ("a request for several containers takes one claim, and queues nothing",
      "app/update_engine.py",
      '        if self.claim_update(keys=keys):\n'
+     '            _note_batch(self, list(dict.fromkeys(keys)))\n'
      '            return True, []\n',
      '        if False:\n'
+     '            _note_batch(self, list(dict.fromkeys(keys)))\n'
      '            return True, []\n',
      "test_update_queue.py"),
 
@@ -14354,10 +14356,10 @@ GUARDED = [
     ("Discord /updateall renders the batch's lines itself",
      'app/discord_bot.py',
      '                    entries, checker, auto=False, held=held,\n'
-     '                    snapshot_fails_entry=True)\n'
+     '                    snapshot_fails_entry=True, wait_cooldown=True)\n'
      '                lines.extend(self._result_lines(results))\n',
      '                    entries, checker, auto=False, held=held,\n'
-     '                    snapshot_fails_entry=True)\n'
+     '                    snapshot_fails_entry=True, wait_cooldown=True)\n'
      '                lines.extend(r + "." for r in results)\n',
      'test_result_lines.py'),
     ("…from each line's Result",
@@ -15072,9 +15074,9 @@ GUARDED = [
     ('Discord /updateall: a dead host is one line and the hosts after it run',
      'app/discord_bot.py',
      '                    entries, checker, auto=False, held=held,\n'
-     '                    snapshot_fails_entry=True)\n',
+     '                    snapshot_fails_entry=True, wait_cooldown=True)\n',
      '                    entries, checker, auto=False, held=held,\n'
-     '                    snapshot_fails_entry=False)\n',
+     '                    snapshot_fails_entry=False, wait_cooldown=True)\n',
      'test_dead_host_everywhere.py'),
     ('Discord /update over several hosts: a dead one does not end it',
      'app/discord_bot.py',
@@ -15086,9 +15088,11 @@ GUARDED = [
     ('Web bulk update: a dead host is one line and the hosts after it run',
      'app/web_ui.py',
      '                        entries, hchecker, auto=False, held=held,\n'
-     '                        snapshot_fails_entry=True)\n',
+     '                        snapshot_fails_entry=True,\n'
+     '                        wait_cooldown=len(targets) > 1)\n',
      '                        entries, hchecker, auto=False, held=held,\n'
-     '                        snapshot_fails_entry=False)\n',
+     '                        snapshot_fails_entry=False,\n'
+     '                        wait_cooldown=len(targets) > 1)\n',
      'test_dead_host_everywhere.py'),
     ('a host that did not answer is asked once per batch, not per entry',
      'app/update_engine.py',
@@ -23271,6 +23275,73 @@ GUARDED = [
      '        if timeout is None:\n            timeout = self.default_timeout\n',
      '        if False:\n            timeout = self.default_timeout\n',
      'test_lock_bounds.py'),
+    # ── D5: the queue. Each applied by hand in a copy of the tree, red
+    # without a traceback. ──
+    ("a second 'Update all' for the batch that runs is answered as that batch",
+     'app/update_engine.py',
+     '        if _in_running_batch(self, keys):\n',
+     '        if False:\n',
+     'test_update_all_batch.py'),
+    ("the claim of an 'Update all' remembers its keys",
+     'app/update_engine.py',
+     '            _note_batch(self, list(dict.fromkeys(keys)))\n',
+     '            pass\n',
+     'test_update_all_batch.py'),
+    ("a batch's keys are forgotten with its claim",
+     'app/update_engine.py',
+     '        _forget_batches(self, _claim_host_names(keys, hosts))\n',
+     '',
+     'test_update_all_batch.py'),
+    ('a member queued earlier goes behind a head queued later (one key)',
+     'app/update_engine.py',
+     '            _members_behind(self._update_queue, [key], places)\n',
+     '',
+     'test_update_all_batch.py'),
+    ('a member queued earlier goes behind a head queued later (a request)',
+     'app/update_engine.py',
+     '            _members_behind(self._update_queue, new, places)\n',
+     '',
+     'test_update_all_batch.py'),
+    ("'Update all' waits the cooldown before its first entry on a host",
+     'app/update_engine.py',
+     '                    if wait_cooldown and u_host not in waited_hosts:\n',
+     '                    if False and u_host not in waited_hosts:\n',
+     'test_update_all_batch.py'),
+    ('the scheduled pass does not wait for the cooldown (decision 4)',
+     'app/update_engine.py',
+     '        wait_cooldown = bool(wait_cooldown) and not auto\n',
+     '        wait_cooldown = bool(wait_cooldown)\n',
+     'test_update_all_batch.py'),
+    ("Telegram's 'Update all' asks its batch to wait out the cooldown",
+     'app/telegram_bot.py',
+     'entries, host_checker, auto=False, wait_cooldown=True,\n',
+     'entries, host_checker, auto=False,\n',
+     'test_telegram_callback_matrix.py'),
+    ("Discord's /updateall asks its batch to wait out the cooldown",
+     'app/discord_bot.py',
+     'snapshot_fails_entry=True, wait_cooldown=True)',
+     'snapshot_fails_entry=True)',
+     'test_discord_bot.py'),
+    ("the Web UI's bulk update asks its batch to wait out the cooldown",
+     'app/web_ui.py',
+     '                        wait_cooldown=len(targets) > 1)',
+     '                        wait_cooldown=False)',
+     'test_web_multihost.py'),
+    ('Telegram answers the running batch in one sentence',
+     'app/telegram_bot.py',
+     '            return self.t("update_batch_running")\n',
+     '            return self.t("update_batch_queued")\n',
+     'test_update_all_batch.py'),
+    ('Discord answers the running batch in one sentence',
+     'app/discord_bot.py',
+     '            return [self.t("update_batch_running")]\n',
+     '            return [self.t("update_batch_queued")]\n',
+     'test_update_all_batch.py'),
+    ('the Web UI sends the running batch to its own banner',
+     'app/web_ui.py',
+     '                return "/?update=batch_running"\n',
+     '                return "/?update=same_running"\n',
+     'test_web_multihost.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

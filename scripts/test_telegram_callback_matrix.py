@@ -238,6 +238,13 @@ SCENARIOS = [
     ("update_one cooldown container, nothing queued",
      [("cooldown", "local", "web", 60), ("notify", None),
       ("tap", "update_one:web")]),
+    # D5: "Update all" waits for the cooldown after the last recreate on
+    # the host, as the tap above does; before it, it did not.
+    ("update_all after a cooldown container",
+     [("cooldown", "local", "web", 60), ("notify", None),
+      ("tap", "update_one:web"),
+      ("add_pending", "db", "postgres:16", "local"),
+      ("tap", "update_all")]),
     ("queue drain after a group head",
      [("group", "local", "g1", ["web", "db"]),
       ("add_pending", "db", "postgres:16", "local"), ("lock",),
@@ -4873,6 +4880,147 @@ EXPECTED = {
                 'events': ['update_container@local:web'],
                 'raised': None}],
      'state': {'pending': [],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'update_all after a cooldown container'): {'steps': [{'do': 'cooldown local web 60',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'notify None',
+                'out': ['🔄 *2 updates*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
+                        '• [web](https://github.com/example/web/releases/latest) @nas '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
+                          'nas': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  [✅ web→noop | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]',
+                        '⏳ Updating `web`...',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format, inspect --format t=10'},
+                'events': ['update_container@local:web'],
+                'raised': None},
+               {'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_all',
+                'out': ['<unbutton>',
+                        '<toast> Updates are starting...',
+                        '⏳ Updating · 0/2\n\n· `web` @nas\n· `db`',
+                        '<edit> ⏳ Updating · 0/2\n'
+                        '\n'
+                        '⏳ [web](https://github.com/example/web/releases/latest) @nas\n'
+                        '· `db`',
+                        '<edit> ⏳ Updating · 1/2\n'
+                        '\n'
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '· `db`',
+                        '<edit> ⏳ Updating · 1/2\n'
+                        '\n'
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '⏳ [db](https://hub.docker.com/_/postgres)',
+                        '<edit> ⏳ Updating · 2/2\n'
+                        '\n'
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '🖥 `local`\n'
+                        '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
+                        '<edit> *Update Result:*\n'
+                        '\n'
+                        '🖥 `nas`\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '🖥 `local`\n'
+                        '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
+                        '*Update Result:* 2 updated'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5 ×2, inspect --format t=10',
+                          'nas': 'inspect --format, inspect --format t=10, inspect '
+                                 '--format t=5, inspect --format t=10'},
+                'events': ['update_container@nas:web',
+                           'wait 60s',
+                           'update_container@local:db'],
+                'raised': None}],
+     'state': {'pending': None,
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'update_all after a cooldown container'): {'steps': [{'do': 'cooldown local web 60',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'notify None',
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  [✅ web→noop]',
+                        '⏳ Updating `web`...',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '✅ All updates completed.'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format, inspect --format t=10'},
+                'events': ['update_container@local:web'],
+                'raised': None},
+               {'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_all',
+                'out': ['<unbutton>',
+                        '<toast> Updates are starting...',
+                        '⏳ Updating · 0/1\n\n· `db`',
+                        '<edit> ⏳ Updating · 0/1\n'
+                        '\n'
+                        '⏳ [db](https://hub.docker.com/_/postgres)',
+                        '<edit> ⏳ Updating · 1/1\n'
+                        '\n'
+                        '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
+                        '<edit> *Update Result:*\n'
+                        '\n'
+                        '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
+                        '*Update Result:* 1 updated'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'},
+                'events': ['wait 60s', 'update_container@local:db'],
+                'raised': None}],
+     'state': {'pending': None,
                'queue': [],
                'stops': 0,
                'restores': 0,

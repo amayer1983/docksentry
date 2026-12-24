@@ -2539,6 +2539,10 @@ class TelegramBot:
         answered once: the engine answers it as a whole (my decision of
         18.11.2026), so every outcome carries `update_queue_full`.
         """
+        if any(a == "update_batch_running" for _k, a, _p in outcomes):
+            # The same containers are in the batch that runs now: one
+            # answer for the batch, not one line per container.
+            return self.t("update_batch_running")
         if len(outcomes) == 1:
             return self._claim_answer(*outcomes[0])
         if any(a == "update_refused_pin_list" for _k, a, _p in outcomes):
@@ -4002,7 +4006,7 @@ class TelegramBot:
                                current, rest + later, total)
                 host_checker = checker_on(host_name)
                 lines, _sc, _mp = self._process_update_batch(
-                    entries, host_checker, auto=False,
+                    entries, host_checker, auto=False, wait_cooldown=True,
                     proactive_cleanup=not cleaned, snapshot_fails_entry=True,
                     held=held, progress=progress)
                 updated += _sc if isinstance(_sc, int) else 0
