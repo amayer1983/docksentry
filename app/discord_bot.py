@@ -2287,6 +2287,8 @@ class DiscordBot:
         if selfrestart.selfupdate_watching(
                 self.config, self._backend_for(None), self.checker):
             return self.t("restart_selfupdate_watching")
+        if selfrestart.update_in_progress(getattr(self, "engine", None)):
+            return self.t("lifecycle_busy", action="restart")
         name, why = selfrestart.policy(
             self._backend_for(None), self.checker,
             lang=getattr(self.config, "language", "en"))

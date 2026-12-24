@@ -636,8 +636,9 @@ class UpdateChecker:
     def _stop_lost(self):
         """What THIS thread's last stop lost on the way (`LinkDropped` or
         the CLI's error), None when it answered. A thread's own like
-        `_stop_forced`: a /stop by hand or a dependents restart on the same
-        checker ends between the update's stop and the read right after it,
+        `_stop_forced`: a /stop by hand on the same checker can end between
+        the update's stop and the read right after it (a restart of
+        dependents claims the host, so it does not run beside an update),
         and the update then said the reason of the other stop."""
         return getattr(self._stop_local, "lost", None)
 
@@ -4605,11 +4606,11 @@ class UpdateChecker:
         # Clear any stale backup from a previous interrupted run.
         self.backend.rm(old_name, force=True, timeout=self._lifecycle_timeout())
         stop_ok, stop_said = self._stop_container(name)
-        # Read now, before another daemon call: `_stop_lost` is the
-        # checker's, and a stop of another container on it in between
-        # (the restart-dependents button runs in its own thread) set it
-        # back to None, and a stop the link took was read as the
-        # daemon's no (delta audit over F14, forced with the stand-in).
+        # Read now, before another daemon call: a later stop on this
+        # thread would overwrite it, and a stop the link took would be
+        # read as the daemon's no (forced with the stand-in). The value is
+        # this thread's own since D3, so a /stop by hand elsewhere no
+        # longer reaches it; the order stays.
         lost = getattr(self, "_stop_lost", None)
         # A stop that did not happen ends it here, as `_update_standalone`
         # ends at its own: the stop was read for its wording only, and

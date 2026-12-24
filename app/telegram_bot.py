@@ -1909,6 +1909,9 @@ class TelegramBot:
                                            checker):
             self.send_message(self.t("restart_selfupdate_watching"))
             return False
+        if selfrestart.update_in_progress(getattr(self, "engine", None)):
+            self.send_message(self.t("lifecycle_busy", action="restart"))
+            return False
         name, why = selfrestart.policy(
             self.backend, checker,
             lang=getattr(self.config, "language", "en"))
@@ -4335,6 +4338,12 @@ class TelegramBot:
                                            checker):
             self.answer_callback(callback["id"], "")
             self.send_message(self.t("restart_selfupdate_watching"))
+            return
+        # Same for a running update: asked before the buttons go, so the
+        # tap can be repeated when it has ended.
+        if selfrestart.update_in_progress(getattr(self, "engine", None)):
+            self.answer_callback(callback["id"], "")
+            self.send_message(self.t("lifecycle_busy", action="restart"))
             return
         if msg_id and chat_id:
             self.remove_buttons(chat_id, msg_id)

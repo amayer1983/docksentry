@@ -92,6 +92,20 @@ def selfupdate_watching(config, backend=None, checker=None):
         config, own, getattr(backend, "run", None))
 
 
+def update_in_progress(engine):
+    """True while any update flow holds a claim, on any host.
+
+    Going down cuts a pass, a batch or a restart of dependents at
+    whatever daemon call it is in, so the three entrances to a restart of
+    Docksentry itself ask this after the helper-watch check and refuse
+    with the answer the lifecycle actions give. A bot with no engine
+    (a bare test double) has nothing running."""
+    try:
+        return bool(getattr(engine, "update_running", False))
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
 def selfupdate_beside_name(bot, checker):
     """My own name when I am `<n>_old` and `<n>` runs (a self-update from
     here is refused), else "". False on every doubt, as

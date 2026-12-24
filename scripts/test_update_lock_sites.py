@@ -307,6 +307,9 @@ UPDATE_RUNNING_READS = {
     ("update_engine.py", "UpdateEngine.update_running"): (0, "the reader itself"),
     ("telegram_bot.py", "TelegramBot.update_running"):
         (1, "property onto engine.update_running"),
+    ("selfrestart.py", "update_in_progress"):
+        (1, "the three entrances that restart Docksentry itself refuse "
+            "while any claim is held"),
     ("telegram_bot.py", "TelegramBot._cb_stop_go"):
         (1, "the confirmed stop passes it to lifecycle._guard"),
     ("telegram_bot.py", "TelegramBot._cb_lifecycle"):
@@ -484,6 +487,14 @@ BUSY_MESSAGES = {
     # 18.11.2026), and now says it was not queued.
     ("telegram_bot.py", "TelegramBot._confirm_major_update",
      "major_confirm_busy"): (1, "claim"),
+    # Restarting Docksentry itself refuses while a claim is held; it does
+    # not queue (a restart is not an update).
+    ("telegram_bot.py", "TelegramBot.restart_self",
+     "lifecycle_busy"): (1, "pre-gate: refused while update_running"),
+    ("telegram_bot.py", "TelegramBot._cb_restart_self",
+     "lifecycle_busy"): (1, "pre-gate: refused while update_running"),
+    ("discord_bot.py", "DiscordBot._cmd_restart_self",
+     "lifecycle_busy"): (1, "pre-gate: refused while update_running"),
     # The restart-dependents button refuses when busy and does not queue.
     ("telegram_bot.py", "TelegramBot._cb_restart_deps",
      "lifecycle_busy"): (1, "claim"),

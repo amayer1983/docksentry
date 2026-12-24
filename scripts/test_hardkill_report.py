@@ -131,8 +131,10 @@ def _between(first, second, read):
     went, ended, out = threading.Event(), threading.Event(), []
 
     def a():
-        first()
-        went.set()
+        try:
+            first()
+        finally:
+            went.set()
         ended.wait(10)
         out.append(read())
     ta = threading.Thread(target=a)
@@ -143,7 +145,7 @@ def _between(first, second, read):
     tb.join()
     ended.set()
     ta.join()
-    return out[0]
+    return out[0] if out else "thread A did not get to read"
 
 
 u = mk()
@@ -153,8 +155,8 @@ checks["one thread alone reads the stop it lost"] = (
     alone_ok is False and u._stop_lost is not None)
 u._stop_container("b", inspect_config={"Config": {}})
 checks["…and its next stop that answered clears it"] = u._stop_lost is None
-checks["a checker nobody stopped on has nothing lost"] = (
-    getattr(mk(), "_stop_lost", "unset") is None)
+checks["a checker nobody stopped on has nothing lost (control, green before too)"] = (
+    getattr(mk(), "_stop_lost", None) is None)
 read = _between(
     lambda: u._stop_container("a", inspect_config={"Config": {}}),
     lambda: u._stop_container("b", inspect_config={"Config": {}}),

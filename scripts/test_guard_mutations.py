@@ -15309,6 +15309,11 @@ GUARDED = [
      '    def _stop_lost(self, value):\n'
      '        self.__dict__["_lost_shared"] = value\n',
      'test_hardkill_report.py'),
+    ('an update whose stop was lost says so and keeps its note while a /stop by hand ends beside it',
+     'app/update_checker.py',
+     '        return getattr(self._stop_local, "lost", None)\n',
+     '        return self.__dict__.get("_lost_shared")\n',
+     'test_stop_lost_update.py'),
     ('why a note could not be written is the writing thread\'s own',
      'app/update_checker.py',
      '        return getattr(self._stop_local, "note_error", None)\n'
@@ -22976,6 +22981,28 @@ GUARDED = [
      '    return _start_time(pid) == start\n',
      '    return True\n',
      'test_ratchet_copy.py'),
+    # D3 review: the three entrances that restart Docksentry itself.
+    ('Telegram\'s bare /restart says no while an update holds a claim',
+     'app/telegram_bot.py',
+     '        if selfrestart.update_in_progress(getattr(self, "engine", None)):\n'
+     '            self.send_message(self.t("lifecycle_busy", action="restart"))\n',
+     '        if False:\n'
+     '            self.send_message(self.t("lifecycle_busy", action="restart"))\n',
+     'test_restart_self_claim.py'),
+    ('the restart_self button asks before the buttons go',
+     'app/telegram_bot.py',
+     '        if selfrestart.update_in_progress(getattr(self, "engine", None)):\n'
+     '            self.answer_callback(callback["id"], "")\n',
+     '        if False:\n'
+     '            self.answer_callback(callback["id"], "")\n',
+     'test_restart_self_claim.py'),
+    ('Discord\'s bare /restart says no while an update holds a claim',
+     'app/discord_bot.py',
+     '        if selfrestart.update_in_progress(getattr(self, "engine", None)):\n'
+     '            return self.t("lifecycle_busy", action="restart")\n',
+     '        if False:\n'
+     '            return self.t("lifecycle_busy", action="restart")\n',
+     'test_restart_self_claim.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
