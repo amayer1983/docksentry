@@ -23254,6 +23254,23 @@ GUARDED = [
      '                self._debug(f"  Pruning old backups failed: {e}")\n',
      '                self._debug(f"  Pruning old backups failed: {e}")\n                backup_failed = clip(e)\n',
      'test_cleanup_rules.py'),
+    # ── D4: everything that runs under a host's lock has a bound. Each
+    # applied by hand in a copy of the tree, red without a traceback. ──
+    ("the self-update's look at the pulled image is bounded (INSPECT_TIMEOUT)",
+     'app/selfupdate.py',
+     '            capture_output=True, text=True, timeout=INSPECT_TIMEOUT\n',
+     '            capture_output=True, text=True\n',
+     'test_lock_bounds.py'),
+    ("the update's pull keeps the PULL_TIMEOUT bound, not the backend's default",
+     'app/update_checker.py',
+     '        result = self.backend.pull(image, timeout=pull_grace)\n',
+     '        result = self.backend.pull(image)\n',
+     'test_lock_bounds.py'),
+    ("a backend call given no limit still gets the backend's own",
+     'app/container_backend.py',
+     '        if timeout is None:\n            timeout = self.default_timeout\n',
+     '        if False:\n            timeout = self.default_timeout\n',
+     'test_lock_bounds.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
