@@ -15295,6 +15295,33 @@ GUARDED = [
      '            self._stop_lost = e\n',
      '            pass\n',
      'test_dead_host_everywhere.py'),
+    # D3: what one thread learned about a stop is not read by another.
+    ('what a stop lost is the stopping thread\'s own, not the checker\'s',
+     'app/update_checker.py',
+     '        return getattr(self._stop_local, "lost", None)\n'
+     '\n'
+     '    @_stop_lost.setter\n'
+     '    def _stop_lost(self, value):\n'
+     '        self._stop_local.lost = value\n',
+     '        return self.__dict__.get("_lost_shared")\n'
+     '\n'
+     '    @_stop_lost.setter\n'
+     '    def _stop_lost(self, value):\n'
+     '        self.__dict__["_lost_shared"] = value\n',
+     'test_hardkill_report.py'),
+    ('why a note could not be written is the writing thread\'s own',
+     'app/update_checker.py',
+     '        return getattr(self._stop_local, "note_error", None)\n'
+     '\n'
+     '    @_note_error.setter\n'
+     '    def _note_error(self, value):\n'
+     '        self._stop_local.note_error = value\n',
+     '        return self.__dict__.get("_note_error_shared")\n'
+     '\n'
+     '    @_note_error.setter\n'
+     '    def _note_error(self, value):\n'
+     '        self.__dict__["_note_error_shared"] = value\n',
+     'test_hardkill_report.py'),
     ('…only when the host was lost, then',
      'app/update_checker.py',
      '                if lost is not None and (host_lost(lost)\n'

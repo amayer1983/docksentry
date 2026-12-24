@@ -633,6 +633,30 @@ class UpdateChecker:
         self._stop_local.forced = bool(value)
 
     @property
+    def _stop_lost(self):
+        """What THIS thread's last stop lost on the way (`LinkDropped` or
+        the CLI's error), None when it answered. A thread's own like
+        `_stop_forced`: a /stop by hand or a dependents restart on the same
+        checker ends between the update's stop and the read right after it,
+        and the update then said the reason of the other stop."""
+        return getattr(self._stop_local, "lost", None)
+
+    @_stop_lost.setter
+    def _stop_lost(self, value):
+        self._stop_local.lost = value
+
+    @property
+    def _note_error(self):
+        """Why THIS thread's last note could not be written (`_mark_inflight`,
+        `_note_unwritable`), for `_note_full`. A thread's own, for the same
+        reason as `_stop_lost`."""
+        return getattr(self._stop_local, "note_error", None)
+
+    @_note_error.setter
+    def _note_error(self, value):
+        self._stop_local.note_error = value
+
+    @property
     def _stop_local(self):
         local = self.__dict__.get("_stop_local_store")
         if local is None:

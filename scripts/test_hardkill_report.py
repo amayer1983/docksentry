@@ -98,6 +98,124 @@ t.join()
 checks["…and another thread's force-kill does not mark this thread's "
        "plain stop"] = u._stop_forced is False
 
+# ── what a stop lost is the calling thread's own, and so is the note's error ─
+# `_stop_lost` is read right after the stop by the update (and by the
+# dependents restart); `_note_error` is read by `_note_full` after a
+# failed note. Both were plain attributes on the checker: a /stop by hand
+# or a dependents restart on the same checker could end between the write
+# and the read and the update reported the other thread's stop.
+import errno  # noqa: E402
+import tempfile  # noqa: E402
+
+
+class _TwoStops:
+    """`a` gets no answer from the link (and cannot be looked at), `b`
+    stops cleanly."""
+    def stop(self, name, *, time=None, timeout=None):
+        if name == "a":
+            return types.SimpleNamespace(
+                returncode=1, stdout="",
+                stderr="Cannot connect to the Docker daemon")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    def run(self, argv, timeout=None):
+        if "{{.State.Running}}" in argv:
+            return types.SimpleNamespace(returncode=1, stdout="", stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="0", stderr="")
+    def kill(self, name, timeout=None):
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+
+def _between(first, second, read):
+    """first() runs on thread A, then second() runs on thread B and ends,
+    then read() runs on thread A again; returns what A read."""
+    went, ended, out = threading.Event(), threading.Event(), []
+
+    def a():
+        first()
+        went.set()
+        ended.wait(10)
+        out.append(read())
+    ta = threading.Thread(target=a)
+    ta.start()
+    went.wait(10)
+    tb = threading.Thread(target=second)
+    tb.start()
+    tb.join()
+    ended.set()
+    ta.join()
+    return out[0]
+
+
+u = mk()
+u._backend = _TwoStops()
+alone_ok, _ = u._stop_container("a", inspect_config={"Config": {}})
+checks["one thread alone reads the stop it lost"] = (
+    alone_ok is False and u._stop_lost is not None)
+u._stop_container("b", inspect_config={"Config": {}})
+checks["…and its next stop that answered clears it"] = u._stop_lost is None
+checks["a checker nobody stopped on has nothing lost"] = (
+    getattr(mk(), "_stop_lost", "unset") is None)
+read = _between(
+    lambda: u._stop_container("a", inspect_config={"Config": {}}),
+    lambda: u._stop_container("b", inspect_config={"Config": {}}),
+    lambda: u._stop_lost)
+checks["a stop that answered, on another thread, does not clear what this "
+       "thread's stop lost"] = read is not None
+u._stop_container("b", inspect_config={"Config": {}})
+read = _between(
+    lambda: u._stop_container("b", inspect_config={"Config": {}}),
+    lambda: u._stop_container("a", inspect_config={"Config": {}}),
+    lambda: u._stop_lost)
+checks["…and another thread's lost stop does not mark this thread's "
+       "stop that answered"] = read is None
+
+_real_mkstemp = tempfile.mkstemp
+_full_for = set()
+
+
+def _mkstemp(*a, **kw):
+    if threading.current_thread().name in _full_for:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    return _real_mkstemp(*a, **kw)
+
+
+_dir = tempfile.mkdtemp(prefix="hk-note-")
+u = mk()
+u._inflight_path = lambda: os.path.join(_dir, "update_inflight.json")
+tempfile.mkstemp = _mkstemp
+try:
+    _full_for.add(threading.current_thread().name)
+    u._note_unwritable()
+    checks["one thread alone reads the full disk its note met"] = (
+        u._note_full() is True)
+    _full_for.clear()
+    u._note_unwritable()
+    checks["…and the next note that could be written clears it"] = (
+        u._note_full() is False)
+
+    def _as(name, fn):
+        def run():
+            threading.current_thread().name = name
+            fn()
+        return run
+    _full_for.add("note-a")
+    read = _between(_as("note-a", u._note_unwritable),
+                    _as("note-b", u._note_unwritable),
+                    u._note_full)
+    checks["a note that could be written, on another thread, does not "
+           "hide the full disk this thread's note met"] = read is True
+    _full_for.clear()
+    _full_for.add("note-b")
+    read = _between(_as("note-a", u._note_unwritable),
+                    _as("note-b", u._note_unwritable),
+                    u._note_full)
+    checks["…and another thread's full disk is not this thread's"] = (
+        read is False)
+finally:
+    tempfile.mkstemp = _real_mkstemp
+    shutil_ = __import__("shutil")
+    shutil_.rmtree(_dir, ignore_errors=True)
+
 # ── the grace floor is honoured on the standalone stop ────────────────────
 u = mk(exit_code=0, floor=60)
 u._stop_container("x", inspect_config={"Config": {"StopTimeout": 5}})
