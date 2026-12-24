@@ -367,6 +367,9 @@ class Row:
         elif kind == "drop_pending":
             if os.path.exists(self.cfg.pending_file):
                 os.remove(self.cfg.pending_file)
+        elif kind == "full":
+            # No room left for that file (`m.fill_disk`): "pending".
+            m.fill_disk(self.cfg, args[0])
         elif kind == "call":            # the W7d checks only, never a row
             args[0]()
         else:
@@ -919,9 +922,24 @@ AUTOCOMPLETE = [
 ]
 
 
+#: A data directory with no room left: the update ran, the pending list
+#: could not be rewritten after it (the `full` step). `db` is added so
+#: that something stays in the list on one host too: a list that
+#: empties is deleted, which writes nothing.
+DISK = [
+    ("full disk: update web", [
+        ("add_pending", "db", "postgres:16", "local"), ("full", "pending"),
+        _c("update", ("container", "web"))]),
+    ("full disk: updateall, press", [
+        _c("updateall"), ("add_pending", "db", "postgres:16", "local"),
+        ("full", "pending"), ("press", "updateall")]),
+]
+
+
 def all_scenarios():
     seen, out = set(), []
-    for name, steps in _command_rows() + EXTRA + SCENARIOS + AUTOCOMPLETE:
+    for name, steps in (_command_rows() + EXTRA + SCENARIOS + AUTOCOMPLETE
+                        + DISK):
         if name in seen:
             raise ValueError(f"duplicate row name {name!r}")
         seen.add(name)
@@ -1640,6 +1658,15 @@ BRANCH_NOTES = {
     "lock": "the update lock held from outside for one command; "
             "`release` gives it back through the door (the drainer runs "
             "what was queued), `unlock` raw (it stays queued).",
+    "full disk": "the write of pending_updates.json fails with ENOSPC "
+                 "(the `full` step). `_drop_pending` returns the error "
+                 "instead of raising it: /update and the /updateall press "
+                 "answer with the update's own result and one line about "
+                 "the list (`pending_write_failed`), under the results for "
+                 "/update and above them for /updateall, whose tail "
+                 "`_clip` cuts. Before, measured on 5e88f9d: the answer "
+                 "was 'Something went wrong: [Errno 28] No space left on "
+                 "device' though the container had been updated.",
 }
 
 
@@ -1648,6 +1675,8 @@ def _family(name):
         return name.split()[0]
     if name.startswith("auto "):
         return "autocomplete"
+    if name.startswith("full disk"):
+        return "full disk"
     if ":" in name:
         return name.split(":")[0].split(" ")[0]
     return name
@@ -1655,6 +1684,54 @@ def _family(name):
 
 def _expected_for(setup, name):
     return EXPECTED.get((setup, name))
+
+
+#: The data directory with no room left, written by hand before the
+#: change: the answer is the update's own result with one line about
+#: the list, not "Something went wrong: [Errno 28]"; the claim goes
+#: back; and with room on the disk no such line is said.
+def disk_checks():
+    from i18n import get_translator
+    en = get_translator("en")
+    # The answer as it was sent (`STEP_TEXT`), not as the table shortens
+    # it: the sentence around its folder.
+    head, tail = en("pending_write_failed", path="\x00",
+                    error="No space left on device").split("\x00")
+    ok_line = ("✅ [web](https://github.com/example/web/releases/latest): "
+               "updated (stand-in)")
+    results = []
+    for name, steps in DISK:
+        for setup in SETUPS:
+            rec, esc = run_scenario(setup, steps)
+            answer = STEP_TEXT[-1]
+            last = rec["steps"][-1]
+            results.append((
+                f"full disk [{setup}] {name}: the answer is the update's "
+                f"result, not 'Something went wrong'",
+                not esc and ok_line in answer
+                and "Something went wrong" not in answer
+                and not last.get("raised")
+                and not any("in thread" in e
+                            for e in last.get("events") or [])))
+            results.append((
+                f"full disk [{setup}] {name}: …with the list said once, as "
+                f"'the updates ran'",
+                answer.count(head) == 1 and answer.count(tail) == 1))
+            results.append((
+                f"full disk [{setup}] {name}: the claim is back and the "
+                f"entry is still listed",
+                not rec["state"].get("locked")
+                and "web@local" in (rec["state"].get("pending") or [])))
+            roomy, esc = run_scenario(
+                setup, [s for s in steps if s[0] != "full"])
+            answer = STEP_TEXT[-1]
+            results.append((
+                f"full disk [{setup}] {name}, with room: the result, no "
+                f"word about the list, the entry is gone",
+                not esc and ok_line in answer and head not in answer
+                and "web@local" not in (roomy["state"].get("pending")
+                                        or [])))
+    return results
 
 
 # ── checks ─────────────────────────────────────────────────────────────
@@ -1825,6 +1902,9 @@ def check():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
     for label, ok in q15_checks(recs):
+        print(f"  {'PASS' if ok else 'FAIL'}  {label}")
+        failed += not ok
+    for label, ok in disk_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
     for label, ok in d14_checks():
@@ -9861,6 +9941,142 @@ EXPECTED = {
      'state': {'pending': ['web@local', 'web@nas']}},
     ('one', 'auto stranger'): {'steps': [{'do': "auto /status host:''* {'user': '9'}"}],
      'state': {'pending': ['web@local']}},
+    # ── full disk ───────────────────────────────────────────────────
+    # the write of pending_updates.json fails with ENOSPC (the `full` step).
+    # `_drop_pending` returns the error instead of raising it: /update and
+    # the /updateall press answer with the update's own result and one line
+    # about the list (`pending_write_failed`), under the results for /update
+    # and above them for /updateall, whose tail `_clip` cuts. Before,
+    # measured on 5e88f9d: the answer was 'Something went wrong: [Errno 28]
+    # No space left on device' though the container had been updated.
+    ('multi', 'full disk: update web'): {'steps': [{'do': 'add_pending db postgres:16 local'},
+               {'do': 'full pending'},
+               {'do': "cmd /update container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⏳ Working on it — this can take a few minutes.\n'
+                        "If it runs past Discord's reply window I will post the result in "
+                        'the channel instead.',
+                        '[rest] <channel chan-1>   embeds=[{"title": "✅ Update OK: web", '
+                        '"description": '
+                        '"[**web**](https://github.com/example/web/releases/latest) '
+                        '(`nginx:1.25`)\\nupdated (stand-in)"}]',
+                        '<log> Could not rewrite the pending list: [Errno 28] No space '
+                        'left on device',
+                        '<edit> **Update**\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending until the next check. If '
+                        'the disk is full, free up space there.  []'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json']}],
+     'state': {'pending': ['web@local', 'web@nas', 'db@local'],
+               'audit': ['{"action": "/update", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('one', 'full disk: update web'): {'steps': [{'do': 'add_pending db postgres:16 local'},
+               {'do': 'full pending'},
+               {'do': "cmd /update container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⏳ Working on it — this can take a few minutes.\n'
+                        "If it runs past Discord's reply window I will post the result in "
+                        'the channel instead.',
+                        '[rest] <channel chan-1>   embeds=[{"title": "✅ Update OK: web", '
+                        '"description": '
+                        '"[**web**](https://github.com/example/web/releases/latest) '
+                        '(`nginx:1.25`)\\nupdated (stand-in)"}]',
+                        '<log> Could not rewrite the pending list: [Errno 28] No space '
+                        'left on device',
+                        '<edit> **Update**\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending until the next check. If '
+                        'the disk is full, free up space there.  []'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json']}],
+     'state': {'pending': ['web@local', 'db@local'],
+               'audit': ['{"action": "/update", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('multi', 'full disk: updateall, press'): {'steps': [{'do': 'cmd /updateall',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⏳ Working on it — this can take a few minutes.\n'
+                        "If it runs past Discord's reply window I will post the result in "
+                        'the channel instead.',
+                        '<edit> ⚠ Update **1** container(s) on this host?\n'
+                        '• `web` — nginx:1.25\n'
+                        '\n'
+                        'Each one is pulled and recreated. Press the button to go ahead.  '
+                        '[Update 1 container(s)→ds:updateall:<tok1> | '
+                        'Cancel→ds:cancel:<tok1>]']},
+               {'do': 'add_pending db postgres:16 local'},
+               {'do': 'full pending'},
+               {'do': 'press updateall',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⏳ Working on it — this can take a few minutes.\n'
+                        "If it runs past Discord's reply window I will post the result in "
+                        'the channel instead.',
+                        '<edit itok1> ⏳ Confirmed — working on it…  []',
+                        '[rest] <channel chan-1>   embeds=[{"title": "✅ Update OK: web", '
+                        '"description": '
+                        '"[**web**](https://github.com/example/web/releases/latest) '
+                        '(`nginx:1.25`)\\nupdated (stand-in)"}]',
+                        '<log> Could not rewrite the pending list: [Errno 28] No space '
+                        'left on device',
+                        '<edit> **Update all**\n'
+                        'ℹ 1 newly pending container(s) appeared after you were asked and '
+                        'were NOT updated — run `/updateall` again for those.\n'
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending un…#3028b618d7  []'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json']}],
+     'state': {'pending': ['web@local', 'web@nas', 'db@local'],
+               'audit': ['{"action": "/updateall", "actor": "u7", "source": "discord"}']}},
+    ('one', 'full disk: updateall, press'): {'steps': [{'do': 'cmd /updateall',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⏳ Working on it — this can take a few minutes.\n'
+                        "If it runs past Discord's reply window I will post the result in "
+                        'the channel instead.',
+                        '<edit> ⚠ Update **1** container(s) on this host?\n'
+                        '• `web` — nginx:1.25\n'
+                        '\n'
+                        'Each one is pulled and recreated. Press the button to go ahead.  '
+                        '[Update 1 container(s)→ds:updateall:<tok1> | '
+                        'Cancel→ds:cancel:<tok1>]']},
+               {'do': 'add_pending db postgres:16 local'},
+               {'do': 'full pending'},
+               {'do': 'press updateall',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⏳ Working on it — this can take a few minutes.\n'
+                        "If it runs past Discord's reply window I will post the result in "
+                        'the channel instead.',
+                        '<edit itok1> ⏳ Confirmed — working on it…  []',
+                        '[rest] <channel chan-1>   embeds=[{"title": "✅ Update OK: web", '
+                        '"description": '
+                        '"[**web**](https://github.com/example/web/releases/latest) '
+                        '(`nginx:1.25`)\\nupdated (stand-in)"}]',
+                        '<log> Could not rewrite the pending list: [Errno 28] No space '
+                        'left on device',
+                        '<edit> **Update all**\n'
+                        'ℹ 1 newly pending container(s) appeared after you were asked and '
+                        'were NOT updated — run `/updateall` again for those.\n'
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending un…#3028b618d7  []'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json']}],
+     'state': {'pending': ['web@local', 'db@local'],
+               'audit': ['{"action": "/updateall", "actor": "u7", "source": "discord"}']}},
 }
 # ── end of the generated table ──
 

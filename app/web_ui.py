@@ -8815,21 +8815,33 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # run (F1). Measured on 0af5304: the timeout left the
                 # loop, nothing after it ran and nobody was told — only
                 # the log line below.
-                results, held = [], {}
+                results, held, updated = [], {}, 0
                 for hname, hchecker, entries in batches:
                     r, _sc, _mp = engine._process_update_batch(
                         entries, hchecker, auto=False, held=held,
                         snapshot_fails_entry=True)
+                    updated += _sc if isinstance(_sc, int) else 0
                     results.extend(r)
                 # Drop the processed containers from pending (atomic); the file
                 # may hold others this action didn't touch — including another
                 # host's entry for a container of the same name, hence the
                 # (host, name) pairs.
-                bot._remove_from_pending(
+                # A rewrite that fails (the data directory full) comes
+                # back as its error and is said after the result. Raised,
+                # it left this worker before the result was sent: the page
+                # had said "started" and the chat heard nothing (measured
+                # with the write made to fail).
+                unwritten = bot._remove_from_pending(
                     [(u.get("host") or _LOCAL_HOST, u["name"]) for u in targets
                      if (u.get("host") or _LOCAL_HOST, u["name"]) not in held])
                 if bot.enabled:
                     bot.send_message(bot.t("update_result") + "\n\n" + "\n".join(results))
+                if unwritten is not None:
+                    # To every channel that is on: nobody in a chat asked
+                    # for this update, and Telegram may be off. Not held
+                    # for quiet hours: somebody just clicked.
+                    bot.announce_urgent(
+                        bot._pending_unwritten(unwritten, updated))
             except Exception as e:
                 print(f"Web UI update error: {e}")
             finally:

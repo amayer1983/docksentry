@@ -537,11 +537,15 @@ class ContainerStore:
         self._save_dict(self.major_pending_file, pending)
 
     @guarded("major_pending_file")
-    def remove_pending_major(self, name):
+    def remove_pending_major(self, name, errors=None):
+        """True when `name` was in the file. `errors`, when given, gets
+        the OSError of a write that failed: then the entry is still in
+        the file, whatever this returns, and the caller that ran the
+        update behind it has to know (see `_confirm_major_update`)."""
         pending = self.get_pending_major()
         if name in pending:
             del pending[name]
-            self._save_dict(self.major_pending_file, pending)
+            self._save_dict(self.major_pending_file, pending, errors=errors)
             return True
         return False
 
@@ -792,16 +796,18 @@ class ContainerStore:
         return data if isinstance(data, dict) else {}
 
     @staticmethod
-    def _save_dict(path, data):
+    def _save_dict(path, data, errors=None):
         """Atomic dict write — see module-level atomic_write_json for
         the rationale. Refactored in v1.22.1 to share the helper with
         every other JSON write in the codebase. Returns what `_save`
-        returns.
+        returns. `errors`, a list, gets the OSError of a failed write.
         """
         with path_lock(path):
             try:
                 atomic_write_json(path, data, indent=2)
             except OSError as e:
+                if errors is not None:
+                    errors.append(e)
                 # See `_save` — the temp file cleans itself up now.
                 print(f"Failed to save {path}: {e}")
                 return False
@@ -1049,8 +1055,8 @@ class HostScopedStore:
     def add_pending_major(self, name, payload):
         return self.store.add_pending_major(self._k(name), payload)
 
-    def remove_pending_major(self, name):
-        return self.store.remove_pending_major(self._k(name))
+    def remove_pending_major(self, name, errors=None):
+        return self.store.remove_pending_major(self._k(name), errors=errors)
 
     # ── notes and links ───────────────────────────────────────
     def get_notes(self):

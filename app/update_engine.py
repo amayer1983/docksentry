@@ -47,6 +47,32 @@ def _being_stopped():
         return False
 
 
+def pending_unwritten(t, pending_file, err, updated):
+    """The sentence for a pending list that could not be rewritten:
+    `pending.write` raised `err` (the data directory full, or not
+    writable). `t` is the caller's translator.
+
+    With something updated it is the scheduled pass's sentence: the
+    updates ran and may still show as pending. With nothing updated (an
+    update that was refused or failed, "I'll do it manually") that
+    sentence would claim updates that did not happen. Then it only
+    says that the list stays as it was."""
+    return t("pending_write_failed" if updated else "pending_list_unwritten",
+             path=os.path.dirname(pending_file) or pending_file,
+             error=getattr(err, "strerror", None) or clip(err))
+
+
+def _write_or_error(pending_file, entries):
+    """`pending.write`, answering the OSError of a write that failed
+    (None when it was written) instead of raising it."""
+    import pending as _pending
+    try:
+        _pending.write(pending_file, entries)
+    except OSError as e:
+        return e
+    return None
+
+
 def _host_of_key(key):
     """The host a queue key names: `web` → local, `nas/web` → nas."""
     from container_store import split_host_key
@@ -2001,11 +2027,21 @@ class UpdateEngine:
         def done():
             session.all_done = True
 
+        def unwritten(k, err, updated):
+            # Once per drain run, to every channel, like the drain's
+            # other sentences: the queue may come from any of them.
+            if getattr(session, "disk_said", False):
+                return
+            session.disk_said = True
+            seam.tell(pending_unwritten(
+                self._t, self.config.pending_file, err, updated))
+
         results, _all_done = self.run_keys(
             [key], checker_for=self._checker_for_key,
             group_of=self._group_of_key,
             enrich=self._enrich_with_source_url,
             starting=starting, report=report, done=done,
+            unwritten=unwritten,
             note=lambda k, line: session.note(line),
             # Asked above, labels and all: no second inspect on that
             # host while the drain holds its claim.
@@ -2297,7 +2333,7 @@ class UpdateEngine:
 
     def run_keys(self, keys, *, checker_for, group_of=None, enrich=None,
                  starting=None, report=None, done=None, note=None,
-                 pending_file=None, held_asked=False):
+                 pending_file=None, held_asked=False, unwritten=None):
         """Update the containers behind `keys`, one after the other.
 
         The body of what used to be Telegram's single update, without the
@@ -2391,6 +2427,11 @@ class UpdateEngine:
           running", not be queued (Q11a review, measured);
         * `group_of` is the caller's; without one no failure names a
           group (the engine has no group lookup of its own);
+        * `unwritten(key, error, updated)` is called when the entry
+          could not be taken out of the file (`error` is the OSError of
+          the write, `updated` whether the update itself succeeded), so
+          the caller can say the disk in its own words
+          (`pending_unwritten`). Without one it is a log line;
         * `pending_file` is the file to read and rewrite; this engine's
           own config names it when None.
 
@@ -2403,10 +2444,17 @@ class UpdateEngine:
         these calls did that to each other. A host that
         stops answering is a failure like any other: the batch takes a
         netns snapshot that raises as that container's failure. A key
-        that raises past its own report (the file write failing, a
-        report raising twice) ends the call there: its in-flight mark
-        goes, the keys after it do not run, and the error reaches the
-        caller instead of any results.
+        that raises past its own report (a report raising twice) ends
+        the call there: its in-flight mark goes, the keys after it do
+        not run, and the error reaches the caller instead of any
+        results. The file write failing is not one of those any more:
+        the key's result is returned as it was, `unwritten` hears the
+        error, the entry stays in the file (and in this call's copy of
+        it), and neither `done` nor `all_done` says the list is empty.
+        Until then the write raised
+        out of here after the result had been said: a tap's thread died
+        with a traceback and the drainer reported a successful update
+        as failed (both measured with the write made to fail).
         """
         import pending as _pending
         from container_store import split_host_key
@@ -2573,16 +2621,35 @@ class UpdateEngine:
                 # meantime took its own entry out — written from here it
                 # came back. A file gone since then has nothing left in
                 # it; one that cannot be read gets this copy, as before.
+                #
+                # A write that fails (the data directory full) is the
+                # caller's to say, not this key's failure: the update
+                # ran and its result is out. `updates` then stays what
+                # the file holds, the entry included, so nothing below
+                # calls the list empty.
                 with _pending.LOCK:
                     fresh = _pending.load(pending_file)
                     if fresh is not None:
                         updates = fresh
                     elif not os.path.exists(pending_file):
                         updates = []
-                    updates = [u for u in updates
-                               if _pending.key_of(u) != (host_name, name)]
-                    _pending.write(pending_file, updates)
-                written = True
+                    left = [u for u in updates
+                            if _pending.key_of(u) != (host_name, name)]
+                    unwrote = _write_or_error(pending_file, left)
+                    if unwrote is None:
+                        updates = left
+                if unwrote is None:
+                    written = True
+                else:
+                    # Outside the lock: the caller's sentence is a send.
+                    print(f"Could not take {key} out of {pending_file}: "
+                          f"{clip(unwrote)}")
+                    if unwritten is not None:
+                        try:
+                            unwritten(key, unwrote, bool(success))
+                        except Exception as e:      # noqa: BLE001
+                            print("Could not say that the pending list "
+                                  f"was not written: {clip(e)}")
                 results.append((key, target, success, msg, last_group))
                 if not updates and done is not None:
                     # Nothing left in the file, so every key after this

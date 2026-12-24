@@ -389,6 +389,12 @@ class Row:
         elif kind == "corrupt_pending":
             with open(self.cfg.pending_file, "w", encoding="utf-8") as f:
                 f.write('[{"name": "web"')
+        elif kind == "full":
+            # No room left for that file (`m.fill_disk`): "pending" or
+            # "major"; `free` gives the room back.
+            m.fill_disk(self.cfg, args[0])
+        elif kind == "free":
+            m.FULL.clear()
         else:
             raise ValueError(f"unknown step {kind!r}")
         return None
@@ -1180,6 +1186,18 @@ def _rows():
         ("config", "web_password", ""), P("/api/wizard_skip", auth=None))
     add("POST /api/wizard_skip: cross-origin",
         P("/api/wizard_skip", origin="http://evil.example"))
+    # ── a data directory with no room left ──
+    # The update ran; its entry could not be taken out of the pending
+    # list, or the confirmed major out of its file (the `full` step).
+    # `db` is added so that something stays in the list on one host
+    # too: a list that empties is deleted, which writes nothing.
+    add("full disk: update web",
+        ("add_pending", "db", "postgres:16", "local"), ("full", "pending"),
+        P("/api/update", ("name", "web")))
+    _confirm = P("/api/major_confirm", ("name", "web"), ("action", "confirm"))
+    add("full disk: major confirm web, confirmed again",
+        ("major", "local", "web"), ("full", "major"), _confirm, _confirm,
+        ("free",), _confirm)
     return rows
 
 
@@ -1382,10 +1400,25 @@ BRANCH_NOTES = {
     "POST /api/wizard_skip": "S4: what the GET did, behind CSRF, the setup "
                              "gate and the audit: with a password set the "
                              "setup is done, without one back to /setup.",
+    "full disk": "the write of pending_updates.json or of "
+                 "major_confirmations.json fails with ENOSPC (the `full` "
+                 "step). The update worker gets the error back from "
+                 "`_remove_from_pending`: the result goes to the chat as "
+                 "it was, then one sentence about the list to every "
+                 "channel that is on (`announce_urgent`; headless it is "
+                 "the webhook alone). `/api/major_confirm` runs "
+                 "`_confirm_major_update`, which remembers a confirmed "
+                 "major it could not take out of the file: the second "
+                 "click runs nothing. Before, measured on 5e88f9d: the "
+                 "worker left with 'Web UI update error: [Errno 28]' and "
+                 "the chat never got the result; the second confirmation "
+                 "ran `update_container` again.",
 }
 
 
 def _family(name):
+    if name.startswith("full disk"):
+        return "full disk"
     if name.startswith(("GET ", "POST ")):
         return " ".join(name.split()[:2]).rstrip(":")
     return re.split(r"[:, ]", name)[0]
@@ -1393,6 +1426,103 @@ def _family(name):
 
 def _expected_for(setup, name):
     return EXPECTED.get((setup, name))
+
+
+#: The data directory with no room left, written by hand before the
+#: change. The update worker: the result reaches the chat as it was,
+#: the list is said once on every channel that is on, the claim goes
+#: back. The confirmed major: one update, however often it is confirmed.
+#: And with room on the disk: no word about the list.
+def disk_checks():
+    from i18n import get_translator
+    en = get_translator("en")
+    said = en("pending_write_failed", path="{DATA}",
+              error="No space left on device")
+    # For the confirmed major: the sentence that promises no "next
+    # check", which takes nothing out of that file.
+    idle = en("pending_list_unwritten", path="{DATA}",
+              error="No space left on device")
+    ok_line = ("✅ [web](https://github.com/example/web/releases/latest): "
+               "updated (stand-in)")
+    steps_of = dict(all_scenarios())
+    results = []
+
+    def run(setup, name, full=True):
+        rec, esc = run_scenario(setup, [
+            s for s in steps_of[name]
+            if full or s[0] not in ("full", "free")])
+        posts = [st for st in rec["steps"] if st["do"].startswith("POST")]
+        trouble = esc or [e for st in posts for e in st.get("events") or []
+                          if "in thread" in e or "did not finish" in e] \
+            or [st["raised"] for st in posts if st.get("raised")]
+        return rec, posts, trouble
+
+    for setup in SETUPS:
+        chat = setup != "headless"
+        name = "full disk: update web"
+        rec, posts, trouble = run(setup, name)
+        out = posts[-1].get("out") or []
+        tg = [o for o in out if o.startswith("<telegram> ")]
+        hook = [o for o in out if o.startswith("<webhook ok> ")]
+        results.append((
+            f"full disk [{setup}] {name}: the result reaches the chat as "
+            f"it was" + ("" if chat else " (headless: the webhook's card)"),
+            not trouble
+            and (any(ok_line in o for o in tg) if chat
+                 else any('"success": true' in o for o in hook))
+            and not any("Web UI update error" in o for o in out)))
+        results.append((
+            f"full disk [{setup}] {name}: the list is said once on every "
+            f"channel that is on, after the result",
+            sum(o.count(said) for o in tg) == (1 if chat else 0)
+            and sum(said in o for o in hook) == 1
+            and (not chat or any(said in o for o in tg[-1:]))))
+        results.append((
+            f"full disk [{setup}] {name}: the claim is back, the entry is "
+            f"still listed",
+            not rec["state"].get("locked")
+            and "web@local" in (rec["state"].get("pending") or [])))
+        rec, posts, trouble = run(setup, name, full=False)
+        out = posts[-1].get("out") or []
+        results.append((
+            f"full disk [{setup}] {name}, with room: no word about the "
+            f"list, the entry is gone",
+            not trouble and not any(said in o for o in out)
+            and "web@local" not in (rec["state"].get("pending") or [])))
+
+        name = "full disk: major confirm web, confirmed again"
+        for full in (True, False):
+            rec, posts, trouble = run(setup, name, full=full)
+            ran = [[e for e in st.get("events") or []
+                    if e.startswith("update_container")] for st in posts]
+            results.append((
+                f"full disk [{setup}] {name}"
+                + ("" if full else ", with room")
+                + ": the update runs once, on the first confirmation",
+                not trouble
+                and ran == [["update_container@local:web"], [], []]))
+            major = (rec["state"].get("files") or {}).get(
+                "major_confirmations.json")
+            results.append((
+                f"full disk [{setup}] {name}"
+                + ("" if full else ", with room")
+                + ": the entry is gone in the end, the claim is back",
+                major == "{}" and not rec["state"].get("locked")))
+            if chat:
+                tg = [[o for o in st.get("out") or []
+                       if o.startswith("<telegram> ")] for st in posts]
+                results.append((
+                    f"full disk [{setup}] {name}"
+                    + ("" if full else ", with room")
+                    + ": the later confirmations answer that nothing is "
+                      "deferred, and the list is said "
+                    + ("once" if full else "not at all"),
+                    all(t and t[-1] == "<telegram> ⚠️ No pending major "
+                        "update for `web`." for t in tg[1:])
+                    and sum(o.count(idle) for t in tg for o in t)
+                    == (1 if full else 0)
+                    and not any(said in o for t in tg for o in t)))
+    return results
 
 
 # ── checks ─────────────────────────────────────────────────────────────
@@ -1463,6 +1593,9 @@ def check():
                 if got.get(k) != exp.get(k):
                     print(f"      →   {k}: expected {exp.get(k)!r}")
                     print(f"      →   {k}: got      {got.get(k)!r}")
+    for label, ok in disk_checks():
+        print(f"  {'PASS' if ok else 'FAIL'}  {label}")
+        failed += not ok
     ok = ANSWERS[0] > 0 and not BARE
     print(f"  {'PASS' if ok else 'FAIL'}  every answer ({ANSWERS[0]}) carries "
           f"the four security headers, each once")
@@ -8825,6 +8958,217 @@ EXPECTED = {
                 'http': '403 | Content-Type: text/html; charset=utf-8 | body: <h1>403 - '
                         'CSRF check failed</h1>'}],
      'state': {'pending': ['web@local']}},
+    # ── full disk ───────────────────────────────────────────────────
+    # the write of pending_updates.json or of major_confirmations.json fails
+    # with ENOSPC (the `full` step). The update worker gets the error back
+    # from `_remove_from_pending`: the result goes to the chat as it was,
+    # then one sentence about the list to every channel that is on
+    # (`announce_urgent`; headless it is the webhook alone).
+    # `/api/major_confirm` runs `_confirm_major_update`, which remembers a
+    # confirmed major it could not take out of the file: the second click
+    # runs nothing. Before, measured on 5e88f9d: the worker left with 'Web
+    # UI update error: [Errno 28]' and the chat never got the result; the
+    # second confirmation ran `update_container` again.
+    ('multi', 'full disk: update web'): {'steps': [{'do': 'add_pending db postgres:16 local'},
+               {'do': 'full pending'},
+               {'do': 'POST /api/update name=web',
+                'http': '303 | Location: /?update=started',
+                'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
+                        '"event": "update_result", "image": "nginx:1.25", "source_url": '
+                        '"https://github.com/example/web/releases/latest", "success": '
+                        'true}',
+                        '<log> Could not rewrite {DATA}/pending_updates.json: [Errno 28] '
+                        'No space left on device',
+                        '<telegram> *Update Result:*\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        "<telegram> ⚠️ The updates ran, but I couldn't write my list of "
+                        'pending updates in {DATA} (No space left on device). Containers '
+                        'that were just updated may still show as pending until the next '
+                        'check. If the disk is full, free up space there.',
+                        '<webhook ok> {"event": "message", "text": "⚠️ The updates ran, '
+                        "but I couldn't write my list of pending updates in {DATA} (No "
+                        'space left on device). Containers that were just updated may '
+                        'still show as pending until the next check. If the disk is full, '
+                        'free up space there."}'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json']}],
+     'state': {'pending': ['web@local', 'web@nas', 'db@local'],
+               'audit': ['{"action": "/api/update", "actor": "admin", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}'],
+               'backups': 1}},
+    ('one', 'full disk: update web'): {'steps': [{'do': 'add_pending db postgres:16 local'},
+               {'do': 'full pending'},
+               {'do': 'POST /api/update name=web',
+                'http': '303 | Location: /?update=started',
+                'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
+                        '"event": "update_result", "image": "nginx:1.25", "source_url": '
+                        '"https://github.com/example/web/releases/latest", "success": '
+                        'true}',
+                        '<log> Could not rewrite {DATA}/pending_updates.json: [Errno 28] '
+                        'No space left on device',
+                        '<telegram> *Update Result:*\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        "<telegram> ⚠️ The updates ran, but I couldn't write my list of "
+                        'pending updates in {DATA} (No space left on device). Containers '
+                        'that were just updated may still show as pending until the next '
+                        'check. If the disk is full, free up space there.',
+                        '<webhook ok> {"event": "message", "text": "⚠️ The updates ran, '
+                        "but I couldn't write my list of pending updates in {DATA} (No "
+                        'space left on device). Containers that were just updated may '
+                        'still show as pending until the next check. If the disk is full, '
+                        'free up space there."}'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json']}],
+     'state': {'pending': ['web@local', 'db@local'],
+               'audit': ['{"action": "/api/update", "actor": "admin", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}'],
+               'backups': 1}},
+    ('headless', 'full disk: update web'): {'steps': [{'do': 'add_pending db postgres:16 local'},
+               {'do': 'full pending'},
+               {'do': 'POST /api/update name=web',
+                'http': '303 | Location: /?update=started',
+                'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
+                        '"event": "update_result", "image": "nginx:1.25", "source_url": '
+                        '"https://github.com/example/web/releases/latest", "success": '
+                        'true}',
+                        '<log> Could not rewrite {DATA}/pending_updates.json: [Errno 28] '
+                        'No space left on device',
+                        '<webhook ok> {"event": "message", "text": "⚠️ The updates ran, '
+                        "but I couldn't write my list of pending updates in {DATA} (No "
+                        'space left on device). Containers that were just updated may '
+                        'still show as pending until the next check. If the disk is full, '
+                        'free up space there."}'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json']}],
+     'state': {'pending': ['web@local', 'db@local'],
+               'audit': ['{"action": "/api/update", "actor": "admin", "detail": {"name": '
+                         '"web"}, "source": "web", "target": "web"}'],
+               'backups': 1}},
+    ('multi', 'full disk: major confirm web, confirmed again'): {'steps': [{'do': 'major local web'},
+               {'do': 'full major'},
+               {'do': 'POST /api/major_confirm name=web&action=confirm',
+                'http': '303 | Location: /',
+                'out': ['<telegram> ✅ '
+                        '[web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
+                        '"event": "update_result", "image": "nginx:1.25", "source_url": '
+                        '"https://github.com/example/web/releases/latest", "success": '
+                        'true}',
+                        '<log> Failed to save {DATA}/major_confirmations.json: [Errno 28] '
+                        'No space left on device',
+                        "<telegram> ⚠️ I couldn't write my list of pending updates in "
+                        '{DATA} (No space left on device), so the list stays as it was. If '
+                        'the disk is full, free up space there.'],
+                'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing major_confirmations.json']},
+               {'do': 'POST /api/major_confirm name=web&action=confirm',
+                'http': '303 | Location: /',
+                'out': ['<log> Failed to save {DATA}/major_confirmations.json: [Errno 28] '
+                        'No space left on device',
+                        '<telegram> ⚠️ No pending major update for `web`.'],
+                'events': ['ENOSPC writing major_confirmations.json']},
+               {'do': 'free'},
+               {'do': 'POST /api/major_confirm name=web&action=confirm',
+                'http': '303 | Location: /',
+                'out': ['<telegram> ⚠️ No pending major update for `web`.']}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/major_confirm", "actor": "admin", "detail": '
+                         '{"action": "confirm", "name": "web"}, "source": "web", "target": '
+                         '"web"}',
+                         '{"action": "/api/major_confirm", "actor": "admin", "detail": '
+                         '{"action": "confirm", "name": "web"}, "source": "web", "target": '
+                         '"web"}',
+                         '{"action": "/api/major_confirm", "actor": "admin", "detail": '
+                         '{"action": "confirm", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'files': {'major_confirmations.json': '{}'},
+               'backups': 1}},
+    ('one', 'full disk: major confirm web, confirmed again'): {'steps': [{'do': 'major local web'},
+               {'do': 'full major'},
+               {'do': 'POST /api/major_confirm name=web&action=confirm',
+                'http': '303 | Location: /',
+                'out': ['<telegram> ✅ '
+                        '[web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
+                        '"event": "update_result", "image": "nginx:1.25", "source_url": '
+                        '"https://github.com/example/web/releases/latest", "success": '
+                        'true}',
+                        '<log> Failed to save {DATA}/major_confirmations.json: [Errno 28] '
+                        'No space left on device',
+                        "<telegram> ⚠️ I couldn't write my list of pending updates in "
+                        '{DATA} (No space left on device), so the list stays as it was. If '
+                        'the disk is full, free up space there.'],
+                'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing major_confirmations.json']},
+               {'do': 'POST /api/major_confirm name=web&action=confirm',
+                'http': '303 | Location: /',
+                'out': ['<log> Failed to save {DATA}/major_confirmations.json: [Errno 28] '
+                        'No space left on device',
+                        '<telegram> ⚠️ No pending major update for `web`.'],
+                'events': ['ENOSPC writing major_confirmations.json']},
+               {'do': 'free'},
+               {'do': 'POST /api/major_confirm name=web&action=confirm',
+                'http': '303 | Location: /',
+                'out': ['<telegram> ⚠️ No pending major update for `web`.']}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/major_confirm", "actor": "admin", "detail": '
+                         '{"action": "confirm", "name": "web"}, "source": "web", "target": '
+                         '"web"}',
+                         '{"action": "/api/major_confirm", "actor": "admin", "detail": '
+                         '{"action": "confirm", "name": "web"}, "source": "web", "target": '
+                         '"web"}',
+                         '{"action": "/api/major_confirm", "actor": "admin", "detail": '
+                         '{"action": "confirm", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'files': {'major_confirmations.json': '{}'},
+               'backups': 1}},
+    ('headless', 'full disk: major confirm web, confirmed again'): {'steps': [{'do': 'major local web'},
+               {'do': 'full major'},
+               {'do': 'POST /api/major_confirm name=web&action=confirm',
+                'http': '303 | Location: /',
+                'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
+                        '"event": "update_result", "image": "nginx:1.25", "source_url": '
+                        '"https://github.com/example/web/releases/latest", "success": '
+                        'true}',
+                        '<log> Failed to save {DATA}/major_confirmations.json: [Errno 28] '
+                        'No space left on device'],
+                'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing major_confirmations.json']},
+               {'do': 'POST /api/major_confirm name=web&action=confirm',
+                'http': '303 | Location: /',
+                'out': ['<log> Failed to save {DATA}/major_confirmations.json: [Errno 28] '
+                        'No space left on device'],
+                'events': ['ENOSPC writing major_confirmations.json']},
+               {'do': 'free'},
+               {'do': 'POST /api/major_confirm name=web&action=confirm',
+                'http': '303 | Location: /'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/major_confirm", "actor": "admin", "detail": '
+                         '{"action": "confirm", "name": "web"}, "source": "web", "target": '
+                         '"web"}',
+                         '{"action": "/api/major_confirm", "actor": "admin", "detail": '
+                         '{"action": "confirm", "name": "web"}, "source": "web", "target": '
+                         '"web"}',
+                         '{"action": "/api/major_confirm", "actor": "admin", "detail": '
+                         '{"action": "confirm", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'files': {'major_confirmations.json': '{}'},
+               'backups': 1}},
 }
 # ── end of the generated table ──
 

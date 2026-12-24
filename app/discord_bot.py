@@ -2518,10 +2518,31 @@ class DiscordBot:
     def _drop_pending(self, keys):
         """Remove the given `(host, name)` pairs from the pending file
         (atomic write; the file is deleted when nothing is left, which is
-        what every other reader treats as "nothing pending")."""
+        what every other reader treats as "nothing pending").
+
+        Returns None, or the OSError of a rewrite that failed (the data
+        directory full, the file not writable). Raised from here it
+        replaced the answer: the container had been updated and the
+        reply was "Something went wrong: [Errno 28]" (measured with the
+        write made to fail). The caller puts `_pending_unwritten` into
+        its answer instead."""
         import pending as _pending
-        _pending.remove(getattr(self.config, "pending_file", ""), keys,
-                        delete_when_empty=True)
+        try:
+            _pending.remove(getattr(self.config, "pending_file", ""), keys,
+                            delete_when_empty=True)
+        except OSError as e:
+            self.log(f"Could not rewrite the pending list: {clip(e)}")
+            return e
+        return None
+
+    def _pending_unwritten(self, err, updated):
+        """One line for an answer whose pending list could not be
+        rewritten (`update_engine.pending_unwritten`). `t_sentence`:
+        the folder and the error are shown as they are."""
+        from update_engine import pending_unwritten
+        return pending_unwritten(
+            self.t_sentence, getattr(self.config, "pending_file", ""), err,
+            updated)
 
     def _pending_for(self, host):
         import pending as _pending
@@ -2572,6 +2593,9 @@ class DiscordBot:
         if not claimed:
             return self._clip("**Update**\n" + "\n".join(
                 self._queued_lines(outcomes, labels) + errors))
+        # The pending list's rewrite, when it failed, and how many of
+        # these were updated: one line under the results.
+        unwritten, updated = None, 0
         try:
             lines = list(errors)
             for host, target in jobs:
@@ -2594,11 +2618,14 @@ class DiscordBot:
                     [target], checker, auto=False, held=held,
                     snapshot_fails_entry=True)
                 lines.extend(self._result_lines(results))
+                updated += _ok if isinstance(_ok, int) else 0
                 key = (host_name_of(host), target["name"])
                 if key not in held:
-                    self._drop_pending([key])
+                    unwritten = self._drop_pending([key]) or unwritten
         finally:
             self._release_lock(list(labels))
+        if unwritten is not None:
+            lines.append(self._pending_unwritten(unwritten, updated))
         return self._clip("**Update**\n" + "\n".join(lines))
 
     def _result_lines(self, lines):
@@ -2702,6 +2729,7 @@ class DiscordBot:
         if not claimed:
             return self._clip("**Update all**" + note + "\n" + "\n".join(
                 self._queued_lines(outcomes, labels)))
+        unwritten, updated = None, 0
         try:
             lines = []
             for host, entries in batches:
@@ -2724,12 +2752,18 @@ class DiscordBot:
                     entries, checker, auto=False, held=held,
                     snapshot_fails_entry=True)
                 lines.extend(self._result_lines(results))
-                self._drop_pending([(host_name_of(host), u["name"])
-                                    for u in entries
-                                    if (host_name_of(host), u["name"])
-                                    not in held])
+                updated += _ok if isinstance(_ok, int) else 0
+                unwritten = self._drop_pending(
+                    [(host_name_of(host), u["name"])
+                     for u in entries
+                     if (host_name_of(host), u["name"])
+                     not in held]) or unwritten
         finally:
             self._release_lock(list(labels))
+        if unwritten is not None:
+            # At the top, like the note: `_clip` cuts the tail, and a
+            # long list of results must not push the disk out.
+            note += "\n" + self._pending_unwritten(unwritten, updated)
         # The note goes at the TOP, not after the results: `_clip` cuts the
         # tail, and "I did not update the four that turned up while you were
         # deciding" is the part that must survive a long answer.

@@ -465,6 +465,8 @@ checks["…and does not open or parse the file itself (Web _get_pending)"] = (
 # whole-file deletes go through `clear`.
 _single = srcslice.method_source(update_engine.UpdateEngine, "run_keys",
                                  label="Engine run_keys")
+_woe = srcslice.method_source(update_engine, "_write_or_error",
+                              label="Engine _write_or_error")
 _auto = srcslice.method_source(telegram_bot.TelegramBot, "handle_autoupdates",
                                label="Telegram handle_autoupdates")
 _run = srcslice.method_source(telegram_bot.TelegramBot, "run_updates",
@@ -478,7 +480,12 @@ TG_SECTIONS = [
      srcslice.method_source(telegram_bot.TelegramBot, "_cb_update_skip",
                             label="Telegram update_skip"),
      ("pending.read(", "pending.write(", "pending.clear(")),
-    ("Engine run_keys' rewrite", _single, ("_pending.write(",)),
+    # The write itself sits in `_write_or_error` since a failing write
+    # is handed to the caller instead of raised: both pieces are read.
+    ("Engine run_keys' rewrite",
+     None if _single is None or _woe is None else _single + _woe,
+     ("unwrote = _write_or_error(pending_file, left)",
+      "_pending.write(pending_file, entries)")),
     # Since P1 "Update all" no longer clears the file: it takes out what
     # it ran, through the shared removal (`pending.remove`), and the file
     # goes once nothing is left.

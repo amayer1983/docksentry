@@ -2276,6 +2276,29 @@ class TelegramBot:
             {"text": "❌ Skip", "callback_data": f"reject_major:{key}"},
         ]]}
 
+    def _major_stored(self, host_name, name):
+        """Does a tap on Confirm find the deferred major of `name` on
+        `host_name`? Read back from the store the tap reads: the batch
+        does not hear whether its write got there. A store that cannot
+        be asked counts as yes, which is what the card always assumed."""
+        try:
+            return bool(self._store_for(host_name)
+                        .get_pending_major().get(name))
+        except Exception:                           # noqa: BLE001
+            return True
+
+    def _major_ran_notes(self):
+        """`(host, name)` → the deferred major that was confirmed and
+        updated, but could not be taken out of the file afterwards (the
+        data directory full). In memory only, there being no room to
+        write it down: until the entry is gone a second confirmation
+        finds it here and runs nothing. A restart forgets it, and a
+        confirmation after that runs the update once more."""
+        notes = getattr(self, "_major_ran", None)
+        if notes is None:
+            notes = self._major_ran = {}
+        return notes
+
     def _update_one_key(self, entry):
         """The `update_one:` / `confirm_major:` payload identifying ONE
         container on ONE host (#7).
@@ -2407,6 +2430,11 @@ class TelegramBot:
                 # What the batch says beside the result: the cascade of a
                 # group head, the cleanup after a full disk.
                 note=lambda key, line: self.send_message(line),
+                # The entry could not be taken out of the file (the data
+                # directory full): said here, after the result. It used
+                # to end this thread with a traceback and no word.
+                unwritten=lambda key, err, updated: self.send_message(
+                    self._pending_unwritten(err, updated)),
                 pending_file=self.config.pending_file)
             for key, target, success, msg, last_group in results:
                 if target is None:
@@ -2675,6 +2703,20 @@ class TelegramBot:
                 reply_markup=self._major_keyboard(host_key(host_name, name)))
             return
         try:
+            # Confirmed and updated already, only the entry could not be
+            # taken out of the file then: not a second time (measured:
+            # the same tap ran `update_container` again). Asked under
+            # the claim, so it cannot cross the first run. The removal
+            # is tried again; the answer is the one a tap gets when
+            # nothing is deferred, which is what is true.
+            ran = self._major_ran_notes()
+            if ran.get((host_name, name)) == pending:
+                errs = []
+                store.remove_pending_major(name, errors=errs)
+                if not errs:
+                    ran.pop((host_name, name), None)
+                self.send_message(self.t("major_none_pending", name=name))
+                return
             # Pinned or excluded since the prompt (Q16g): the same
             # question the batch asks right before its update, labels
             # included. The major stays deferred.
@@ -2706,7 +2748,21 @@ class TelegramBot:
             if self.notifier:
                 self.notifier.send_update_result(name, image, success, msg, source_url=source_url)
             if success:
-                store.remove_pending_major(name)
+                errs = []
+                store.remove_pending_major(name, errors=errs)
+                if errs:
+                    # Still in the file. Remembered, so that the next
+                    # tap on it does not update a second time, and said:
+                    # with the sentence that only says the list stays as
+                    # it was. The other one promises "until the next
+                    # check", and no check takes a request out of this
+                    # file; the result line above has said the update.
+                    self._major_ran_notes()[(host_name, name)] = pending
+                    from update_engine import pending_unwritten
+                    self.send_message(pending_unwritten(
+                        self.t, self.config.major_pending_file, errs[0], 0))
+                else:
+                    self._major_ran_notes().pop((host_name, name), None)
         finally:
             self.engine.release_update(after=self._run_queued_selfupdate,
                                        keys=[container_key])
@@ -2979,11 +3035,11 @@ class TelegramBot:
                     if _said is None or _key not in _said:
                         if _said is not None:
                             _said.add(_key)
-                        self.announce(self.t(
-                            "pending_write_failed",
-                            path=os.path.dirname(self.config.pending_file)
-                            or self.config.pending_file,
-                            error=_e.strerror or clip(_e)))
+                        # "The updates ran" only when one did; with
+                        # none it is the sentence that only says the
+                        # list stays as it was.
+                        self.announce(self._pending_unwritten(
+                            _e, success_count))
         finally:
             # Release the update mutex if we claimed it for this batch.
             # try/finally guarantees release even if a send_message /
@@ -3048,6 +3104,18 @@ class TelegramBot:
         for name, old_ver, new_ver, host_name in major_pending_now:
             keyboard = self._major_keyboard(
                 self._update_one_key({"name": name, "host": host_name}))
+            unsaved = ""
+            if not self._major_stored(host_name, name):
+                # The batch could not store the request (the data
+                # directory full): Confirm and Skip would both answer
+                # "No pending major update", and the Web UI has nothing
+                # to apply either. No buttons then, and why. The entry
+                # stays in the pending list, so the next pass asks again.
+                keyboard = None
+                unsaved = "\n\n" + self.t(
+                    "major_confirm_unsaved",
+                    path=os.path.dirname(self.config.major_pending_file)
+                    or self.config.major_pending_file)
             # The keyboard is Telegram's and stays Telegram's; the seam
             # hands the markup to that leg only. Everyone else at least
             # learns that a confirmation is waiting, which they could not
@@ -3055,7 +3123,7 @@ class TelegramBot:
             self.announce(
                 self.t("major_confirm_prompt", name=name,
                        tag=self._entry_host_tag({"host": host_name}),
-                       old=old_ver, new=new_ver),
+                       old=old_ver, new=new_ver) + unsaved,
                 reply_markup=keyboard)
 
         # Notify about remaining updates (this is auto-triggered from the
@@ -3812,6 +3880,9 @@ class TelegramBot:
             return
         # The closing words, while a drain may still take them (UX6).
         closing = hosts_in_order = None
+        # The pending list's rewrite, when it failed, and how many
+        # containers this run updated: said after the result.
+        unwritten, updated = None, 0
         try:
             if not from_snapshot:
                 # A missing file and one nothing can read both come back
@@ -3934,6 +4005,7 @@ class TelegramBot:
                     entries, host_checker, auto=False,
                     proactive_cleanup=not cleaned, snapshot_fails_entry=True,
                     held=held, progress=progress)
+                updated += _sc if isinstance(_sc, int) else 0
                 results.extend(lines)
                 done_on[host_name] = list(lines)
                 cleaned = cleaned or bool(
@@ -3945,8 +4017,10 @@ class TelegramBot:
             # back. The bare "Update all" too since P1: it used to clear the
             # file, and another host's update or check may have written it
             # while this ran. The file still goes once nothing is left.
-            self._remove_from_pending([pending_key(u) for u in updates
-                                       if pending_key(u) not in held])
+            # A rewrite that fails is said below, after the result.
+            unwritten = self._remove_from_pending(
+                [pending_key(u) for u in updates
+                 if pending_key(u) not in held])
 
             from update_engine import UpdateEngine as _UE
             head = (self.t("update_result_on", host=one) if one
@@ -3973,6 +4047,8 @@ class TelegramBot:
                 hosts_in_order[0]):
             # No drainer took it (a stop, a pass holding the drain).
             status.close(*closing)
+        if unwritten is not None:
+            self.send_message(self._pending_unwritten(unwritten, updated))
 
     # ── pending_updates.json, keyed by (host, container) ───────────────
     # The file holds EVERY managed host's pending updates in one flat list
@@ -3998,10 +4074,31 @@ class TelegramBot:
         `keys` are `(host, name)` pairs; a bare string is accepted and read
         as the local host, so older/simple callers keep working. The file
         is deleted when nothing is left (the Web update worker removes
-        through here too)."""
+        through here too).
+
+        Returns None, or the OSError of a rewrite that failed (the data
+        directory full, the file not writable): the entries are still
+        listed then, and the caller says so (`_pending_unwritten`) after
+        its own result. Raised from here it took that result with it:
+        "Update all" never sent its closing message, the Web UI's
+        update never sent its result, and "I'll do it manually" raised
+        into the listener (each measured with the write made to
+        fail)."""
         import pending as _pending
-        _pending.remove(self.config.pending_file, keys,
-                        delete_when_empty=True)
+        try:
+            _pending.remove(self.config.pending_file, keys,
+                            delete_when_empty=True)
+        except OSError as e:
+            print(f"Could not rewrite {self.config.pending_file}: {clip(e)}")
+            return e
+        return None
+
+    def _pending_unwritten(self, err, updated):
+        """The sentence for a pending list that could not be rewritten,
+        in this chat's language (`update_engine.pending_unwritten`)."""
+        from update_engine import pending_unwritten
+        return pending_unwritten(self.t, self.config.pending_file, err,
+                                 updated)
 
     # Long-polling timing for getUpdates. Telegram holds the request open
     # for LONG_POLL_TIMEOUT seconds; the HTTP socket gets a generous extra
@@ -4419,8 +4516,13 @@ class TelegramBot:
             snap = self._update_snapshots.get(data.split(":", 1)[1])
             if snap:
                 # `remove` takes the list's lock itself, and leaves a
-                # file it cannot read as it is (Q6).
-                self._remove_from_pending([pending_key(u) for u in snap])
+                # file it cannot read as it is (Q6). A rewrite that
+                # fails is said: nothing was updated here, so it is the
+                # sentence that only says the list stays as it was.
+                err = self._remove_from_pending(
+                    [pending_key(u) for u in snap])
+                if err is not None:
+                    self.send_message(self._pending_unwritten(err, 0))
             return
         # Bare `update_skip`: a message from before the token still sits
         # in the chat. It reads as it always did.
@@ -4429,18 +4531,23 @@ class TelegramBot:
         # update's removal that landed between this read and this write
         # was undone, and the container it had just updated was listed
         # as pending again until its host's next check.
-        with pending.LOCK:
-            if self.hosts and getattr(self.hosts, "is_multi", False):
-                from container_store import LOCAL_HOST as _LOCAL
-                keep = [u for u in
-                        pending.read(self.config.pending_file)
-                        if pending_host(u) != _LOCAL]
-                if keep:
-                    pending.write(self.config.pending_file, keep)
+        try:
+            with pending.LOCK:
+                if self.hosts and getattr(self.hosts, "is_multi", False):
+                    from container_store import LOCAL_HOST as _LOCAL
+                    keep = [u for u in
+                            pending.read(self.config.pending_file)
+                            if pending_host(u) != _LOCAL]
+                    if keep:
+                        pending.write(self.config.pending_file, keep)
+                    else:
+                        pending.clear(self.config.pending_file)
                 else:
                     pending.clear(self.config.pending_file)
-            else:
-                pending.clear(self.config.pending_file)
+        except OSError as e:
+            # The same as under a token, above.
+            print(f"Could not rewrite {self.config.pending_file}: {clip(e)}")
+            self.send_message(self._pending_unwritten(e, 0))
 
     def _cb_update_one(self, callback, data, user_id, msg_id, chat_id, checker, snapshot):
         # The payload is a host key (#7): `nginx` locally, `nas/nginx`
@@ -4488,7 +4595,15 @@ class TelegramBot:
         if not self.engine._manages_host(host_name):
             self.send_message(self._unknown_host_text(host_name))
             return
-        self._store_for(host_name).remove_pending_major(name)
+        errs = []
+        self._store_for(host_name).remove_pending_major(name, errors=errs)
+        if errs:
+            # Still in the file (the data directory full): "skipped"
+            # would say what did not happen. Nothing was updated here.
+            from update_engine import pending_unwritten
+            self.send_message(pending_unwritten(
+                self.t, self.config.major_pending_file, errs[0], 0))
+            return
         tag = self._entry_host_tag({"host": host_name})
         self.send_message(self.t("major_skipped", name=name, tag=tag))
 

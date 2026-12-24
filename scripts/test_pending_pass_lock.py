@@ -377,6 +377,122 @@ with tempfile.TemporaryDirectory() as d:
     check("a host whose check raises is still posted as failed",
           "could not be checked" in said and "daemon went away" in said, said)
 
+# "The updates ran" is said when one did. A pass in which every update
+# failed and whose list then cannot be written says the list alone.
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB])
+    checkers[LOCAL_HOST].update_container = \
+        lambda name, image, **kw: (False, "pull failed")
+    n = walk(bot, checkers, full=True)
+    said = "\n".join(bot.sent)
+    ran = T("pending_write_failed", path=d, error="No space left on device")
+    idle = T("pending_list_unwritten", path=d,
+             error="No space left on device")
+    check("the sentence for a list that could not be written when nothing "
+          "was updated exists",
+          idle != "pending_list_unwritten" and "{" not in idle
+          and idle != ran, idle)
+    check("a pass that updated nothing does not say 'the updates ran' over "
+          "a list it could not write",
+          n == 0 and said.count(idle) == 1 and ran not in said, said)
+    check("…and still no host is reported as dropped out",
+          "could not be checked" not in said, said)
+
+
+# ── 3. a major update that could not be stored for confirmation ───────
+# The card's two buttons read major_confirmations.json. When the batch
+# could not write the request there (the data directory full), both
+# answer "No pending major update": the card then comes without them and
+# says why, and the next pass, the file writable again, asks with them.
+import container_store                                       # noqa: E402
+
+
+def major_pass(d, full):
+    """One scheduled pass over a local `web` whose update is a major one
+    and asked about first; the major file's write fails when `full`.
+    Returns (bot, [(text, reply_markup), …])."""
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB])
+    chk = checkers[LOCAL_HOST]
+    chk._parse_image = lambda image: ("reg", "web", "1")
+    chk._parse_semver = lambda tag: (int(tag), 0, 0)
+    chk.get_highest_semver_tag = lambda reg, repo, tag: ("2", (2, 0, 0))
+    HostScopedStore(bot.store, LOCAL_HOST).toggle_ask_before_major("web")
+    cards = []
+    bot.send_message = lambda text, reply_markup=None, auto=False: \
+        cards.append((text, reply_markup))
+    return bot, chk, cards
+
+
+def run_major(bot, chk, full):
+    real = container_store.atomic_write_json
+
+    def failing(path, data, *a, **kw):
+        if os.path.basename(path) == os.path.basename(
+                bot.config.major_pending_file):
+            raise OSError(errno.ENOSPC, "No space left on device", path)
+        return real(path, data, *a, **kw)
+
+    if full:
+        container_store.atomic_write_json = failing
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            bot.handle_autoupdates([dict(LOCAL_WEB), dict(LOCAL_DB)], chk)
+    finally:
+        container_store.atomic_write_json = real
+
+
+def major_cards(cards):
+    head = T("major_confirm_prompt", name="web", tag="", old="1",
+             new="2")
+    return [(t, k) for t, k in cards if t.startswith(head)]
+
+
+with tempfile.TemporaryDirectory() as d:
+    bot, chk, cards = major_pass(d, full=True)
+    run_major(bot, chk, full=True)
+    got = major_cards(cards)
+    why = T("major_confirm_unsaved", path=d)
+    check("the sentence for a major request that could not be stored "
+          "exists", why != "major_confirm_unsaved" and "{" not in why, why)
+    check("the major update was held back, not run",
+          chk.updated == [] and len(got) == 1, f"{chk.updated} {cards}")
+    check("a request that could not be stored is asked without buttons",
+          len(got) == 1 and got[0][1] is None, f"{got}")
+    check("…and the card says why, with the folder",
+          len(got) == 1 and got[0][0].endswith(why) and d in got[0][0],
+          f"{got}")
+    check("…and nothing is stored that a tap could find",
+          HostScopedStore(bot.store, LOCAL_HOST).get_pending_major() == {},
+          f"{HostScopedStore(bot.store, LOCAL_HOST).get_pending_major()}")
+    check("…and the entry stays in the pending list for the next pass",
+          LOCAL_WEB in left(bot), f"{left(bot)}")
+    # The next pass, with room again: the same question, with its buttons.
+    del cards[:]
+    run_major(bot, chk, full=False)
+    got = major_cards(cards)
+    keys = [b["callback_data"] for t, k in got
+            for row in (k or {}).get("inline_keyboard", []) for b in row]
+    check("the next pass, the file writable again, asks with both buttons",
+          len(got) == 1 and keys == ["confirm_major:web",
+                                     "reject_major:web"]
+          and why not in got[0][0], f"{got}")
+    check("…and the request is stored now",
+          "web" in HostScopedStore(bot.store, LOCAL_HOST)
+          .get_pending_major(), "not stored")
+
+with tempfile.TemporaryDirectory() as d:
+    bot, chk, cards = major_pass(d, full=False)
+    run_major(bot, chk, full=False)
+    got = major_cards(cards)
+    keys = [b["callback_data"] for t, k in got
+            for row in (k or {}).get("inline_keyboard", []) for b in row]
+    check("a request that was stored is asked with both buttons and no "
+          "word about the disk",
+          len(got) == 1 and keys == ["confirm_major:web",
+                                     "reject_major:web"]
+          and got[0][0] == T("major_confirm_prompt", name="web", tag="",
+                             old="1", new="2"), f"{got}")
+
 
 def main():
     for k, v in checks.items():

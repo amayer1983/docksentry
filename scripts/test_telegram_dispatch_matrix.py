@@ -112,6 +112,7 @@ shows in come from core-split after UX6, `_w3_run_all` by hand.
 """
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -446,6 +447,7 @@ def _patch_environment():
     socket.socket.connect_ex = _escape_method("socket.connect_ex")
     threading.Thread = _TrackedThread
     threading.excepthook = _excepthook
+    tempfile.mkstemp = _mkstemp
 
     import changelog
     import container_backend
@@ -484,6 +486,32 @@ def _patch_environment():
 
 EVENTS = []
 LOCAL = [None]
+#: Names of data files whose write fails with ENOSPC, for the rows that
+#: drive a data directory with no room left (a `full` step of the
+#: callback, Discord and Web matrices; `free` empties it). Every write
+#: of those files is `atomic_write_json`, which makes its temp file with
+#: `tempfile.mkstemp(prefix=<file name>.)`: that call is what fails
+#: here, for the named file and no other, and the failure is recorded
+#: in the step's events. Emptied with every row (`build_world`).
+FULL = set()
+_real_mkstemp = tempfile.mkstemp
+
+
+def _mkstemp(*a, **k):
+    prefix = k.get("prefix") or ""
+    if prefix[-1:] == "." and prefix[:-1] in FULL:
+        EVENTS.append(f"ENOSPC writing {prefix[:-1]}")
+        raise OSError(errno.ENOSPC, "No space left on device")
+    return _real_mkstemp(*a, **k)
+
+
+def fill_disk(cfg, which):
+    """The `full` step: `which` is "pending" (pending_updates.json) or
+    "major" (major_confirmations.json) of `cfg`."""
+    FULL.add(os.path.basename(getattr(cfg, {
+        "pending": "pending_file", "major": "major_pending_file"}[which])))
+
+
 #: Host name → backend mode, laid over the set-up's own for one row (W3's
 #: single-host checks make `local` dead or refused). Empty otherwise.
 MODE_OVERRIDE = {}
@@ -520,6 +548,7 @@ def build_world(setup, env=None):
     from hosts import HostRegistry, ManagedHost
     import container_backend
 
+    FULL.clear()
     data = tempfile.mkdtemp(dir=_TMP_ROOT)
     _scrub_env(data)
     os.environ.update(env or {})

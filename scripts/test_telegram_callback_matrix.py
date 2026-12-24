@@ -96,6 +96,11 @@ _CUT = "cut off mid-write"
 #:                              _remove_from_pending)
 #:   ("raw_pending", bytes)     overwrite the pending file with these bytes
 #:                              (Q6: a file Docksentry cannot read)
+#:   ("full", which) / ("free",)  no room left for the pending list
+#:                              ("pending") or the deferred majors
+#:                              ("major"): every write of that file
+#:                              fails with ENOSPC (`m.fill_disk`) until
+#:                              `free`
 SCENARIOS = [
     ("unauthorised chat", [("tap", "update_all", USER, "999")]),
     # ── stop ────────────────────────────────────────────────────────
@@ -312,6 +317,37 @@ SCENARIOS = [
      [("type", "/status web"), ("tap", "lifecycle:stop:web", OTHER)]),
     ("noop", [("notify", None), ("tap", "update_one:web"), ("tap", "noop")]),
     ("unknown data", [("tap", "bogus")]),
+    # ── a data directory with no room left ──────────────────────────
+    # The update ran; only the list could not be rewritten after it.
+    # `db` is added so that something stays in the list on a single
+    # host too: a list that empties is deleted, which writes nothing.
+    ("full disk: update_one:web",
+     [("notify", None), ("full", "pending"), ("tap", "update_one:web")]),
+    ("full disk: /update web",
+     [("add_pending", "db", "postgres:16", "local"), ("full", "pending"),
+      ("type", "/update web")]),
+    ("full disk: update_all:<tok>",
+     [("notify", ["local"]), ("add_pending", "db", "postgres:16", "local"),
+      ("full", "pending"), ("tap", "update_all:<tok>")]),
+    ("full disk: update_skip token",
+     [("notify", ["local"]), ("add_pending", "db", "postgres:16", "local"),
+      ("full", "pending"), ("tap", "update_skip:1")]),
+    ("full disk: update_skip bare",
+     [("notify", None), ("full", "pending"), ("tap", "update_skip")]),
+    ("full disk: two queued taps drained",
+     [("add_pending", "db", "postgres:16", "local"), ("lock",),
+      ("tap", "update_one:web"), ("tap", "update_one:db"),
+      ("full", "pending"), ("release",)]),
+    # The deferred majors: confirmed twice while their file cannot be
+    # written, and twice more once it can.
+    ("full disk: confirm_major:web, confirmed again",
+     [("major", "local", "web"), ("full", "major"),
+      ("tap", "confirm_major:web"), ("tap", "confirm_major:web"),
+      ("free",), ("tap", "confirm_major:web"),
+      ("tap", "confirm_major:web")]),
+    ("full disk: reject_major:web",
+     [("major", "local", "web"), ("full", "major"),
+      ("tap", "reject_major:web")]),
 ]
 
 #: Rows that are wrong today and pinned as they are, with the slice
@@ -419,6 +455,21 @@ BRANCH_NOTES = {
         "refuses it (toast, buttons stay).",
     "noop": "`_cb_noop`: an empty answer, so Telegram's spinner stops "
         "without a toast (D10). Nothing else happens.",
+    "full disk": "the write of pending_updates.json or of "
+        "major_confirmations.json fails with ENOSPC (the `full` step). "
+        "`run_keys` (a tap, a drained entry) hands the error to its "
+        "caller, `_remove_from_pending` (`run_updates`, the token form of "
+        "'I'll do it manually') returns it: the update's own result goes "
+        "out as it was, then one sentence about the list, the claim goes "
+        "back, nothing raises in a thread. `pending_write_failed` when "
+        "something was updated, `pending_list_unwritten` when nothing was. "
+        "A confirmed major whose entry could not be taken out is "
+        "remembered in memory: confirming it again runs nothing and says "
+        "'No pending major update'. Before, measured on 5e88f9d: the "
+        "thread of a tap and of `run_updates` died with OSError (no "
+        "closing 'Update Result'), `update_skip` raised into the listener, "
+        "a drained update that succeeded was said as failed, and the "
+        "second confirmation ran `update_container` again.",
     "unknown data": "no branch: nothing answers.",
 }
 
@@ -617,6 +668,10 @@ class Row:
         elif kind == "raw_pending":
             with open(bot.config.pending_file, "wb") as f:
                 f.write(args[0])
+        elif kind == "full":
+            m.fill_disk(bot.config, args[0])
+        elif kind == "free":
+            m.FULL.clear()
         else:
             raise ValueError(f"unknown step {kind!r}")
 
@@ -1179,13 +1234,177 @@ def b6_checks():
     return results
 
 
+#: The data directory with no room left, written by hand before the
+#: change. The update a press started ran; afterwards its entry could
+#: not be taken out of pending_updates.json, or a confirmed major out
+#: of major_confirmations.json. What each door has to do then: say the
+#: update's own result as it was, say the list once, give the claim
+#: back, raise nothing in its thread, and never run a container twice.
+#: Each row is also driven with the `full` steps left out (the disk has
+#: room): then no such sentence is said and the entry goes.
+_DISK = "No space left on device"
+
+
+def _disk_said(out):
+    """How often a step said either sentence about the list."""
+    from i18n import get_translator
+    en = get_translator("en")
+    ran = en("pending_write_failed", path="{DATA}", error=_DISK)
+    idle = en("pending_list_unwritten", path="{DATA}", error=_DISK)
+    return out.count(ran), out.count(idle)
+
+
+def _disk_run(setup, name, full=True):
+    steps = [s for s in _STEPS[name]
+             if full or s[0] not in ("full", "free")]
+    rec, esc = run_scenario(setup, steps)
+    errors = [e for st in rec["steps"] for e in st["events"]
+              if "in thread" in e or "did not finish" in e]
+    raised = [st["raised"] for st in rec["steps"] if st["raised"]]
+    return rec, esc or errors or raised
+
+
+def disk_checks():
+    results = []
+    ok_line = ("✅ [web](https://github.com/example/web/releases/latest): "
+               "updated (stand-in)")
+
+    def add(label, ok, detail):
+        results.append((f"full disk {label}", bool(ok), detail))
+
+    for setup in m.SETUPS:
+        # ── the doors that update: result, then the list, once ──────
+        closing = {"full disk: update_one:web": ok_line,
+                   "full disk: /update web": "1 updated",
+                   "full disk: update_all:<tok>": "1 updated",
+                   "full disk: two queued taps drained": "2 updated"}
+        for name, last in closing.items():
+            rec, bad = _disk_run(setup, name)
+            out = rec["steps"][-1]["out"]
+            ran, idle = _disk_said(out)
+            said = [i for i, o in enumerate(out) if o.endswith(last)]
+            add(f"[{setup}] {name}: the result is said as it was, nothing "
+                f"raises, no container is said as failed",
+                said and not bad and not any("❌" in o for o in out),
+                f"out {out!r}, trouble {bad!r}")
+            add(f"[{setup}] {name}: the list is said once, as 'the "
+                f"updates ran'", (ran, idle) == (1, 0),
+                f"said {ran} + {idle} times: {out!r}")
+            add(f"[{setup}] {name}: the claim is back, nothing is queued, "
+                f"the entry is still listed",
+                not rec["state"]["locked"] and rec["state"]["queue"] == []
+                and "web@local" in (rec["state"]["pending"] or []),
+                f"state {rec['state']!r}")
+            # …and with room on the disk none of it is said, and the
+            # entry goes.
+            rec, bad = _disk_run(setup, name, full=False)
+            out = rec["steps"][-1]["out"]
+            add(f"[{setup}] {name}, with room: no word about the list, "
+                f"the entry is gone",
+                _disk_said(out) == (0, 0) and not bad
+                and "web@local" not in (rec["state"]["pending"] or []),
+                f"out {out!r}, state {rec['state']!r}")
+        # The single tap, as a tap: its list sentence comes after its
+        # result, and "all done" is not said over a list that still
+        # holds the entry.
+        rec, bad = _disk_run(setup, "full disk: update_one:web")
+        out = rec["steps"][-1]["out"]
+        add(f"[{setup}] update_one: the list comes after the result, and "
+            f"nothing calls the list done",
+            ok_line in out and out.index(ok_line) == len(out) - 2
+            and "✅ All updates completed." not in out, f"out {out!r}")
+        # ── "I'll do it manually": nothing ran, so not "the updates
+        # ran" ──
+        for name, hits in (("full disk: update_skip token", True),
+                           ("full disk: update_skip bare",
+                            setup == "multi")):
+            rec, bad = _disk_run(setup, name)
+            out = rec["steps"][-1]["out"]
+            add(f"[{setup}] {name}: answered, nothing raises into the "
+                f"listener, the list is said "
+                + ("once, without 'the updates ran'" if hits
+                   else "not at all (the file is deleted, nothing is "
+                        "written)"),
+                not bad and _disk_said(out) == (0, 1 if hits else 0)
+                and "👍 Updates will not be performed automatically."
+                in out, f"out {out!r}, trouble {bad!r}")
+            if hits:
+                add(f"[{setup}] {name}: the entries are still listed",
+                    "web@local" in (rec["state"]["pending"] or []),
+                    f"state {rec['state']!r}")
+                rec, bad = _disk_run(setup, name, full=False)
+                add(f"[{setup}] {name}, with room: no word about the "
+                    f"list, the entries are gone",
+                    _disk_said(rec["steps"][-1]["out"]) == (0, 0)
+                    and "web@local" not in (rec["state"]["pending"] or []),
+                    f"out {rec['steps'][-1]['out']!r}, "
+                    f"state {rec['state']!r}")
+        # ── the confirmed major ─────────────────────────────────────
+        name = "full disk: confirm_major:web, confirmed again"
+        rec, bad = _disk_run(setup, name)
+        taps = [st for st in rec["steps"] if st["do"].startswith("tap")]
+        ran = [[e for e in st["events"] if e.startswith("update_container")]
+               for st in taps]
+        add(f"[{setup}] {name}: the update runs once, on the first tap, "
+            f"and not again on the three after it",
+            ran == [["update_container@local:web"], [], [], []] and not bad,
+            f"ran {ran!r}, trouble {bad!r}")
+        # The list in the words that promise nothing: no check takes a
+        # request out of this file, so not "until the next check".
+        add(f"[{setup}] {name}: the first tap says its result, then once "
+            f"that the list stays as it was",
+            ok_line in taps[0]["out"]
+            and _disk_said(taps[0]["out"]) == (0, 1)
+            and taps[0]["out"].index(ok_line) < len(taps[0]["out"]) - 1,
+            f"out {taps[0]['out']!r}")
+        add(f"[{setup}] {name}: each later tap answers that nothing is "
+            f"deferred",
+            all(st["out"][-1:] == ["⚠️ No pending major update for `web`."]
+                for st in taps[1:]),
+            f"out {[st['out'] for st in taps[1:]]!r}")
+        add(f"[{setup}] {name}: the entry is gone once the file can be "
+            f"written, the claim is back",
+            rec["state"]["majors"] == {} and not rec["state"]["locked"],
+            f"state {rec['state']!r}")
+        # With room it is today's answer: one update, then "nothing
+        # deferred" three times, and no word about the list.
+        rec, bad = _disk_run(setup, name, full=False)
+        taps = [st for st in rec["steps"] if st["do"].startswith("tap")]
+        ran = [[e for e in st["events"] if e.startswith("update_container")]
+               for st in taps]
+        add(f"[{setup}] {name}, with room: one update, no word about "
+            f"the list",
+            ran == [["update_container@local:web"], [], [], []] and not bad
+            and all(_disk_said(st["out"]) == (0, 0) for st in taps),
+            f"ran {ran!r}, out {[st['out'] for st in taps]!r}")
+        # ── the rejected major ──────────────────────────────────────
+        name = "full disk: reject_major:web"
+        rec, bad = _disk_run(setup, name)
+        out = rec["steps"][-1]["out"]
+        add(f"[{setup}] {name}: not said as skipped while it is still "
+            f"deferred",
+            not bad and _disk_said(out) == (0, 1)
+            and not any("skipped." in o and not o.startswith("<toast>")
+                        for o in out)
+            and rec["state"]["majors"] == {"local": ["web"]},
+            f"out {out!r}, state {rec['state']!r}")
+        rec, bad = _disk_run(setup, name, full=False)
+        out = rec["steps"][-1]["out"]
+        add(f"[{setup}] {name}, with room: skipped, and gone",
+            not bad and _disk_said(out) == (0, 0)
+            and out[-1:] == ["⏭ Major update for `web` skipped."]
+            and rec["state"]["majors"] == {},
+            f"out {out!r}, state {rec['state']!r}")
+    return results
+
+
 def check():
     failed = 0
     for label, ok in trap_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
     for label, ok, detail in q6_checks() + q16_checks() + b3_checks() \
-            + b6_checks():
+            + b6_checks() + disk_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         if not ok:
             print(f"      → {detail}")
@@ -6349,6 +6568,654 @@ EXPECTED = {
                'stops': 0,
                'restores': 0,
                'majors': {},
+               'locked': False}},
+    # ── full disk ───────────────────────────────────────────────────
+    # the write of pending_updates.json or of major_confirmations.json fails
+    # with ENOSPC (the `full` step). `run_keys` (a tap, a drained entry)
+    # hands the error to its caller, `_remove_from_pending` (`run_updates`,
+    # the token form of 'I'll do it manually') returns it: the update's own
+    # result goes out as it was, then one sentence about the list, the claim
+    # goes back, nothing raises in a thread. `pending_write_failed` when
+    # something was updated, `pending_list_unwritten` when nothing was. A
+    # confirmed major whose entry could not be taken out is remembered in
+    # memory: confirming it again runs nothing and says 'No pending major
+    # update'. Before, measured on 5e88f9d: the thread of a tap and of
+    # `run_updates` died with OSError (no closing 'Update Result'),
+    # `update_skip` raised into the listener, a drained update that
+    # succeeded was said as failed, and the second confirmation ran
+    # `update_container` again.
+    ('multi', 'full disk: update_one:web'): {'steps': [{'do': 'notify None',
+                'out': ['🔄 *2 updates*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
+                        '• [web](https://github.com/example/web/releases/latest) @nas '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
+                          'nas': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  [✅ web→noop | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]',
+                        '⏳ Updating `web`...',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending until the next check. If '
+                        'the disk is full, free up space there.'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format, inspect --format t=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'full disk: update_one:web'): {'steps': [{'do': 'notify None',
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  [✅ web→noop]',
+                        '⏳ Updating `web`...',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending until the next check. If '
+                        'the disk is full, free up space there.'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format, inspect --format t=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'full disk: /update web'): {'steps': [{'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'type /update web',
+                'out': ['🔍 Checking for updates...',
+                        '⏳ Updating 1 container(s) matching `web`…\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.',
+                        '⏳ Updating · 0/1 · `local`\n\n· `web`',
+                        '<edit> ⏳ Updating · 0/1 · `local`\n'
+                        '\n'
+                        '⏳ [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 1/1 · `local`\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<edit> *Update Result* · `local`:\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '*Update Result* · `local`: 1 updated',
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending until the next check. If '
+                        'the disk is full, free up space there.'],
+                'hosts': {'local': 'ps -a --format, ps --format, inspect --format --type '
+                                   't=5, ps -q --no-trunc t=10, inspect --format t=20, '
+                                   'inspect --format t=5, inspect t=60, inspect --format '
+                                   '×3, inspect --format t=10, inspect --format t=5, '
+                                   'inspect --format t=10'},
+                'events': ["check_all@local only=['web']",
+                           'update_container@local:web',
+                           'ENOSPC writing pending_updates.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas', 'db@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'full disk: /update web'): {'steps': [{'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'type /update web',
+                'out': ['🔍 Checking for updates...',
+                        '⏳ Updating 1 container(s) matching `web`…',
+                        '⏳ Updating · 0/1\n\n· `web`',
+                        '<edit> ⏳ Updating · 0/1\n'
+                        '\n'
+                        '⏳ [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 1/1\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<edit> *Update Result:*\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '*Update Result:* 1 updated',
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending until the next check. If '
+                        'the disk is full, free up space there.'],
+                'hosts': {'local': 'ps -a --format, ps --format, inspect --format --type '
+                                   't=5, ps -q --no-trunc t=10, inspect --format t=20, '
+                                   'inspect --format t=5, inspect t=60, inspect --format '
+                                   '×3, inspect --format t=10, inspect --format t=5, '
+                                   'inspect --format t=10'},
+                'events': ["check_all@local only=['web']",
+                           'update_container@local:web',
+                           'ENOSPC writing pending_updates.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'db@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'full disk: update_all:<tok>'): {'steps': [{'do': "notify ['local']",
+                'out': ['🔄 *1 update* · `local`\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap update_all:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Updates are starting...',
+                        '⏳ Updating · 0/1 · `local`\n'
+                        '\n'
+                        '· [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 0/1 · `local`\n'
+                        '\n'
+                        '⏳ [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 1/1 · `local`\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<edit> *Update Result* · `local`:\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '*Update Result* · `local`: 1 updated',
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending until the next check. If '
+                        'the disk is full, free up space there.'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas', 'db@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'full disk: update_all:<tok>'): {'steps': [{'do': "notify ['local']",
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap update_all:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Updates are starting...',
+                        '⏳ Updating · 0/1\n'
+                        '\n'
+                        '· [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 0/1\n'
+                        '\n'
+                        '⏳ [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 1/1\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<edit> *Update Result:*\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '*Update Result:* 1 updated',
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending until the next check. If '
+                        'the disk is full, free up space there.'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'db@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'full disk: update_skip token'): {'steps': [{'do': "notify ['local']",
+                'out': ['🔄 *1 update* · `local`\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.',
+                        "⚠️ I couldn't write my list of pending updates in {DATA} (No "
+                        'space left on device), so the list stays as it was. If the disk '
+                        'is full, free up space there.'],
+                'hosts': {},
+                'events': ['ENOSPC writing pending_updates.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas', 'db@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'full disk: update_skip token'): {'steps': [{'do': "notify ['local']",
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap update_skip:1',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.',
+                        "⚠️ I couldn't write my list of pending updates in {DATA} (No "
+                        'space left on device), so the list stays as it was. If the disk '
+                        'is full, free up space there.'],
+                'hosts': {},
+                'events': ['ENOSPC writing pending_updates.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'db@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'full disk: update_skip bare'): {'steps': [{'do': 'notify None',
+                'out': ['🔄 *2 updates*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
+                        '• [web](https://github.com/example/web/releases/latest) @nas '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
+                          'nas': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap update_skip',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.',
+                        "⚠️ I couldn't write my list of pending updates in {DATA} (No "
+                        'space left on device), so the list stays as it was. If the disk '
+                        'is full, free up space there.'],
+                'hosts': {},
+                'events': ['ENOSPC writing pending_updates.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'full disk: update_skip bare'): {'steps': [{'do': 'notify None',
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap update_skip',
+                'out': ['<unbutton>',
+                        '<toast> OK, manual.',
+                        '👍 Updates will not be performed automatically.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': None,
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'full disk: two queued taps drained'): {'steps': [{'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'lock', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  []',
+                        '🕒 `web` queued — position 1. It runs when its turn comes.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_one:db',
+                'out': ['<toast> Update db...',
+                        '<api> editMessageReplyMarkup  []',
+                        '🕒 `db` queued — position 2. It runs when its turn comes.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'release',
+                'out': ['⏳ Updating · 0/2 · `local`\n\n⏳ `web`\n· `db`',
+                        '<edit> ⏳ Updating · 1/2 · `local`\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '· `db`',
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending until the next check. If '
+                        'the disk is full, free up space there.',
+                        '<edit> ⏳ Updating · 1/2 · `local`\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '⏳ `db`',
+                        '<edit> ⏳ Updating · 2/2 · `local`\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
+                        '<edit> *Update Result* · `local`:\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
+                        '*Update Result* · `local`: 2 updated'],
+                'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5, '
+                                   'inspect --format, inspect --format t=10 ×3, inspect '
+                                   '--format t=5 ×2, inspect --format, inspect --format '
+                                   't=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json',
+                           'update_container@local:db',
+                           'ENOSPC writing pending_updates.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas', 'db@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'full disk: two queued taps drained'): {'steps': [{'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'lock', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  []',
+                        '🕒 `web` queued — position 1. It runs when its turn comes.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_one:db',
+                'out': ['<toast> Update db...',
+                        '<api> editMessageReplyMarkup  []',
+                        '🕒 `db` queued — position 2. It runs when its turn comes.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full pending', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'release',
+                'out': ['⏳ Updating · 0/2\n\n⏳ `web`\n· `db`',
+                        '<edit> ⏳ Updating · 1/2\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '· `db`',
+                        "⚠️ The updates ran, but I couldn't write my list of pending "
+                        'updates in {DATA} (No space left on device). Containers that were '
+                        'just updated may still show as pending until the next check. If '
+                        'the disk is full, free up space there.',
+                        '<edit> ⏳ Updating · 1/2\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '⏳ `db`',
+                        '<edit> ⏳ Updating · 2/2\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
+                        '<edit> *Update Result:*\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)\n'
+                        '✅ [db](https://hub.docker.com/_/postgres): updated (stand-in)',
+                        '*Update Result:* 2 updated'],
+                'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5, '
+                                   'inspect --format, inspect --format t=10 ×3, inspect '
+                                   '--format t=5 ×2, inspect --format, inspect --format '
+                                   't=10'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing pending_updates.json',
+                           'update_container@local:db',
+                           'ENOSPC writing pending_updates.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'db@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'full disk: confirm_major:web, confirmed again'): {'steps': [{'do': 'major local web',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full major', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap confirm_major:web',
+                'out': ['<toast> Confirming major update for web…',
+                        '<unbutton>',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        "⚠️ I couldn't write my list of pending updates in {DATA} (No "
+                        'space left on device), so the list stays as it was. If the disk '
+                        'is full, free up space there.'],
+                'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing major_confirmations.json'],
+                'raised': None},
+               {'do': 'tap confirm_major:web',
+                'out': ['<toast> Confirming major update for web…',
+                        '<unbutton>',
+                        '⚠️ No pending major update for `web`.'],
+                'hosts': {},
+                'events': ['ENOSPC writing major_confirmations.json'],
+                'raised': None},
+               {'do': 'free', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap confirm_major:web',
+                'out': ['<toast> Confirming major update for web…',
+                        '<unbutton>',
+                        '⚠️ No pending major update for `web`.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap confirm_major:web',
+                'out': ['<toast> Confirming major update for web…',
+                        '<unbutton>',
+                        '⚠️ No pending major update for `web`.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'full disk: confirm_major:web, confirmed again'): {'steps': [{'do': 'major local web',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full major', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap confirm_major:web',
+                'out': ['<toast> Confirming major update for web…',
+                        '<unbutton>',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        "⚠️ I couldn't write my list of pending updates in {DATA} (No "
+                        'space left on device), so the list stays as it was. If the disk '
+                        'is full, free up space there.'],
+                'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5'},
+                'events': ['update_container@local:web',
+                           'ENOSPC writing major_confirmations.json'],
+                'raised': None},
+               {'do': 'tap confirm_major:web',
+                'out': ['<toast> Confirming major update for web…',
+                        '<unbutton>',
+                        '⚠️ No pending major update for `web`.'],
+                'hosts': {},
+                'events': ['ENOSPC writing major_confirmations.json'],
+                'raised': None},
+               {'do': 'free', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap confirm_major:web',
+                'out': ['<toast> Confirming major update for web…',
+                        '<unbutton>',
+                        '⚠️ No pending major update for `web`.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap confirm_major:web',
+                'out': ['<toast> Confirming major update for web…',
+                        '<unbutton>',
+                        '⚠️ No pending major update for `web`.'],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'full disk: reject_major:web'): {'steps': [{'do': 'major local web',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full major', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap reject_major:web',
+                'out': ['<toast> Skipped major update for web.',
+                        '<unbutton>',
+                        "⚠️ I couldn't write my list of pending updates in {DATA} (No "
+                        'space left on device), so the list stays as it was. If the disk '
+                        'is full, free up space there.'],
+                'hosts': {},
+                'events': ['ENOSPC writing major_confirmations.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {'local': ['web']},
+               'locked': False}},
+    ('single', 'full disk: reject_major:web'): {'steps': [{'do': 'major local web',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'full major', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap reject_major:web',
+                'out': ['<toast> Skipped major update for web.',
+                        '<unbutton>',
+                        "⚠️ I couldn't write my list of pending updates in {DATA} (No "
+                        'space left on device), so the list stays as it was. If the disk '
+                        'is full, free up space there.'],
+                'hosts': {},
+                'events': ['ENOSPC writing major_confirmations.json'],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {'local': ['web']},
                'locked': False}},
 }
 # ── end of the generated table ──
