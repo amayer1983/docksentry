@@ -3356,9 +3356,12 @@ class UpdateChecker:
         except (subprocess.SubprocessError, OSError):
             return "", False, False
         # An inspect that exits non-zero looked at nothing, or at part of
-        # the containers (one gone since the `ps`): where nobody fits,
-        # that is no answer. A match in the part that came back still counts.
+        # the containers (one gone since the `ps`). Mine may be the one
+        # that is missing, so a match among the rows that came back is not
+        # proof either: nothing is taken and the next look asks again.
         looked = getattr(r, "returncode", 1) == 0
+        if not looked:
+            return "", False, False
         rows = []
         for line in (r.stdout or "").splitlines():
             fid, _, hn = line.partition("|")
@@ -3382,7 +3385,7 @@ class UpdateChecker:
                           f"hostname {host!r} and mine could not be told "
                           f"apart from them — treating it as unknown.")
                 return "", True, not unanswered
-        return "", False, not unanswered and looked
+        return "", False, not unanswered
 
     @staticmethod
     def own_env_hostname():
@@ -5310,10 +5313,13 @@ class UpdateChecker:
         (`_own_network_owner`), else None. The second is asked on every
         kind of endpoint: who I am, and once per host my network mode.
 
-        A lookup that fails reads as None: a refused or unreachable host
-        fails the update at its first call all the same, before anything
-        is stopped. A lookup that times out is different (see
-        `endpoint_check`), so it is not swallowed here."""
+        A failed look at the endpoint's carriers reads as None: a refused
+        or unreachable host fails the update at its first call all the
+        same, before anything is stopped. A look that times out is
+        different (see `endpoint_check`), so it is not swallowed here. The
+        same goes for the look in `_own_network_owner` where my mode names
+        the owner by an id: any failure there, not only a timeout, is
+        raised as one."""
         import endpoint_guard
         try:
             found = endpoint_guard.carriers(self.backend,
@@ -5349,10 +5355,15 @@ class UpdateChecker:
         on the host that has my container, once the daemon said I run in
         somebody's network. Where my mode names the owner by the very
         name asked about, that settles it whatever the look says (the
-        inspect is then only for the words of the refusal). Else a look
-        that times out is not swallowed: `_endpoint_probe` asks once
-        more and then reads it as "unsure", which refuses. One such
-        timeout let the owner's update through (stand-in)."""
+        inspect is then only for the words of the refusal). Else, for a
+        ref that is an id (or a name that is 12+ hex), a look that does
+        not come back is not swallowed: a timeout, a non-zero exit that
+        is not a clear "no such container", an answer that is no
+        container, or a call that raises all end as a timeout.
+        `_endpoint_probe` asks once more and then reads it as "unsure",
+        which refuses. A ref that is a name for another container is
+        settled without any look. One such timeout let the owner's update
+        through (stand-in)."""
         try:
             own_id = self._own_container_id()
             if not own_id:
@@ -5420,9 +5431,9 @@ class UpdateChecker:
     def endpoint_check(self, name):
         """What stopping `name` would do to our connection to its host:
         "carries" (it is the container that serves it), "unsure" (the
-        lookup timed out twice, on a tcp:// endpoint or where I run in
-        another container's network, so nothing says it does not), or
-        None.
+        lookup did not come back twice, on a tcp:// endpoint or where I
+        run in another container's network with an id for its owner, so
+        nothing says it does not), or None.
 
         A slow host is not a dead one: the update's own calls run with
         longer timeouts than the lookup and could still go through, and

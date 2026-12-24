@@ -913,6 +913,27 @@ def main():
         full, _ = quiet(UpdateChecker._resolve_own_full)
     checks["the hostname scan's inspect exits non-zero: not definitive, "
            "asked again"] = full == ("", False, False)
+    # The same with a part of the rows back: a container gone since the
+    # `ps`, mine not among the rows, one row on my hostname that is not me.
+    class ScanPartial(Daemon):
+        def run(self, args, *, timeout=None, **kw):
+            if (args[:1] == ["inspect"] and "--type" not in args
+                    and "{{.Id}}|{{.Config.Hostname}}" in args):
+                self.calls.append(list(args))
+                rows = "".join(
+                    f"{x['Id']}|{x['Config']['Hostname']}\n"
+                    for x in list(self.c.values())[:2])
+                return CP(1, rows, "Error: No such container: cc")
+            return super().run(args, timeout=timeout, **kw)
+
+    d = ScanPartial(ins("aa", "8a" * 32, hostname="box"),
+                    ins("bb", "8b" * 32, hostname="other"),
+                    ins("cc", "8c" * 32, hostname="box"))
+    with World(d, real_host="box"):
+        full, _ = quiet(UpdateChecker._resolve_own_full)
+    checks["the scan's inspect exits non-zero with some rows back, one of "
+           "them on my hostname: not taken, not definitive"] = (
+        full == ("", False, False))
     d = Daemon(ins("app", "8b" * 32, hostname="app"))
     with World(d, real_host="box"):
         full, _ = quiet(UpdateChecker._resolve_own_full)

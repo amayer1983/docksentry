@@ -23024,6 +23024,11 @@ GUARDED = [
      '[0-9a-fA-F]{12,}',
      '[0-9a-fA-F]{6,}',
      "test_endpoint_guard.py"),
+    ("a hostname scan that exits non-zero takes no row that came back",
+     "app/update_checker.py",
+     "        if not looked:\n            return \"\", False, False\n",
+     "        if False:\n            return \"\", False, False\n",
+     "test_own_identity.py"),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
