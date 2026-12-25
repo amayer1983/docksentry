@@ -10900,7 +10900,7 @@ GUARDED = [
     ('the gate: a container gone that an update touched is not clean',
      'app/cleanup_queue.py',
      '        if row is None:\n'
-     '            if not touched:\n'
+     '            if not touched and not self.restarted:\n'
      '                self.finished = True\n'
      '                return\n'
      '            self.why, self.since = "down", None\n'
@@ -10911,7 +10911,7 @@ GUARDED = [
      'test_cleanup_queue.py'),
     ('the gate: a container gone that no update touched leaves the watch',
      'app/cleanup_queue.py',
-     '            if not touched:\n'
+     '            if not touched and not self.restarted:\n'
      '                self.finished = True\n',
      '            if False:\n'
      '                self.finished = True\n',
@@ -10958,8 +10958,39 @@ GUARDED = [
     ('the gate: a look that fails with nothing printed is no answer while '
      'the host still lists the names',
      'app/cleanup_queue.py',
-     '        if every is None or every & set(names):\n',
-     '        if every is None:\n',
+     '        lost = sorted(every & missing)\n',
+     '        lost = []\n',
+     'test_cleanup_queue.py'),
+    ('the gate: any name without a line is asked of `ps -a`, whatever '
+     'the exit code and whatever the other lines say',
+     'app/cleanup_queue.py',
+     '    if missing:\n',
+     '    if missing and not rows:\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a name that `ps -a` lists but got no line is unread, '
+     'not down',
+     'app/cleanup_queue.py',
+     '        if every is None:\n'
+     '            return None\n'
+     '        lost =',
+     '        if every is None or every & missing:\n'
+     '            return None\n'
+     '        lost =',
+     'test_cleanup_queue.py'),
+    ('the gate: a gone container seen coming back with a new start holds',
+     'app/cleanup_queue.py',
+     '            if not touched and not self.restarted:\n',
+     '            if not touched:\n',
+     'test_cleanup_queue.py'),
+    ('a cleanup that waits is told about each dependent the cascade '
+     'recreates',
+     'app/update_engine.py',
+     '            if getattr(self, "_queued_cleanup", None) is not None:\n'
+     '                try:\n'
+     '                    import cleanup_queue\n',
+     '            if getattr(self, "_queued_cleanup", None) is None:\n'
+     '                try:\n'
+     '                    import cleanup_queue\n',
      'test_cleanup_queue.py'),
     ('the gate: a job that ended once and does something else is not '
      'finished',
@@ -16172,10 +16203,10 @@ GUARDED = [
      'test_web_signin_guard.py'),
     ("a host that answered at the queue and not at the gate is left out",
      'app/cleanup_queue.py',
-     '        if every is None or every & set(names):\n'
-     '            return None\n',
-     '        if every is None or every & set(names):\n'
-     '            pass\n',
+     '        if lost:\n'
+     '            raise ValueError(',
+     '        if False:\n'
+     '            raise ValueError(',
      'test_cleanup_queue.py'),
     ("what a host showed before a gap is no evidence for after it",
      'app/cleanup_queue.py',

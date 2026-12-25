@@ -112,6 +112,9 @@ class Backend:
         self.inspects = 0
         #: The look (1-based) that fails with nothing printed.
         self.fail_at = None
+        #: {look: (names, rc)}: at that look these names get no line
+        #: (the rest print) and the exit code is `rc`.
+        self.lose = {}
 
     def add(self, name, health="", status="running", exit_code=0):
         self.ctr[name] = {"status": status, "health": health,
@@ -134,8 +137,12 @@ class Backend:
             return R(1, "", "")
         refs = [refs] if isinstance(refs, str) else list(refs)
         out, rc = [], 0
+        lost, lost_rc = self.lose.get(self.inspects, ((), 0))
         for n in refs:
             c = self.ctr.get(n)
+            if n in lost:
+                rc = lost_rc
+                continue
             if c is None:
                 rc = 1
                 continue
@@ -1982,19 +1989,108 @@ def _blip(status, health="", loop=False, at=4, vanish=False):
     return w, got, done, p
 
 
-_w, _g, _d, _p = _blip("restarting", loop=True)
-checks["one failed look while a container crash-loops: that host is not "
-       "pruned, and is named"] = (
-    _d and _w.pruned == [] and "cleanup_gate_host_skipped"
-    in [k for k, _h in flat(_g)])
-_w, _g, _d, _p = _blip("running", health="unhealthy")
-checks["one failed look while a container is unhealthy: not pruned "
-       "either"] = (
-    _d and _w.pruned == [] and "cleanup_gate_host_skipped"
-    in [k for k, _h in flat(_g)])
+_w, _g, _d, _p = _blip("running")
+checks["one failed look that prints nothing while every container is "
+       "fine: the gate waits one more window and the cleanup goes through"
+       ] = (_d and _w.pruned == ["local"]
+            and "cleanup_gate_host_skipped" not in [k for k, _h in flat(_g)])
 _w, _g, _d, _p = _blip("running", vanish=True)
 checks["every name gone and `ps -a` confirms it: they left, the cleanup "
        "goes through"] = (_d and _w.pruned == ["local"])
+
+# A look that prints some lines and none for one name, while `ps -a` still
+# lists it, says nothing about that name, whatever the exit code.
+def _lost(status, health="", rc=1, loop=False, seen_gone=False, name="web"):
+    eng, w, reg, cfg, clk = build(hosts=("local",))
+    got = []
+    b = reg.get("local").checker.backend
+    b.lose[4] = ({name}, rc)
+
+    def _spin(bb):
+        # web runs when the cleanup is queued, and goes bad at look 3.
+        if bb.inspects >= 3:
+            bb.ctr["web"]["status"] = status
+            bb.ctr["web"]["health"] = health
+            if loop:
+                bb.ctr["web"]["restarts"] += 1
+    b.on_inspect = _spin
+    quiet(eng.claim_or_queue, "db")
+    attempt(quiet, ask, eng, reg, ["local"], got)
+    snapped(eng)
+    quiet(eng.release_update, keys=["db"])
+    done = settle(eng, got)
+    return w, got, done
+
+
+for _rc in (1, 0):
+    _w, _g, _d = _lost("restarting", loop=True, rc=_rc)
+    checks[f"one look without web's line (exit {_rc}) while it crash-loops "
+           "and `ps -a` lists it: not pruned"] = (_d and _w.pruned == [])
+    _w, _g, _d = _lost("running", health="unhealthy", rc=_rc)
+    checks[f"…and while it is unhealthy (exit {_rc}): not pruned"] = (
+        _d and _w.pruned == [])
+_w, _g, _d = _lost("running")
+checks["the same lost line for a healthy container: the gate waits one more "
+       "window and the cleanup goes through"] = (_d and _w.pruned == ["local"])
+_w, _g, _d = _lost("running", name="gone-one")
+checks["a look that answers for every name that exists is no blip: the "
+       "cleanup goes through"] = (_d and _w.pruned == ["local"])
+
+# The cascade of a group's head recreates its dependents: a cleanup that
+# waits watches them like the update's own containers.
+def _cascade(recreate_ok, via_cascade=True):
+    eng, w, reg, cfg, clk = build(hosts=("local",))
+    got = []
+    ck = reg.get("local").checker
+    b = ck.backend
+    b.add("dep")
+
+    def _recreate(dep, head):
+        if not recreate_ok:
+            b.ctr.pop(dep, None)
+            return False, "create failed"
+        return True, ""
+
+    stub = types.SimpleNamespace(
+        _wait_healthy=lambda n, w_: ("healthy", None, None),
+        recreate_dependent=_recreate,
+        backend=types.SimpleNamespace(
+            name="local", inspect=lambda ref, fmt=None, timeout=None:
+            R(0, "container:web\n")))
+    quiet(eng.claim_or_queue, "db")
+    attempt(quiet, ask, eng, reg, ["local"], got)
+    snapped(eng)
+    if via_cascade:
+        quiet(eng._restart_group_dependents, "web", ["dep"], stub)
+    else:
+        b.ctr.pop("dep", None)
+    quiet(eng.release_update, keys=["db"])
+    done = settle(eng, got)
+    return w, got, done
+
+
+_w, _g, _d = _cascade(False)
+checks["a dependent the cascade lost while the cleanup waits holds the "
+       "gate"] = (_d and _w.pruned == [])
+_w, _g, _d = _cascade(False, via_cascade=False)
+checks["…the same dependent gone without any cascade is a finished job"] = (
+    _d and _w.pruned == ["local"])
+_w, _g, _d = _cascade(True)
+checks["a dependent the cascade recreated fine: the cleanup goes through"] = (
+    _d and _w.pruned == ["local"])
+
+# A container that was seen coming back with a new start and is gone at a
+# later look still flaps (a supervisor starts it again): it holds.
+_t = _cq.Track()
+_t.see(("running", "", "0", "T1", ""), 0, False, False)
+_t.see(("running", "", "0", "T2", ""), 1, False, False)
+_t.see(None, 2, False, False)
+checks["gone at a look after it was seen restarting: not finished"] = (
+    not _t.finished and not _t.clean(2, 600))
+_t = _cq.Track()
+_t.see(("running", "", "0", "T1", ""), 0, False, False)
+_t.see(None, 1, False, False)
+checks["…gone at a look without a restart seen is finished"] = _t.finished
 
 # The decision itself: a container that ended once and then does
 # something else is not finished, and an exit code that is not there is

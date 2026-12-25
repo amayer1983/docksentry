@@ -283,8 +283,9 @@ def _snapshot(entry, names):
 
 def _inspect(backend, names):
     """`{name: (state, health, restarts, started, exit code)}` for the names
-    found,
-    or None when the host did not answer."""
+    found, or None when the host did not answer. Raises when `ps -a` lists
+    a name the look gave no line for (the caller reads that as "answered,
+    could not be read")."""
     try:
         r = backend.inspect(sorted(names), fmt=INSPECT_FMT, timeout=30)
     except Exception:                                       # noqa: BLE001
@@ -298,13 +299,19 @@ def _inspect(backend, names):
         rows[parts[0].strip().lstrip("/")] = (
             parts[1].strip(), parts[2].strip(), parts[3].strip(),
             parts[4].strip(), parts[5].strip() if len(parts) > 5 else "")
-    if not rows and getattr(r, "returncode", 1) != 0:
-        # Every one of them gone, or no answer at all. A host that
-        # lists one of the names in `ps -a` did not tell the truth
-        # about it: that look is no answer, not "gone".
+    missing = set(names) - set(rows)
+    if missing:
+        # A name with no line: gone, or the look broke for it (a
+        # failed inspect still prints the lines it could). Only `ps -a`
+        # tells; a name it lists did not get its line, and that look
+        # cannot say anything about it.
         every = _running(backend, every=True)
-        if every is None or every & set(names):
+        if every is None:
             return None
+        lost = sorted(every & missing)
+        if lost:
+            raise ValueError("inspect gave no line for " + ", ".join(lost)
+                             + " though ps -a lists it")
     return rows
 
 
@@ -327,10 +334,13 @@ class Track:
         count unchanged, and that no update touched, is a job that was
         meant to end: it leaves the watch. A touched one is a recreate
         in progress or one that ends at once (an update about to be
-        rolled back, which needs the image the prune would take)."""
+        rolled back, which needs the image the prune would take).
+        A gone one that this track has seen come back with a new start
+        is not finished either: a container a supervisor starts again is
+        gone between two starts and still flaps."""
         self.finished = False
         if row is None:
-            if not touched:
+            if not touched and not self.restarted:
                 self.finished = True
                 return
             self.why, self.since = "down", None
