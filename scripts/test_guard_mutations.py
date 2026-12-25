@@ -4433,17 +4433,10 @@ GUARDED = [
      "            status_targets = [self.hosts.local] if self._multi() else None\n",
      "test_telegram_dispatch_matrix.py"),
 
-    # The host error is the command's to send, not the dispatcher's:
-    # /check looks at the lock first. Sent up front, `/check @typo` while
-    # an update runs would name the host instead of saying busy.
-    ("while an update runs, /check @typo says busy before the unknown host",
-     "app/telegram_bot.py",
-     "    def _cmd_check_arg(self, text, checker, scheduler, user_id, *, aim):\n",
-     "    def _cmd_check_arg(self, text, checker, scheduler, user_id, *, aim):\n"
-     "        if aim.error:\n"
-     "            self.send_message(aim.error)\n"
-     "            return\n",
-     "test_telegram_dispatch_matrix.py"),
+    # The host error is the command's to send, not the dispatcher's. The
+    # entry here that said /check looks at the lock before the host left
+    # with D11: the host comes first now ("…and a mistyped host is called
+    # that while an update runs", at the end of the list).
 
     # A2: Discord reads go through the same core on multi, and `all` is
     # the every-host sentinel there. Handing the core the raw name makes
