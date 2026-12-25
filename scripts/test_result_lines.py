@@ -2379,9 +2379,12 @@ def core_checks():
         == R.FAILED
         and counted(R.note("dependents", text="🔁 `h` dependents "
                            "restarted: `d`")) is None)
-    add("…the rollback note never, whatever its dependents said",
+    add("…the rollback note too, when its dependents failed",
         counted(R.note("rollback", text="❌ `h` dependents: 1 FAILED"))
-        is None)
+        == R.FAILED)
+    add("…a rollback note without failed dependents counts as nothing",
+        counted(R.note("rollback", text="🔁 `h` dependents "
+                       "restarted: `d`")) is None)
     add("a cleanup note is not counted",
         counted(R.note("cleanup_enospc", text="❌ odd")) is None)
     lie = R.Line("✅ reads like a success", R.Result(kind=R.FAILED))

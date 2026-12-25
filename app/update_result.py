@@ -131,10 +131,12 @@ class Result:
             return self.kind
         if self.kind == NOTE:
             # A note counts as what its own words start with: a group
-            # head's "❌ `h3` dependents: 1 FAILED" has always been one
-            # failure in the closing count, the rollback note never.
+            # head's "❌ `h3` dependents: 1 FAILED" is one failure in
+            # the closing count, and so is the rollback note's, when
+            # the dependents could not be restarted after the head was
+            # rolled back (the head's own failure counts as well).
             return GLYPHS.get((self.text or "").strip()[:1]) \
-                if self.why == "dependents" else None
+                if self.why in ("dependents", "rollback") else None
         return None
 
 

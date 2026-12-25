@@ -3707,11 +3707,22 @@ class UpdateEngine:
                                             error=str(_ce)[:120]))
                 # No failure card for a container that is only reported:
                 # its line says how to update it by hand.
+                # From here the outcome is out: a card or a result line
+                # that raises is logged, and the except below, which
+                # reports a container as failed, is not for it.
                 if not getattr(msg, "reported", False):
-                    _report_result(self, u["name"], u["image"], success, msg,
-                                   u.get("source_url", ""))
+                    try:
+                        _report_result(self, u["name"], u["image"], success,
+                                       msg, u.get("source_url", ""))
+                    except Exception as _re:        # noqa: BLE001
+                        print(f"Result card for {u['name']} could not be "
+                              f"sent: {clip(_re)}")
                 if on_result is not None:
-                    on_result(u, success, msg)
+                    try:
+                        on_result(u, success, msg)
+                    except Exception as _oe:        # noqa: BLE001
+                        print(f"Result line for {u['name']} could not be "
+                              f"said: {clip(_oe)}")
 
                 grp = (groups.get(cur_group) or {}) if cur_group else {}
                 members = grp.get("containers") or []

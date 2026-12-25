@@ -1155,6 +1155,83 @@ checks["…and its dependents are still kicked"] = (
         "🔁 `web` dependents restarted: `db`" for ln in _lines))
 _done(row)
 
+# ── a result whose own send raises is not reported a second time ─────
+# `on_result` (the tap's result line) or the card's send can raise after
+# the outcome was already reported. The except used to report the same
+# container again, as failed, and abort its group. The outcome that went
+# out stands; the exception is logged with the container's name.
+def _plain_batch(row, **kw):
+    batch = [{"name": "web", "image": "nginx:1.25", "host": "local"},
+             {"name": "db", "image": "postgres:16", "host": "local"}]
+    sink = io.StringIO()
+    with contextlib.redirect_stdout(sink):
+        try:
+            lines, ok, _maj = row.bot.engine._process_update_batch(
+                batch, row.checker, auto=False, enrich=lambda us: None,
+                **kw)
+        except Exception as e:                      # noqa: BLE001
+            return ["raised " + type(e).__name__], None, sink.getvalue()
+    return lines, ok, sink.getvalue()
+
+
+def _rejects(u, success, msg):
+    raise RuntimeError("render broke (stand-in)")
+
+
+row, rec = _world()
+_got = []
+_lines, _ok, _log = _plain_batch(
+    row, on_result=lambda u, s, m: (_got.append((u["name"], s)),
+                                    _rejects(u, s, m)))
+checks["on_result raises after a success: one line per container"] = (
+    [ln[:1] + ln.split("`")[1] for ln in _lines
+     if ln[:1] in "✅❌" and "`" in ln] == ["✅web", "✅db"])
+checks["…counted as updated, nothing failed"] = _ok == 2
+checks["…one success card each, no failure card"] = (
+    [(r[0], r[2]) for r in rec.results] == [("web", True), ("db", True)])
+checks["…on_result was called once per container, with the success"] = (
+    _got == [("web", True), ("db", True)])
+checks["…and the log names the container and the error"] = (
+    "web" in _log and "render broke (stand-in)" in _log)
+_done(row)
+
+row, rec = _world()
+_gseam = row.bot.engine.broadcast
+_gu = _gseam.update_result
+
+
+def _card_then_raise(*a, **kw):
+    _gu(*a, **kw)
+    raise RuntimeError("card broke (stand-in)")
+
+
+_gseam.update_result = _card_then_raise
+_lines, _ok, _log = _plain_batch(row)
+_gseam.update_result = _gu
+checks["a card that raises after it went out: no second, failed card"] = (
+    [(r[0], r[2]) for r in rec.results] == [("web", True), ("db", True)]
+    and _ok == 2 and not any(ln.startswith("❌") for ln in _lines))
+_done(row)
+
+# Counter-direction: an update that itself raises is still one failed
+# card, with the words `_raised_words` chose.
+row, rec = _world()
+_cls = type(row.checker)
+_ok_uc = _cls.update_container
+_cls.update_container = _raises
+_got = []
+try:
+    _lines, _ok, _log = _plain_batch(
+        row, on_result=lambda u, s, m: _got.append((u["name"], s, m)))
+finally:
+    _cls.update_container = _ok_uc
+checks["an update that raises: one failed card each, as before"] = (
+    [(r[0], r[2], r[3]) for r in rec.results]
+    == [("web", False, "socket gone"), ("db", False, "socket gone")]
+    and _got == [("web", False, "socket gone"), ("db", False, "socket gone")]
+    and _ok == 0)
+_done(row)
+
 for k, v in checks.items():
     print(f"  {'✅' if v else '❌'} {k}")
 bad = [k for k, v in checks.items() if not v]
