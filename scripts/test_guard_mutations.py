@@ -10942,7 +10942,7 @@ GUARDED = [
      'test_cleanup_queue.py'),
     ('the gate: a container that restarted and exited with 0 is not clean',
      'app/cleanup_queue.py',
-     '                    and not self.restarted):\n',
+     '                    and restarts == self.count0):\n',
      '                    ):\n',
      'test_cleanup_queue.py'),
     ('the gate: what an update touched is told to the container\'s track',
@@ -10954,6 +10954,41 @@ GUARDED = [
      'app/cleanup_queue.py',
      '        return self.finished or (self.since',
      '        return (self.since',
+     'test_cleanup_queue.py'),
+    ('the gate: a look that fails with nothing printed is no answer while '
+     'the host still lists the names',
+     'app/cleanup_queue.py',
+     '        if every is None or every & set(names):\n',
+     '        if every is None:\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a job that ended once and does something else is not '
+     'finished',
+     'app/cleanup_queue.py',
+     '        self.finished = False\n        if row is None:\n',
+     '        if row is None:\n',
+     'test_cleanup_queue.py'),
+    ('the gate: no exit code on a line is unknown, never 0 (parser)',
+     'app/cleanup_queue.py',
+     'parts[5].strip() if len(parts) > 5 else "")\n',
+     'parts[5].strip() if len(parts) > 5 else "0")\n',
+     'test_cleanup_queue.py'),
+    ('the gate: no exit code in a row is unknown, never 0 (decision)',
+     'app/cleanup_queue.py',
+     '        code = row[4] if len(row) > 4 else ""\n',
+     '        code = row[4] if len(row) > 4 else "0"\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a job started again by hand that ended with 0 is finished, '
+     'a rising restart count is not',
+     'app/cleanup_queue.py',
+     '                    and restarts == self.count0):\n',
+     '                    and not self.restarted):\n',
+     'test_cleanup_queue.py'),
+    ('the gate reads the exit code column where the format puts it',
+     'app/cleanup_queue.py',
+     '"{{.RestartCount}}\\t{{.State.StartedAt}}\\t"\n'
+     '               "{{.State.ExitCode}}")\n',
+     '"{{.RestartCount}}\\t{{.State.ExitCode}}\\t"\n'
+     '               "{{.State.StartedAt}}")\n',
      'test_cleanup_queue.py'),
     ('the gate asks the host for the exit code',
      'app/cleanup_queue.py',
@@ -16137,9 +16172,9 @@ GUARDED = [
      'test_web_signin_guard.py'),
     ("a host that answered at the queue and not at the gate is left out",
      'app/cleanup_queue.py',
-     '        if _running(backend) is None:\n'
+     '        if every is None or every & set(names):\n'
      '            return None\n',
-     '        if _running(backend) is None:\n'
+     '        if every is None or every & set(names):\n'
      '            pass\n',
      'test_cleanup_queue.py'),
     ("what a host showed before a gap is no evidence for after it",

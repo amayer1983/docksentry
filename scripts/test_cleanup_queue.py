@@ -110,6 +110,8 @@ class Backend:
         self.dead = False
         self.on_inspect = None
         self.inspects = 0
+        #: The look (1-based) that fails with nothing printed.
+        self.fail_at = None
 
     def add(self, name, health="", status="running", exit_code=0):
         self.ctr[name] = {"status": status, "health": health,
@@ -120,7 +122,7 @@ class Backend:
         if self.dead:
             return R(1, "", "Cannot connect to the Docker daemon")
         return R(0, "".join(f"{n}\n" for n, c in self.ctr.items()
-                            if c["status"] == "running"))
+                            if all or c["status"] == "running"))
 
     def inspect(self, refs, *, fmt=None, timeout=None):
         if self.dead:
@@ -128,6 +130,8 @@ class Backend:
         self.inspects += 1
         if self.on_inspect is not None:
             self.on_inspect(self)
+        if self.fail_at == self.inspects:
+            return R(1, "", "")
         refs = [refs] if isinstance(refs, str) else list(refs)
         out, rc = [], 0
         for n in refs:
@@ -1949,6 +1953,104 @@ checks["…and one that keeps running is clean as before"] = (
     _d and _w.pruned == ["local"])
 
 import cleanup_queue as _cq
+
+# One look that fails with nothing printed while `ps` answers: the names
+# are not "gone", they were not answered for. A crash-looping or
+# unhealthy container still holds the gate.
+def _blip(status, health="", loop=False, at=4, vanish=False):
+    eng, w, reg, cfg, clk = build(hosts=("local",))
+    got = []
+    ck = reg.get("local").checker
+    b = ck.backend
+    b.ctr["web"]["status"] = status
+    b.ctr["web"]["health"] = health
+
+    def _spin(bb):
+        if loop:
+            bb.ctr["web"]["restarts"] += 1
+        if vanish and bb.inspects == at:
+            bb.ctr.clear()          # every name gone: rc 1, nothing printed
+    b.on_inspect = _spin
+    b.fail_at = None if vanish else at
+    quiet(eng.claim_or_queue, "db")
+    attempt(quiet, ask, eng, reg, ["local"], got)
+    snapped(eng)
+    quiet(eng.release_update, keys=["db"])
+    done = settle(eng, got)
+    p = (got[0].replies[0].params if done and got and got[0].replies
+         else {})
+    return w, got, done, p
+
+
+_w, _g, _d, _p = _blip("restarting", loop=True)
+checks["one failed look while a container crash-loops: that host is not "
+       "pruned, and is named"] = (
+    _d and _w.pruned == [] and "cleanup_gate_host_skipped"
+    in [k for k, _h in flat(_g)])
+_w, _g, _d, _p = _blip("running", health="unhealthy")
+checks["one failed look while a container is unhealthy: not pruned "
+       "either"] = (
+    _d and _w.pruned == [] and "cleanup_gate_host_skipped"
+    in [k for k, _h in flat(_g)])
+_w, _g, _d, _p = _blip("running", vanish=True)
+checks["every name gone and `ps -a` confirms it: they left, the cleanup "
+       "goes through"] = (_d and _w.pruned == ["local"])
+
+# The decision itself: a container that ended once and then does
+# something else is not finished, and an exit code that is not there is
+# unknown, not 0.
+_t = _cq.Track()
+_t.see(("exited", "", "0", "T1", "0"), 0, False, False)
+_t.see(("exited", "", "0", "T1", "1"), 1, False, False)
+checks["a job that ended once and then exits with 1 is not finished"] = (
+    not _t.finished and not _t.clean(1, 600))
+_t = _cq.Track()
+_t.see(("exited", "", "0", "T1", "0"), 0, False, False)
+_t.see(("running", "", "0", "T2", "0"), 1, False, False)
+checks["…and one that ended once and runs again is back in the watch"] = (
+    not _t.finished and not _t.clean(1, 600))
+_t = _cq.Track()
+_t.see(("exited", "", "0", "T1", "0"), 0, False, False)
+_t.see(("exited", "", "0", "T2", "0"), 1, False, False)
+checks["a job started again by hand (same count, new start) that ended "
+       "with 0 again is finished"] = _t.finished
+_t = _cq.Track()
+_t.see(("exited", "", "0", "T1", "0"), 0, False, False)
+_t.see(("exited", "", "1", "T2", "0"), 1, False, False)
+checks["…but one whose restart count rose is not"] = (
+    not _t.finished and _t.reason() == "restarted")
+
+
+_t = _cq.Track()
+_t.see(("exited", "", "0", "T1"), 0, False, False)
+checks["a row without the exit code is unknown, not 0, in the decision "
+       "too"] = not _t.finished
+
+
+class _Say:
+    def __init__(self, out, rc=0):
+        self.out, self.rc = out, rc
+
+    def inspect(self, refs, *, fmt=None, timeout=None):
+        return R(self.rc, self.out, "")
+
+
+_t = _cq.Track()
+_t.see(_cq._inspect(_Say("/web\texited\t\t0\tT1\n"), {"web"})["web"],
+       0, False, False)
+checks["a line without the exit code column is unknown, not 0"] = (
+    not _t.finished)
+# The format's columns against the parser: a line built from the format
+# itself, each placeholder filled by its own name.
+_fill = {"{{.Name}}": "/web", "{{.State.Status}}": "SSTATE",
+         "{{if .State.Health}}{{.State.Health.Status}}{{end}}": "HHEALTH",
+         "{{.RestartCount}}": "7", "{{.State.StartedAt}}": "TSTART",
+         "{{.State.ExitCode}}": "42"}
+_line = "\t".join(_fill.get(c, "?") for c in _cq.INSPECT_FMT.split("\t"))
+checks["the inspect format's columns are the ones the parser reads"] = (
+    _cq._inspect(_Say(_line + "\n"), {"web"})["web"]
+    == ("SSTATE", "HHEALTH", "7", "TSTART", "42"))
+
 checks["the inspect format asks for the exit code"] = (
     "{{.State.ExitCode}}" in _cq.INSPECT_FMT)
 

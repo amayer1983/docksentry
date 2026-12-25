@@ -53,7 +53,10 @@ rollback images are not at stake.
 
 A job that is meant to end (a backup, a one-shot, `restart: no`) is not
 "down": a watched container that exited with 0, whose restart count did
-not move and that no update touched since the gate began (`touched`), and
+not move (the count, not the start time: a job started a second time
+by a scheduler that ends with 0 again is a job that ended) and that no
+update touched since the cleanup was queued (`touched`: an update that
+was over before then is not in it), and
 one that is gone and that no update touched, leave the watch. One an
 update touched stays down whatever its exit code: a recreated container
 that ends at once is an update about to be rolled back, and the rollback
@@ -256,10 +259,11 @@ def _backend(entry, n):
     return entry.checker_for[n](entry.hosts[n]).backend
 
 
-def _running(backend):
-    """The names `ps` lists, or None when the host did not answer."""
+def _running(backend, every=False):
+    """The names `ps` lists (`ps -a` with `every`), or None when the host
+    did not answer."""
     try:
-        r = backend.ps(fmt="{{.Names}}", timeout=30)
+        r = backend.ps(all=every, fmt="{{.Names}}", timeout=30)
     except Exception:                                       # noqa: BLE001
         return None
     if getattr(r, "returncode", 1) != 0:
@@ -295,8 +299,11 @@ def _inspect(backend, names):
             parts[1].strip(), parts[2].strip(), parts[3].strip(),
             parts[4].strip(), parts[5].strip() if len(parts) > 5 else "")
     if not rows and getattr(r, "returncode", 1) != 0:
-        # Every one of them gone, or no answer at all: `ps` tells.
-        if _running(backend) is None:
+        # Every one of them gone, or no answer at all. A host that
+        # lists one of the names in `ps -a` did not tell the truth
+        # about it: that look is no answer, not "gone".
+        every = _running(backend, every=True)
+        if every is None or every & set(names):
             return None
     return rows
 
@@ -309,12 +316,14 @@ class Track:
         self.since = None
         self.why = None
         self.restarted = False
+        #: The restart count at the first look.
+        self.count0 = None
         #: Ended for good (see `see`): out of the watch.
         self.finished = False
 
     def see(self, row, now, trusted, touched=True):
-        """`touched`: an update touched this container since the gate
-        began. One that is gone, or that exited with 0 with its restart
+        """`touched`: an update touched this container since the cleanup
+        was queued. One that is gone, or that exited with 0 with its restart
         count unchanged, and that no update touched, is a job that was
         meant to end: it leaves the watch. A touched one is a recreate
         in progress or one that ends at once (an update about to be
@@ -329,13 +338,15 @@ class Track:
         state, health, restarts, started = row[:4]
         code = row[4] if len(row) > 4 else ""
         sig = (restarts, started)
+        if self.count0 is None:
+            self.count0 = restarts
         if self.sig is not None and sig != self.sig:
             self.restarted = True
             self.since = None
         self.sig = sig
         if state != "running":
             if (state == "exited" and code == "0" and not touched
-                    and not self.restarted):
+                    and restarts == self.count0):
                 self.finished = True
                 return
             self.why, self.since = "down", None
