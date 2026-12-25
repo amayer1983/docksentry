@@ -23837,6 +23837,19 @@ GUARDED = [
      '                            busy=lambda _x: bot.engine.host_busy(_h))\n',
      '                            busy=bot.engine.host_busy)\n',
      'test_web_action_matrix.py'),
+    ('a monitor pauses only while its own host is held, not for '
+     "another host's update",
+     'app/monitor.py',
+     '            return bool(self.bot.engine.host_busy(\n'
+     '                getattr(self, "host_name", "")))\n',
+     '            return bool(self.bot.engine.update_running)\n',
+     'test_monitor.py'),
+    ('…and it asks about its own host, not the local one',
+     'app/monitor.py',
+     '            return bool(self.bot.engine.host_busy(\n'
+     '                getattr(self, "host_name", "")))\n',
+     '            return bool(self.bot.engine.host_busy(""))\n',
+     'test_monitor.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

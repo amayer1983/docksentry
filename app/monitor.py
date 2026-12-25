@@ -496,6 +496,18 @@ class ContainerMonitor:
             # than to "broken".
             print(f"Event watcher unavailable, polling only: {e}")
 
+    def _host_updating(self):
+        """True while an update holds THIS monitor's host, or everything.
+        Another host's update does not pause this one. A bot without an
+        engine behind it (a stand-in) keeps the old look: any update
+        running pauses."""
+        try:
+            return bool(self.bot.engine.host_busy(
+                getattr(self, "host_name", "")))
+        except Exception:
+            pass
+        return bool(getattr(self.bot, "update_running", False))
+
     def tick(self):
         """One monitoring pass. Returns the list of notified events (for
         tests); [] when skipped or quiet."""
@@ -505,7 +517,7 @@ class ContainerMonitor:
         # Containers bounce legitimately while updates run — skip, and
         # also drop the baseline: diffing across an update window would
         # read every recreate as a crash.
-        if getattr(self.bot, "update_running", False):
+        if self._host_updating():
             self._prev = None
             # Baseline reset -> the health debounce resets with it, so a
             # stale "already alerted" entry can't swallow a real alert after

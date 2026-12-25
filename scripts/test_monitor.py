@@ -239,6 +239,111 @@ def _multi_host_checks(checks):
         b._prev is None and getattr(ContainerMonitor, "_prev", None) is None)
 
 
+def _per_host_checks(checks):
+    """An update on host A pauses A's monitor, not B's (the monitors are
+    one per host). The bot here has a real engine-side lock behind it:
+    `update_running` is the whole-lock look, `engine.host_busy` the
+    per-host one, as on the real engine."""
+    import update_engine as ue
+
+    class Engine:
+        def __init__(self):
+            self._update_lock = ue.HostLocks()
+
+        def host_busy(self, name):
+            return ue._host_busy(self, name)
+
+        @property
+        def update_running(self):
+            return self._update_lock.locked()
+
+    def wire(m, engine):
+        # update_running follows the engine, as the real bot's property
+        class Bot(types.SimpleNamespace):
+            @property
+            def update_running(self):
+                return engine.update_running
+        b = Bot(t=m.bot.t, send_message=m.bot.send_message, notifier=None,
+                engine=engine)
+        m.bot = b
+        return m
+
+    def flip(m, health):
+        m.snapshot = lambda: {"a": c(health=health)}
+
+    # claim on nas only: local's monitor goes on, nas's pauses
+    eng = Engine()
+    loc = wire(make_monitor(), eng)
+    loc.host_name = ""
+    nas = wire(make_monitor(), eng)
+    nas.host_name = "nas"
+    for m in (loc, nas):
+        flip(m, "healthy")
+        m.tick()
+    checks["per host: both have a baseline"] = (
+        loc._prev is not None and nas._prev is not None)
+    ok = eng._update_lock.try_hosts({"nas"})
+    flip(loc, "unhealthy")
+    flip(nas, "unhealthy")
+    loc.tick()
+    got = kinds(loc.tick())
+    checks["per host: the claim was taken"] = ok
+    checks["per host: the other host's monitor reports an unhealthy "
+           "container while nas updates"] = got == [("unhealthy", "a")]
+    checks["per host: the other host's baseline is kept"] = (
+        loc._prev is not None)
+    checks["per host: the updating host reports nothing"] = (
+        nas.tick() == [] and nas.tick() == [])
+    checks["per host: the updating host drops its baseline, pending "
+           "flips and alerted set"] = (
+        nas._prev is None and nas._health_pending == {}
+        and nas._alerted_unhealthy == set())
+    eng._update_lock.release_hosts({"nas"})
+    checks["per host: after the update the host starts from a fresh "
+           "baseline (silent)"] = nas.tick() == [] and nas._prev is not None
+
+    # the other way round: claim on local pauses local, not nas
+    eng = Engine()
+    loc = wire(make_monitor(), eng)
+    loc.host_name = ""
+    nas = wire(make_monitor(), eng)
+    nas.host_name = "nas"
+    for m in (loc, nas):
+        flip(m, "healthy")
+        m.tick()
+    eng._update_lock.try_hosts({"local"})
+    for m in (loc, nas):
+        flip(m, "unhealthy")
+        m.tick()
+    checks["per host: a claim on local pauses local (baseline dropped)"] = (
+        loc.tick() == [] and loc._prev is None)
+    checks["per host: a claim on local leaves nas reporting"] = (
+        kinds(nas.tick()) == [("unhealthy", "a")])
+
+    # a claim on everything pauses both
+    eng = Engine()
+    loc = wire(make_monitor(), eng)
+    loc.host_name = "local"
+    nas = wire(make_monitor(), eng)
+    nas.host_name = "nas"
+    for m in (loc, nas):
+        flip(m, "healthy")
+        m.tick()
+    eng._update_lock.acquire()
+    for m in (loc, nas):
+        flip(m, "unhealthy")
+    checks["per host: a claim on everything pauses both monitors"] = (
+        loc.tick() == [] and nas.tick() == [] and loc._prev is None
+        and nas._prev is None)
+    eng._update_lock.release()
+
+    # no engine behind the bot: the old global look
+    m = make_monitor(update_running=True)
+    m.host_name = "nas"
+    checks["per host: without an engine any running update pauses"] = (
+        m.tick() == [])
+
+
 def last(seq, what="message"):
     """`seq[-1]`, or "" plus a line saying the list was empty.
 
@@ -261,6 +366,7 @@ def main():
     _mem_checks(checks)
     _exit_code_checks(checks)
     _multi_host_checks(checks)
+    _per_host_checks(checks)
     diff = ContainerMonitor.diff
 
     # ── health transitions (debounced, #2 @famewolf) ──

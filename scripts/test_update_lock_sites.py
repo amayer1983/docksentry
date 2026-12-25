@@ -335,8 +335,9 @@ UPDATE_RUNNING_READS = {
         (1, "pre-gate for POST /api/check"),
     ("web_ui.py", "create_handler.WebHandler._api_check_one"):
         (1, "pre-gate for /api/check_one"),
-    ("monitor.py", "ContainerMonitor.tick"):
-        (1, "no restart alerts while an update recreates containers"),
+    ("monitor.py", "ContainerMonitor._host_updating"):
+        (1, "the fallback of a bot with no engine behind it: any running "
+            "update pauses the monitor"),
 }
 # The reader's own definition holds no read; it is listed with 0 so the
 # table names every function on the lock's side and the check below only
@@ -365,6 +366,10 @@ HOST_BUSY_READS = {
     ("web_ui.py", "create_handler.WebHandler.do_POST"):
         (1, "the page's start/stop/restart ask it for the host the form "
             "names"),
+    ("monitor.py", "ContainerMonitor._host_updating"):
+        (1, "no restart or health alerts for a host while an update "
+            "recreates its containers; another host's update does not "
+            "pause it"),
 }
 
 #: (file, qualname, callee) → count. Who feeds the container queue and
