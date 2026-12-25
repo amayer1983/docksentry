@@ -10892,19 +10892,73 @@ GUARDED = [
      '        if self.sig is not None and sig != self.sig:\n',
      '        if False:\n',
      'test_cleanup_queue.py'),
-    ('the gate: a container not running is not clean',
+    ('the gate: a container not running with a non-zero exit is not clean',
      'app/cleanup_queue.py',
      '        if state != "running":\n',
      '        if False:\n',
      'test_cleanup_queue.py'),
-    ('the gate: a container gone since it was listed is not clean',
+    ('the gate: a container gone that an update touched is not clean',
      'app/cleanup_queue.py',
      '        if row is None:\n'
+     '            if not touched:\n'
+     '                self.finished = True\n'
+     '                return\n'
      '            self.why, self.since = "down", None\n'
      '            return\n',
      '        if row is None:\n'
-     '            self.since = now if self.since is None else self.since\n'
+     '            self.finished = True\n'
      '            return\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a container gone that no update touched leaves the watch',
+     'app/cleanup_queue.py',
+     '            if not touched:\n'
+     '                self.finished = True\n',
+     '            if False:\n'
+     '                self.finished = True\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a container that exited with 0 and no update touched '
+     'leaves the watch',
+     'app/cleanup_queue.py',
+     '            if (state == "exited" and code == "0" and not touched\n',
+     '            if (False and state == "exited" and code == "0" and not touched\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a container that exited with 0 but that an update touched '
+     'is not clean',
+     'app/cleanup_queue.py',
+     '            if (state == "exited" and code == "0" and not touched\n',
+     '            if (state == "exited" and code == "0"\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a container that exited with another code than 0 is not '
+     'clean',
+     'app/cleanup_queue.py',
+     '            if (state == "exited" and code == "0" and not touched\n',
+     '            if (state == "exited" and not touched\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a container that never ran or is restarting is not a '
+     'finished job',
+     'app/cleanup_queue.py',
+     '            if (state == "exited" and code == "0" and not touched\n',
+     '            if (code == "0" and not touched\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a container that restarted and exited with 0 is not clean',
+     'app/cleanup_queue.py',
+     '                    and not self.restarted):\n',
+     '                    ):\n',
+     'test_cleanup_queue.py'),
+    ('the gate: what an update touched is told to the container\'s track',
+     'app/cleanup_queue.py',
+     '        tr.see(rows.get(nm), now, trust[key], key in entry.touched)\n',
+     '        tr.see(rows.get(nm), now, trust[key], False)\n',
+     'test_cleanup_queue.py'),
+    ('the gate: a finished job counts as clean',
+     'app/cleanup_queue.py',
+     '        return self.finished or (self.since',
+     '        return (self.since',
+     'test_cleanup_queue.py'),
+    ('the gate asks the host for the exit code',
+     'app/cleanup_queue.py',
+     '               "{{.State.ExitCode}}")\n',
+     '               "")\n',
      'test_cleanup_queue.py'),
     ('the gate honours trust-running as the update check does',
      'app/cleanup_queue.py',
@@ -10918,8 +10972,9 @@ GUARDED = [
      'test_cleanup_queue.py'),
     ('the gate wants the whole stability window',
      'app/cleanup_queue.py',
-     '        return self.since is not None and now - self.since >= stable\n',
-     '        return self.since is not None\n',
+     '        return self.finished or (self.since is not None\n'
+     '                                 and now - self.since >= stable)\n',
+     '        return self.finished or self.since is not None\n',
      'test_cleanup_queue.py'),
     ('the gate gives up only after its time',
      'app/cleanup_queue.py',

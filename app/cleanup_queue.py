@@ -51,6 +51,16 @@ listed at the gate. A host that does not answer at the gate is left
 out of the cleanup and named: it could not be pruned anyway, so its
 rollback images are not at stake.
 
+A job that is meant to end (a backup, a one-shot, `restart: no`) is not
+"down": a watched container that exited with 0, whose restart count did
+not move and that no update touched since the gate began (`touched`), and
+one that is gone and that no update touched, leave the watch. One an
+update touched stays down whatever its exit code: a recreated container
+that ends at once is an update about to be rolled back, and the rollback
+needs the image the prune would take. Exit code other than 0, a state
+other than `exited` (a container that was created and never ran also
+prints exit code 0), or a rising restart count keep the gate as before.
+
 The state lives on the engine (`_queued_cleanup`, `_cleanup_thread`,
 under `_cleanup_lock`), read with getattr throughout, so an engine
 assembled by hand simply has none. The gate's clock and sleep are the
@@ -74,12 +84,18 @@ STABLE_SECONDS = 30
 NAMED_MAX = 10
 
 #: One line per container: name, state, health (empty without a
-#: healthcheck), restart count, start time. Measured on 28.11.2026:
-#: Docker prints `/name`, podman 4.9.3 `name`; both print the found ones
-#: and exit non-zero for a name that is gone (1 and 125).
+#: healthcheck), restart count, start time, exit code. Measured on
+#: 28.11.2026: Docker prints `/name`, podman 4.9.3 `name`; both print the
+#: found ones and exit non-zero for a name that is gone (1 and 125).
+#: Measured on 25.12.2026 (docker 29.10.2 in a throwaway dind, podman
+#: 4.9.3): the exit code is 0 for a container that ended with 0, 1 for
+#: one that ended with 1, 0 for one that is running, and 0 for one that
+#: was created and never ran (state `created`): so the code alone does
+#: not tell "finished"; the state `exited` does.
 INSPECT_FMT = ("{{.Name}}\t{{.State.Status}}\t"
                "{{if .State.Health}}{{.State.Health.Status}}{{end}}\t"
-               "{{.RestartCount}}\t{{.State.StartedAt}}")
+               "{{.RestartCount}}\t{{.State.StartedAt}}\t"
+               "{{.State.ExitCode}}")
 
 
 def _being_stopped():
@@ -262,7 +278,8 @@ def _snapshot(entry, names):
 
 
 def _inspect(backend, names):
-    """`{name: (state, health, restarts, started)}` for the names found,
+    """`{name: (state, health, restarts, started, exit code)}` for the names
+    found,
     or None when the host did not answer."""
     try:
         r = backend.inspect(sorted(names), fmt=INSPECT_FMT, timeout=30)
@@ -273,9 +290,10 @@ def _inspect(backend, names):
         parts = ln.split("\t")
         if len(parts) < 5:
             continue
+        # No exit code on the line is "unknown", never 0.
         rows[parts[0].strip().lstrip("/")] = (
             parts[1].strip(), parts[2].strip(), parts[3].strip(),
-            parts[4].strip())
+            parts[4].strip(), parts[5].strip() if len(parts) > 5 else "")
     if not rows and getattr(r, "returncode", 1) != 0:
         # Every one of them gone, or no answer at all: `ps` tells.
         if _running(backend) is None:
@@ -291,18 +309,35 @@ class Track:
         self.since = None
         self.why = None
         self.restarted = False
+        #: Ended for good (see `see`): out of the watch.
+        self.finished = False
 
-    def see(self, row, now, trusted):
+    def see(self, row, now, trusted, touched=True):
+        """`touched`: an update touched this container since the gate
+        began. One that is gone, or that exited with 0 with its restart
+        count unchanged, and that no update touched, is a job that was
+        meant to end: it leaves the watch. A touched one is a recreate
+        in progress or one that ends at once (an update about to be
+        rolled back, which needs the image the prune would take)."""
+        self.finished = False
         if row is None:
+            if not touched:
+                self.finished = True
+                return
             self.why, self.since = "down", None
             return
-        state, health, restarts, started = row
+        state, health, restarts, started = row[:4]
+        code = row[4] if len(row) > 4 else ""
         sig = (restarts, started)
         if self.sig is not None and sig != self.sig:
             self.restarted = True
             self.since = None
         self.sig = sig
         if state != "running":
+            if (state == "exited" and code == "0" and not touched
+                    and not self.restarted):
+                self.finished = True
+                return
             self.why, self.since = "down", None
             return
         if not trusted:
@@ -316,7 +351,8 @@ class Track:
             self.since = now
 
     def clean(self, now, stable):
-        return self.since is not None and now - self.since >= stable
+        return self.finished or (self.since is not None
+                                 and now - self.since >= stable)
 
     def reason(self):
         if self.restarted:
@@ -380,7 +416,7 @@ def _look(entry, n, checker, backend, tracks, trust, now, stable, bad,
             except Exception:                               # noqa: BLE001
                 trust[key] = False
         tr = tracks.setdefault(key, Track())
-        tr.see(rows.get(nm), now, trust[key])
+        tr.see(rows.get(nm), now, trust[key], key in entry.touched)
         if not tr.clean(now, stable):
             bad.append(key)
 

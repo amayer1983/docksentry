@@ -101,7 +101,7 @@ def R(rc, out="", err=""):
 
 class Backend:
     """`ps` and `inspect` from a table. A container is
-    `{status, health, restarts, started}`; `dead` is a host that does not
+    `{status, health, restarts, started, exit}`; `dead` is a host that does not
     answer at all."""
 
     def __init__(self, host):
@@ -111,9 +111,10 @@ class Backend:
         self.on_inspect = None
         self.inspects = 0
 
-    def add(self, name, health="", status="running"):
+    def add(self, name, health="", status="running", exit_code=0):
         self.ctr[name] = {"status": status, "health": health,
-                          "restarts": 0, "started": "2026-11-28T10:00:00Z"}
+                          "restarts": 0, "started": "2026-11-28T10:00:00Z",
+                          "exit": exit_code}
 
     def ps(self, *, all=False, quiet=False, fmt=None, timeout=None):
         if self.dead:
@@ -135,7 +136,7 @@ class Backend:
                 rc = 1
                 continue
             out.append(f"/{n}\t{c['status']}\t{c['health']}\t"
-                       f"{c['restarts']}\t{c['started']}")
+                       f"{c['restarts']}\t{c['started']}\t{c['exit']}")
         return R(rc, "".join(x + "\n" for x in out),
                  "" if rc == 0 else "Error: no such object")
 
@@ -546,10 +547,31 @@ quiet(eng.release_update, keys=["web"])
 done3c = settle(eng, got)
 p3c = (got[0].replies[0].params if done3c and got and got[0].replies
        else {})
-checks["a container that ran before the updates and is gone after them: "
-       "no cleanup, named 'not running'"] = (
-    done3c and w.pruned == [] and en("cleanup_gate_down", name="`web`")
-    in str(p3c.get("containers", "")))
+checks["a container that ran before the updates, is gone after them and "
+       "that no update touched (a job removed by its --rm): the cleanup "
+       "goes through"] = (
+    done3c and w.pruned == ["local"]
+    and [k for k, _h in flat(got)] != ["cleanup_gate_failed"])
+
+# Gone, and an update touched it after the cleanup was queued: a recreate
+# in progress, not a finished job.
+eng, w, reg, cfg, clk = build(hosts=("local",))
+got = []
+ck = reg.get("local").checker
+quiet(eng.claim_or_queue, "web")
+attempt(quiet, ask, eng, reg, ["local"], got)
+snapped(eng)
+eng.mark_updating("web")
+ck.backend.ctr.pop("web")
+eng.clear_updating("web")
+quiet(eng.release_update, keys=["web"])
+done3c2 = settle(eng, got)
+p3c2 = (got[0].replies[0].params if done3c2 and got and got[0].replies
+        else {})
+checks["a container gone that an update touched since the cleanup was "
+       "queued: no cleanup, named 'not running'"] = (
+    done3c2 and w.pruned == [] and en("cleanup_gate_down", name="`web`")
+    in str(p3c2.get("containers", "")))
 
 # Mid-recreate when the cleanup is queued: not in `ps`, but it ran
 # before the updates — what updates then is watched too.
@@ -1851,6 +1873,84 @@ checks["Docksentry stopped while the pass waits for a prune: the wait "
        "ends at the next look"] = (
     _r21j == (True, False) and x.slept == [2])
 attempt(quiet, x.eng._update_lock.release)
+
+# ═════ 22. a job that ends with 0 leaves the watch ════════════════════
+def _job(status="exited", code=0, restarts=0, touch=False, at=1):
+    """`web` runs when the cleanup is queued; at the gate's `at`-th look
+    it has ended as told. Returns (world, got, done, params)."""
+    eng, w, reg, cfg, clk = build(hosts=("local",))
+    got = []
+    ck = reg.get("local").checker
+
+    def _end(b):
+        if b.inspects == at:
+            if status is None:
+                b.ctr.pop("web", None)
+                return
+            c = b.ctr["web"]
+            c["status"] = status
+            c["exit"] = code
+            c["restarts"] += restarts
+            if restarts:
+                c["started"] = "2026-11-28T10:07:00Z"
+
+    ck.backend.on_inspect = _end
+    quiet(eng.claim_or_queue, "db")
+    attempt(quiet, ask, eng, reg, ["local"], got)
+    snapped(eng)
+    if touch:
+        eng.mark_updating("web")
+        eng.clear_updating("web")
+    quiet(eng.release_update, keys=["db"])
+    done = settle(eng, got)
+    p = (got[0].replies[0].params if done and got and got[0].replies
+         else {})
+    return w, got, done, p
+
+
+_w, _g, _d, _p = _job("exited", 0)
+checks["a one-shot that exited with 0 while the gate watches: the cleanup "
+       "goes through"] = (_d and _w.pruned == ["local"])
+checks["…and the asker is told what was freed, not that it gave up"] = (
+    _d and "cleanup_gate_failed" not in [k for k, _h in flat(_g)])
+_w, _g, _d, _p = _job("exited", 0, at=3)
+checks["…also when it ends a few looks in"] = (_d and _w.pruned == ["local"])
+_w, _g, _d, _p = _job(None)
+checks["a job removed by its --rm while the gate watches: the cleanup "
+       "goes through"] = (_d and _w.pruned == ["local"])
+_w, _g, _d, _p = _job("exited", 1)
+checks["a container that exited with 1 holds the gate: no cleanup, "
+       "named 'not running'"] = (
+    _d and _w.pruned == [] and en("cleanup_gate_down", name="`web`")
+    in str(_p.get("containers", "")))
+_w, _g, _d, _p = _job("exited", 137)
+checks["…and one that was killed (137) too"] = (_d and _w.pruned == [])
+_w, _g, _d, _p = _job("exited", 0, touch=True)
+checks["a container an update touched that exited with 0 (a recreate "
+       "that ends at once) holds the gate"] = (
+    _d and _w.pruned == [] and en("cleanup_gate_down", name="`web`")
+    in str(_p.get("containers", "")))
+_w, _g, _d, _p = _job(None, touch=True)
+checks["a container an update touched that is gone holds the gate"] = (
+    _d and _w.pruned == [])
+_w, _g, _d, _p = _job("exited", 0, restarts=1, at=2)
+checks["a container that restarted and then exited with 0 holds the "
+       "gate (the restart count rose)"] = (
+    _d and _w.pruned == [] and en("cleanup_gate_restarted", name="`web`")
+    in str(_p.get("containers", "")))
+_w, _g, _d, _p = _job("created", 0)
+checks["a container that never ran (created, exit code 0) holds the "
+       "gate"] = (_d and _w.pruned == [])
+_w, _g, _d, _p = _job("restarting", 0)
+checks["a container that is restarting holds the gate"] = (
+    _d and _w.pruned == [])
+_w, _g, _d, _p = _job("running", 0)
+checks["…and one that keeps running is clean as before"] = (
+    _d and _w.pruned == ["local"])
+
+import cleanup_queue as _cq
+checks["the inspect format asks for the exit code"] = (
+    "{{.State.ExitCode}}" in _cq.INSPECT_FMT)
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
