@@ -18,11 +18,16 @@ exist:
     connection to the host (a socket proxy publishing the endpoint). The
     stop goes through it, and the host is gone until someone starts it
     there by hand (`endpoint_guard`).
-  * Nothing while an update flow runs. A stop during the post-update
-    health wait reads as unhealthy and triggers a rollback of a perfectly
-    good update; a restart can land on a container that is mid
-    stop/rename/recreate. The update machinery does not come through
-    here, so this can never block an update's own steps.
+  * Nothing on a host while an update flow runs there. A stop during
+    the post-update health wait reads as unhealthy and triggers a
+    rollback of a perfectly good update; a restart can land on a
+    container that is mid stop/rename/recreate. The update machinery
+    does not come through here, so this can never block an update's own
+    steps. It is asked per host (`busy(host)`, the engine's
+    `host_busy`): an update on one machine used to refuse a stop on
+    every other one too. A flow that holds every host — the scheduled
+    pass, a self-update, a cleanup — still refuses everywhere. This
+    only looks; it takes no claim of its own.
   * Never stop a stop-protected container (#38) — typically the VPN or
     tunnel carrying the owner's remote access, i.e. the one whose loss
     also costs them the way back in. Restart stays allowed: brief
@@ -123,8 +128,12 @@ def is_protected(name, checker, store):
         return False
 
 
-def _guard(action, name, checker, store, update_running):
-    """The refusal, or None. Order matters — see the module docstring."""
+def _guard(action, name, checker, store, busy, host):
+    """The refusal, or None. Order matters — see the module docstring.
+
+    `busy` is the question "is an update running on this host?" and is
+    asked about `host`, the one `name` lives on; None means nobody can
+    be asked (no engine), and nothing is refused for an update."""
     if checker is None:
         return Reply("chan_no_backend_for", {"name": name}, ok=False)
     if action in _SELF_RISK:
@@ -151,7 +160,7 @@ def _guard(action, name, checker, store, update_running):
                              ok=False)
         except Exception:
             pass
-    if update_running:
+    if busy is not None and busy(host):
         return Reply("lifecycle_busy", {"action": action}, ok=False)
     if action == "stop" and is_protected(name, checker, store):
         return Reply("lifecycle_refused_protected", {"name": name}, ok=False)
@@ -204,7 +213,7 @@ def _verb(action, name, checker, backend):
 
 
 def plan(action, targets, *, backend_for, checker_for, store_for, partial,
-         update_running=False, defaulted_to_local=False):
+         busy=None, defaulted_to_local=False):
     """What `act` WOULD do, without doing any of it.
 
     Returns `(outcome, work)`. `work` is a list of `(host, names)` for
@@ -244,7 +253,7 @@ def plan(action, targets, *, backend_for, checker_for, store_for, partial,
                 # will not. Asking "stop 24 containers?" and then refusing
                 # two of them after the press is the same bad answer the
                 # single-container path already avoids.
-                r = _guard(action, name, checker, store, update_running)
+                r = _guard(action, name, checker, store, busy, host)
                 if r is None:
                     keep.append(name)
                 else:
@@ -266,7 +275,7 @@ def plan(action, targets, *, backend_for, checker_for, store_for, partial,
             first_err = first_err or err
             continue
         r = _guard(action, name, checker_for(host), store_for(host),
-                   update_running)
+                   busy, host)
         if r is not None:
             refusals.append(Reply(r.key, r.params, host=host,
                                   host_is_local=_is_local(host), ok=False))
@@ -301,7 +310,7 @@ def confirm_question(action, work, *, partial):
 
 
 def act(action, targets, *, backend_for, checker_for, store_for, partial,
-        update_running=False, defaulted_to_local=False):
+        busy=None, defaulted_to_local=False):
     """Run `action` on whatever `partial` names — one container or a glob.
 
     Returns an `Outcome` of the same shape every other core module
@@ -335,7 +344,7 @@ def act(action, targets, *, backend_for, checker_for, store_for, partial,
                                   "pattern": partial},
                                  host=host, host_is_local=local))
             for name in names:
-                r = _guard(action, name, checker, store, update_running)
+                r = _guard(action, name, checker, store, busy, host)
                 if r is None:
                     r = _run(action, name, checker, backend)
                     changed = changed or r.ok
@@ -366,7 +375,7 @@ def act(action, targets, *, backend_for, checker_for, store_for, partial,
             continue
         resolved_any = True
         r = _guard(action, name, checker_for(host), store_for(host),
-                   update_running)
+                   busy, host)
         if r is None:
             r = _run(action, name, checker_for(host), backend)
             changed = changed or r.ok

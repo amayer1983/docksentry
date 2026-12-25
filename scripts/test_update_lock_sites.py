@@ -46,6 +46,9 @@ lists below:
     every caller of the door too, so a new alias or a new door user is
     a new entry);
   * every read of `update_running` (the pre-gates);
+  * every mention of the engine's `host_busy`, called or handed on (the
+    lifecycle doors hand it to `lifecycle`, which asks it for the host
+    of each target);
   * every call to a helper that only looks at the lock (a READER or
     PROBE below that is neither `update_running` nor a queue call —
     none since Q14 took the Web handler's `_update_lock_held` away);
@@ -317,10 +320,6 @@ UPDATE_RUNNING_READS = {
     ("selfrestart.py", "update_in_progress"):
         (1, "the three entrances that restart Docksentry itself refuse "
             "while any claim is held"),
-    ("telegram_bot.py", "TelegramBot._cb_stop_go"):
-        (1, "the confirmed stop passes it to lifecycle._guard"),
-    ("telegram_bot.py", "TelegramBot._cb_lifecycle"):
-        (1, "lifecycle buttons pass it to lifecycle._guard"),
     ("telegram_bot.py", "TelegramBot._cmd_check_dry_run"):
         (1, "pre-gate for /check --dry-run"),
     ("telegram_bot.py", "TelegramBot._cmd_check_dry_run_arg"):
@@ -331,15 +330,7 @@ UPDATE_RUNNING_READS = {
         (1, "pre-gate for /update"),
     ("telegram_bot.py", "TelegramBot._cmd_check"):
         (1, "pre-gate for /check"),
-    ("telegram_bot.py", "TelegramBot._cmd_lifecycle"):
-        (1, "/start|stop|restart pass it to lifecycle"),
     ("discord_bot.py", "DiscordBot._cmd_check"): (1, "pre-gate for /check"),
-    ("discord_bot.py", "DiscordBot._cmd_lifecycle"):
-        (1, "passed to lifecycle._guard"),
-    ("discord_bot.py", "DiscordBot._run_lifecycle"):
-        (1, "passed to lifecycle._guard"),
-    ("web_ui.py", "create_handler.WebHandler.do_POST"):
-        (1, "lifecycle passes it on"),
     ("web_ui.py", "create_handler.WebHandler._api_check"):
         (1, "pre-gate for POST /api/check"),
     ("web_ui.py", "create_handler.WebHandler._api_check_one"):
@@ -350,6 +341,31 @@ UPDATE_RUNNING_READS = {
 # The reader's own definition holds no read; it is listed with 0 so the
 # table names every function on the lock's side and the check below only
 # compares the non-zero ones.
+
+#: (file, qualname) → how often it names the engine's `host_busy`
+#: (called, or handed on uncalled), and why. The six lifecycle doors
+#: read `update_running` until the look became one per host: an update
+#: on one host refused a stop on every other. A door that goes back to
+#: `update_running` turns up in the table above, as a read nobody
+#: listed.
+HOST_BUSY_READS = {
+    ("update_engine.py", "UpdateEngine.sweep_queue"):
+        (1, "no sweep while every host with a queued entry is held"),
+    ("telegram_bot.py", "TelegramBot._cmd_lifecycle"):
+        (1, "/start|stop|restart hand it to lifecycle (the plan before "
+            "a stop's question, and the act)"),
+    ("telegram_bot.py", "TelegramBot._cb_stop_go"):
+        (1, "the confirmed stop hands it to lifecycle.act"),
+    ("telegram_bot.py", "TelegramBot._cb_lifecycle"):
+        (1, "the buttons under /status hand it to lifecycle"),
+    ("discord_bot.py", "DiscordBot._cmd_lifecycle"):
+        (1, "handed to lifecycle.plan before /stop's question"),
+    ("discord_bot.py", "DiscordBot._run_lifecycle"):
+        (1, "handed to lifecycle.act (the command, and the press)"),
+    ("web_ui.py", "create_handler.WebHandler.do_POST"):
+        (1, "the page's start/stop/restart ask it for the host the form "
+            "names"),
+}
 
 #: (file, qualname, callee) → count. Who feeds the container queue and
 #: who works it off. Since Q13 the engine's one drainer does the work;
@@ -734,7 +750,8 @@ BUSY_MESSAGES = {
     ("selfupdate.py", "run_queued", "selfupdate_queue_cancelled"):
         (1, "queue: a crashed batch cancels the queued self-update"),
     ("lifecycle.py", "_guard", "lifecycle_busy"):
-        (1, "pre-gate: start/stop/restart refused while update_running"),
+        (1, "pre-gate: start/stop/restart refused while the target's "
+            "host is held (`host_busy`, handed in by the six doors)"),
 }
 
 #: Which string constants count as busy or queue sentences. Wider than
@@ -919,6 +936,7 @@ def enumerate_sites(app=None):
     queue = collections.Counter()
     helpers = collections.Counter()
     busy = collections.Counter()
+    host_reads = collections.Counter()
     helper_callees = set(_helper_callees())
     for rel, src in _sources(app):
         tree = ast.parse(src)
@@ -978,16 +996,19 @@ def enumerate_sites(app=None):
                         isinstance(n, ast.Constant)
                         and n.value == "update_running"):
                     running[(rel, qual)] += 1
+                if isinstance(n, ast.Attribute) and n.attr == "host_busy" \
+                        and isinstance(n.ctx, ast.Load):
+                    host_reads[(rel, qual)] += 1
                 if id(n) not in docstrings:
                     key = _busy_sites(n)
                     if key is not None:
                         busy[(rel, qual, key)] += 1
     ops = {k: sorted(v) for k, v in ops.items()}
-    return ops, mentions, running, queue, busy, helpers
+    return ops, mentions, running, queue, busy, helpers, host_reads
 
 
 def enumeration_checks(found):
-    ops, mentions, running, queue, busy, helpers = found
+    ops, mentions, running, queue, busy, helpers, host_reads = found
     out = []
 
     want_ops = {k: v[1] for k, v in LOCK_OPS.items()}
@@ -1014,6 +1035,33 @@ def enumeration_checks(found):
                 in UPDATE_RUNNING_READS
                 and ("update_engine.py", "UpdateEngine.update_running")
                 in ops, "the reader moved"))
+
+    want_hb = {k: v[0] for k, v in HOST_BUSY_READS.items()}
+    for k in sorted(set(host_reads) | set(want_hb)):
+        out.append((f"names host_busy: {k[0]}:{k[1]} ×{host_reads.get(k, 0)}",
+                    host_reads.get(k, 0) == want_hb.get(k, 0),
+                    f"expected ×{want_hb.get(k, 0)}"))
+    # The six lifecycle doors hand it on uncalled, so the counting is
+    # shown on a snippet: handed on, called, and a mention in a string
+    # or a comment, which is neither.
+    tmp = tempfile.mkdtemp(prefix="host-busy-")
+    try:
+        with open(os.path.join(tmp, "door.py"), "w", encoding="utf-8") as f:
+            f.write("def hands_on(self, act):\n"
+                    "    return act(busy=self.engine.host_busy)\n"
+                    "def asks(bot, h):\n"
+                    "    return (lambda _x: bot.engine.host_busy(h))(None)\n"
+                    "def says(bot):\n"
+                    "    # bot.engine.host_busy\n"
+                    "    return 'host_busy'\n")
+        hb = enumerate_sites(tmp)[6]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    out.append(("host_busy handed on uncalled is counted, a call inside a "
+                "lambda too, a string or a comment is not",
+                dict(hb) == {("door.py", "hands_on"): 1,
+                             ("door.py", "asks"): 1},
+                f"found {dict(hb)}"))
 
     for k in sorted(set(queue) | set(QUEUE_CALLS)):
         out.append((f"queue call {k[0]}:{k[1]} → {k[2]} ×{queue.get(k, 0)}",
@@ -1604,10 +1652,11 @@ def drive_checks():
 # ═══════════════════════════════════════════════════════════════════════
 def snapshot():
     found = enumerate_sites()
-    ops, mentions, running, queue, busy, helpers = found
+    ops, mentions, running, queue, busy, helpers, host_reads = found
     print("# lock ops");  pprint.pprint(ops, width=100)
     print("# mentions");  pprint.pprint(sorted(mentions), width=100)
     print("# update_running"); pprint.pprint(dict(running), width=100)
+    print("# host_busy"); pprint.pprint(dict(host_reads), width=100)
     print("# queue");     pprint.pprint(dict(queue), width=100)
     print("# lock helpers"); pprint.pprint(dict(helpers), width=100)
     print("# busy");      pprint.pprint(dict(busy), width=100)

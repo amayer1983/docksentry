@@ -4436,7 +4436,7 @@ class TelegramBot:
             backend_for=self._backend_for,
             checker_for=lambda h: self._checker_for(h, checker),
             store_for=self._store_for, partial=rec["arg"],
-            update_running=self.update_running),
+            busy=self.engine.host_busy),
             # A button under /status names its container, local only by
             # construction: the "add @host" advice is for typed commands.
             hint="" if rec.get("button") else self._host_hint(rec["raw"]))
@@ -4714,7 +4714,7 @@ class TelegramBot:
         core = dict(backend_for=self._backend_for,
                     checker_for=lambda h: self._checker_for(h, checker),
                     store_for=self._store_for,
-                    update_running=self.update_running)
+                    busy=self.engine.host_busy)
         if action == "stop":
             # A stop asks first, exactly as the typed /stop does (B6):
             # the refusals run before the question, and the press of the
@@ -5172,7 +5172,7 @@ class TelegramBot:
         core = dict(backend_for=self._backend_for,
                     checker_for=lambda h: self._checker_for(h, checker),
                     store_for=self._store_for,
-                    update_running=self.update_running)
+                    busy=self.engine.host_busy)
         if action != "stop":
             self._emit(lifecycle.act(action, targets, partial=arg,
                                      **core), hint=hint)

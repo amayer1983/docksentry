@@ -348,6 +348,12 @@ class Row:
             # the release kicks the engine's drainer (Q13), which runs
             # what Discord queued (Q15).
             self.engine.release_update()
+        elif kind == "hold":
+            # A claim on that host alone, as an update of one of its
+            # containers holds it; `lock` is every host.
+            m.hold_host(self.engine, args[0])
+        elif kind == "let_go":
+            m.let_host_go(self.engine, args[0])
         elif kind == "enqueue":
             self.engine.enqueue_updates(list(args))
         elif kind == "fill":
@@ -936,10 +942,57 @@ DISK = [
 ]
 
 
+#: An update on one host only (`hold`), and a stop, start or restart on
+#: that host or on another. The whole lock is in the `lock:` rows and in
+#: "stop: lock taken before the press".
+PER_HOST = [
+    ("per host: nas held, /stop container:web, press", [
+        ("hold", "nas"), _c("stop", ("container", "web")), ("press", "stop"),
+        ("let_go", "nas")]),
+    ("per host: nas held, /stop container:web host:nas", [
+        ("hold", "nas"), _c("stop", ("container", "web"), ("host", "nas")),
+        ("let_go", "nas")]),
+    ("per host: local held, /stop container:web", [
+        ("hold", "local"), _c("stop", ("container", "web")),
+        ("let_go", "local")]),
+    ("per host: local held, /stop container:web host:nas, press", [
+        ("hold", "local"), _c("stop", ("container", "web"), ("host", "nas")),
+        ("press", "stop"), ("let_go", "local")]),
+    ("per host: /stop container:web host:nas, nas held before the press", [
+        _c("stop", ("container", "web"), ("host", "nas")), ("hold", "nas"),
+        ("press", "stop"), ("let_go", "nas")]),
+    ("per host: /stop container:web, nas held before the press", [
+        _c("stop", ("container", "web")), ("hold", "nas"), ("press", "stop"),
+        ("let_go", "nas")]),
+    ("per host: nas held, /restart container:web", [
+        ("hold", "nas"), _c("restart", ("container", "web")),
+        ("let_go", "nas")]),
+    ("per host: nas held, /restart container:web host:nas", [
+        ("hold", "nas"), _c("restart", ("container", "web"), ("host", "nas")),
+        ("let_go", "nas")]),
+    ("per host: local held, /restart container:web", [
+        ("hold", "local"), _c("restart", ("container", "web")),
+        ("let_go", "local")]),
+    ("per host: local held, /restart container:web host:nas", [
+        ("hold", "local"),
+        _c("restart", ("container", "web"), ("host", "nas")),
+        ("let_go", "local")]),
+    ("per host: nas held, /restart container:web host:all", [
+        ("hold", "nas"), _c("restart", ("container", "web"), ("host", "all")),
+        ("let_go", "nas")]),
+    ("per host: nas held, /start container:web", [
+        ("hold", "nas"), _c("start", ("container", "web")),
+        ("let_go", "nas")]),
+    ("per host: local held, /start container:web", [
+        ("hold", "local"), _c("start", ("container", "web")),
+        ("let_go", "local")]),
+]
+
+
 def all_scenarios():
     seen, out = set(), []
     for name, steps in (_command_rows() + EXTRA + SCENARIOS + AUTOCOMPLETE
-                        + DISK):
+                        + DISK + PER_HOST):
         if name in seen:
             raise ValueError(f"duplicate row name {name!r}")
         seen.add(name)
@@ -1667,6 +1720,16 @@ BRANCH_NOTES = {
                  "`_clip` cuts. Before, measured on 5e88f9d: the answer "
                  "was 'Something went wrong: [Errno 28] No space left on "
                  "device' though the container had been updated.",
+    "per host": "one host held from outside (`hold`), as an update of one "
+                "of its containers holds it. `_cmd_lifecycle` (the plan "
+                "before the question) and `_run_lifecycle` (the command, "
+                "and the press) hand `lifecycle` the engine's `host_busy`, "
+                "and its guard asks it for the host of each target: "
+                "refused (`lifecycle_busy`) on the host that updates, run "
+                "on every other. Before, both passed "
+                "`engine.update_running`, true while any host is held: "
+                "the rows with `nas` held and a target on local were "
+                "refused.",
 }
 
 
@@ -1677,6 +1740,8 @@ def _family(name):
         return "autocomplete"
     if name.startswith("full disk"):
         return "full disk"
+    if name.startswith("per host"):
+        return "per host"
     if ":" in name:
         return name.split(":")[0].split(" ")[0]
     return name
@@ -1684,6 +1749,96 @@ def _family(name):
 
 def _expected_for(setup, name):
     return EXPECTED.get((setup, name))
+
+
+def per_host_checks(recs):
+    """On top of the table, written by hand before the change: an update
+    on one host refuses a stop, start or restart there and nowhere else.
+    What the daemons were asked and whether the busy sentence was said,
+    step by step; the whole lock still refuses every host."""
+    def busy(verb):
+        return m._en("lifecycle_busy", action=verb)
+
+    def did(st, host, verb):
+        return re.search(rf"(?<![\w-]){verb}(?![\w-])",
+                         str(st.get("hosts", {}).get(host, ""))) is not None
+
+    def anywhere(st, verb):
+        return any(did(st, h, verb) for h in st.get("hosts", {}))
+
+    def said(st, verb):
+        return any(busy(verb) in ln for ln in st.get("out", []))
+
+    def acts(setup, name):
+        rec = recs.get((setup, "per host: " + name)
+                       if not name.startswith(("lock:", "stop:"))
+                       else (setup, name))
+        if rec is None:
+            return None, None
+        return rec, [st for st in rec["steps"]
+                     if st["do"].split()[0] in ("cmd", "press")]
+
+    # (row, verb, the host it must reach, setups)
+    goes = (
+        ("nas held, /stop container:web, press", "stop", "local", SETUPS),
+        ("/stop container:web, nas held before the press", "stop", "local",
+         SETUPS),
+        ("local held, /stop container:web host:nas, press", "stop", "nas",
+         ("multi",)),
+        ("nas held, /restart container:web", "restart", "local", SETUPS),
+        ("local held, /restart container:web host:nas", "restart", "nas",
+         ("multi",)),
+        ("nas held, /start container:web", "start", "local", SETUPS),
+    )
+    for name, verb, on, setups in goes:
+        for setup in setups:
+            rec, a = acts(setup, name)
+            if rec is None:
+                yield f"[{setup}] per host {name}: the row ran", False
+                continue
+            last = a[-1]
+            yield (f"[{setup}] per host {name}: {verb} reaches {on}, "
+                   f"nobody is told 'busy'",
+                   did(last, on, verb)
+                   and not any(did(last, h, verb)
+                               for h in last.get("hosts", {}) if h != on)
+                   and not any(said(st, verb) for st in a)
+                   and not any(anywhere(st, verb) for st in a[:-1])
+                   and "locked" not in rec["state"]
+                   and not any(st.get("raised") for st in rec["steps"]))
+    # (row, verb, setups): refused, and no daemon is asked to do it
+    refused = (
+        ("nas held, /stop container:web host:nas", "stop", ("multi",)),
+        ("local held, /stop container:web", "stop", SETUPS),
+        ("/stop container:web host:nas, nas held before the press", "stop",
+         ("multi",)),
+        ("nas held, /restart container:web host:nas", "restart", ("multi",)),
+        ("local held, /restart container:web", "restart", SETUPS),
+        ("local held, /start container:web", "start", SETUPS),
+        ("lock: /stop container:web", "stop", SETUPS),
+        ("lock: /restart container:web", "restart", SETUPS),
+        ("stop: lock taken before the press", "stop", SETUPS),
+    )
+    for name, verb, setups in refused:
+        for setup in setups:
+            rec, a = acts(setup, name)
+            if rec is None:
+                yield f"[{setup}] per host {name}: the row ran", False
+                continue
+            yield (f"[{setup}] per host {name}: refused with the busy "
+                   f"sentence, no {verb} sent",
+                   said(a[-1], verb)
+                   and not any(anywhere(st, verb) for st in a)
+                   and not any(st.get("raised") for st in rec["steps"]))
+    rec, a = acts("multi", "nas held, /restart container:web host:all")
+    if rec is None:
+        yield "[multi] per host /restart host:all: the row ran", False
+    else:
+        st = a[-1]
+        yield ("[multi] per host nas held, /restart container:web host:all: "
+               "restarted on local and flaky, refused on nas",
+               did(st, "local", "restart") and did(st, "flaky", "restart")
+               and not did(st, "nas", "restart") and said(st, "restart"))
 
 
 #: The data directory with no room left, written by hand before the
@@ -1907,6 +2062,9 @@ def check():
     for label, ok in disk_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
+    for label, ok in per_host_checks(recs):
+        print(f"  {'PASS' if ok else 'FAIL'}  {label}")
+        failed += not ok
     for label, ok in d14_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
@@ -1988,6 +2146,9 @@ def main():
 # ── the host column of the 54 stop, restart and lock rows after the
 # ── question whose network Docksentry runs in (one more inspect
 # ── before a stop or restart; only `hosts` changed),
+# ── the 26 `per host` rows (one host held, a stop, start or restart
+# ── on it or on another) after the lifecycle look became one per
+# ── host; no older row changed, against per_host_checks,
 # ── reviewed ──
 EXPECTED = {
     # ── /status ─────────────────────────────────────────────────────
@@ -10077,6 +10238,372 @@ EXPECTED = {
                            'ENOSPC writing pending_updates.json']}],
      'state': {'pending': ['web@local', 'db@local'],
                'audit': ['{"action": "/updateall", "actor": "u7", "source": "discord"}']}},
+    # ── per host ────────────────────────────────────────────────────
+    # one host held from outside (`hold`), as an update of one of its
+    # containers holds it. `_cmd_lifecycle` (the plan before the question)
+    # and `_run_lifecycle` (the command, and the press) hand `lifecycle` the
+    # engine's `host_busy`, and its guard asks it for the host of each
+    # target: refused (`lifecycle_busy`) on the host that updates, run on
+    # every other. Before, both passed `engine.update_running`, true while
+    # any host is held: the rows with `nas` held and a target on local were
+    # refused.
+    ('multi', 'per host: nas held, /stop container:web, press'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /stop container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⚠ Stop `web`? It stays down until something starts it '
+                        'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'}},
+               {'do': 'press stop',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit itok1> ⏳ Confirmed — working on it…  []',
+                        '<edit> 🟥 `web` stopped.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('one', 'per host: nas held, /stop container:web, press'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /stop container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⚠ Stop `web`? It stays down until something starts it '
+                        'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'}},
+               {'do': 'press stop',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit itok1> ⏳ Confirmed — working on it…  []',
+                        '<edit> 🟥 `web` stopped.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('multi', 'per host: nas held, /stop container:web host:nas'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /stop container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        "<edit> ⏳ Updates in progress — stop refused so it can't interfere "
+                        'with a running update. Try again once they finish. @nas  []'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('one', 'per host: nas held, /stop container:web host:nas'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /stop container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⚠ Stop `web`? It stays down until something starts it '
+                        'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'confirmations': ['stop'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('multi', 'per host: local held, /stop container:web'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /stop container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        "<edit> ⏳ Updates in progress — stop refused so it can't interfere "
+                        'with a running update. Try again once they finish.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('one', 'per host: local held, /stop container:web'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /stop container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        "<edit> ⏳ Updates in progress — stop refused so it can't interfere "
+                        'with a running update. Try again once they finish.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('multi', 'per host: local held, /stop container:web host:nas, press'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /stop container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⚠ Stop `web`? It stays down until something starts it '
+                        'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10'}},
+               {'do': 'press stop',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit itok1> ⏳ Confirmed — working on it…  []',
+                        '<edit> 🟥 `web` stopped. @nas  []'],
+                'hosts': {'nas': 'ps -a --format, inspect --format t=5, inspect --format '
+                                 't=10, inspect --format t=5, stop -t t=90, inspect '
+                                 '--format t=5'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('one', 'per host: local held, /stop container:web host:nas, press'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /stop container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        "<edit> ⏳ Updates in progress — stop refused so it can't interfere "
+                        'with a running update. Try again once they finish.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'press stop',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> That confirmation has expired or was already used — run '
+                        'the command again if you still want it.  []']},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('multi', 'per host: /stop container:web host:nas, nas held before the press'): {'steps': [{'do': "cmd /stop container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⚠ Stop `web`? It stays down until something starts it '
+                        'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10'}},
+               {'do': 'hold nas'},
+               {'do': 'press stop',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit itok1> ⏳ Confirmed — working on it…  []',
+                        "<edit> ⏳ Updates in progress — stop refused so it can't interfere "
+                        'with a running update. Try again once they finish. @nas  []'],
+                'hosts': {'nas': 'ps -a --format, inspect --format t=5'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('one', 'per host: /stop container:web host:nas, nas held before the press'): {'steps': [{'do': "cmd /stop container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⚠ Stop `web`? It stays down until something starts it '
+                        'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'}},
+               {'do': 'hold nas'},
+               {'do': 'press stop',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit itok1> ⏳ Confirmed — working on it…  []',
+                        '<edit> 🟥 `web` stopped.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('multi', 'per host: /stop container:web, nas held before the press'): {'steps': [{'do': "cmd /stop container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⚠ Stop `web`? It stays down until something starts it '
+                        'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'}},
+               {'do': 'hold nas'},
+               {'do': 'press stop',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit itok1> ⏳ Confirmed — working on it…  []',
+                        '<edit> 🟥 `web` stopped.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('one', 'per host: /stop container:web, nas held before the press'): {'steps': [{'do': "cmd /stop container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ⚠ Stop `web`? It stays down until something starts it '
+                        'again.  [Stop web→ds:stop:<tok1> | Cancel→ds:cancel:<tok1>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'}},
+               {'do': 'hold nas'},
+               {'do': 'press stop',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit itok1> ⏳ Confirmed — working on it…  []',
+                        '<edit> 🟥 `web` stopped.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/stop", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('multi', 'per host: nas held, /restart container:web'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /restart container:'web'",
+                'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, restart -t t=120'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('one', 'per host: nas held, /restart container:web'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /restart container:'web'",
+                'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, restart -t t=120'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('multi', 'per host: nas held, /restart container:web host:nas'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /restart container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        "<edit> ⏳ Updates in progress — restart refused so it can't "
+                        'interfere with a running update. Try again once they finish. '
+                        '@nas  []'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('one', 'per host: nas held, /restart container:web host:nas'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /restart container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, restart -t t=120'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('multi', 'per host: local held, /restart container:web'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /restart container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        "<edit> ⏳ Updates in progress — restart refused so it can't "
+                        'interfere with a running update. Try again once they finish.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('one', 'per host: local held, /restart container:web'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /restart container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        "<edit> ⏳ Updates in progress — restart refused so it can't "
+                        'interfere with a running update. Try again once they finish.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('multi', 'per host: local held, /restart container:web host:nas'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /restart container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted. @nas  []'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                 't=120'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('one', 'per host: local held, /restart container:web host:nas'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /restart container:'web' host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        "<edit> ⏳ Updates in progress — restart refused so it can't "
+                        'interfere with a running update. Try again once they finish.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "nas"}, "source": "discord"}']}},
+    ('multi', 'per host: nas held, /restart container:web host:all'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /restart container:'web' host:'all'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> 🔁 `web` restarted.\n'
+                        "⏳ Updates in progress — restart refused so it can't interfere "
+                        'with a running update. Try again once they finish. @nas\n'
+                        '🔁 `web` restarted. @flaky  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, restart -t t=120, inspect --format '
+                                   '--type t=5, ps -q --no-trunc t=10, inspect --format '
+                                   't=20, inspect --format --type t=5, ps -q --no-trunc '
+                                   't=10, inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2',
+                          'dead': 'ps -a --format',
+                          'refused': 'ps -a --format',
+                          'flaky': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                   't=120'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "all"}, "source": "discord"}']}},
+    ('one', 'per host: nas held, /restart container:web host:all'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /restart container:'web' host:'all'",
+                'out': ['<ack deferred ephemeral>', '<edit> 🔁 `web` restarted.  []'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, restart -t t=120'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/restart", "actor": "u7", "detail": {"container": '
+                         '"web", "host": "all"}, "source": "discord"}']}},
+    ('multi', 'per host: nas held, /start container:web'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /start container:'web'",
+                'out': ['<ack deferred ephemeral>', '<edit> ▶️ `web` started.  []'],
+                'hosts': {'local': 'ps -a --format, start t=30'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/start", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('one', 'per host: nas held, /start container:web'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /start container:'web'",
+                'out': ['<ack deferred ephemeral>', '<edit> ▶️ `web` started.  []'],
+                'hosts': {'local': 'ps -a --format, start t=30'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/start", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('multi', 'per host: local held, /start container:web'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /start container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        "<edit> ⏳ Updates in progress — start refused so it can't "
+                        'interfere with a running update. Try again once they finish.  []'],
+                'hosts': {'local': 'ps -a --format'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/start", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
+    ('one', 'per host: local held, /start container:web'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /start container:'web'",
+                'out': ['<ack deferred ephemeral>',
+                        "<edit> ⏳ Updates in progress — start refused so it can't "
+                        'interfere with a running update. Try again once they finish.  []'],
+                'hosts': {'local': 'ps -a --format'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/start", "actor": "u7", "detail": {"container": '
+                         '"web"}, "source": "discord"}']}},
 }
 # ── end of the generated table ──
 

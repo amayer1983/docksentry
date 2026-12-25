@@ -1778,6 +1778,119 @@ def _locked_row(setup, text):
     return record, escapes
 
 
+def hold_host(engine, name):
+    """A claim on host `name` only, taken the way an update of one of its
+    containers takes it (`claim_update(keys=[…])` ends in the same
+    `try_hosts`). `("lock",)` and `_locked_row` hold every host. Raises
+    when the host is not free: a row that could not set its scene must
+    not read as a pass."""
+    if not engine._update_lock.try_hosts([name]):
+        raise RuntimeError(f"host {name!r} is held already")
+
+
+def let_host_go(engine, name):
+    """Give back what `hold_host` took."""
+    engine._update_lock.release_hosts([name])
+
+
+def _held_row(setup, text, host):
+    """`run_row` with a claim on `host` alone for the length of the
+    command: an update runs on that host and on no other."""
+    import hosts as hostslib
+    hostslib.forget_unreachable()
+    EVENTS.clear()
+    del ESCAPES[:]
+    del STARTED[:]
+    del THREAD_ERRORS[:]
+    bot, checker, backends, log, data = build(setup)
+    hold_host(bot.engine, host)
+    try:
+        record = _drive(bot, checker, backends, log, data, text)
+    finally:
+        let_host_go(bot.engine, host)
+    escapes = list(ESCAPES)
+    shutil.rmtree(data, ignore_errors=True)
+    return record, escapes
+
+
+def _en(key, **kw):
+    with open(os.path.join(APP, "lang", "en.json"), encoding="utf-8") as fh:
+        return json.load(fh)[key].format(**kw)
+
+
+def per_host_checks():
+    """An update on one host refuses /stop, /start and /restart on that
+    host and on no other; a claim on everything refuses every host, as
+    before. Written by hand: each row is compared with the same command
+    on a free bot (it must do exactly that) or under the whole lock (it
+    must say exactly that), and the daemon call is looked for on the
+    host it belongs to."""
+    results = []
+
+    def add(label, ok, detail=""):
+        results.append((label, ok, detail))
+
+    def acted(rec, host, verb):
+        return f"{verb} " in rec["hosts"].get(host, "")
+
+    for verb in ("restart", "start", "stop"):
+        # A stop asks first: what goes through here is the question, the
+        # press is the callback matrix's.
+        through = "asks" if verb == "stop" else f"{verb}s it"
+        busy = _en("lifecycle_busy", action=verb)
+        for held, text, on, free_wanted in (
+                ("nas", f"/{verb} web", "local", True),
+                ("nas", f"/{verb} web @nas", "nas", False),
+                ("local", f"/{verb} web", "local", False),
+                ("local", f"/{verb} web @nas", "nas", True)):
+            rec, esc = _held_row("multi", text, held)
+            free = run_row("multi", text)[0]
+            locked = _locked_row("multi", text)[0]
+            said_busy = any(busy in ln for ln in rec["out"])
+            if free_wanted:
+                add(f"per host [multi] {text!r} while only `{held}` "
+                    f"updates {through}, as with no update at all",
+                    rec == free and not said_busy and not esc
+                    and rec["raised"] is None
+                    and (verb == "stop" or acted(rec, on, verb)),
+                    f"got {rec!r}, free {free!r}, escapes {esc!r}")
+            else:
+                add(f"per host [multi] {text!r} while `{held}` updates is "
+                    f"refused, as under the whole lock",
+                    rec == locked and said_busy and free != locked
+                    and not acted(rec, on, verb) and not esc,
+                    f"got {rec!r}, locked {locked!r}, escapes {esc!r}")
+
+    # One command over every host: the held host is refused in its own
+    # line, the others are restarted.
+    busy = _en("lifecycle_busy", action="restart")
+    done = _en("lifecycle_restarted", name="web")
+    rec, esc = _held_row("multi", "/restart web @all", "nas")
+    add("per host [multi] '/restart web @all' while `nas` updates "
+        "restarts web on local and flaky and refuses it on nas",
+        rec["out"] == [done, busy + " @nas", done + " @flaky"]
+        and acted(rec, "local", "restart") and acted(rec, "flaky", "restart")
+        and not acted(rec, "nas", "restart") and not esc,
+        f"got {rec!r}, escapes {esc!r}")
+    rec, esc = _locked_row("multi", "/restart web @all")
+    add("per host [multi] '/restart web @all' under the whole lock (the "
+        "scheduled pass, a self-update) is refused on every host",
+        rec["out"] == [busy, busy + " @nas", busy + " @flaky"]
+        and not any(acted(rec, h, "restart") for h in rec["hosts"])
+        and not esc,
+        f"got {rec!r}, escapes {esc!r}")
+
+    # One host: its own update refuses, as it always did.
+    for setup in ("none", "one"):
+        rec, esc = _held_row(setup, "/restart web", "local")
+        add(f"per host [{setup}] '/restart web' while the one host updates "
+            f"is refused",
+            any(busy in ln for ln in rec["out"])
+            and not acted(rec, "local", "restart") and not esc,
+            f"got {rec!r}, escapes {esc!r}")
+    return results
+
+
 #: D12, by hand before the change: which comes first while an update
 #: runs, "busy" or "unknown host". The checks and the dry run look at the
 #: lock before they look at the host; /update resolves the host first and
@@ -2036,7 +2149,7 @@ def check():
         failed += not ok
     for label, ok, detail in (w3_checks() + w4_checks() + w7_checks()
                               + q6_checks() + d9_checks() + d12_checks()
-                              + c1_checks()):
+                              + c1_checks() + per_host_checks()):
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         if not ok:
             print(f"      → {detail}")

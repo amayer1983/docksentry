@@ -211,6 +211,9 @@ class FakeEngine:
     # starts nothing.
     kick_drain = UpdateEngine.kick_drain
     update_claimed = UpdateEngine.update_claimed
+    # What the lifecycle buttons ask, per host: the real question on
+    # this real lock.
+    host_busy = UpdateEngine.host_busy
 
     def _process_update_batch(self, updates, checker, *, auto, held=None,
                               snapshot_fails_entry=False,

@@ -191,6 +191,9 @@ class FakeEngine:
     # A cleanup met by an update waits in the engine's queue (C1).
     queue_cleanup = UpdateEngine.queue_cleanup
     kick_cleanup = UpdateEngine.kick_cleanup
+    # What /stop, /start and /restart ask, per host: the real question
+    # on this real lock (a plain lock is every host).
+    host_busy = UpdateEngine.host_busy
     # The engine's queue, for real (Q15): a busy /update and a confirmed
     # /updateall put their containers on it through claim_or_queue_many.
     claim_or_queue_many = UpdateEngine.claim_or_queue_many
@@ -1199,16 +1202,20 @@ checks["/restart on an unknown host errors"] = "Unknown host" in out
 checks["…and touches no container"] = not any(
     c[0] == "restart" for c in lbackend.calls)
 
-# no lifecycle action while an update runs
+# no lifecycle action while an update runs: the lock is what says so
+# (`host_busy`, asked for the target's host), not a flag
 lbackend.calls.clear()
-engine.update_running = True
+engine._update_lock.acquire()
 out = call("restart", container="web")
 checks["/restart is refused while an update runs"] = "refused" in out
 checks["…and issues no command"] = not any(c[0] == "restart"
                                            for c in lbackend.calls)
 out = call("start", container="web")
 checks["/start is refused too"] = "refused" in out
-engine.update_running = False
+engine._update_lock.release()
+out = call("start", container="web")
+checks["…and goes through once the lock is free"] = (
+    "refused" not in out and any(c[0] == "start" for c in lbackend.calls))
 
 # never stop or restart Docksentry itself
 LOCAL_CHECKER.self_named = "web"

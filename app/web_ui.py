@@ -3751,6 +3751,12 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     # compares full container IDs through the host's own
                     # backend, so a same-named container elsewhere has a
                     # different ID and is not mistaken for us.
+                    #
+                    # "Is an update running" is asked for the host the
+                    # form names (`_h`), so an update on one host no
+                    # longer refuses the buttons of every other. The
+                    # `None` handed to `act` only stands for "the one
+                    # target"; it is not the local host here.
                     import lifecycle
                     try:
                         outcome = lifecycle.act(
@@ -3759,7 +3765,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                             checker_for=lambda _x: _ck,
                             store_for=lambda _x: _st,
                             partial=name,
-                            update_running=bot.update_running)
+                            busy=lambda _x: bot.engine.host_busy(_h))
                         _said = [_r for _r in ((outcome.fatal,)
                                                if outcome.fatal
                                                else outcome.replies)]

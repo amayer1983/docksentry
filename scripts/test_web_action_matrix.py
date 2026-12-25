@@ -356,6 +356,12 @@ class Row:
             # The holder lets go through the door, as every flow does:
             # the release kicks the engine's drainer (Q13).
             self.engine.release_update()
+        elif kind == "hold":
+            # A claim on that host alone, as an update of one of its
+            # containers holds it; `lock` is every host.
+            m.hold_host(self.engine, args[0])
+        elif kind == "let_go":
+            m.let_host_go(self.engine, args[0])
         elif kind == "enqueue":
             self.engine.enqueue_updates(list(args))
         elif kind == "fill":
@@ -1198,7 +1204,25 @@ def _rows():
     add("full disk: major confirm web, confirmed again",
         ("major", "local", "web"), ("full", "major"), _confirm, _confirm,
         ("free",), _confirm)
+    # ── an update on one host only ──
+    # `hold` takes that host alone; the whole lock is "lifecycle: stop
+    # web, lock held" above and the restart row here.
+    for held, n, a in PER_HOST:
+        add(f"per host: {held} held, {a} {n}", ("hold", held),
+            P("/api/lifecycle", ("name", n), ("action", a)),
+            ("let_go", held))
+    add("per host: lock held, restart nas/web", ("lock",),
+        P("/api/lifecycle", ("name", "nas/web"), ("action", "restart")),
+        ("unlock",))
     return rows
+
+
+#: (host held, the form's name, action)
+PER_HOST = (("nas", "web", "stop"), ("nas", "nas/web", "stop"),
+            ("local", "web", "stop"), ("local", "nas/web", "stop"),
+            ("nas", "web", "restart"), ("nas", "nas/web", "restart"),
+            ("local", "web", "restart"), ("local", "nas/web", "restart"),
+            ("nas", "web", "start"), ("local", "web", "start"))
 
 
 def all_scenarios():
@@ -1349,6 +1373,15 @@ BRANCH_NOTES = {
     "lifecycle": ":2784 → lifecycle.act with the target's backend, checker "
                  "and store; the outcome is printed (bot.t), the browser "
                  "goes back to the Referer path.",
+    "per host": "one host held from outside (`hold`), as an update of one "
+                "of its containers holds it. The lifecycle branch of "
+                "`do_POST` hands `lifecycle.act` the engine's `host_busy` "
+                "for the host its form names, so a start, stop or restart "
+                "is refused (?update=refused, `lifecycle_busy` in the log) "
+                "on the host that updates and runs on every other. "
+                "Before, it passed `bot.update_running`, true while any "
+                "host is held: the rows with `nas` held and a container "
+                "on local were refused.",
     "cleanup": ":2825 → `_api_cleanup` (:7384): `bot.cleanup_guarded` "
                "(telegram_bot.py:2776) with the local checker; Telegram "
                "only when enabled, the plugins under cleanup_manual_prefix. "
@@ -1419,6 +1452,8 @@ BRANCH_NOTES = {
 def _family(name):
     if name.startswith("full disk"):
         return "full disk"
+    if name.startswith("per host"):
+        return "per host"
     if name.startswith(("GET ", "POST ")):
         return " ".join(name.split()[:2]).rstrip(":")
     return re.split(r"[:, ]", name)[0]
@@ -1426,6 +1461,56 @@ def _family(name):
 
 def _expected_for(setup, name):
     return EXPECTED.get((setup, name))
+
+
+def per_host_checks():
+    """Written by hand before the change: an update on one host refuses
+    the page's start, stop and restart there and nowhere else. What the
+    browser is sent back to, what the daemons were asked, and whether
+    the busy sentence went to the log."""
+    steps_of = dict(all_scenarios())
+    results = []
+
+    def host_of(n):
+        return n.split("/")[0] if "/" in n else "local"
+
+    def did(st, host, verb):
+        return re.search(rf"(?<![\w-]){verb}(?![\w-])",
+                         str(st.get("hosts", {}).get(host, ""))) is not None
+
+    rows = [(f"per host: {held} held, {a} {n}", held, n, a, held == host_of(n))
+            for held, n, a in PER_HOST]
+    rows += [("per host: lock held, restart nas/web", "every host",
+              "nas/web", "restart", True),
+             ("lifecycle: stop web, lock held", "every host", "web", "stop",
+              True)]
+    for name, held, n, a, refused in rows:
+        on = host_of(n)
+        for setup in SETUPS:
+            if on != "local" and setup != "multi":
+                continue                # no such host there
+            rec, esc = run_scenario(setup, steps_of[name])
+            st = [x for x in rec["steps"] if x["do"].startswith("POST")][0]
+            busy = m._en("lifecycle_busy", action=a) in " ".join(
+                st.get("out", []))
+            sent = any(did(st, h, a) for h in st.get("hosts", {}))
+            clean = (not esc and "locked" not in rec["state"]
+                     and not any(x.get("raised") for x in rec["steps"]))
+            if refused:
+                results.append((
+                    f"per host [{setup}] {a} {n} while {held} updates: "
+                    f"refused, no {a} sent",
+                    clean and busy and not sent
+                    and "update=refused" in st.get("http", "")))
+            else:
+                results.append((
+                    f"per host [{setup}] {a} {n} while only {held} "
+                    f"updates: the {a} reaches {on}",
+                    clean and not busy and did(st, on, a)
+                    and not any(did(st, h, a) for h in st.get("hosts", {})
+                                if h != on)
+                    and "update=refused" not in st.get("http", "")))
+    return results
 
 
 #: The data directory with no room left, written by hand before the
@@ -1593,7 +1678,7 @@ def check():
                 if got.get(k) != exp.get(k):
                     print(f"      →   {k}: expected {exp.get(k)!r}")
                     print(f"      →   {k}: got      {got.get(k)!r}")
-    for label, ok in disk_checks():
+    for label, ok in disk_checks() + per_host_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
     ok = ANSWERS[0] > 0 and not BARE
@@ -1678,6 +1763,9 @@ def main():
 # ── the host column of the 13 lifecycle rows, after the question ────
 # ── whose network Docksentry runs in (one more inspect before a ─────
 # ── stop or restart; only `hosts` changed) ──────────────────────────
+# ── the 33 `per host` rows (one host held, a start, stop or restart ─
+# ── on it or on another) after the lifecycle look became one per ──
+# ── host; no older row changed, against per_host_checks ───────────
 EXPECTED = {
     # ── gate ────────────────────────────────────────────────────────
     # do_POST :2257 — /login first, then `_check_auth` (:938, Basic or
@@ -9168,6 +9256,426 @@ EXPECTED = {
                          '{"action": "confirm", "name": "web"}, "source": "web", "target": '
                          '"web"}'],
                'files': {'major_confirmations.json': '{}'},
+               'backups': 1}},
+    # ── per host ────────────────────────────────────────────────────
+    # one host held from outside (`hold`), as an update of one of its
+    # containers holds it. The lifecycle branch of `do_POST` hands
+    # `lifecycle.act` the engine's `host_busy` for the host its form names,
+    # so a start, stop or restart is refused (?update=refused,
+    # `lifecycle_busy` in the log) on the host that updates and runs on
+    # every other. Before, it passed `bot.update_running`, true while any
+    # host is held: the rows with `nas` held and a container on local were
+    # refused.
+    ('multi', 'per host: nas held, stop web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=web&action=stop',
+                'http': '303 | Location: /',
+                'out': ['<log>   Stop web: effective_stop=60s, subprocess=90s',
+                        '<log> Lifecycle stop web: 🟥 `web` stopped.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, stop -t t=90, inspect --format t=5'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('one', 'per host: nas held, stop web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=web&action=stop',
+                'http': '303 | Location: /',
+                'out': ['<log>   Stop web: effective_stop=60s, subprocess=90s',
+                        '<log> Lifecycle stop web: 🟥 `web` stopped.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, stop -t t=90, inspect --format t=5'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('headless', 'per host: nas held, stop web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=web&action=stop',
+                'http': '303 | Location: /',
+                'out': ['<log>   Stop web: effective_stop=60s, subprocess=90s',
+                        '<log> Lifecycle stop web: 🟥 `web` stopped.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10, inspect '
+                                   '--format t=5, stop -t t=90, inspect --format t=5'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('multi', 'per host: nas held, stop nas/web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=stop',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle stop web: ⏳ Updates in progress — stop refused so '
+                        "it can't interfere with a running update. Try again once they "
+                        'finish.'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('one', 'per host: nas held, stop nas/web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=stop',
+                'http': '303 | Location: /'},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('headless', 'per host: nas held, stop nas/web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=stop',
+                'http': '303 | Location: /'},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('multi', 'per host: local held, stop web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=web&action=stop',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle stop web: ⏳ Updates in progress — stop refused so '
+                        "it can't interfere with a running update. Try again once they "
+                        'finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('one', 'per host: local held, stop web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=web&action=stop',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle stop web: ⏳ Updates in progress — stop refused so '
+                        "it can't interfere with a running update. Try again once they "
+                        'finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('headless', 'per host: local held, stop web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=web&action=stop',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle stop web: ⏳ Updates in progress — stop refused so '
+                        "it can't interfere with a running update. Try again once they "
+                        'finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('multi', 'per host: local held, stop nas/web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=stop',
+                'http': '303 | Location: /',
+                'out': ['<log>   Stop web: effective_stop=60s, subprocess=90s',
+                        '<log> Lifecycle stop web: 🟥 `web` stopped.'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10, inspect --format t=5, stop -t t=90, '
+                                 'inspect --format t=5'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('one', 'per host: local held, stop nas/web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=stop',
+                'http': '303 | Location: /'},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('headless', 'per host: local held, stop nas/web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=stop',
+                'http': '303 | Location: /'},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "stop", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('multi', 'per host: nas held, restart web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=web&action=restart',
+                'http': '303 | Location: /',
+                'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, restart -t t=120'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('one', 'per host: nas held, restart web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=web&action=restart',
+                'http': '303 | Location: /',
+                'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, restart -t t=120'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('headless', 'per host: nas held, restart web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=web&action=restart',
+                'http': '303 | Location: /',
+                'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, restart -t t=120'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('multi', 'per host: nas held, restart nas/web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=restart',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle restart web: ⏳ Updates in progress — restart '
+                        "refused so it can't interfere with a running update. Try again "
+                        'once they finish.'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('one', 'per host: nas held, restart nas/web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=restart',
+                'http': '303 | Location: /'},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('headless', 'per host: nas held, restart nas/web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=restart',
+                'http': '303 | Location: /'},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('multi', 'per host: local held, restart web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=web&action=restart',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle restart web: ⏳ Updates in progress — restart '
+                        "refused so it can't interfere with a running update. Try again "
+                        'once they finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('one', 'per host: local held, restart web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=web&action=restart',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle restart web: ⏳ Updates in progress — restart '
+                        "refused so it can't interfere with a running update. Try again "
+                        'once they finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('headless', 'per host: local held, restart web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=web&action=restart',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle restart web: ⏳ Updates in progress — restart '
+                        "refused so it can't interfere with a running update. Try again "
+                        'once they finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('multi', 'per host: local held, restart nas/web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=restart',
+                'http': '303 | Location: /',
+                'out': ['<log> Lifecycle restart web: 🔁 `web` restarted.'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, restart -t '
+                                 't=120'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('one', 'per host: local held, restart nas/web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=restart',
+                'http': '303 | Location: /'},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('headless', 'per host: local held, restart nas/web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=restart',
+                'http': '303 | Location: /'},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('multi', 'per host: nas held, start web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=web&action=start',
+                'http': '303 | Location: /',
+                'out': ['<log> Lifecycle start web: ▶️ `web` started.'],
+                'hosts': {'local': 'ps -a --format, start t=30'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "start", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('one', 'per host: nas held, start web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=web&action=start',
+                'http': '303 | Location: /',
+                'out': ['<log> Lifecycle start web: ▶️ `web` started.'],
+                'hosts': {'local': 'ps -a --format, start t=30'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "start", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('headless', 'per host: nas held, start web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/lifecycle name=web&action=start',
+                'http': '303 | Location: /',
+                'out': ['<log> Lifecycle start web: ▶️ `web` started.'],
+                'hosts': {'local': 'ps -a --format, start t=30'}},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "start", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('multi', 'per host: local held, start web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=web&action=start',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle start web: ⏳ Updates in progress — start refused '
+                        "so it can't interfere with a running update. Try again once they "
+                        'finish.'],
+                'hosts': {'local': 'ps -a --format'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "start", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('one', 'per host: local held, start web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=web&action=start',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle start web: ⏳ Updates in progress — start refused '
+                        "so it can't interfere with a running update. Try again once they "
+                        'finish.'],
+                'hosts': {'local': 'ps -a --format'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "start", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('headless', 'per host: local held, start web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/lifecycle name=web&action=start',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle start web: ⏳ Updates in progress — start refused '
+                        "so it can't interfere with a running update. Try again once they "
+                        'finish.'],
+                'hosts': {'local': 'ps -a --format'}},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "start", "name": "web"}, "source": "web", "target": '
+                         '"web"}'],
+               'backups': 1}},
+    ('multi', 'per host: lock held, restart nas/web'): {'steps': [{'do': 'lock'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=restart',
+                'http': '303 | Location: /?update=refused',
+                'out': ['<log> Lifecycle restart web: ⏳ Updates in progress — restart '
+                        "refused so it can't interfere with a running update. Try again "
+                        'once they finish.'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2'}},
+               {'do': 'unlock'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('one', 'per host: lock held, restart nas/web'): {'steps': [{'do': 'lock'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=restart',
+                'http': '303 | Location: /'},
+               {'do': 'unlock'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
+               'backups': 1}},
+    ('headless', 'per host: lock held, restart nas/web'): {'steps': [{'do': 'lock'},
+               {'do': 'POST /api/lifecycle name=nas/web&action=restart',
+                'http': '303 | Location: /'},
+               {'do': 'unlock'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
+                         '{"action": "restart", "name": "nas/web"}, "source": "web", '
+                         '"target": "nas/web"}'],
                'backups': 1}},
 }
 # ── end of the generated table ──

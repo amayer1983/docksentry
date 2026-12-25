@@ -82,8 +82,9 @@ block = srcslice.section(src, 'action in ("start", "stop", "restart")',
                          length=2500, label="web_ui.py: the lifecycle action")
 checks["Start/Stop/Restart goes through lifecycle.act"] = (
     block is not None and "lifecycle.act(" in block)
-checks["…and hands it the update-running flag"] = (
-    block is not None and "update_running=" in block)
+checks["…and hands it the engine's question for the form's host"] = (
+    block is not None and "busy=lambda _x: bot.engine.host_busy(_h)" in block
+    and "update_running" not in block)
 # The two guards the Web UI never had: it only checked "would this stop
 # me?", so the button could stop a container both chats refuse to touch.
 # Anchored on the CALL, not on the word: the replacement comment

@@ -14,6 +14,9 @@ in Discord, purely because the matching sat in one front end.
 
 What this pins:
   * the three refusals, in order, each returning its own key
+  * "an update is running" is asked per host: `plan` and `act` take a
+    question `busy(host)` and ask it for the host of each target, so an
+    update on one host refuses a stop there and nowhere else
   * the guards apply to every match of a glob, not just to single names
   * a glob answers once, not once per host, when nothing matches
   * neither front end kept a second copy of any of it
@@ -27,6 +30,22 @@ sys.path.insert(0, APP)
 import lifecycle  # noqa: E402
 
 checks = {}
+
+# The rest drives `busy(host)`. A core that takes one answer for every
+# host cannot be asked that, and says so in a line of its own instead of
+# a TypeError from the first call below.
+import inspect  # noqa: E402
+_takes = {f.__name__: sorted(inspect.signature(f).parameters)
+          for f in (lifecycle.plan, lifecycle.act)}
+checks["plan and act ask `busy(host)` for each target's host, not one "
+       "answer for every host"] = all(
+    "busy" in v and "update_running" not in v for v in _takes.values())
+if not all(checks.values()):
+    for k in checks:
+        print(f"  FAIL {k}")
+        print(f"      → parameters: {_takes}")
+    print("FAIL")
+    sys.exit(1)
 
 
 class Checker:
@@ -83,7 +102,7 @@ class Backend:
 
 
 def run(action, partial, *, checker=None, store=None, backend=None,
-        busy=False, targets=(None,)):
+        busy=None, targets=(None,)):
     checker = checker or Checker()
     store = store or Store()
     backend = backend or Backend()
@@ -91,7 +110,7 @@ def run(action, partial, *, checker=None, store=None, backend=None,
                          backend_for=lambda h: backend,
                          checker_for=lambda h: checker,
                          store_for=lambda h: store,
-                         partial=partial, update_running=busy), backend, checker
+                         partial=partial, busy=busy), backend, checker
 
 
 # ── the happy paths ──────────────────────────────────────────────────
@@ -136,7 +155,7 @@ o, _, _ = run("start", "docksentry")
 checks["…but not start — that cannot kill PID 1"] = (
     o.replies[0].key == "lifecycle_started")
 
-o, _, ck = run("stop", "plex", busy=True)
+o, _, ck = run("stop", "plex", busy=lambda host: True)
 checks["refusal 2: nothing runs while an update does"] = (
     o.replies[0].key == "lifecycle_busy" and ck.stopped == [])
 checks["…and it is the wording that explains what to do next"] = (
@@ -152,7 +171,7 @@ checks["…but restart stays allowed on it"] = (
 
 # Self before busy: being told "that's me, use /selfupdate" is the more
 # useful answer than "try again later", because later will not help.
-o, _, _ = run("stop", "docksentry", busy=True)
+o, _, _ = run("stop", "docksentry", busy=lambda host: True)
 checks["the self refusal is checked before the busy one"] = (
     o.replies[0].key == "lifecycle_refused_self")
 
@@ -244,6 +263,117 @@ o = lifecycle.act("stop", hosts,
                   store_for=lambda h: Store(), partial="nowhere")
 checks["a container on no host is one error, not one per host"] = (
     o.fatal is not None and not o.replies)
+
+# ── an update on one host ────────────────────────────────────────────
+# `busy(host)` is asked for the host of each target. Host a updates:
+# nothing is stopped, started or restarted there, and host b goes on.
+class Asked:
+    """`busy`, answering for the hosts in `held` and writing down who it
+    was asked about."""
+    def __init__(self, *held):
+        self.held, self.about = set(held), []
+
+    def __call__(self, host):
+        self.about.append(getattr(host, "name", host))
+        return getattr(host, "name", host) in self.held
+
+
+def world(names_a=("web",), names_b=("web",)):
+    bes = {"a": Backend(names=list(names_a)), "b": Backend(names=list(names_b))}
+    cks = {"a": Checker(), "b": Checker()}
+    core = dict(backend_for=lambda h: bes[h.name],
+                checker_for=lambda h: cks[h.name],
+                store_for=lambda h: Store())
+    return bes, cks, core
+
+
+for verb, done in (("stop", "lifecycle_stopped"),
+                   ("start", "lifecycle_started"),
+                   ("restart", "lifecycle_restarted")):
+    bes, cks, core = world()
+    asked = Asked("a")
+    o = lifecycle.act(verb, hosts, partial="web", busy=asked, **core)
+    by_host = {r.host.name: r for r in o.replies}
+
+    def reached(h):
+        if verb == "stop":
+            return cks[h].stopped == ["web"]
+        return any(c[:1] == [verb] for c in bes[h].calls)
+    checks[f"per host: a {verb} is refused on the host that updates"] = (
+        by_host["a"].key == "lifecycle_busy" and not by_host["a"].ok
+        and by_host["a"].params.get("action") == verb and not reached("a"))
+    checks[f"…and the {verb} runs on the host that does not"] = (
+        by_host["b"].key == done and by_host["b"].ok and reached("b")
+        and o.changed)
+    checks[f"…and `busy` was asked about each {verb}'s own host"] = (
+        asked.about == ["a", "b"])
+
+# The other way round, so it is the host that decides and not the order.
+bes, cks, core = world()
+o = lifecycle.act("stop", hosts, partial="web", busy=Asked("b"), **core)
+checks["per host: with the other host updating it is the other way round"] = (
+    [(r.host.name, r.key) for r in o.replies]
+    == [("a", "lifecycle_stopped"), ("b", "lifecycle_busy")]
+    and cks["a"].stopped == ["web"] and cks["b"].stopped == [])
+
+# Everything held (the scheduled pass, a self-update): every host refuses.
+bes, cks, core = world()
+o = lifecycle.act("stop", hosts, partial="web", busy=Asked("a", "b"), **core)
+checks["per host: with every host held every host refuses"] = (
+    [r.key for r in o.replies] == ["lifecycle_busy"] * 2
+    and cks["a"].stopped == [] and cks["b"].stopped == [] and not o.changed)
+
+# Nobody to ask (no engine): nothing is refused for an update.
+bes, cks, core = world()
+o = lifecycle.act("stop", hosts, partial="web", **core)
+checks["per host: without a `busy` nothing is refused for an update"] = (
+    [r.key for r in o.replies] == ["lifecycle_stopped"] * 2)
+
+# The plan, which decides whether a stop is worth asking about.
+bes, cks, core = world()
+asked = Asked("a")
+o, work = lifecycle.plan("stop", hosts, partial="web", busy=asked, **core)
+checks["per host: the plan refuses the host that updates up front…"] = (
+    [(r.host.name, r.key) for r in o.replies] == [("a", "lifecycle_busy")])
+checks["…and asks about the other one only"] = (
+    [(h.name, ns) for h, ns in work] == [("b", ["web"])]
+    and asked.about == ["a", "b"])
+checks["…and stops nothing by planning"] = (
+    cks["a"].stopped == [] and cks["b"].stopped == [])
+o, work = lifecycle.plan("stop", hosts, partial="web", busy=Asked("a", "b"),
+                         **core)
+checks["per host: a plan with every host held has nothing to ask"] = (
+    work == [] and [r.key for r in o.replies] == ["lifecycle_busy"] * 2)
+
+# A glob: every match on the host that updates is refused, each match on
+# the other host is run.
+bes, cks, core = world(names_a=("web", "web-db"), names_b=("web", "webdav"))
+o = lifecycle.act("stop", hosts, partial="web*", busy=Asked("a"), **core)
+checks["per host: a glob stops nothing on the host that updates"] = (
+    cks["a"].stopped == []
+    and [r.key for r in o.replies].count("lifecycle_busy") == 2)
+checks["…and every match on the other host"] = (
+    sorted(cks["b"].stopped) == ["web", "webdav"])
+bes, cks, core = world(names_a=("web", "web-db"), names_b=("web", "webdav"))
+o, work = lifecycle.plan("stop", hosts, partial="web*", busy=Asked("a"),
+                         **core)
+checks["per host: a glob's plan asks about the other host's matches only"] = (
+    [(h.name, sorted(ns)) for h, ns in work] == [("b", ["web", "webdav"])]
+    and [r.host.name for r in o.replies] == ["a", "a"])
+
+# The order of the refusals holds per host too: "that is me" before
+# "busy" before "protected".
+bes, cks, core = world(names_a=("docksentry", "plex"), names_b=("plex",))
+o = lifecycle.act("stop", hosts[:1], partial="docksentry", busy=Asked("a"),
+                  **core)
+checks["per host: the self refusal still comes before the busy one"] = (
+    o.replies[0].key == "lifecycle_refused_self")
+core["store_for"] = lambda h: Store(protected=["plex"])
+o = lifecycle.act("stop", hosts, partial="plex", busy=Asked("a"), **core)
+checks["per host: busy before protected on the host that updates, "
+       "protected on the other"] = (
+    [(r.host.name, r.key) for r in o.replies]
+    == [("a", "lifecycle_busy"), ("b", "lifecycle_refused_protected")])
 
 # ── and neither front end kept a copy ────────────────────────────────
 tb = open(os.path.join(APP, "telegram_bot.py"), encoding="utf-8").read()

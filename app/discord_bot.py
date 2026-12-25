@@ -2796,7 +2796,7 @@ class DiscordBot:
         outcome, work = lifecycle.plan(
             "stop", targets, backend_for=self._backend_for,
             checker_for=self._checker_for, store_for=self._store_for,
-            partial=arg, update_running=self.engine.update_running)
+            partial=arg, busy=self.engine.host_busy)
         if outcome.fatal is not None or not work:
             return self._clip(self._render(outcome))
         token = self._new_confirmation(
@@ -2835,7 +2835,7 @@ class DiscordBot:
         return self._clip(self._render(lifecycle.act(
             action, targets, backend_for=self._backend_for,
             checker_for=self._checker_for, store_for=self._store_for,
-            partial=arg, update_running=self.engine.update_running)))
+            partial=arg, busy=self.engine.host_busy)))
 
     def _protected_msg(self, name):
         """Why a stop was refused — the shared sentence Telegram uses for

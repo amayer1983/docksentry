@@ -230,13 +230,15 @@ def main():
     # ── 3. lifecycle actions vs updates ──
     # The refusal itself moved into `lifecycle.act` (#63) and is pinned in
     # test_lifecycle_core. What belongs HERE is the coordination half: the
-    # update lock is what makes `update_running` true, and the bot passes
-    # that through rather than deciding for itself.
+    # update lock is what makes a host busy, and the bot passes the
+    # engine's question about one host through rather than deciding for
+    # itself. (This bot's lock is a plain one: it is every host.)
     import lifecycle
     bot4 = make_bot()
     ck4 = FakeChecker()
     bot4._update_lock.acquire()
-    checks["lifecycle: the lock is what says 'busy'"] = bot4.update_running is True
+    checks["lifecycle: the lock is what says 'busy'"] = (
+        bot4.engine.host_busy(None) is True)
 
     def act(action):
         o = lifecycle.act(action, [None],
@@ -244,7 +246,7 @@ def main():
                           checker_for=lambda h: ck4,
                           store_for=lambda h: None,
                           partial="myapp",
-                          update_running=bot4.update_running)
+                          busy=bot4.engine.host_busy)
         r = o.fatal or o.replies[0]
         return r.ok, r.key
 
@@ -254,19 +256,24 @@ def main():
             ok is False and key == "lifecycle_busy")
 
     bot4._update_lock.release()
-    checks["lifecycle: the lock releasing clears it"] = bot4.update_running is False
+    checks["lifecycle: the lock releasing clears it"] = (
+        bot4.engine.host_busy(None) is False)
     # Lock free: the guard must NOT trip — "unknown action" proves we got
     # past it without touching docker.
     ok, key = act("nosuch")
     checks["lifecycle: passes guard when free"] = (
         ok is False and key == "chan_unknown_action")
 
-    # And the Telegram branch really does hand the lock's answer over,
-    # rather than having quietly kept a guard of its own.
+    # And the Telegram doors (the typed command, the confirmed stop, the
+    # buttons under /status) really do hand the engine's question over,
+    # rather than having quietly kept a guard of their own. Which
+    # functions these are, and that none passes "anything, anywhere" any
+    # more, is counted in test_update_lock_sites.
     tb = open(os.path.join(os.path.dirname(__file__), "..", "app",
                            "telegram_bot.py"), encoding="utf-8").read()
-    checks["lifecycle: the bot passes update_running to the core"] = (
-        tb.count("update_running=self.update_running") >= 2)
+    checks["lifecycle: the bot passes the engine's host_busy to the core"] = (
+        tb.count("busy=self.engine.host_busy") == 3
+        and "update_running=self.update_running" not in tb)
 
     for k, v in checks.items():
         print(("  PASS" if v else "  FAIL"), k)

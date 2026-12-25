@@ -23738,6 +23738,105 @@ GUARDED = [
      '                or (host_of(u), u["name"]) in waiting]\n',
      '                or False]\n',
      'test_scheduler_pass_queue.py'),
+    # Stop, start and restart ask "is an update running" per host: an
+    # update on one host refuses them there and on no other. Each of
+    # the six doors has two mutations: the old answer for every host
+    # put back, and no question at all.
+    ('a stop, start or restart is refused on a host while an update '
+     'runs there',
+     'app/lifecycle.py',
+     '    if busy is not None and busy(host):\n',
+     '    if False:\n',
+     'test_lifecycle_core.py'),
+    ("…and the question is asked about the target's own host",
+     'app/lifecycle.py',
+     '    if busy is not None and busy(host):\n',
+     '    if busy is not None and busy(None):\n',
+     'test_lifecycle_core.py'),
+    ('Telegram /start, /stop and /restart on one host are not refused '
+     "for another host's update",
+     'app/telegram_bot.py',
+     '                    busy=self.engine.host_busy)\n'
+     '        if action != "stop":\n',
+     '                    busy=lambda _h: self.update_running)\n'
+     '        if action != "stop":\n',
+     'test_telegram_dispatch_matrix.py'),
+    ('…and Telegram refuses them on the host that updates',
+     'app/telegram_bot.py',
+     '                    busy=self.engine.host_busy)\n'
+     '        if action != "stop":\n',
+     '                    busy=None)\n'
+     '        if action != "stop":\n',
+     'test_telegram_dispatch_matrix.py'),
+    ("Telegram's confirmed stop is not refused for another host's "
+     'update',
+     'app/telegram_bot.py',
+     '            store_for=self._store_for, partial=rec["arg"],\n'
+     '            busy=self.engine.host_busy),\n',
+     '            store_for=self._store_for, partial=rec["arg"],\n'
+     '            busy=lambda _h: self.update_running),\n',
+     'test_telegram_callback_matrix.py'),
+    ('…and is refused when its own host began to update after the '
+     'question',
+     'app/telegram_bot.py',
+     '            store_for=self._store_for, partial=rec["arg"],\n'
+     '            busy=self.engine.host_busy),\n',
+     '            store_for=self._store_for, partial=rec["arg"],\n'
+     '            busy=None),\n',
+     'test_telegram_callback_matrix.py'),
+    ("Telegram's buttons under /status are not refused for another "
+     "host's update",
+     'app/telegram_bot.py',
+     '                    busy=self.engine.host_busy)\n'
+     '        if action == "stop":\n',
+     '                    busy=lambda _h: self.update_running)\n'
+     '        if action == "stop":\n',
+     'test_telegram_callback_matrix.py'),
+    ('…and are refused while the local host updates',
+     'app/telegram_bot.py',
+     '                    busy=self.engine.host_busy)\n'
+     '        if action == "stop":\n',
+     '                    busy=None)\n'
+     '        if action == "stop":\n',
+     'test_telegram_callback_matrix.py'),
+    ("Discord's /stop asks its question although another host updates",
+     'app/discord_bot.py',
+     '            partial=arg, busy=self.engine.host_busy)\n',
+     '            partial=arg, busy=lambda _h: self.engine.update_running)\n',
+     'test_discord_dispatch_matrix.py'),
+    ('…and refuses before the question on the host that updates',
+     'app/discord_bot.py',
+     '            partial=arg, busy=self.engine.host_busy)\n',
+     '            partial=arg, busy=None)\n',
+     'test_discord_dispatch_matrix.py'),
+    ("Discord's /start, /restart and the stop's press are not refused "
+     "for another host's update",
+     'app/discord_bot.py',
+     '            partial=arg, busy=self.engine.host_busy)))\n',
+     '            partial=arg, busy=lambda _h: self.engine.update_running)))\n',
+     'test_discord_dispatch_matrix.py'),
+    ('…and Discord refuses them on the host that updates',
+     'app/discord_bot.py',
+     '            partial=arg, busy=self.engine.host_busy)))\n',
+     '            partial=arg, busy=None)))\n',
+     'test_discord_dispatch_matrix.py'),
+    ("the Web UI's start, stop and restart are not refused for another "
+     "host's update",
+     'app/web_ui.py',
+     '                            busy=lambda _x: bot.engine.host_busy(_h))\n',
+     '                            busy=lambda _x: bot.update_running)\n',
+     'test_web_action_matrix.py'),
+    ('…and the Web UI refuses them on the host that updates',
+     'app/web_ui.py',
+     '                            busy=lambda _x: bot.engine.host_busy(_h))\n',
+     '                            busy=None)\n',
+     'test_web_action_matrix.py'),
+    ('…and a remote container is asked about its own host, not the '
+     'local one',
+     'app/web_ui.py',
+     '                            busy=lambda _x: bot.engine.host_busy(_h))\n',
+     '                            busy=bot.engine.host_busy)\n',
+     'test_web_action_matrix.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

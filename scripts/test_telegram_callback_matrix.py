@@ -83,6 +83,9 @@ _CUT = "cut off mid-write"
 #:   ("lock",) / ("unlock",)    hold / release the shared update lock
 #:   ("release",)               give it back through the engine's door,
 #:                              which starts the drainer (Q16)
+#:   ("hold", host) / ("let_go", host)  a claim on that host alone, as
+#:                              an update of one of its containers holds
+#:                              it (`m.hold_host`); `lock` is every host
 #:   ("fill", n)                put `q0` … `q<n-1>` on the queue
 #:   ("mark_updating", key)     the engine counts `key` as being updated
 #:   ("age",)                   push live stop/restore offers past the TTL
@@ -355,6 +358,40 @@ SCENARIOS = [
     ("full disk: reject_major:web",
      [("major", "local", "web"), ("full", "major"),
       ("tap", "reject_major:web")]),
+    # ── an update on one host only ──────────────────────────────────
+    ("per host: nas held, /stop web confirmed",
+     [("hold", "nas"), ("type", "/stop web"), ("tap", "stop_go:<tok>"),
+      ("let_go", "nas")]),
+    ("per host: nas held, /stop web @nas",
+     [("hold", "nas"), ("type", "/stop web @nas"), ("let_go", "nas")]),
+    ("per host: local held, /stop web",
+     [("hold", "local"), ("type", "/stop web"), ("let_go", "local")]),
+    ("per host: local held, /stop web @nas confirmed",
+     [("hold", "local"), ("type", "/stop web @nas"),
+      ("tap", "stop_go:<tok>"), ("let_go", "local")]),
+    ("per host: /stop web @nas, nas held before the press",
+     [("type", "/stop web @nas"), ("hold", "nas"),
+      ("tap", "stop_go:<tok>"), ("let_go", "nas")]),
+    ("per host: /stop web, nas held before the press",
+     [("type", "/stop web"), ("hold", "nas"), ("tap", "stop_go:<tok>"),
+      ("let_go", "nas")]),
+    ("per host: /stop web, lock held before the press",
+     [("type", "/stop web"), ("lock",), ("tap", "stop_go:<tok>"),
+      ("unlock",)]),
+    ("per host: nas held, lifecycle:restart:web",
+     [("hold", "nas"), ("tap", "lifecycle:restart:web"),
+      ("let_go", "nas")]),
+    ("per host: local held, lifecycle:restart:web",
+     [("hold", "local"), ("tap", "lifecycle:restart:web"),
+      ("let_go", "local")]),
+    ("per host: lock held, lifecycle:restart:web",
+     [("lock",), ("tap", "lifecycle:restart:web"), ("unlock",)]),
+    ("per host: nas held, lifecycle:stop:web confirmed",
+     [("hold", "nas"), ("tap", "lifecycle:stop:web"),
+      ("tap", "stop_go:<tok>"), ("let_go", "nas")]),
+    ("per host: local held, lifecycle:stop:web",
+     [("hold", "local"), ("tap", "lifecycle:stop:web"),
+      ("let_go", "local")]),
 ]
 
 #: Rows that are wrong today and pinned as they are, with the slice
@@ -477,6 +514,15 @@ BRANCH_NOTES = {
         "closing 'Update Result'), `update_skip` raised into the listener, "
         "a drained update that succeeded was said as failed, and the "
         "second confirmation ran `update_container` again.",
+    "per host": "the lifecycle doors while one host updates: "
+        "`_cmd_lifecycle`, `_cb_stop_go` and `_cb_lifecycle` hand "
+        "`lifecycle` the engine's `host_busy`, and its guard asks it for "
+        "the host of each target. A stop, start or restart is refused "
+        "(`lifecycle_busy`) on the host that updates and runs on every "
+        "other; the whole lock (`lock`: the scheduled pass, a "
+        "self-update) refuses every host. Before, every door passed "
+        "`update_running`, which is true while any host is held: the "
+        "rows with `nas` held and a target on local were refused.",
     "unknown data": "no branch: nothing answers.",
 }
 
@@ -642,6 +688,10 @@ class Row:
             bot._update_lock.release()
         elif kind == "release":
             bot.engine.release_update()
+        elif kind == "hold":
+            m.hold_host(bot.engine, args[0])
+        elif kind == "let_go":
+            m.let_host_go(bot.engine, args[0])
         elif kind == "fill":
             bot.engine.enqueue_updates([f"q{i}" for i in range(args[0])])
         elif kind == "mark_updating":
@@ -1241,6 +1291,90 @@ def b6_checks():
     return results
 
 
+def per_host_checks():
+    """An update on one host and a stop, start or restart on another,
+    written by hand before the change: what is asked of the daemons and
+    whether the busy sentence is said. `hold` takes one host, `lock`
+    every host."""
+    results = []
+    busy = {v: m._en("lifecycle_busy", action=v) for v in ("stop", "restart")}
+
+    def add(setup, name, what, ok, detail):
+        results.append((f"per host [{setup}] {name[len('per host: '):]}: "
+                        f"{what}", ok, detail))
+
+    def said(step, verb):
+        return any(busy[verb] in ln for ln in step["out"])
+
+    def drive(setup, name):
+        rec, esc = run_scenario(setup, _STEPS[name])
+        acts = [st for st in rec["steps"]
+                if st["do"].split()[0] in ("type", "tap")]
+        clean = (not esc and not rec["state"]["locked"]
+                 and all(st["raised"] is None for st in rec["steps"]))
+        return rec, acts, clean
+
+    # (row, host the stop must reach or None, setups)
+    for name, on, setups in (
+            ("per host: nas held, /stop web confirmed", "local", m.SETUPS),
+            ("per host: /stop web, nas held before the press", "local",
+             m.SETUPS),
+            ("per host: nas held, lifecycle:stop:web confirmed", "local",
+             m.SETUPS),
+            ("per host: local held, /stop web @nas confirmed", "nas",
+             ("multi",))):
+        for setup in setups:
+            rec, acts, clean = drive(setup, name)
+            add(setup, name, f"asked, and the press stops web on {on}",
+                clean and len(acts) == 2
+                and "stop_go:<tok>" in " ".join(acts[0]["out"])
+                and not _stopped(acts[0]["hosts"])
+                and _stopped(acts[1]["hosts"].get(on))
+                and not any(_stopped(v) for h, v in acts[1]["hosts"].items()
+                            if h != on)
+                and not any(said(st, "stop") for st in acts),
+                f"{[(st['do'], st['out'], st['hosts']) for st in acts]!r}, "
+                f"state {rec['state']!r}")
+    for name, setups in (
+            ("per host: nas held, /stop web @nas", ("multi",)),
+            ("per host: local held, /stop web", m.SETUPS),
+            ("per host: local held, lifecycle:stop:web", m.SETUPS)):
+        for setup in setups:
+            rec, acts, clean = drive(setup, name)
+            add(setup, name, "refused before any question",
+                clean and len(acts) == 1 and said(acts[0], "stop")
+                and "stop_go" not in " ".join(acts[0]["out"])
+                and not _stopped(acts[0]["hosts"])
+                and rec["state"]["stops"] == 0,
+                f"{acts[0]['out']!r}, hosts {acts[0]['hosts']!r}, "
+                f"state {rec['state']!r}")
+    for name, setups in (
+            ("per host: /stop web @nas, nas held before the press",
+             ("multi",)),
+            ("per host: /stop web, lock held before the press", m.SETUPS)):
+        for setup in setups:
+            rec, acts, clean = drive(setup, name)
+            add(setup, name, "asked while free, the press is refused",
+                clean and len(acts) == 2
+                and "stop_go:<tok>" in " ".join(acts[0]["out"])
+                and said(acts[1], "stop")
+                and not any(_stopped(st["hosts"]) for st in acts),
+                f"{[(st['do'], st['out'], st['hosts']) for st in acts]!r}")
+    for name, goes in (
+            ("per host: nas held, lifecycle:restart:web", True),
+            ("per host: local held, lifecycle:restart:web", False),
+            ("per host: lock held, lifecycle:restart:web", False)):
+        for setup in m.SETUPS:
+            rec, acts, clean = drive(setup, name)
+            restarted = "restart -t" in str(acts[0]["hosts"].get("local"))
+            add(setup, name,
+                "restarts web on local" if goes else "refused",
+                clean and restarted == goes
+                and said(acts[0], "restart") != goes,
+                f"{acts[0]['out']!r}, hosts {acts[0]['hosts']!r}")
+    return results
+
+
 #: The data directory with no room left, written by hand before the
 #: change. The update a press started ran; afterwards its entry could
 #: not be taken out of pending_updates.json, or a confirmed major out
@@ -1411,7 +1545,7 @@ def check():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
     for label, ok, detail in q6_checks() + q16_checks() + b3_checks() \
-            + b6_checks() + disk_checks():
+            + b6_checks() + disk_checks() + per_host_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         if not ok:
             print(f"      → {detail}")
@@ -1516,6 +1650,9 @@ def main():
 # ── and restart_deps rows, after the question whose network ────────
 # ── Docksentry runs in (one more inspect; a dependent's recreate ───
 # ── asks who I am first; only `hosts` changed) ─────────────────────
+# ── the 24 `per host` rows (one host held, a stop or restart on it ──
+# ── or on another) after the lifecycle look became one per host; ───
+# ── no older row changed, against per_host_checks ──────────────────
 EXPECTED = {
     # ── unauthorised chat ───────────────────────────────────────────
     # `_handle_callback`: `_check_auth` refuses before the audit seam and
@@ -7364,6 +7501,541 @@ EXPECTED = {
                'stops': 0,
                'restores': 0,
                'majors': {'local': ['web']},
+               'locked': False}},
+    # ── per host ────────────────────────────────────────────────────
+    # the lifecycle doors while one host updates: `_cmd_lifecycle`,
+    # `_cb_stop_go` and `_cb_lifecycle` hand `lifecycle` the engine's
+    # `host_busy`, and its guard asks it for the host of each target. A
+    # stop, start or restart is refused (`lifecycle_busy`) on the host that
+    # updates and runs on every other; the whole lock (`lock`: the scheduled
+    # pass, a self-update) refuses every host. Before, every door passed
+    # `update_running`, which is true while any host is held: the rows with
+    # `nas` held and a target on local were refused.
+    ('multi', 'per host: nas held, /stop web confirmed'): {'steps': [{'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'type /stop web',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Running stop…',
+                        '🟥 `web` stopped.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: nas held, /stop web confirmed'): {'steps': [{'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'type /stop web',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'per host: nas held, /stop web @nas'): {'steps': [{'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'type /stop web @nas',
+                'out': ["⏳ Updates in progress — stop refused so it can't interfere with a "
+                        'running update. Try again once they finish. @nas'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: nas held, /stop web @nas'): {'steps': [{'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'type /stop web @nas',
+                'out': ['Container `web @nas` not found.'],
+                'hosts': {'local': 'ps -a --format'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'per host: local held, /stop web'): {'steps': [{'do': 'hold local', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'type /stop web',
+                'out': ["⏳ Updates in progress — stop refused so it can't interfere with a "
+                        'running update. Try again once they finish.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: local held, /stop web'): {'steps': [{'do': 'hold local', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'type /stop web',
+                'out': ["⏳ Updates in progress — stop refused so it can't interfere with a "
+                        'running update. Try again once they finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'per host: local held, /stop web @nas confirmed'): {'steps': [{'do': 'hold local', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'type /stop web @nas',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped. @nas'],
+                'hosts': {'nas': 'ps -a --format, inspect --format t=5, inspect --format '
+                                 't=10, inspect --format t=5, stop -t t=90, inspect '
+                                 '--format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: local held, /stop web @nas confirmed'): {'steps': [{'do': 'hold local', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'type /stop web @nas',
+                'out': ['Container `web @nas` not found.'],
+                'hosts': {'local': 'ps -a --format'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> ⏳',
+                        'That confirmation has expired or was already used — run the '
+                        'command again if you still want it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'per host: /stop web @nas, nas held before the press'): {'steps': [{'do': 'type /stop web @nas',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps -a --format, inspect --format t=5 ×2, inspect '
+                                 '--format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Running stop…',
+                        "⏳ Updates in progress — stop refused so it can't interfere with a "
+                        'running update. Try again once they finish. @nas'],
+                'hosts': {'nas': 'ps -a --format, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: /stop web @nas, nas held before the press'): {'steps': [{'do': 'type /stop web @nas',
+                'out': ['Container `web @nas` not found.'],
+                'hosts': {'local': 'ps -a --format'},
+                'events': [],
+                'raised': None},
+               {'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> ⏳',
+                        'That confirmation has expired or was already used — run the '
+                        'command again if you still want it.'],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'per host: /stop web, nas held before the press'): {'steps': [{'do': 'type /stop web',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Running stop…',
+                        '🟥 `web` stopped.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: /stop web, nas held before the press'): {'steps': [{'do': 'type /stop web',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'per host: /stop web, lock held before the press'): {'steps': [{'do': 'type /stop web',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'lock', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Running stop…',
+                        "⏳ Updates in progress — stop refused so it can't interfere with a "
+                        'running update. Try again once they finish.\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'unlock', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: /stop web, lock held before the press'): {'steps': [{'do': 'type /stop web',
+                'out': ['⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'lock', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Running stop…',
+                        "⏳ Updates in progress — stop refused so it can't interfere with a "
+                        'running update. Try again once they finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'unlock', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'per host: nas held, lifecycle:restart:web'): {'steps': [{'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap lifecycle:restart:web',
+                'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, restart -t t=120'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: nas held, lifecycle:restart:web'): {'steps': [{'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap lifecycle:restart:web',
+                'out': ['<unbutton>', '<toast> Running restart…', '🔁 `web` restarted.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, restart -t t=120'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'per host: local held, lifecycle:restart:web'): {'steps': [{'do': 'hold local', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap lifecycle:restart:web',
+                'out': ['<unbutton>',
+                        '<toast> Running restart…',
+                        "⏳ Updates in progress — restart refused so it can't interfere "
+                        'with a running update. Try again once they finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: local held, lifecycle:restart:web'): {'steps': [{'do': 'hold local', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap lifecycle:restart:web',
+                'out': ['<unbutton>',
+                        '<toast> Running restart…',
+                        "⏳ Updates in progress — restart refused so it can't interfere "
+                        'with a running update. Try again once they finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'per host: lock held, lifecycle:restart:web'): {'steps': [{'do': 'lock', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap lifecycle:restart:web',
+                'out': ['<unbutton>',
+                        '<toast> Running restart…',
+                        "⏳ Updates in progress — restart refused so it can't interfere "
+                        'with a running update. Try again once they finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'},
+                'events': [],
+                'raised': None},
+               {'do': 'unlock', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: lock held, lifecycle:restart:web'): {'steps': [{'do': 'lock', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap lifecycle:restart:web',
+                'out': ['<unbutton>',
+                        '<toast> Running restart…',
+                        "⏳ Updates in progress — restart refused so it can't interfere "
+                        'with a running update. Try again once they finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'},
+                'events': [],
+                'raised': None},
+               {'do': 'unlock', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'per host: nas held, lifecycle:stop:web confirmed'): {'steps': [{'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: nas held, lifecycle:stop:web confirmed'): {'steps': [{'do': 'hold nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        '⚠ Stop `web`? It stays down until something starts it again.  [🟥 '
+                        'Stop→stop_go:<tok> | ✋ Cancel→stop_cancel:<tok>]'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2, inspect --format t=10'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap stop_go:<tok>',
+                'out': ['<unbutton>', '<toast> Running stop…', '🟥 `web` stopped.'],
+                'hosts': {'local': 'ps -a --format, inspect --format t=5, inspect --format '
+                                   't=10, inspect --format t=5, stop -t t=90, inspect '
+                                   '--format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go nas', 'out': [], 'hosts': {}, 'events': [], 'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'per host: local held, lifecycle:stop:web'): {'steps': [{'do': 'hold local', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        "⏳ Updates in progress — stop refused so it can't interfere with a "
+                        'running update. Try again once they finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'per host: local held, lifecycle:stop:web'): {'steps': [{'do': 'hold local', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'tap lifecycle:stop:web',
+                'out': ['<toast>',
+                        "⏳ Updates in progress — stop refused so it can't interfere with a "
+                        'running update. Try again once they finish.'],
+                'hosts': {'local': 'ps -a --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5 ×2'},
+                'events': [],
+                'raised': None},
+               {'do': 'let_go local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None}],
+     'state': {'pending': ['web@local'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
                'locked': False}},
 }
 # ── end of the generated table ──

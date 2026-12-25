@@ -66,7 +66,7 @@ def main():
                           backend_for=lambda h: backend,
                           checker_for=lambda h: checker,
                           store_for=lambda h: store,
-                          partial=NAME, update_running=False)
+                          partial=NAME)
         if o.fatal is not None:
             return False, t(o.fatal.key, **o.fatal.params)
         r = o.replies[0]
