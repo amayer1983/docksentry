@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Docker image update checker and container updater."""
 
+import functools
 import json
 import os
 import shutil
@@ -615,6 +616,25 @@ def _own_by_mounts(candidates, points):
         return ""
     fid = str(fit[0].get("Id") or "")
     return fid[len("sha256:"):] if fid.startswith("sha256:") else fid
+
+
+def _tells_cleanup(fn):
+    """For the methods that stop, start or recreate the container `name`
+    themselves: a cleanup that waits for the updates hears of it
+    (`cleanup_queue.touching`), whoever called and whatever mark the
+    caller did or did not set. It asks no daemon and holds nothing up.
+
+    Here and not at the callers, because the callers were found one at a
+    time: the update queue and Update all set the engine's mark, the
+    cascade got a line of its own later, and a confirmed major had none
+    (measured on d3e4f75 with a stand-in daemon: its update failed, the
+    container was gone, and the waiting cleanup pruned)."""
+    @functools.wraps(fn)
+    def told(self, name, *args, **kwargs):
+        import cleanup_queue
+        with cleanup_queue.touching(getattr(self, "backend", None), name):
+            return fn(self, name, *args, **kwargs)
+    return told
 
 
 class UpdateChecker:
@@ -4554,6 +4574,7 @@ class UpdateChecker:
             return None
         return rr.stdout.strip().lstrip("/") or None
 
+    @_tells_cleanup
     def recover_dependent(self, name):
         """Put `<name>_old` back as `<name>` and start it. True if healed.
 
@@ -4585,6 +4606,7 @@ class UpdateChecker:
             self._debug(f"  Recovered {name} but could not start it: {e}")
         return True
 
+    @_tells_cleanup
     def recreate_dependent(self, name, netns_name):
         """Recreate a netns-sharing group dependent in place, rejoining the
         head's CURRENT container via `container:<netns_name>`. After the head
@@ -5686,6 +5708,7 @@ class UpdateChecker:
             return parts
         return [_resolve(config_file)]
 
+    @_tells_cleanup
     def _update_compose(self, name, image, project, service, config_file, working_dir, netns_name=None):
         """Update a container using Docker Compose."""
         self._debug(f"Updating (compose): {name} (project={project}, service={service})...")
@@ -7145,6 +7168,7 @@ class UpdateChecker:
             "host_dropped": dropped_host,
         }
 
+    @_tells_cleanup
     def _update_standalone(self, name, image, netns_name=None):
         self._debug(f"Updating: {name} ({image})...")
         # Cleared per call, filled once the inspect data is in hand below.

@@ -310,6 +310,19 @@ def recover_interrupted_update(config, backend, t=None, host=None,
     if not name:
         clear_inflight(config, host, path)
         return ""
+    # A cleanup that waits for the updates hears of it, as it does of an
+    # update's own rollback: this starts, renames or removes `name`.
+    # `main` starts the scheduler, Discord and the Web UI before it comes
+    # here (the order in main.py, read on 25.12.2026, not driven), so a
+    # cleanup can be asked for while this runs.
+    import cleanup_queue
+    with cleanup_queue.touching(backend, name):
+        return _recover(config, backend, t, host, path, names, rec, name,
+                        old_name)
+
+
+def _recover(config, backend, t, host, path, names, rec, name, old_name):
+    """`recover_interrupted_update` once its note names a container."""
 
     def _t(key, **kw):
         if t is None:

@@ -44,36 +44,64 @@ is one an update would also have left "starting" and warned about.
 
 Which containers "ran before the updates": the host's `ps` taken when
 the cleanup is queued (on a thread of its own, so a slow host does not
-hold up the command), plus whatever an update touched from then on
-(`touch`, from `mark_updating`) — a container mid-recreate at that
-moment is not in `ps`. A host whose list could not be read then is
+hold up the command), plus whatever Docksentry itself stopped, started
+or recreated from then on (`touched`) — a container mid-recreate at
+that moment is not in `ps`. A host whose list could not be read then is
 listed at the gate. A host that does not answer at the gate is left
 out of the cleanup and named: it could not be pruned anyway, so its
 rollback images are not at stake.
 
+`touched` has two sources. The one that counts is `begin`/`end`
+(`touching`), called where the work is done and not by who asked for
+it: `UpdateChecker._update_standalone` and `_update_compose` (every
+update, whoever calls `update_container`: a tap, Update all, the
+scheduled pass, a confirmed major from Telegram or the Web UI),
+`recreate_dependent` and `recover_dependent`, the cascade's loop in
+`UpdateEngine._restart_group_dependents` (for its plain restart),
+`lifecycle._run` (stop, start, restart by hand) and
+`recovery.recover_interrupted_update` (what the start of the process
+puts back). What is between its `begin` and `end` when a cleanup is
+queued counts as touched too. The other is the engine's
+`mark_updating`, the mark the Web UI's badge reads: it comes earlier,
+before a cooldown wait, and only from the callers that set it. Until
+25.12.2026 the mark and a line in the cascade were the only sources,
+and a confirmed major, which sets no mark, was unknown to a waiting
+cleanup (measured on d3e4f75 with a stand-in daemon: its update
+failed, the container was gone, and the cleanup pruned).
+`scripts/test_cleanup_queue.py` lists every place in `app/` that sends
+a daemon a stop, start, restart, rename, rm, run or compose up, and
+fails when one appears that is not on its list.
+
 A job that is meant to end (a backup, a one-shot, `restart: no`) is not
 "down": a watched container that exited with 0, whose restart count did
 not move (the count, not the start time: a job started a second time
-by a scheduler that ends with 0 again is a job that ended) and that no
-update touched since the cleanup was queued (`touched`: an update that
-was over before then is not in it), and
-one that is gone and that no update touched, leave the watch. One an
-update touched stays down whatever its exit code: a recreated container
+by a scheduler that ends with 0 again is a job that ended) and that
+Docksentry did not touch since the cleanup was queued (`touched`: an
+update that was over before then is not in it), and
+one that is gone and untouched, leave the watch. A touched one stays
+down whatever its exit code: a recreated container
 that ends at once is an update about to be rolled back, and the rollback
-needs the image the prune would take. Exit code other than 0, a state
+needs the image the prune would take; one stopped by hand with /stop is
+not a job that ended either, and holds the gate as it did before the
+exemption existed (measured on 4eeb71b). Exit code other than 0, a state
 other than `exited` (a container that was created and never ran also
 prints exit code 0), or a rising restart count keep the gate as before.
 
 The state lives on the engine (`_queued_cleanup`, `_cleanup_thread`,
 under `_cleanup_lock`), read with getattr throughout, so an engine
-assembled by hand simply has none. The gate's clock and sleep are the
+assembled by hand simply has none. Two things are kept in this module
+instead (`_IN_FLIGHT`, `_ENGINES`): what Docksentry is at right now,
+and the engines a cleanup was queued on. The places that say `begin`
+have a host's backend at hand and no engine. The gate's clock and sleep are the
 engine's `_gate_clock` / `_gate_sleep` when set — not the engine's
 `_sleep`, which tests replace with a no-op: with a real clock and a
 sleep that returns at once the gate would spin for ten minutes.
 """
 
+import contextlib
 import threading
 import time
+import weakref
 
 from container_store import LOCAL_HOST, host_key, split_host_key
 
@@ -148,7 +176,8 @@ class Entry:
         #: host name → container names running when it was queued, or
         #: None while that list is not there (yet).
         self.seen = {}
-        #: Host keys an update touched since.
+        #: Host keys Docksentry stopped, started or recreated since, or
+        #: was at when this was queued (`begin`, `mark_updating`).
         self.touched = set()
         self.snappers = []
 
@@ -211,6 +240,8 @@ def queue(engine, hosts, *, checker_for, deliver, channel):
     if _being_stopped() or getattr(engine, "_swap_in_flight", False):
         return None
     fresh = []
+    # Before the entry exists: a `begin` from here on finds this engine.
+    _know(engine)
     with _lock(engine):
         entry = getattr(engine, "_queued_cleanup", None)
         if entry is None:
@@ -232,6 +263,9 @@ def queue(engine, hosts, *, checker_for, deliver, channel):
         # What updates right now ran before it, and is not in `ps` while
         # it is being recreated.
         entry.touched.update(getattr(engine, "_updating", None) or ())
+        # The same for what sets no mark: a confirmed major, a dependent
+        # in the cascade, a restart by hand.
+        entry.touched.update(_in_flight())
     if fresh:
         t = threading.Thread(target=_snapshot, args=(entry, fresh),
                              name="cleanup-snapshot", daemon=True)
@@ -245,7 +279,8 @@ def queue(engine, hosts, *, checker_for, deliver, channel):
 
 
 def touch(engine, key):
-    """An update started on `key` while a cleanup waits."""
+    """`key` is being stopped, started or recreated while a cleanup waits
+    on `engine` (from `begin`, and from the engine's `mark_updating`)."""
     try:
         with _lock(engine):
             entry = getattr(engine, "_queued_cleanup", None)
@@ -253,6 +288,89 @@ def touch(engine, key):
                 entry.touched.add(key)
     except Exception:                                       # noqa: BLE001
         pass
+
+
+#: The engines a cleanup was queued on, as callables that give the engine
+#: or None once it is gone. `begin` is called by a checker, the lifecycle
+#: verbs and the cascade: they know the host's backend and no engine.
+_ENGINES = []
+#: Host key → how many of Docksentry's own steps are at that container.
+_IN_FLIGHT = {}
+_FLIGHT_LOCK = threading.Lock()
+
+
+def _know(engine):
+    with _FLIGHT_LOCK:
+        alive, known = [], False
+        for ref in _ENGINES:
+            e = ref()
+            if e is None:
+                continue
+            alive.append(ref)
+            known = known or e is engine
+        if not known:
+            try:
+                alive.append(weakref.ref(engine))
+            except TypeError:
+                # An engine assembled by hand that takes no weak
+                # reference.
+                alive.append(lambda e=engine: e)
+        _ENGINES[:] = alive
+
+
+def _in_flight():
+    with _FLIGHT_LOCK:
+        return list(_IN_FLIGHT)
+
+
+def _key_of(backend, name):
+    """The host key of `name` on the host `backend` reaches."""
+    return host_key(getattr(backend, "name", None) or LOCAL_HOST, name)
+
+
+def begin(backend, name):
+    """Docksentry is about to stop, start, restart or recreate `name` on
+    `backend`'s host. A cleanup that waits hears of it now, one queued
+    before `end` when it is queued. Returns what `end` takes. Never
+    raises, and asks no daemon."""
+    try:
+        key = _key_of(backend, name)
+        with _FLIGHT_LOCK:
+            _IN_FLIGHT[key] = _IN_FLIGHT.get(key, 0) + 1
+            engines = [ref() for ref in _ENGINES]
+    except Exception:                                       # noqa: BLE001
+        return None
+    # Outside `_FLIGHT_LOCK`: `queue` reads `_in_flight` under the
+    # engine's lock, so the two are never held in the other order.
+    for engine in engines:
+        if engine is not None and waiting(engine):
+            touch(engine, key)
+    return key
+
+
+def end(key):
+    """The step `begin` announced is over, however it went."""
+    if key is None:
+        return
+    try:
+        with _FLIGHT_LOCK:
+            left = _IN_FLIGHT.get(key, 0) - 1
+            if left > 0:
+                _IN_FLIGHT[key] = left
+            else:
+                _IN_FLIGHT.pop(key, None)
+    except Exception:                                       # noqa: BLE001
+        pass
+
+
+@contextlib.contextmanager
+def touching(backend, name):
+    """`begin` and `end` around a block."""
+    key = begin(backend, name)
+    try:
+        yield
+    finally:
+        end(key)
 
 
 def _backend(entry, n):
@@ -329,12 +447,14 @@ class Track:
         self.finished = False
 
     def see(self, row, now, trusted, touched=True):
-        """`touched`: an update touched this container since the cleanup
-        was queued. One that is gone, or that exited with 0 with its restart
-        count unchanged, and that no update touched, is a job that was
-        meant to end: it leaves the watch. A touched one is a recreate
-        in progress or one that ends at once (an update about to be
-        rolled back, which needs the image the prune would take).
+        """`touched`: Docksentry stopped, started or recreated this
+        container since the cleanup was queued, or was at it then (the
+        module docstring names who says so). One that is gone, or that
+        exited with 0 with its restart count unchanged, and that is not
+        touched, is a job that was meant to end: it leaves the watch. A
+        touched one is a recreate in progress, one that ends at once (an
+        update about to be rolled back, which needs the image the prune
+        would take), or one stopped by hand.
         A gone one that this track has seen come back with a new start
         is not finished either: a container a supervisor starts again is
         gone between two starts and still flaps."""

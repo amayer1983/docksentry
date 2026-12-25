@@ -3114,15 +3114,14 @@ class UpdateEngine:
         # was wrong went to a log he had no reason to open (#2).
         recreated, restarted, failed = [], [], []
         for dep in dependents:
-            # A cleanup waiting for the updates watches what they touched:
-            # the cascade recreates this one just as an update would.
-            if getattr(self, "_queued_cleanup", None) is not None:
-                try:
-                    import cleanup_queue
-                    cleanup_queue.touch(self, host_key(
-                        getattr(backend, "name", None) or LOCAL_HOST, dep))
-                except Exception:                   # noqa: BLE001
-                    pass
+            # A cleanup that waits for the updates, or is asked for while
+            # this one is at it, watches what Docksentry touched: the
+            # cascade recreates or restarts this one just as an update
+            # would. Said here for the plain restart below, which no
+            # method of the checker stands around; `recreate_dependent`
+            # and `recover_dependent` say it themselves as well.
+            import cleanup_queue
+            _flight = cleanup_queue.begin(backend, dep)
             try:
                 # Through the checker's OWN backend, not a hardcoded `docker`:
                 # this runs against whichever CLI and whichever host that
@@ -3184,6 +3183,8 @@ class UpdateEngine:
                 # turned the head's report into a failure (see above).
                 failed.append((dep, clip(e)))
                 print(f"Fixing dependent {dep} crashed: {e}")
+            finally:
+                cleanup_queue.end(_flight)
 
         done = recreated + restarted
         ok_str = ", ".join(f"`{d}`" for d in done) if done else "—"

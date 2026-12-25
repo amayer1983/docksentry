@@ -159,7 +159,19 @@ def _guard(action, name, checker, store, update_running):
 
 
 def _run(action, name, checker, backend):
-    """The CLI call itself. Returns a Reply."""
+    """The CLI call itself. Returns a Reply.
+
+    A cleanup that waits for the updates hears of it first
+    (`cleanup_queue.touching`): a container stopped by hand is not a job
+    that ended, and one started or restarted by hand has to come up
+    before the rollback images go."""
+    import cleanup_queue
+    with cleanup_queue.touching(backend, name):
+        return _verb(action, name, checker, backend)
+
+
+def _verb(action, name, checker, backend):
+    """`_run` without the word to the cleanup."""
     if action == "stop":
         ok, detail = checker._stop_container(name)
         if ok:

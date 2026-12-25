@@ -21,6 +21,13 @@ print, measured on both on 28.11.2026), a checker whose
 `cleanup_images` records which host it pruned and what it saw while it
 did, and a clock the gate is handed — the gate's ten minutes are
 numbers here, not seconds of the suite.
+
+Section 23 goes one floor down: there the checker is the real
+`UpdateChecker`, and the stand-in is a daemon that takes its stops,
+renames, creates and starts and keeps a table of what is there after
+them. It drives every place that stops, starts or recreates a
+container, down to the daemon call, and asks what a waiting cleanup
+heard of it.
 """
 
 import contextlib
@@ -115,6 +122,8 @@ class Backend:
         #: {look: (names, rc)}: at that look these names get no line
         #: (the rest print) and the exit code is `rc`.
         self.lose = {}
+        #: How often `ps -a` was asked.
+        self.ps_all = 0
 
     def add(self, name, health="", status="running", exit_code=0):
         self.ctr[name] = {"status": status, "health": health,
@@ -124,6 +133,7 @@ class Backend:
     def ps(self, *, all=False, quiet=False, fmt=None, timeout=None):
         if self.dead:
             return R(1, "", "Cannot connect to the Docker daemon")
+        self.ps_all += bool(all)
         return R(0, "".join(f"{n}\n" for n, c in self.ctr.items()
                             if all or c["status"] == "running"))
 
@@ -2000,11 +2010,11 @@ checks["every name gone and `ps -a` confirms it: they left, the cleanup "
 
 # A look that prints some lines and none for one name, while `ps -a` still
 # lists it, says nothing about that name, whatever the exit code.
-def _lost(status, health="", rc=1, loop=False, seen_gone=False, name="web"):
+def _lost(status, health="", rc=1, loop=False):
     eng, w, reg, cfg, clk = build(hosts=("local",))
     got = []
     b = reg.get("local").checker.backend
-    b.lose[4] = ({name}, rc)
+    b.lose[4] = ({"web"}, rc)
 
     def _spin(bb):
         # web runs when the cleanup is queued, and goes bad at look 3.
@@ -2032,9 +2042,54 @@ for _rc in (1, 0):
 _w, _g, _d = _lost("running")
 checks["the same lost line for a healthy container: the gate waits one more "
        "window and the cleanup goes through"] = (_d and _w.pruned == ["local"])
-_w, _g, _d = _lost("running", name="gone-one")
-checks["a look that answers for every name that exists is no blip: the "
-       "cleanup goes through"] = (_d and _w.pruned == ["local"])
+
+
+# The other answer `ps -a` can give: the name really is gone. Until
+# 25.12.2026 a row stood here that lost the line of a name nobody
+# watched, so no line was ever missing and `ps -a` was never asked: a
+# second copy of the healthy run.
+def waits(eng, what="touched", host=None):
+    """What the waiting cleanup holds, sorted — its `touched`, or with
+    `host` the names it listed there; None when no cleanup waits (a
+    red line then, not a traceback)."""
+    e = getattr(eng, "_queued_cleanup", None)
+    if e is None:
+        return None
+    got = getattr(e, what)
+    return sorted((got.get(host) or ()) if host else got)
+
+
+def _vanishes(gone):
+    """`job` runs beside web and db when the cleanup is queued. With
+    `gone` it is removed before the gate's 4th look: that look prints the
+    other two lines, none for `job`, and exits 1."""
+    eng, w, reg, cfg, clk = build(hosts=("local",))
+    got = []
+    b = reg.get("local").checker.backend
+    b.add("job")
+
+    def _rm(bb):
+        if gone and bb.inspects == 4:
+            bb.ctr.pop("job", None)
+    b.on_inspect = _rm
+    quiet(eng.claim_or_queue, "db")
+    attempt(quiet, ask, eng, reg, ["local"], got)
+    snapped(eng)
+    _asked = waits(eng, "seen", "local")
+    quiet(eng.release_update, keys=["db"])
+    done = settle(eng, got)
+    return w, done, b, _asked
+
+
+_w, _d, _b, _a = _vanishes(True)
+checks["a watched name gone at one look while the other lines print: "
+       "`ps -a` is asked, does not list it, and the cleanup goes "
+       "through"] = (_d and _a == ["db", "job", "web"]
+                     and _b.ps_all >= 1 and _w.pruned == ["local"])
+_w, _d, _b, _a = _vanishes(False)
+checks["…and while every watched name gets its line `ps -a` is never "
+       "asked"] = (_d and _a == ["db", "job", "web"] and _b.ps_all == 0
+                   and _w.pruned == ["local"])
 
 # The cascade of a group's head recreates its dependents: a cleanup that
 # waits watches them like the update's own containers.
@@ -2149,6 +2204,725 @@ checks["the inspect format's columns are the ones the parser reads"] = (
 
 checks["the inspect format asks for the exit code"] = (
     "{{.State.ExitCode}}" in _cq.INSPECT_FMT)
+
+# ═════ 23. whoever stops, starts or recreates a container tells the cleanup ═
+# Until this section the rows above said "an update touched it" by setting
+# the engine's mark by hand. Who sets it in the program was never driven,
+# and a confirmed major sets none: its update failed, the container was
+# gone, and the waiting cleanup pruned (measured on d3e4f75). The word to
+# the cleanup now comes from where the work is done. Driven here on the
+# real `UpdateChecker`, the real `lifecycle.act`, the real cascade and
+# the real start-up recovery, against a daemon that keeps a table: what
+# is stood in is what the daemon answers, and which of its steps fails.
+import ast as _ast
+import json as _json
+
+import lifecycle as _lifecycle
+import recovery as _recovery
+from container_store import host_key as _hk
+from update_checker import UpdateChecker as _UC
+
+_APP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app")
+
+
+class Daemon(Backend):
+    """The world's `Backend` plus what an update, a dependent's recreate,
+    the lifecycle verbs and the recovery send. `breaks` names the steps
+    that fail: `run` (the create), `up` (compose up, which has removed
+    the old container by then), `pull` (compose pull), `start`,
+    `restart` (the container stays down, ended with 0), and `probe` (the
+    Id the rollback asks for gets no answer, so it puts nothing back)."""
+
+    def __init__(self, host, breaks=()):
+        super().__init__(host)
+        self.name = host
+        self.breaks = set(breaks)
+        self.sent = []
+        self.born = 0
+        #: compose service → container name.
+        self.service = {"websvc": "web"}
+        #: Called with each step that changes something, before it does.
+        self.on_step = None
+
+    def add(self, name, health="", status="running", exit_code=0,
+            netns=""):
+        super().add(name, health, status, exit_code)
+        self.born += 1
+        self.ctr[name].update(id=f"id{self.born}", netns=netns or "bridge")
+
+    def inspect(self, refs, *, fmt=None, timeout=None):
+        if fmt == "{{.HostConfig.NetworkMode}}":
+            c = self.ctr.get(refs)
+            return (R(1, "", "Error: no such object") if c is None
+                    else R(0, c["netns"] + "\n"))
+        return super().inspect(refs, fmt=fmt, timeout=timeout)
+
+    def _step(self, *what):
+        self.sent.append(what)
+        if self.on_step is not None:
+            self.on_step(*what)
+
+    def _up(self, name):
+        self.ctr[name].update(status="running", exit=0,
+                              started="2026-11-28T10:09:00Z")
+
+    def stop(self, name, *, time=None, timeout=None):
+        self._step("stop", name)
+        if name not in self.ctr:
+            return R(1, "", "No such container")
+        self.ctr[name].update(status="exited", exit=0)
+        return R(0)
+
+    def kill(self, name, *, timeout=None):
+        self._step("kill", name)
+        return R(0)
+
+    def start(self, name, *, timeout=None, text=False):
+        self._step("start", name)
+        if name not in self.ctr or "start" in self.breaks:
+            return R(1, "", "start failed")
+        self._up(name)
+        return R(0)
+
+    def restart(self, name, *, time=None, timeout=None):
+        self._step("restart", name)
+        if name not in self.ctr:
+            return R(1, "", "No such container")
+        if "restart" in self.breaks:
+            self.ctr[name].update(status="exited", exit=0)
+            return R(1, "", "restart failed")
+        self._up(name)
+        return R(0)
+
+    def rename(self, src, dst, *, timeout=None):
+        self._step("rename", src, dst)
+        if src not in self.ctr:
+            return R(1, "", "No such container")
+        self.ctr[dst] = self.ctr.pop(src)
+        return R(0)
+
+    def rm(self, names, *, force=False, timeout=None):
+        for n in ([names] if isinstance(names, str) else list(names)):
+            self._step("rm", n)
+            self.ctr.pop(n, None)
+        return R(0)
+
+    def pull(self, ref, *, timeout=None):
+        return R(0)
+
+    def run(self, args, timeout=None, **kw):
+        args = list(args)
+        verb = args[0]
+        if verb == "ps":
+            return R(0, "".join(f"{n}\n" for n in self.ctr))
+        if verb == "inspect" and "--format" in args:
+            fmt, c = args[args.index("--format") + 1], self.ctr.get(args[-1])
+            if c is None:
+                return R(1, "", "Error: no such object")
+            if fmt == "{{.Id}}":
+                return (R(1, "", "") if "probe" in self.breaks
+                        else R(0, c["id"] + "\n"))
+            if fmt == "{{.State.ExitCode}}":
+                return R(0, f"{c['exit']}\n")
+            if fmt == "{{.State.Running}}":
+                return R(0, "true\n" if c["status"] == "running"
+                         else "false\n")
+            return R(1, "", "not driven here")
+        if verb == "inspect" and len(args) == 2:
+            c = self.ctr.get(args[1])
+            if c is None:
+                return R(1, "", "Error: no such object")
+            return R(0, _json.dumps([{
+                "Name": "/" + args[1], "Id": c["id"], "Image": "sha256:old",
+                "State": {"Running": c["status"] == "running"},
+                "Config": {"Image": "img:1", "Env": [], "Labels": {}},
+                "HostConfig": {"RestartPolicy": {"Name": "no"},
+                               "Binds": [], "PortBindings": {},
+                               "NetworkMode": c["netns"]},
+                "Mounts": []}]))
+        if verb in ("start", "restart"):
+            return getattr(self, verb)(args[-1])
+        if verb == "run":
+            n = args[args.index("--name") + 1]
+            self._step("run", n)
+            if "run" in self.breaks:
+                return R(1, "", "create failed")
+            self.add(n)
+            self._up(n)
+            return R(0, "new\n")
+        if verb == "compose" and "pull" in args:
+            return R(1 if "pull" in self.breaks else 0, "", "pull failed")
+        if verb == "compose" and "up" in args:
+            n = self.service[args[-1]]
+            self._step("up", n)
+            if "up" in self.breaks:
+                self.ctr.pop(n, None)
+                return R(1, "", "up failed")
+            self._up(n)
+            return R(0)
+        return R(1, "", "not driven here")
+
+
+class RealChecker(_UC):
+    """The real checker; only the prune is the world's, as in `Checker`."""
+
+    def cleanup_images(self):
+        with self.world.lock:
+            self.world.pruned.append(self.host)
+        return True, f"pruned {self.host}"
+
+
+def doors(hosts=("local",), breaks=()):
+    """`build`, with every host's checker the real one on a `Daemon`."""
+    eng, w, reg, cfg, clk = build(hosts=hosts)
+    for h in reg:
+        d = Daemon(h.name, breaks)
+        d.add("web")
+        d.add("db")
+        ck = RealChecker(cfg, backend=d)
+        ck.host, ck.world = h.name, w
+        h.checker, h.backend = ck, d
+    return eng, w, reg, cfg, clk
+
+
+def _told(eng, w, got, seen, d):
+    done = settle(eng, got)
+    params = [r.params for o in got for r in o.replies]
+    return types.SimpleNamespace(
+        done=done, touched=seen[0] if seen else None,
+        pruned=list(w.pruned), keys=[k for k, _h in flat(got)],
+        names=str(params[0].get("containers", "")) if params else "",
+        sent=d.sent, daemon=d,
+        # None when `act` came back, else what it raised.
+        raised=None if getattr(d, "raised", (True,))[0] else d.raised[1])
+
+
+def _watch(act, *, on="local", breaks=(), prepare=None, claim=True):
+    """A cleanup waits behind an update of `db` on host `on`. Once the
+    gate watches, between two of its looks, `act(eng, ck, d)` runs —
+    under a claim of its own, as the caller of an update holds one
+    (`claim`; the lifecycle verbs and a confirmed major take none from
+    their caller). Returns what the cleanup had been told to watch right
+    after `act`, what was pruned, and the replies."""
+    eng, w, reg, cfg, clk = doors(("local", "nas"), breaks)
+    ck = reg.get(on).checker
+    d = ck.backend
+    if prepare is not None:
+        prepare(d)
+    got, seen, ran = [], [], []
+
+    def _between(c):
+        if c.sleeps != 2 or ran:
+            return
+        ran.append(1)
+        e = eng._queued_cleanup
+        if claim:
+            quiet(eng.claim_update, keys=[_hk(on, "web")])
+        # `attempt`: this is the gate's thread, and an `act` that raises
+        # there would be a traceback, not a red line.
+        d.raised = attempt(quiet, act, eng, ck, d)
+        seen.append(sorted(getattr(e, "touched", ())))
+        if claim:
+            quiet(eng.release_update, keys=[_hk(on, "web")])
+    clk.on_sleep = _between
+    quiet(eng.claim_or_queue, _hk(on, "db"))
+    attempt(quiet, ask, eng, reg, [on], got)
+    snapped(eng)
+    quiet(eng.release_update, keys=[_hk(on, "db")])
+    return _told(eng, w, got, seen, d)
+
+
+def _held(r, key, name=None):
+    """The cleanup heard of `key`, did not prune, and named it."""
+    return bool(r.done and r.raised is None and r.touched == [key]
+                and r.pruned == [] and r.keys == ["cleanup_gate_failed"]
+                and en("cleanup_gate_down", name=name or f"`{key}`")
+                in r.names)
+
+
+def _through(r, key, on="local"):
+    """The cleanup heard of `key`, and pruned once it ran again."""
+    return bool(r.done and r.raised is None and r.touched == [key]
+                and r.pruned == [on])
+
+
+def _row(name, ok, r):
+    checks[name] = ok
+    if not ok:
+        print(f"      → {name}: touched={r.touched} pruned={r.pruned} "
+              f"replies={r.keys} {r.names} sent={r.sent} "
+              f"raised={r.raised!r}", file=_OUT)
+
+
+# ── an update, by each of its callers, down to the real recreate ──────────
+def _major(eng, ck, d):
+    """A confirmed major: Telegram's button and the Web UI's
+    /api/major_confirm both end in `_confirm_major_update`, which claims
+    the lock itself and sets no mark."""
+    from telegram_bot import TelegramBot
+    bot = TelegramBot(eng.config, eng.store, engine=eng)
+    bot.send_message = lambda text, *a, **k: None
+    bot.notifier = None
+    bot.link_resolver = types.SimpleNamespace(
+        resolve_container_link=lambda *a, **k: "")
+    eng.store.add_pending_major("web", {"image": "img:2", "compose": {}})
+    bot._confirm_major_update(ck, "web")
+
+
+def _tap(eng, ck, d):
+    """A tap or a drained queue entry: `run_keys`, which sets the mark."""
+    import pending
+    pending.write(eng.config.pending_file,
+                  [{"name": "web", "image": "img:2"}])
+    eng.run_keys(["web"], checker_for=lambda k: ck,
+                 enrich=lambda us: None,
+                 pending_file=eng.config.pending_file)
+
+
+def _all(eng, ck, d):
+    """Update all and the scheduled pass: the batch, which sets the mark."""
+    eng._process_update_batch([{"name": "web", "image": "img:2"}], ck,
+                              auto=False, enrich=lambda us: None)
+
+
+def _bare(eng, ck, d):
+    """`update_container` from a caller that sets no mark and is not on
+    any list: the next one somebody writes."""
+    ck.update_container("web", "img:2")
+
+
+_recreated = [("stop", "web"), ("rename", "web", "web_old"), ("run", "web")]
+for _who, _act, _claim in (("a confirmed major", _major, False),
+                           ("a tap", _tap, True),
+                           ("Update all", _all, True),
+                           ("update_container called bare", _bare, True)):
+    _r = _watch(_act, breaks=("run", "probe"), claim=_claim)
+    _row(f"{_who}, the recreate fails and nothing is put back: the "
+         "waiting cleanup heard of the container, does not prune and names "
+         "it", _held(_r, "web")
+         and [s for s in _r.sent if s in _recreated] == _recreated
+         and "web" not in _r.daemon.ctr, _r)
+    _r = _watch(_act, breaks=("run",), claim=_claim)
+    _row(f"…{_who}, the recreate fails and the rollback puts it back: the "
+         "cleanup runs once it is up again", _through(_r, "web")
+         and ("rename", "web_old", "web") in _r.sent, _r)
+
+
+def _compose(eng, ck, d):
+    tmp = tempfile.mkdtemp(prefix="c1-compose-")
+    path = os.path.join(tmp, "compose.yml")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("services:\n  websvc:\n    image: img:2\n")
+    ck.update_container("web", "img:2", compose_project="p",
+                        compose_service="websvc", compose_file=path,
+                        compose_dir=tmp)
+
+
+_r = _watch(_compose, breaks=("up",))
+_row("a compose update whose `up` fails after it removed the container: "
+     "the cleanup heard of it and does not prune",
+     _held(_r, "web") and _r.sent == [("up", "web")], _r)
+_r = _watch(_compose, breaks=("pull",))
+_row("…a compose update whose pull fails: nothing was recreated, the "
+     "cleanup runs", _through(_r, "web") and _r.sent == [], _r)
+
+
+# ── the cascade of a group's head, and its three ways to fix a member ────
+def _deps(eng, ck, d):
+    # max_wait 0: the head's health is not what these rows are about.
+    eng._restart_group_dependents("web", ["dep"], ck, 0)
+
+
+def _sidecar(d):
+    d.add("dep", netns="container:web")
+
+
+def _member(d):
+    d.add("dep")
+
+
+def _cut_off(d):
+    # What an interrupted recreate leaves: `dep_old`, stopped, no `dep`.
+    d.add("dep_old", status="exited")
+
+
+for _on in ("local", "nas"):
+    _k = _hk(_on, "dep")
+    _n = "`dep`" if _on == "local" else "`dep` @nas"
+    _r = _watch(_deps, on=_on, prepare=_sidecar, breaks=("run", "probe"))
+    _row(f"the cascade on {_on}: a netns member whose recreate fails and "
+         f"is not put back holds the cleanup, under the key {_k}",
+         _held(_r, _k, _n) and ("rename", "dep", "dep_old") in _r.sent, _r)
+    _r = _watch(_deps, on=_on, prepare=_sidecar, breaks=("run",))
+    _row(f"…on {_on}: put back by the rollback, the cleanup runs",
+         _through(_r, _k, _on), _r)
+    _r = _watch(_deps, on=_on, prepare=_member, breaks=("restart",))
+    _row(f"the cascade on {_on}: a member whose plain restart leaves it "
+         "down holds the cleanup",
+         _held(_r, _k, _n) and _r.sent == [("restart", "dep")], _r)
+    _r = _watch(_deps, on=_on, prepare=_member)
+    _row(f"…on {_on}: restarted fine, the cleanup runs",
+         _through(_r, _k, _on), _r)
+    _r = _watch(_deps, on=_on, prepare=_cut_off, breaks=("start",))
+    _row(f"the cascade on {_on}: a member recovered from `dep_old` that "
+         "does not start holds the cleanup",
+         _held(_r, _k, _n) and ("rename", "dep_old", "dep") in _r.sent, _r)
+    _r = _watch(_deps, on=_on, prepare=_cut_off)
+    _row(f"…on {_on}: recovered and started, the cleanup runs",
+         _through(_r, _k, _on), _r)
+
+# The checker's two own doors without the cascade's loop around them:
+# whoever calls them next is covered as well.
+_r = _watch(lambda eng, ck, d: ck.recreate_dependent("dep", "web"),
+            prepare=_sidecar, breaks=("run", "probe"))
+_row("recreate_dependent called bare tells the cleanup itself",
+     _held(_r, "dep"), _r)
+_r = _watch(lambda eng, ck, d: ck.recover_dependent("dep"),
+            prepare=_cut_off, breaks=("start",))
+_row("recover_dependent called bare tells the cleanup itself",
+     _held(_r, "dep"), _r)
+
+
+# ── stop, start and restart by hand ───────────────────────────────────────
+def _by_hand(verb, name="web"):
+    def act(eng, ck, d):
+        host = [h for h in eng.hosts if h.checker is ck][0]
+        out = _lifecycle.act(verb, [host], partial=name,
+                             backend_for=lambda h: h.backend,
+                             checker_for=lambda h: h.checker,
+                             store_for=lambda h: None)
+        d.said = [r.key for r in out.replies]
+    return act
+
+
+def _stopped_job(d):
+    d.add("job", status="exited")
+
+
+for _on in ("local", "nas"):
+    _k = _hk(_on, "web")
+    _n = "`web`" if _on == "local" else "`web` @nas"
+    _r = _watch(_by_hand("stop"), on=_on, claim=False)
+    _row(f"/stop on {_on} while the cleanup waits: the container ended "
+         "with 0, and that is no finished job: not pruned, and named",
+         _held(_r, _k, _n) and _r.sent == [("stop", "web")]
+         and _r.daemon.said == ["lifecycle_stopped"], _r)
+    _r = _watch(_by_hand("restart"), on=_on, claim=False,
+                breaks=("restart",))
+    _row(f"/restart on {_on} that leaves the container down: not pruned",
+         _held(_r, _k, _n) and _r.sent == [("restart", "web")], _r)
+    _r = _watch(_by_hand("restart"), on=_on, claim=False)
+    _row(f"…/restart on {_on} that brings it back: the cleanup runs",
+         _through(_r, _k, _on)
+         and _r.daemon.said == ["lifecycle_restarted"], _r)
+_r = _watch(_by_hand("start", "job"), claim=False, prepare=_stopped_job,
+            breaks=("start",))
+_row("/start of a container that does not come up: the cleanup heard of "
+     "it and does not prune", _held(_r, "job")
+     and _r.sent == [("start", "job")], _r)
+_r = _watch(_by_hand("start", "job"), claim=False, prepare=_stopped_job)
+_row("…/start of one that comes up: the cleanup runs",
+     _through(_r, "job") and _r.daemon.said == ["lifecycle_started"], _r)
+
+
+def _ends_by_itself(eng, ck, d):
+    d.ctr["web"].update(status="exited", exit=0)
+
+
+_r = _watch(_ends_by_itself, claim=False)
+_row("the counter-direction: the same container ended with 0 by itself, "
+     "nobody stopped it: the cleanup heard nothing and runs",
+     _r.done and _r.touched == [] and _r.pruned == ["local"], _r)
+
+
+# ── the recovery at the start of the process ──────────────────────────────
+def _recover(eng, ck, d):
+    with open(eng.config.inflight_file, "w", encoding="utf-8") as f:
+        _json.dump({"name": "web", "old_name": "web_old",
+                    "ts": time.time()}, f)
+    d.said = _recovery.recover_interrupted_update(eng.config, d)
+
+
+def _mid_swap(d):
+    # Killed between the rename and the create: `web_old`, stopped.
+    d.ctr["web_old"] = d.ctr.pop("web")
+    d.ctr["web_old"].update(status="exited")
+
+
+_r = _watch(_recover, prepare=_mid_swap, breaks=("start",), claim=False)
+_row("the recovery puts `web_old` back and it does not start: the "
+     "cleanup heard of it and does not prune",
+     _held(_r, "web") and ("rename", "web_old", "web") in _r.sent, _r)
+_r = _watch(_recover, prepare=_mid_swap, claim=False)
+_row("…the recovery puts it back and it starts: the cleanup runs",
+     _through(_r, "web"), _r)
+
+
+# ── a cleanup asked for while one of them is at work ──────────────────────
+def _asked_mid(act, breaks, at, claim):
+    """`act` runs first, under its caller's claim; the cleanup is asked
+    for at the daemon step `at`, in the middle of it."""
+    eng, w, reg, cfg, clk = doors(("local",), breaks)
+    ck = reg.get("local").checker
+    d = ck.backend
+    got, seen = [], []
+
+    def _ask(*what):
+        if what == at and not seen:
+            seen.append(None)
+            attempt(quiet, ask, eng, reg, ["local"], got)
+            snapped(eng)
+            seen[0] = waits(eng)
+    d.on_step = _ask
+    if claim:
+        quiet(eng.claim_update, keys=["web"])
+    d.raised = attempt(quiet, act, eng, ck, d)
+    if claim:
+        quiet(eng.release_update, keys=["web"])
+    r = _told(eng, w, got, seen, d)
+    # `attempt`: the old code has no such list, and that is a red line.
+    r.left = attempt(lambda: sorted(_cq._in_flight()))
+    return r
+
+
+_r = _asked_mid(_major, ("run", "probe"), ("rename", "web", "web_old"),
+                False)
+_row("a cleanup asked for while a confirmed major is mid-recreate (the "
+     "container is stopped, not in `ps`, and no mark is set) watches it: "
+     "the recreate fails, nothing is pruned", _held(_r, "web"), _r)
+checks["…and once that update is over nothing is left in flight"] = (
+    _r.left == (True, []))
+_r = _asked_mid(_major, ("run",), ("rename", "web", "web_old"), False)
+_row("…the same with the rollback putting it back: the cleanup runs",
+     _through(_r, "web"), _r)
+
+# What was over before the cleanup was asked for is not in it: the rule
+# as it stands (whether such an update should be protected too is open).
+eng, w, reg, cfg, clk = doors(("local",), ("run",))
+_ck = reg.get("local").checker
+quiet(eng.claim_update, keys=["web"])
+quiet(_ck.update_container, "web", "img:2")
+quiet(eng.release_update, keys=["web"])
+got = []
+quiet(eng.claim_or_queue, "db")
+attempt(quiet, ask, eng, reg, ["local"], got)
+snapped(eng)
+_t23 = waits(eng)
+quiet(eng.release_update, keys=["db"])
+_d23 = settle(eng, got)
+checks["an update that was over before the cleanup was asked for is not "
+       "among what it watches as touched"] = (
+    _d23 and _t23 == [] and ("rename", "web_old", "web")
+    in _ck.backend.sent and w.pruned == ["local"])
+
+# Two engines in one process: both waiting cleanups hear of it. (There is
+# one engine in the program; the word goes to every engine a cleanup was
+# queued on because the checker knows none.)
+_e1, _w1, _reg1, _c1, _k1 = doors(("local",))
+_e2, _w2, _reg2, _c2, _k2 = doors(("local",))
+_g1, _g2 = [], []
+for _e, _rg, _g in ((_e1, _reg1, _g1), (_e2, _reg2, _g2)):
+    quiet(_e.claim_or_queue, "db")
+    attempt(quiet, ask, _e, _rg, ["local"], _g)
+    snapped(_e)
+attempt(lambda: _cq.end(_cq.begin(_reg1.get("local").backend, "web")))
+checks["the word reaches every engine a cleanup waits on"] = (
+    waits(_e1) == ["web"] and waits(_e2) == ["web"])
+for _e, _g in ((_e1, _g1), (_e2, _g2)):
+    quiet(_e.release_update, keys=["db"])
+    settle(_e, _g)
+
+
+def _raises():
+    with _cq.touching(_reg1.get("local").backend, "web"):
+        raise RuntimeError("the step broke")
+
+
+_x23 = attempt(_raises)
+checks["a step that raises is over as well: nothing stays in flight"] = (
+    _x23[0] is False and isinstance(_x23[1], RuntimeError)
+    and attempt(lambda: sorted(_cq._in_flight())) == (True, []))
+
+
+# ── the list: every place in app/ that sends a daemon such a step ─────────
+# The rows above drive the doors that exist. This keeps the list: a new
+# place that stops, starts, restarts, renames, removes, creates or
+# composes up a container fails here until it is put on it — with the
+# word to the cleanup, or with the reason it needs none.
+_VERBS = {"stop", "kill", "start", "restart", "rename", "rm"}
+_ARGV = _VERBS | {"run", "create", "up", "down", "update", "pause",
+                  "unpause"}
+
+
+def _scan(sources):
+    """`(sites, namers, defs)` over `{file: source}`. A site is a
+    function holding a call `x.<verb>(something)` or a list that begins
+    with a verb (or with docker/podman and a verb, or compose); `namers`
+    is, per bare name, the functions that mention it; `defs` is, per
+    function, whether it says the word itself (the decorator, or a call
+    of `cleanup_queue.touching` / `cleanup_queue.begin`)."""
+    sites, namers, defs = {}, {}, {}
+
+    def walk(rel, node, where):
+        for ch in _ast.iter_child_nodes(node):
+            w = where
+            if isinstance(ch, (_ast.FunctionDef, _ast.AsyncFunctionDef,
+                               _ast.ClassDef)):
+                w = where + [ch.name]
+                if not isinstance(ch, _ast.ClassDef):
+                    defs[(rel, ".".join(w))] = any(
+                        getattr(d, "id", "") == "_tells_cleanup"
+                        for d in ch.decorator_list)
+            here = (rel, ".".join(w))
+            if isinstance(ch, _ast.Call):
+                f = ch.func
+                if (isinstance(f, _ast.Attribute) and f.attr in _VERBS
+                        and (ch.args or ch.keywords)):
+                    sites.setdefault(here, set()).add(f".{f.attr}()")
+                if _ast.unparse(f) in ("cleanup_queue.touching",
+                                       "cleanup_queue.begin"):
+                    defs[here] = True
+            if isinstance(ch, _ast.List) and ch.elts:
+                c = [e.value for e in ch.elts[:2]
+                     if isinstance(e, _ast.Constant)]
+                if c and (c[0] in _ARGV or (
+                        c[0] in ("docker", "podman") and len(c) > 1
+                        and c[1] in _ARGV | {"compose"})):
+                    sites.setdefault(here, set()).add(
+                        "[" + " ".join(map(str, c)) + " …]")
+            if isinstance(ch, (_ast.Attribute, _ast.Name)):
+                nm = ch.attr if isinstance(ch, _ast.Attribute) else ch.id
+                namers.setdefault(nm, set()).add(here)
+            walk(rel, ch, w)
+
+    for rel, src in sources.items():
+        walk(rel, _ast.parse(src), [])
+    return sites, namers, defs
+
+
+_C = "update_checker.py"
+#: They say it themselves. Each has rows above.
+_TELL = {
+    (_C, "UpdateChecker._update_standalone"),
+    (_C, "UpdateChecker._update_compose"),
+    (_C, "UpdateChecker.recreate_dependent"),
+    (_C, "UpdateChecker.recover_dependent"),
+    ("update_engine.py", "UpdateEngine._restart_group_dependents"),
+    ("lifecycle.py", "_run"),
+    ("recovery.py", "recover_interrupted_update"),
+}
+#: Reached only through the ones above: function → who mentions its name.
+_VIA = {
+    (_C, "UpdateChecker._stop_container"): {
+        (_C, "UpdateChecker._update_standalone"),
+        (_C, "UpdateChecker.recreate_dependent"), ("lifecycle.py", "_verb")},
+    (_C, "UpdateChecker._rename_container"): {
+        (_C, "UpdateChecker._rollback_to_old"),
+        (_C, "UpdateChecker.recover_dependent"),
+        (_C, "UpdateChecker.recreate_dependent")},
+    (_C, "UpdateChecker._rollback_to_old"): {
+        (_C, "UpdateChecker._update_standalone"),
+        (_C, "UpdateChecker.recreate_dependent")},
+    (_C, "UpdateChecker._start_and_look"): {
+        (_C, "UpdateChecker._rollback_to_old"),
+        (_C, "UpdateChecker._unrenamed_words"),
+        (_C, "UpdateChecker._update_standalone")},
+    (_C, "UpdateChecker._unrenamed_words"): {
+        (_C, "UpdateChecker._update_standalone")},
+    # Builds the `run` argv and sends nothing; the self-update's helper
+    # borrows it for Docksentry's own container.
+    (_C, "UpdateChecker._build_run_args"): {
+        (_C, "UpdateChecker._update_standalone"),
+        (_C, "UpdateChecker.recreate_dependent"),
+        ("selfupdate.py", "_prepare_helper")},
+    ("lifecycle.py", "_verb"): {("lifecycle.py", "_run")},
+    ("recovery.py", "_recover"): {
+        ("recovery.py", "recover_interrupted_update")},
+    ("recovery.py", "_kept_alone"): {("recovery.py", "_recover")},
+}
+#: No cleanup has to hear of these, and why.
+_NONE = {}
+_NONE.update({("container_backend.py", f"ContainerBackend.{v}"):
+              "the seam: the argv for whoever called it"
+              for v in sorted(_VERBS)})
+_NONE.update({(_C, "UpdateChecker.get_highest_semver_tag"):
+              "a regex match's start()"})
+# Docksentry's own container: its self-update, its restart, and the one
+# instance per data folder. A cleanup that waits is dropped before the
+# swap (section 7) and at a stop (section 6), and is gone with the process.
+_NONE.update({k: "Docksentry's own container" for k in (
+    ("selfrestart.py", "go_down"),
+    ("selfupdate.py", "_prepare_helper"), ("selfupdate.py", "policy_back"),
+    ("selfupdate.py", "swap"),
+    ("telegram_bot.py", "TelegramBot._handle_selfupdate"),
+    ("web_ui.py", "create_handler.WebHandler._api_selfupdate"),
+    ("single_instance.py", "_finish_pending"),
+    ("single_instance.py", "_half_swap_back"),
+    ("single_instance.py", "_hand_back"),
+    ("single_instance.py", "_restart_off"),
+    ("single_instance.py", "_stand_aside"),
+    ("single_instance.py", "_step_down"),
+    ("single_instance.py", "_stop_old"),
+    ("single_instance.py", "_take_back"),
+    ("single_instance.py", "_take_policy"))})
+
+
+def _judge(sources, tell=_TELL, via=_VIA, none=_NONE):
+    """What is wrong with the list against `sources`, as sentences."""
+    sites, namers, defs = _scan(sources)
+    known = set(tell) | set(via) | set(none)
+    wrong = [f"new: {f} {fn} {sorted(what)}"
+             for (f, fn), what in sorted(sites.items())
+             if (f, fn) not in known]
+    wrong += [f"no longer there: {f} {fn}" for f, fn in sorted(known)
+              if (f, fn) not in defs]
+    wrong += [f"says nothing to the cleanup: {f} {fn}"
+              for f, fn in sorted(tell) if not defs.get((f, fn))]
+    for (f, fn), who in sorted(via.items()):
+        got = {n for n in namers.get(fn.rsplit(".", 1)[-1], set())
+               if n != (f, fn)}
+        if got != who:
+            wrong.append(f"{fn} is named by {sorted(got ^ who)} too/no more")
+        wrong += [f"{fn} is reached from {n}, which is on no list"
+                  for n in sorted(got) if n not in known]
+    return wrong
+
+
+_srcs = {}
+for _f in sorted(os.listdir(_APP)):
+    if _f.endswith(".py"):
+        with open(os.path.join(_APP, _f), encoding="utf-8") as _fh:
+            _srcs[_f] = _fh.read()
+_wrong = _judge(_srcs)
+for _line in _wrong:
+    print(f"      → {_line}", file=_OUT)
+checks["every place in app/ that stops, starts, restarts, renames, "
+       "removes, creates or composes up a container is on the list: it "
+       "tells a waiting cleanup, is reached only through one that does, "
+       "or is Docksentry's own"] = _wrong == []
+# The list can fail: a new sender, a door that lost its word, a helper
+# with a new caller.
+_new = dict(_srcs, **{"new_door.py": (
+    "def swap_in(backend, name):\n"
+    "    backend.stop(name, timeout=30)\n")})
+checks["…a new function that stops a container is found"] = (
+    _judge(_new) == ["new: new_door.py swap_in ['.stop()']"])
+_new = dict(_srcs, **{"new_door.py": (
+    "def argv(name):\n    return ['restart', '-t', '30', name]\n")})
+checks["…and one that only builds the argv for it"] = (
+    _judge(_new) == ["new: new_door.py argv ['[restart -t …]']"])
+_new = dict(_srcs, **{"lifecycle.py": _srcs["lifecycle.py"].replace(
+    "    with cleanup_queue.touching(backend, name):\n"
+    "        return _verb(", "    if True:\n        return _verb(")})
+checks["…a door that no longer says the word is found"] = (
+    _judge(_new) == ["says nothing to the cleanup: lifecycle.py _run"])
+_new = dict(_srcs, **{"new_door.py": (
+    "def by_the_side(checker, name):\n"
+    "    return checker._stop_container(name)\n")})
+checks["…and a new caller of a helper that sits behind the doors"] = (
+    len(_judge(_new)) == 2
+    and all("_stop_container" in x and "new_door.py" in x
+            for x in _judge(_new)))
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

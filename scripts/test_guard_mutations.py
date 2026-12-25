@@ -10985,12 +10985,81 @@ GUARDED = [
     ('a cleanup that waits is told about each dependent the cascade '
      'recreates',
      'app/update_engine.py',
-     '            if getattr(self, "_queued_cleanup", None) is not None:\n'
-     '                try:\n'
-     '                    import cleanup_queue\n',
-     '            if getattr(self, "_queued_cleanup", None) is None:\n'
-     '                try:\n'
-     '                    import cleanup_queue\n',
+     '            _flight = cleanup_queue.begin(backend, dep)\n',
+     '            _flight = None\n',
+     'test_cleanup_queue.py'),
+    ('an update tells a waiting cleanup where the container is recreated, '
+     'whoever called: a confirmed major sets no mark',
+     'app/update_checker.py',
+     '    @_tells_cleanup\n    def _update_standalone(',
+     '    def _update_standalone(',
+     'test_cleanup_queue.py'),
+    ('…and a compose update where it composes up',
+     'app/update_checker.py',
+     '    @_tells_cleanup\n    def _update_compose(',
+     '    def _update_compose(',
+     'test_cleanup_queue.py'),
+    ("…a dependent's recreate tells the cleanup itself, with no cascade "
+     "around it",
+     'app/update_checker.py',
+     '    @_tells_cleanup\n    def recreate_dependent(',
+     '    def recreate_dependent(',
+     'test_cleanup_queue.py'),
+    ('…and so does putting an interrupted dependent back',
+     'app/update_checker.py',
+     '    @_tells_cleanup\n    def recover_dependent(',
+     '    def recover_dependent(',
+     'test_cleanup_queue.py'),
+    ('a stop, start or restart by hand tells a waiting cleanup: a '
+     'container stopped with /stop is no finished job',
+     'app/lifecycle.py',
+     '    with cleanup_queue.touching(backend, name):\n'
+     '        return _verb(',
+     '    if True:\n'
+     '        return _verb(',
+     'test_cleanup_queue.py'),
+    ('the recovery at the start tells a waiting cleanup what it puts back',
+     'app/recovery.py',
+     '    with cleanup_queue.touching(backend, name):\n'
+     '        return _recover(',
+     '    if True:\n'
+     '        return _recover(',
+     'test_cleanup_queue.py'),
+    ('what a waiting cleanup is told carries the host of the backend that '
+     'did it',
+     'app/cleanup_queue.py',
+     '    return host_key(getattr(backend, "name", None) or LOCAL_HOST, '
+     'name)\n',
+     '    return host_key(LOCAL_HOST, name)\n',
+     'test_cleanup_queue.py'),
+    ('a cleanup asked for while a container is being recreated watches '
+     'it, mark or no mark',
+     'app/cleanup_queue.py',
+     '        entry.touched.update(_in_flight())\n',
+     '        pass\n',
+     'test_cleanup_queue.py'),
+    ('…and what is over by then is no longer in flight',
+     'app/cleanup_queue.py',
+     '                _IN_FLIGHT.pop(key, None)\n',
+     '                pass\n',
+     'test_cleanup_queue.py'),
+    ('…also when the step raised',
+     'app/cleanup_queue.py',
+     '    try:\n        yield\n    finally:\n        end(key)\n',
+     '    yield\n    end(key)\n',
+     'test_cleanup_queue.py'),
+    ('a waiting cleanup hears of a container the moment it is touched',
+     'app/cleanup_queue.py',
+     '        if engine is not None and waiting(engine):\n'
+     '            touch(engine, key)\n',
+     '        if engine is not None and waiting(engine):\n'
+     '            pass\n',
+     'test_cleanup_queue.py'),
+    ('the engine a cleanup is queued on is known to whoever touches a '
+     'container',
+     'app/cleanup_queue.py',
+     '    _know(engine)\n    with _lock(engine):',
+     '    with _lock(engine):',
      'test_cleanup_queue.py'),
     ('the gate: a job that ended once and does something else is not '
      'finished',
@@ -16203,10 +16272,10 @@ GUARDED = [
      'test_web_signin_guard.py'),
     ("a host that answered at the queue and not at the gate is left out",
      'app/cleanup_queue.py',
-     '        if lost:\n'
-     '            raise ValueError(',
-     '        if False:\n'
-     '            raise ValueError(',
+     '        if every is None:\n'
+     '            return None\n',
+     '        if every is None:\n'
+     '            every = set()\n',
      'test_cleanup_queue.py'),
     ("what a host showed before a gap is no evidence for after it",
      'app/cleanup_queue.py',
