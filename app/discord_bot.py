@@ -1464,7 +1464,10 @@ class DiscordBot:
         if aim.error:
             return aim.error
         targets = aim.targets
-        if self.engine.update_running:
+        # One host, one claim: the hosts this check covers, as Telegram's
+        # /check asks (None on a single-host install: the whole lock).
+        if self.engine.hosts_busy(
+                targets if getattr(self.hosts, "is_multi", False) else None):
             return self.t("web_check_one_busy")
         import container_flags
         found = []

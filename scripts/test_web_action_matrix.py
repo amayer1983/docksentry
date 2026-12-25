@@ -1214,7 +1214,19 @@ def _rows():
     add("per host: lock held, restart nas/web", ("lock",),
         P("/api/lifecycle", ("name", "nas/web"), ("action", "restart")),
         ("unlock",))
+    # The check of one container asks for the host its row belongs to
+    # (D11); the page's check of everything asks for every host.
+    for held, n in CHECK_PER_HOST:
+        add(f"per host: {held} held, check_one {n}", ("hold", held),
+            P("/api/check_one", ("name", n)), ("let_go", held))
+    add("per host: nas held, check all", ("hold", "nas"), P("/api/check"),
+        ("let_go", "nas"))
     return rows
+
+
+#: (host held, the form's name)
+CHECK_PER_HOST = (("nas", "web"), ("nas", "nas/web"), ("local", "web"),
+                  ("local", "nas/web"))
 
 
 #: (host held, the form's name, action)
@@ -1510,6 +1522,42 @@ def per_host_checks():
                     and not any(did(st, h, a) for h in st.get("hosts", {})
                                 if h != on)
                     and "update=refused" not in st.get("http", "")))
+    # The check of one container (D11): refused only by a claim on the
+    # host the row belongs to; one host, any claim.
+    for held, n in CHECK_PER_HOST:
+        on = host_of(n)
+        for setup in SETUPS:
+            if (on != "local" or held != "local") and setup != "multi":
+                if on != "local":
+                    continue            # no such host there
+            rec, esc = run_scenario(
+                setup, steps_of[f"per host: {held} held, check_one {n}"])
+            st = [x for x in rec["steps"] if x["do"].startswith("POST")][0]
+            busy = '"busy": true' in st.get("http", "")
+            clean = (not esc and "locked" not in rec["state"]
+                     and not any(x.get("raised") for x in rec["steps"]))
+            asked = [h for h, v in st.get("hosts", {}).items() if v]
+            if held == on or setup != "multi":
+                results.append((
+                    f"per host [{setup}] check_one {n} while {held} "
+                    f"updates: busy, no daemon asked",
+                    clean and busy and not asked))
+            else:
+                results.append((
+                    f"per host [{setup}] check_one {n} while only {held} "
+                    f"updates: the check runs on {on}",
+                    clean and not busy and on in asked
+                    and '"ok": true' in st.get("http", "")))
+    for setup in SETUPS:
+        rec, esc = run_scenario(
+            setup, steps_of["per host: nas held, check all"])
+        st = [x for x in rec["steps"] if x["do"].startswith("POST")][0]
+        asked = [h for h, v in st.get("hosts", {}).items() if v]
+        results.append((
+            f"per host [{setup}] the check of everything while nas "
+            f"updates: not started, no daemon asked",
+            not esc and not asked and not any(
+                x.get("raised") for x in rec["steps"])))
     return results
 
 
@@ -3402,9 +3450,8 @@ EXPECTED = {
     ('headless', 'update: hands over a queued self-update'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
-                'out': ['<log> Self-update: ⏳ Container updates in progress — '
-                        'self-update queued, it will start automatically once they '
-                        'finish.',
+                'out': ['<log> Self-update: ⏳ Container updates in progress — self-update '
+                        'queued, it will start automatically once they finish.',
                         '<webhook ok> {"event": "message", "text": "⏳ Container updates in '
                         'progress — self-update queued, it will start automatically once '
                         'they finish."}'],
@@ -6598,7 +6645,7 @@ EXPECTED = {
                'backups': 1}},
     # ── selfupdate ──────────────────────────────────────────────────
     # :2828 → `_api_selfupdate` (:7409): `_handle_selfupdate` with Telegram,
-    # `selfupdate.start` in the one context without (C10: one door).
+    # `selfupdate.start` in the same context without.
     ('multi', 'selfupdate'): {'steps': [{'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
                 'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
@@ -6660,9 +6707,8 @@ EXPECTED = {
     ('headless', 'selfupdate: lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/selfupdate',
                 'http': '303 | Location: /settings?saved=1',
-                'out': ['<log> Self-update: ⏳ Container updates in progress — '
-                        'self-update queued, it will start automatically once they '
-                        'finish.',
+                'out': ['<log> Self-update: ⏳ Container updates in progress — self-update '
+                        'queued, it will start automatically once they finish.',
                         '<webhook ok> {"event": "message", "text": "⏳ Container updates in '
                         'progress — self-update queued, it will start automatically once '
                         'they finish."}'],
@@ -8046,8 +8092,9 @@ EXPECTED = {
                          '{"name": "webhook"}, "source": "web", "target": "webhook"}'],
                'backups': 1}},
     # ── test_webhook ────────────────────────────────────────────────
-    # :2941, the typed URL; ok unless something raises. Since S5 the URL
-    # goes through the Connections page's link check first (Discord: a
+    # the typed URL in a copy of the config, answered by the channel test
+    # (only that channel; the verdict is what the send said). Since S5 the
+    # URL goes through the Connections page's link check first (Discord: a
     # Discord host).
     ('multi', 'test_webhook: kind=bogus url=https://hook.invalid/ok'): {'steps': [{'do': 'POST /api/test_webhook kind=bogus&url=https://hook.invalid/ok',
                 'http': '200 | Content-Type: application/json | body: {"error": "invalid '
@@ -8760,8 +8807,8 @@ EXPECTED = {
                'audit': ['{"action": "/api/env_adopt", "actor": "admin", "source": "web"}'],
                'backups': 1}},
     # ── GET /api/check ──────────────────────────────────────────────
-    # Until S4 :2172 started `_api_check` with no CSRF check (a GET carries
-    # no Origin). Since S4 a 405 with Allow: POST; nothing starts.
+    # Until S4 :2172 started `_api_check`. Since S4 a 405 with Allow: POST;
+    # nothing starts.
     ('multi', 'GET /api/check'): {'steps': [{'do': 'GET /api/check',
                 'http': '405 | Allow: POST | Content-Type: text/html; charset=utf-8 | '
                         'body: <h1>405 - Method Not Allowed</h1><p><a '
@@ -9676,6 +9723,147 @@ EXPECTED = {
                'audit': ['{"action": "/api/lifecycle", "actor": "admin", "detail": '
                          '{"action": "restart", "name": "nas/web"}, "source": "web", '
                          '"target": "nas/web"}'],
+               'backups': 1}},
+    ('multi', 'per host: nas held, check_one web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/check_one name=web',
+                'http': '200 | Content-Type: application/json | body: {"found": true, '
+                        '"name": "web", "ok": true, "selfupdate": false}',
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20, inspect --format t=5, ps '
+                                   '--format, inspect t=60, inspect --format ×2'},
+                'events': ["check_all@local only=['web']"]},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "web"}, "source": "web", "target": "web"}'],
+               'backups': 1}},
+    ('one', 'per host: nas held, check_one web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/check_one name=web',
+                'http': '200 | Content-Type: application/json | body: {"busy": true, '
+                        '"error": "update running", "ok": false}'},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "web"}, "source": "web", "target": "web"}'],
+               'backups': 1}},
+    ('headless', 'per host: nas held, check_one web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/check_one name=web',
+                'http': '200 | Content-Type: application/json | body: {"busy": true, '
+                        '"error": "update running", "ok": false}'},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "web"}, "source": "web", "target": "web"}'],
+               'backups': 1}},
+    ('multi', 'per host: nas held, check_one nas/web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/check_one name=nas/web',
+                'http': '200 | Content-Type: application/json | body: {"busy": true, '
+                        '"error": "update running", "ok": false}'},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "nas/web"}, "source": "web", "target": "nas/web"}'],
+               'backups': 1}},
+    ('one', 'per host: nas held, check_one nas/web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/check_one name=nas/web',
+                'http': '200 | Content-Type: application/json | body: {"error": "missing '
+                        'name", "ok": false}'},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "nas/web"}, "source": "web", "target": "nas/web"}'],
+               'backups': 1}},
+    ('headless', 'per host: nas held, check_one nas/web'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/check_one name=nas/web',
+                'http': '200 | Content-Type: application/json | body: {"error": "missing '
+                        'name", "ok": false}'},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "nas/web"}, "source": "web", "target": "nas/web"}'],
+               'backups': 1}},
+    ('multi', 'per host: local held, check_one web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/check_one name=web',
+                'http': '200 | Content-Type: application/json | body: {"busy": true, '
+                        '"error": "update running", "ok": false}'},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "web"}, "source": "web", "target": "web"}'],
+               'backups': 1}},
+    ('one', 'per host: local held, check_one web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/check_one name=web',
+                'http': '200 | Content-Type: application/json | body: {"busy": true, '
+                        '"error": "update running", "ok": false}'},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "web"}, "source": "web", "target": "web"}'],
+               'backups': 1}},
+    ('headless', 'per host: local held, check_one web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/check_one name=web',
+                'http': '200 | Content-Type: application/json | body: {"busy": true, '
+                        '"error": "update running", "ok": false}'},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "web"}, "source": "web", "target": "web"}'],
+               'backups': 1}},
+    ('multi', 'per host: local held, check_one nas/web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/check_one name=nas/web',
+                'http': '200 | Content-Type: application/json | body: {"found": true, '
+                        '"name": "web", "ok": true, "selfupdate": false}',
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect '
+                                 '--format ×2'},
+                'events': ["check_all@nas only=['web']"]},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "nas/web"}, "source": "web", "target": "nas/web"}'],
+               'backups': 1}},
+    ('one', 'per host: local held, check_one nas/web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/check_one name=nas/web',
+                'http': '200 | Content-Type: application/json | body: {"error": "missing '
+                        'name", "ok": false}'},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "nas/web"}, "source": "web", "target": "nas/web"}'],
+               'backups': 1}},
+    ('headless', 'per host: local held, check_one nas/web'): {'steps': [{'do': 'hold local'},
+               {'do': 'POST /api/check_one name=nas/web',
+                'http': '200 | Content-Type: application/json | body: {"error": "missing '
+                        'name", "ok": false}'},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check_one", "actor": "admin", "detail": '
+                         '{"name": "nas/web"}, "source": "web", "target": "nas/web"}'],
+               'backups': 1}},
+    ('multi', 'per host: nas held, check all'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/check',
+                'http': '303 | Location: /',
+                'out': ['<log> Web UI check skipped: an update is currently running']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
+    ('one', 'per host: nas held, check all'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/check',
+                'http': '303 | Location: /',
+                'out': ['<log> Web UI check skipped: an update is currently running']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
+               'backups': 1}},
+    ('headless', 'per host: nas held, check all'): {'steps': [{'do': 'hold nas'},
+               {'do': 'POST /api/check',
+                'http': '303 | Location: /',
+                'out': ['<log> Web UI check skipped: an update is currently running']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/api/check", "actor": "admin", "source": "web"}'],
                'backups': 1}},
 }
 # ── end of the generated table ──

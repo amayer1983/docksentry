@@ -1281,6 +1281,18 @@ class UpdateEngine:
         Only looks, like `update_claimed`."""
         return _host_busy(self, name)
 
+    def hosts_busy(self, targets):
+        """True while a check or an update that names `targets` would run
+        into a claim. `targets` as a command's `aim.targets` carries them:
+        the `ManagedHost`s it covers, or None on a single-host install.
+        None asks the whole lock, as every read of this kind did before
+        the lock knew its hosts; a list is busy when any host in it is
+        held, so a check over every host still waits for any claim and
+        a check of one host does not wait for another's. Only looks."""
+        if targets is None:
+            return self.update_running
+        return any(_host_busy(self, h) for h in targets)
+
     @property
     def update_claimed(self):
         """True while somebody holds the update lock. Only looks.

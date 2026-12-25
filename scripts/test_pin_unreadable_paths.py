@@ -283,6 +283,9 @@ def _typed(text, pin_bytes):
     """`text` typed into Telegram; (said, run_updates payload, notified)."""
     ck, cfg = _world(pin_bytes)
     stub = types.SimpleNamespace(update_running=False, bot_username="",
+                                 engine=types.SimpleNamespace(
+                                     update_running=False,
+                                     hosts_busy=lambda targets: False),
                                  hosts=None, backend=_OnlyDb(), sent=[],
                                  updated_with="unset", notified=None)
     stub._handle_message = types.MethodType(TelegramBot._handle_message, stub)
@@ -419,6 +422,8 @@ class _Engine:
     # here, so they keep the order asked.
     _in_group_order = UpdateEngine._in_group_order
     updating = UpdateEngine.updating
+    # What a check asks, for the hosts it names (D11), on this lock.
+    hosts_busy = UpdateEngine.hosts_busy
 
     def __init__(self):
         self._update_lock = threading.Lock()

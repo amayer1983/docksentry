@@ -3683,7 +3683,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 target = self._action_target(params)
                 response = ({"ok": False, "error": "missing name"}
                             if target is None
-                            else self._api_check_one(target[1], target[3]))
+                            else self._api_check_one(target[1], target[3],
+                                                     target[0]))
                 payload = json.dumps(response).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -9026,7 +9027,7 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             finally:
                 _CHECK_LOCK.release()
 
-        def _api_check_one(self, name, hchecker=None):
+        def _api_check_one(self, name, hchecker=None, host=None):
             """Check a single container and return a JSON-able result dict.
 
             Runs inline instead of in a thread: one registry HEAD request is
@@ -9045,7 +9046,12 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             hchecker = hchecker if hchecker is not None else checker
             if not name:
                 return {"ok": False, "error": "missing name"}
-            if bot.update_running:
+            # The host the row belongs to, when several are managed: an
+            # update on another host does not refuse this check. One host,
+            # or no host named: the whole lock, as before.
+            if (bot.engine.host_busy(host)
+                    if host is not None and _multi_hosts() is not None
+                    else bot.update_running):
                 return {"ok": False, "busy": True, "error": "update running"}
             if not _CHECK_LOCK.acquire(blocking=False):
                 return {"ok": False, "busy": True, "error": "check running"}

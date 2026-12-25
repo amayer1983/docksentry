@@ -320,21 +320,15 @@ UPDATE_RUNNING_READS = {
     ("selfrestart.py", "update_in_progress"):
         (1, "the three entrances that restart Docksentry itself refuse "
             "while any claim is held"),
-    ("telegram_bot.py", "TelegramBot._cmd_check_dry_run"):
-        (1, "pre-gate for /check --dry-run"),
-    ("telegram_bot.py", "TelegramBot._cmd_check_dry_run_arg"):
-        (1, "pre-gate for /dryrun @host"),
-    ("telegram_bot.py", "TelegramBot._cmd_check_arg"):
-        (1, "pre-gate for /check <name>"),
-    ("telegram_bot.py", "TelegramBot._cmd_update"):
-        (1, "pre-gate for /update"),
-    ("telegram_bot.py", "TelegramBot._cmd_check"):
-        (1, "pre-gate for /check"),
-    ("discord_bot.py", "DiscordBot._cmd_check"): (1, "pre-gate for /check"),
+    ("update_engine.py", "UpdateEngine.hosts_busy"):
+        (1, "a check or an /update that names no host (a single-host "
+            "install) asks the whole lock; the pre-gates of Telegram's "
+            "/check, /dryrun and /update and Discord's /check go through it"),
     ("web_ui.py", "create_handler.WebHandler._api_check"):
-        (1, "pre-gate for POST /api/check"),
+        (1, "pre-gate for POST /api/check (every host)"),
     ("web_ui.py", "create_handler.WebHandler._api_check_one"):
-        (1, "pre-gate for /api/check_one"),
+        (1, "pre-gate for /api/check_one on a single-host install, or "
+            "with no host named"),
     ("monitor.py", "ContainerMonitor._host_updating"):
         (1, "the fallback of a bot with no engine behind it: any running "
             "update pauses the monitor"),
@@ -366,6 +360,9 @@ HOST_BUSY_READS = {
     ("web_ui.py", "create_handler.WebHandler.do_POST"):
         (1, "the page's start/stop/restart ask it for the host the form "
             "names"),
+    ("web_ui.py", "create_handler.WebHandler._api_check_one"):
+        (1, "/api/check_one asks for the host the row belongs to, when "
+            "several are managed"),
     ("monitor.py", "ContainerMonitor._host_updating"):
         (1, "no restart or health alerts for a host while an update "
             "recreates its containers; another host's update does not "
@@ -438,6 +435,9 @@ QUEUE_CALLEES = QUEUE_FEEDERS + ("take_queued_update", "drain_queue",
 LOCK_HELPER_CALLS = {
     ("update_engine.py", "UpdateEngine.host_busy", "_host_busy"):
         (1, "the engine's public question, for one host"),
+    ("update_engine.py", "UpdateEngine.hosts_busy", "_host_busy"):
+        (1, "the engine's question for a check or an /update: busy when "
+            "any host it names is held"),
     ("update_engine.py", "_kick_free_hosts", "_host_busy"):
         (1, "only free hosts get a drainer when a request queues"),
     ("update_engine.py", "UpdateEngine.kick_drain", "_host_busy"):

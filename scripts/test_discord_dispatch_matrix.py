@@ -986,6 +986,23 @@ PER_HOST = [
     ("per host: local held, /start container:web", [
         ("hold", "local"), _c("start", ("container", "web")),
         ("let_go", "local")]),
+    # /check: the hosts it covers are asked, not the whole lock (D11).
+    ("per host: nas held, /check", [
+        ("hold", "nas"), _c("check"), ("let_go", "nas")]),
+    ("per host: nas held, /check host:nas", [
+        ("hold", "nas"), _c("check", ("host", "nas")), ("let_go", "nas")]),
+    ("per host: nas held, /check host:all", [
+        ("hold", "nas"), _c("check", ("host", "all")), ("let_go", "nas")]),
+    ("per host: nas held, /check host:local", [
+        ("hold", "nas"), _c("check", ("host", "local")), ("let_go", "nas")]),
+    ("per host: local held, /check host:nas", [
+        ("hold", "local"), _c("check", ("host", "nas")),
+        ("let_go", "local")]),
+    ("per host: local held, /check host:typo", [
+        ("hold", "local"), _c("check", ("host", "typo")),
+        ("let_go", "local")]),
+    ("per host: nas held, /check host:typo", [
+        ("hold", "nas"), _c("check", ("host", "typo")), ("let_go", "nas")]),
 ]
 
 
@@ -1839,6 +1856,55 @@ def per_host_checks(recs):
                "restarted on local and flaky, refused on nas",
                did(st, "local", "restart") and did(st, "flaky", "restart")
                and not did(st, "nas", "restart") and said(st, "restart"))
+    # /check (D11): the hosts it covers are asked, not the whole lock.
+    # (row, host the check must reach or None, refused, setups)
+    check_busy = m._en("web_check_one_busy")
+
+    def check_row(name, setup):
+        rec = recs.get((setup, "per host: " + name))
+        if rec is None:
+            return None, None
+        return rec, [st for st in rec["steps"]
+                     if st["do"].split()[0] == "cmd"][-1]
+
+    for name, on, refused in (
+            ("nas held, /check", None, True),
+            ("nas held, /check host:nas", None, True),
+            ("nas held, /check host:all", None, True),
+            ("nas held, /check host:local", "local", False),
+            ("local held, /check host:nas", "nas", False)):
+        rec, st = check_row(name, "multi")
+        if rec is None:
+            yield f"[multi] per host {name}: the row ran", False
+            continue
+        said_busy = any(check_busy in ln for ln in st.get("out", []))
+        asked = [h for h, v in st.get("hosts", {}).items() if v]
+        if refused:
+            yield (f"[multi] per host {name}: refused with the busy "
+                   f"sentence, no daemon asked",
+                   said_busy and not asked and not st.get("raised"))
+        else:
+            yield (f"[multi] per host {name}: runs and asks {on}, nobody "
+                   f"is told 'busy'",
+                   not said_busy and on in asked and not st.get("raised")
+                   and any("Updates available" in ln
+                           for ln in st.get("out", [])))
+    for name in ("local held, /check host:typo", "nas held, /check host:typo"):
+        rec, st = check_row(name, "multi")
+        if rec is None:
+            yield f"[multi] per host {name}: the row ran", False
+            continue
+        yield (f"[multi] per host {name}: names the unknown host, not the "
+               f"update",
+               any("Unknown host" in ln for ln in st.get("out", []))
+               and not any(check_busy in ln for ln in st.get("out", [])))
+    for setup in ("none", "one"):
+        rec, st = check_row("nas held, /check", setup)
+        if rec is None:
+            continue
+        yield (f"[{setup}] per host nas held, /check: one host, the whole "
+               f"lock, busy",
+               any(check_busy in ln for ln in st.get("out", [])))
 
 
 #: The data directory with no room left, written by hand before the
@@ -10604,6 +10670,132 @@ EXPECTED = {
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/start", "actor": "u7", "detail": {"container": '
                          '"web"}, "source": "discord"}']}},
+    ('multi', 'per host: nas held, /check'): {'steps': [{'do': 'hold nas'},
+               {'do': 'cmd /check',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> An update is running right now — try again in a moment  '
+                        '[]']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/check", "actor": "u7", "source": "discord"}']}},
+    ('one', 'per host: nas held, /check'): {'steps': [{'do': 'hold nas'},
+               {'do': 'cmd /check',
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> An update is running right now — try again in a moment  '
+                        '[]']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/check", "actor": "u7", "source": "discord"}']}},
+    ('multi', 'per host: nas held, /check host:nas'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /check host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> An update is running right now — try again in a moment  '
+                        '[]']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "nas"}, '
+                         '"source": "discord"}']}},
+    ('one', 'per host: nas held, /check host:nas'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /check host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `nas`. Managed hosts: `local`  []']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "nas"}, '
+                         '"source": "discord"}']}},
+    ('multi', 'per host: nas held, /check host:all'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /check host:'all'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> An update is running right now — try again in a moment  '
+                        '[]']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "all"}, '
+                         '"source": "discord"}']}},
+    ('one', 'per host: nas held, /check host:all'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /check host:'all'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `all`. Managed hosts: `local`  []']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "all"}, '
+                         '"source": "discord"}']}},
+    ('multi', 'per host: nas held, /check host:local'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /check host:'local'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> **Updates available**\n• `web` — nginx:1.25  []'],
+                'hosts': {'local': 'ps --format, inspect --format --type t=5, ps -q '
+                                   '--no-trunc t=10, inspect --format t=20, inspect '
+                                   '--format t=5, inspect t=60, inspect --format ×2'},
+                'events': ['check_all@local']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "local"}, '
+                         '"source": "discord"}']}},
+    ('one', 'per host: nas held, /check host:local'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /check host:'local'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> An update is running right now — try again in a moment  '
+                        '[]']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "local"}, '
+                         '"source": "discord"}']}},
+    ('multi', 'per host: local held, /check host:nas'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /check host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> **Updates available**\n• `web` @nas — nginx:1.25  []'],
+                'hosts': {'local': 'inspect --format --type t=5, ps -q --no-trunc t=10, '
+                                   'inspect --format t=20',
+                          'nas': 'ps --format, inspect --format t=5, inspect t=60, inspect '
+                                 '--format ×2'},
+                'events': ['check_all@nas']},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "nas"}, '
+                         '"source": "discord"}']}},
+    ('one', 'per host: local held, /check host:nas'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /check host:'nas'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `nas`. Managed hosts: `local`  []']},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "nas"}, '
+                         '"source": "discord"}']}},
+    ('multi', 'per host: local held, /check host:typo'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /check host:'typo'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `typo`. Managed hosts: `local`, `nas`, '
+                        '`dead`, `refused`, `flaky`  []']},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "typo"}, '
+                         '"source": "discord"}']}},
+    ('one', 'per host: local held, /check host:typo'): {'steps': [{'do': 'hold local'},
+               {'do': "cmd /check host:'typo'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `typo`. Managed hosts: `local`  []']},
+               {'do': 'let_go local'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "typo"}, '
+                         '"source": "discord"}']}},
+    ('multi', 'per host: nas held, /check host:typo'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /check host:'typo'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `typo`. Managed hosts: `local`, `nas`, '
+                        '`dead`, `refused`, `flaky`  []']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local', 'web@nas'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "typo"}, '
+                         '"source": "discord"}']}},
+    ('one', 'per host: nas held, /check host:typo'): {'steps': [{'do': 'hold nas'},
+               {'do': "cmd /check host:'typo'",
+                'out': ['<ack deferred ephemeral>',
+                        '<edit> ❌ Unknown host `typo`. Managed hosts: `local`  []']},
+               {'do': 'let_go nas'}],
+     'state': {'pending': ['web@local'],
+               'audit': ['{"action": "/check", "actor": "u7", "detail": {"host": "typo"}, '
+                         '"source": "discord"}']}},
 }
 # ── end of the generated table ──
 

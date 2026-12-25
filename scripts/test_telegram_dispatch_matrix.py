@@ -1896,8 +1896,91 @@ def per_host_checks():
 #: lock before they look at the host; /update resolves the host first and
 #: only then looks at the lock. Moving the host lookup into the
 #: dispatcher must not reorder either.
-D12_BUSY_FIRST = ("/check @typo", "/check web @typo", "/dryrun @typo")
-D12_HOST_FIRST = ("/update web @typo",)
+#: D11 moved the three words that read the lock first to the other side:
+#: a check names its host before it asks whether that host is busy, so a
+#: mistyped host is called that during an update, too.
+D12_HOST_FIRST = ("/check @typo", "/check web @typo", "/dryrun @typo",
+                  "/update web @typo")
+
+
+def check_per_host_checks():
+    """D11, by hand before the change: a check, a dry run or an /update
+    that names one host asks for that host. A claim on another host does
+    not refuse it (it does what it does with no update at all); a claim on
+    the host it names refuses it with today's words; a check over every
+    host is refused while any host is held; a mistyped host is called
+    that while one is. The whole lock refuses everything, as before."""
+    results = []
+
+    def add(label, ok, detail=""):
+        results.append((label, ok, detail))
+
+    busy = [_en("update_already_running")]
+    quiet = lambda rec: not any(  # noqa: E731 - the daemons were not asked
+        rec["hosts"].get(h) for h in rec["hosts"])
+
+    # Held somewhere else: runs, as with no update at all.
+    for held, text, on in (
+            ("local", "/check @nas", "nas"),
+            ("local", "/check web @nas", "nas"),
+            ("local", "/dryrun @nas", "nas"),
+            ("nas", "/check @local", "local"),
+            ("local", "/update web @nas", "nas"),
+            ("nas", "/update web", "local")):
+        rec, esc = _held_row("multi", text, held)
+        free = run_row("multi", text)[0]
+        locked = _locked_row("multi", text)[0]
+        add(f"D11 [multi] {text!r} while only `{held}` updates runs, as "
+            f"with no update at all",
+            rec["out"] == free["out"] and rec["out"] != busy
+            and bool(rec["hosts"].get(on)) and free != locked
+            and not esc and rec["raised"] is None,
+            f"got {rec['out']!r}, free {free['out']!r}, escapes {esc!r}")
+    # Held where it looks: busy, in today's words, nothing asked.
+    for held, text in (
+            ("nas", "/check @nas"), ("nas", "/check web @nas"),
+            ("nas", "/dryrun @nas"), ("local", "/check @local"),
+            ("local", "/check web @local"), ("local", "/dryrun @local")):
+        rec, esc = _held_row("multi", text, held)
+        add(f"D11 [multi] {text!r} while `{held}` updates says busy and "
+            f"asks no daemon",
+            rec["out"] == busy and quiet(rec) and not esc,
+            f"got {rec['out']!r}, hosts {rec['hosts']!r}, escapes {esc!r}")
+    # Over every host: any claim refuses it.
+    for held in ("local", "nas", "flaky"):
+        for text in ("/check", "/check @all", "/check web", "/check web @all",
+                     "/dryrun", "/dryrun @all", "/check --dry-run"):
+            rec, esc = _held_row("multi", text, held)
+            add(f"D11 [multi] {text!r} over every host while `{held}` "
+                f"updates says busy and asks no daemon",
+                rec["out"] == busy and quiet(rec) and not esc,
+                f"got {rec['out']!r}, hosts {rec['hosts']!r}, "
+                f"escapes {esc!r}")
+    # A mistyped host is a mistyped host, whoever is updating.
+    for held in ("local", "nas"):
+        for text in D12_HOST_FIRST[:3]:
+            rec, esc = _held_row("multi", text, held)
+            free = run_row("multi", text)[0]["out"]
+            add(f"D11 [multi] {text!r} while `{held}` updates names the "
+                f"unknown host",
+                rec["out"] == free and free != busy and not esc,
+                f"got {rec['out']!r}, unlocked {free!r}, escapes {esc!r}")
+    # The whole lock (the scheduled pass, a self-update): busy for all.
+    for text in ("/check @nas", "/check web @nas", "/dryrun @nas",
+                 "/check @local", "/check", "/dryrun"):
+        rec, esc = _locked_row("multi", text)
+        add(f"D11 [multi] {text!r} under the whole lock says busy",
+            rec["out"] == busy and quiet(rec) and not esc,
+            f"got {rec['out']!r}, escapes {esc!r}")
+    # One host: any claim is its claim.
+    for setup in ("none", "one"):
+        for text in ("/check", "/check web", "/dryrun"):
+            rec, esc = _held_row(setup, text, "local")
+            add(f"D11 [{setup}] {text!r} while the one host updates says "
+                f"busy",
+                rec["out"] == busy and quiet(rec) and not esc,
+                f"got {rec['out']!r}, escapes {esc!r}")
+    return results
 
 
 def c1_checks():
@@ -1930,14 +2013,6 @@ def d12_checks():
         results.append((label, ok, detail))
 
     busy = _locked_row("multi", "/check")[0]["out"]
-    for text in D12_BUSY_FIRST:
-        rec, esc = _locked_row("multi", text)
-        free = run_row("multi", text)[0]["out"]
-        add(f"D12 [multi] {text!r} while an update runs says busy, "
-            f"not the unknown host",
-            rec["out"] == busy and free != busy and not esc,
-            f"got {rec['out']!r}, bare /check locked {busy!r}, "
-            f"unlocked {free!r}, escapes {esc!r}")
     for text in D12_HOST_FIRST:
         rec, esc = _locked_row("multi", text)
         free = run_row("multi", text)[0]["out"]
@@ -2149,7 +2224,8 @@ def check():
         failed += not ok
     for label, ok, detail in (w3_checks() + w4_checks() + w7_checks()
                               + q6_checks() + d9_checks() + d12_checks()
-                              + c1_checks() + per_host_checks()):
+                              + c1_checks() + per_host_checks()
+                              + check_per_host_checks()):
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         if not ok:
             print(f"      → {detail}")

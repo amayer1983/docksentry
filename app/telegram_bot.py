@@ -5990,7 +5990,7 @@ class TelegramBot:
     def _cmd_check_dry_run(self, text, checker, scheduler, user_id, *, aim):
         # Dry run: detect updates and show what applying them WOULD do
         # (path, dependents, major jumps) without changing anything.
-        if self.update_running:
+        if self.engine.hosts_busy(aim.targets):
             self.send_message(self.t("update_already_running"))
             return
         # Every managed host, exactly like the arg-less `/check` (_cmd_check).
@@ -6009,12 +6009,12 @@ class TelegramBot:
         # more — a dry run for one container does not exist, so a name
         # gets /help check, which says what the dry run is, instead of a
         # report for everything that ignores the name.
-        if self.update_running:
-            self.send_message(self.t("update_already_running"))
-            return
         arg, targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
+            return
+        if self.engine.hosts_busy(targets):
+            self.send_message(self.t("update_already_running"))
             return
         if arg:
             self._cmd_help_detail("/help check", checker, scheduler, user_id)
@@ -6084,15 +6084,17 @@ class TelegramBot:
 
     def _cmd_check_arg(self, text, checker, scheduler, user_id, *, aim):
         # /check <name|glob> — scope the check to selected containers (#40).
-        if self.update_running:
-            self.send_message(self.t("update_already_running"))
-            return
         # `@host` / `@all` targeting (#7). A read with no token looks at
         # every managed host; targets is None on a single-host install,
-        # which walks the single pseudo-host below.
+        # which walks the single pseudo-host below. The host comes first,
+        # so a mistyped one is called that even during an update, and the
+        # busy answer is for the hosts this check would touch.
         arg, targets, host_err = aim.arg, aim.targets, aim.error
         if host_err:
             self.send_message(host_err)
+            return
+        if self.engine.hosts_busy(targets):
+            self.send_message(self.t("update_already_running"))
             return
         if not arg:
             # `/check @nas` — a host but no container: that's the
@@ -6230,7 +6232,7 @@ class TelegramBot:
             # the "everything on nas" form.
             self.send_message(self.t("update_usage"))
             return
-        if self.update_running:
+        if self.engine.hosts_busy(targets):
             # Busy (Q16): no lookup and no check now — a check while
             # an update runs sees the containers in flight as still
             # outdated (#26). What the pending list already holds
@@ -6357,7 +6359,7 @@ class TelegramBot:
         # already tapped "Update all". `run_updates` itself is
         # single-instance protected so no data harm, but the UX
         # confusion was real. Reported by @famewolf in #26.
-        if self.update_running:
+        if self.engine.hosts_busy(aim.targets):
             self.send_message(self.t("update_already_running"))
             return
         # Every managed host (#7) — a look-around costs nothing but

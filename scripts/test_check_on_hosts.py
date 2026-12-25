@@ -730,7 +730,8 @@ try:
                                     discord_guild_id="g", pending_file="",
                                     discord_allowed_users=[], debug=False)
         bot = DiscordBot(cfg, None, types.SimpleNamespace(
-            update_running=False), checker=checker, log=lambda *_: None)
+            update_running=False, hosts_busy=lambda targets: False),
+            checker=checker, log=lambda *_: None)
         del calls[:]
         if callable(real_walk):
             cf.check_on_hosts = recording

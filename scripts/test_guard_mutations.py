@@ -3329,8 +3329,8 @@ GUARDED = [
 
     ("…/dryrun @typo refuses the unknown host",
      "app/telegram_bot.py",
-     "        if host_err:\n            self.send_message(host_err)\n            return\n        if arg:\n            self._cmd_help_detail(",
-     "        if host_err:\n            self.send_message(host_err)\n        if arg:\n            self._cmd_help_detail(",
+     "        if host_err:\n            self.send_message(host_err)\n            return\n        if self.engine.hosts_busy(targets):\n            self.send_message(self.t(\"update_already_running\"))\n            return\n        if arg:\n            self._cmd_help_detail(",
+     "        if host_err:\n            self.send_message(host_err)\n        if self.engine.hosts_busy(targets):\n            self.send_message(self.t(\"update_already_running\"))\n            return\n        if arg:\n            self._cmd_help_detail(",
      "test_telegram_dispatch_matrix.py"),
 
     ("…and /dryrun <name> runs no dry run, it answers with /help check",
@@ -3341,15 +3341,15 @@ GUARDED = [
 
     ("…and /dryrun @host waits while an update runs, like the bare one",
      "app/telegram_bot.py",
-     "        if self.update_running:\n"
+     "        if self.engine.hosts_busy(targets):\n"
      "            self.send_message(self.t(\"update_already_running\"))\n"
      "            return\n"
-     "        arg, targets, host_err = aim.arg, aim.targets, aim.error\n",
+     "        if arg:\n            self._cmd_help_detail(",
      "        if False:\n"
      "            self.send_message(self.t(\"update_already_running\"))\n"
      "            return\n"
-     "        arg, targets, host_err = aim.arg, aim.targets, aim.error\n",
-     "test_update_lock_sites.py"),
+     "        if arg:\n            self._cmd_help_detail(",
+     "test_telegram_dispatch_matrix.py"),
 
     ("a newline, a tab or a non-breaking space ends the command word too",
      "app/commands.py",
@@ -7063,7 +7063,7 @@ GUARDED = [
 
     ("a busy /update checks nothing and asks no host (#26)",
      'app/telegram_bot.py',
-     '        if self.update_running:\n'
+     '        if self.engine.hosts_busy(targets):\n'
      '            # Busy (Q16): no lookup and no check now',
      '        if False:\n'
      '            # Busy (Q16): no lookup and no check now',
@@ -23850,6 +23850,165 @@ GUARDED = [
      '                getattr(self, "host_name", "")))\n',
      '            return bool(self.bot.engine.host_busy(""))\n',
      'test_monitor.py'),
+
+    # D11: a check, a dry run and /update ask for the hosts they name.
+    ('/check --dry-run (every host) waits while any host updates',
+     'app/telegram_bot.py',
+     '        if self.engine.hosts_busy(aim.targets):\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        # Every managed host, exactly like the arg-less `/check`',
+     '        if False:\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        # Every managed host, exactly like the arg-less `/check`',
+     'test_telegram_dispatch_matrix.py'),
+    ('/dryrun @host is not refused for the update of another host',
+     'app/telegram_bot.py',
+     '        if self.engine.hosts_busy(targets):\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        if arg:\n            self._cmd_help_detail(',
+     '        if self.engine.hosts_busy(None):\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        if arg:\n            self._cmd_help_detail(',
+     'test_telegram_dispatch_matrix.py'),
+    ('/check <name> @host is not refused for the update of another host',
+     'app/telegram_bot.py',
+     '        if self.engine.hosts_busy(targets):\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        if not arg:\n'
+     '            # `/check @nas` — a host but no container',
+     '        if self.engine.hosts_busy(None):\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        if not arg:\n'
+     '            # `/check @nas` — a host but no container',
+     'test_telegram_dispatch_matrix.py'),
+    ('…and a check of a host that updates is refused',
+     'app/telegram_bot.py',
+     '        if self.engine.hosts_busy(targets):\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        if not arg:\n'
+     '            # `/check @nas` — a host but no container',
+     '        if False:\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        if not arg:\n'
+     '            # `/check @nas` — a host but no container',
+     'test_telegram_dispatch_matrix.py'),
+    ('…and a mistyped host is called that while an update runs',
+     'app/telegram_bot.py',
+     '        arg, targets, host_err = aim.arg, aim.targets, aim.error\n'
+     '        if host_err:\n'
+     '            self.send_message(host_err)\n'
+     '            return\n'
+     '        if self.engine.hosts_busy(targets):\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        if not arg:\n'
+     '            # `/check @nas` — a host but no container',
+     '        arg, targets, host_err = aim.arg, aim.targets, aim.error\n'
+     '        if self.engine.hosts_busy(targets):\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        if host_err:\n'
+     '            self.send_message(host_err)\n'
+     '            return\n'
+     '        if not arg:\n'
+     '            # `/check @nas` — a host but no container',
+     'test_telegram_dispatch_matrix.py'),
+    ('bare /check waits while any host updates',
+     'app/telegram_bot.py',
+     '        if self.engine.hosts_busy(aim.targets):\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        # Every managed host (#7) — a look-around',
+     '        if False:\n'
+     '            self.send_message(self.t("update_already_running"))\n'
+     '            return\n'
+     '        # Every managed host (#7) — a look-around',
+     'test_telegram_dispatch_matrix.py'),
+    ('/update <name> @host is judged by the host it names',
+     'app/telegram_bot.py',
+     '        if self.engine.hosts_busy(targets):\n'
+     '            # Busy (Q16): no lookup',
+     '        if self.engine.hosts_busy(None):\n'
+     '            # Busy (Q16): no lookup',
+     'test_telegram_dispatch_matrix.py'),
+    ('a check over several hosts waits for any one of them',
+     'app/update_engine.py',
+     '        return any(_host_busy(self, h) for h in targets)\n',
+     '        return all(_host_busy(self, h) for h in targets)\n',
+     'test_telegram_dispatch_matrix.py'),
+    ('…and it asks about the hosts it was given, not the local one',
+     'app/update_engine.py',
+     '        return any(_host_busy(self, h) for h in targets)\n',
+     '        return any(_host_busy(self, None) for h in targets)\n',
+     'test_telegram_dispatch_matrix.py'),
+    ('…and no host named is the whole lock',
+     'app/update_engine.py',
+     '        if targets is None:\n'
+     '            return self.update_running\n'
+     '        return any(',
+     '        if targets is None:\n'
+     '            return False\n'
+     '        return any(',
+     'test_telegram_dispatch_matrix.py'),
+    ('Discord /check is not refused for the update of another host',
+     'app/discord_bot.py',
+     '        if self.engine.hosts_busy(\n'
+     '                targets if getattr(self.hosts, "is_multi", False) else None):\n',
+     '        if self.engine.hosts_busy(None):\n',
+     'test_discord_dispatch_matrix.py'),
+    ('…and Discord refuses a check of the host that updates',
+     'app/discord_bot.py',
+     '        if self.engine.hosts_busy(\n'
+     '                targets if getattr(self.hosts, "is_multi", False) else None):\n',
+     '        if False:\n',
+     'test_discord_dispatch_matrix.py'),
+    ('…and Discord on one host refuses a check for any claim',
+     'app/discord_bot.py',
+     '        if self.engine.hosts_busy(\n'
+     '                targets if getattr(self.hosts, "is_multi", False) else None):\n',
+     '        if self.engine.hosts_busy(targets):\n',
+     'test_discord_dispatch_matrix.py'),
+    ('the Web UI check of one container is not refused for the update of '
+     'another host',
+     'app/web_ui.py',
+     '            if (bot.engine.host_busy(host)\n'
+     '                    if host is not None and _multi_hosts() is not None\n'
+     '                    else bot.update_running):\n',
+     '            if bot.update_running:\n',
+     'test_web_action_matrix.py'),
+    ('…and it is refused for the update of its own host',
+     'app/web_ui.py',
+     '            if (bot.engine.host_busy(host)\n'
+     '                    if host is not None and _multi_hosts() is not None\n'
+     '                    else bot.update_running):\n',
+     '            if (False\n'
+     '                    if host is not None and _multi_hosts() is not None\n'
+     '                    else bot.update_running):\n',
+     'test_web_action_matrix.py'),
+    ('…and it asks for the host of the row, not the local one',
+     'app/web_ui.py',
+     '            if (bot.engine.host_busy(host)\n',
+     '            if (bot.engine.host_busy("")\n',
+     'test_web_action_matrix.py'),
+    ('…and the Web UI on one host refuses the check for any claim',
+     'app/web_ui.py',
+     '                    if host is not None and _multi_hosts() is not None\n',
+     '                    if host is not None\n',
+     'test_web_action_matrix.py'),
+    ('the row of the Web UI check hands its host on',
+     'app/web_ui.py',
+     'else self._api_check_one(target[1], target[3],\n'
+     '                                                     target[0]))',
+     'else self._api_check_one(target[1], target[3]))',
+     'test_web_action_matrix.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

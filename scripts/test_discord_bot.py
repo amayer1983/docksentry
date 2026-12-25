@@ -194,6 +194,8 @@ class FakeEngine:
     # What /stop, /start and /restart ask, per host: the real question
     # on this real lock (a plain lock is every host).
     host_busy = UpdateEngine.host_busy
+    # What /check asks, for the hosts it names (D11).
+    hosts_busy = UpdateEngine.hosts_busy
     # The engine's queue, for real (Q15): a busy /update and a confirmed
     # /updateall put their containers on it through claim_or_queue_many.
     claim_or_queue_many = UpdateEngine.claim_or_queue_many
@@ -423,10 +425,12 @@ checks["container option filters"] = "plex" in out and "web" not in out
 # ── check reports per host, and refuses during an update ─────────────
 out = bot._dispatch({"data": {"name": "check", "options": []}})
 checks["check finds the pending update"] = "web" in out and "@nas" in out
-engine.update_running = True
+# A claim on the real lock: the check asks the engine which hosts are held
+# (D11), not a flag.
+engine._update_lock.acquire()
 out = bot._dispatch({"data": {"name": "check", "options": []}})
 checks["check backs off while an update runs"] = "update is running" in out
-engine.update_running = False
+engine._update_lock.release()
 
 # ── an unreachable host must not sink the whole answer ───────────────
 reg2 = FakeRegistry([_host("local", LOCAL, local=True),
