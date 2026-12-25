@@ -711,11 +711,18 @@ _tcs.seed(_pf, [{"name": "web", "image": "web:2", "host": "nas"},
 import container_store  # noqa: E402
 
 _real_cwrite = container_store.atomic_write_json
+_check_writes = threading.Event()   # the check has read the list
+_taken_out = threading.Event()      # the removal is through
 
 
 def _slow_check_write(path, data, **kw):
     if path == _pf:
-        time.sleep(0.3)
+        # The check has read the list and is about to write its merge.
+        # It holds that write back until the removal is through, or for
+        # a second when the removal waits for the check's lock (as it
+        # should).
+        _check_writes.set()
+        _taken_out.wait(1.0)
     return _real_cwrite(path, data, **kw)
 
 
@@ -723,8 +730,14 @@ container_store.atomic_write_json = _slow_check_write
 try:
     _tc = threading.Thread(target=lambda: quiet(_chk.check_all))
     _tc.start()
-    time.sleep(0.1)
+    # The removal starts once the check has read the list, not after a
+    # fixed 0.1 s: beside twelve busy loops the check had not read it
+    # by then in 15 of 15 runs, the removal went first, and a merge
+    # with the lock taken away stayed green (25.12.2026, on this tree
+    # and on the one before it).
+    _check_read = _check_writes.wait(10)
     _pend.remove(_pf, [("nas", "web")], delete_when_empty=False)
+    _taken_out.set()
     _tc.join(10)
 finally:
     container_store.atomic_write_json = _real_cwrite
@@ -735,7 +748,7 @@ try:
 except (OSError, ValueError):
     _after_check = None
 checks["…and a check writing its result meanwhile does not put a taken "
-       "entry back"] = _after_check == [("local", "a")]
+       "entry back"] = _check_read and _after_check == [("local", "a")]
 
 # ═════ 6. shared state: the update history ══════════════════════════════
 import container_store  # noqa: E402
