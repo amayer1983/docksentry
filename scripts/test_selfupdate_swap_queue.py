@@ -1937,7 +1937,7 @@ def already_done_checks():
         out.append(("an entry whose update the batch FAILED is not called "
                     "already updated: named as no longer listed, on every "
                     "channel",
-                    r == "/?update=queued&pos=1"
+                    r == "/?update=queued&pos=1&host=local"
                     and not _has(tg + plug, ALREADY.format("db"))
                     and _has(tg, NOT_LISTED.format("db"))
                     and _has(plug, NOT_LISTED.format("db")),
