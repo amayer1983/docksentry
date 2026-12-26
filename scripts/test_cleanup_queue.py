@@ -2841,7 +2841,10 @@ quiet(_ey.claim_or_queue, "db")
 attempt(quiet, ask, _ey, _rgy, ["local"], _gy)
 snapped(_ey)
 _spy = _Spy({"web"}, _cq._lock(_ey))
-_ey._queued_cleanup.touched = _spy
+# No queued cleanup is a red row, not a crash: a gate that queues nothing
+# has nothing to spy on.
+if _ey._queued_cleanup is not None:
+    _ey._queued_cleanup.touched = _spy
 quiet(_ey.release_update, keys=["db"])
 _dy = settle(_ey, _gy)
 checks["the gate copies `touched` under the cleanup lock, at every look"] = (
