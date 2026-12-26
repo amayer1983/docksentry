@@ -635,9 +635,10 @@ BUSY_MESSAGES = {
     # Built in `_update_banner` since WB2, which the table and the V2
     # list view both call.
     ("web_ui.py", "create_handler.WebHandler._update_banner",
-     "already_queued"): (5, "render: the banners the page knows, which of "
-                            "them carry a held-back count (Q16f), and "
-                            "which name what runs (UX6)"),
+     "already_queued"): (6, "render: the banners the page knows, which of "
+                            "them carry a held-back count (Q16f), which "
+                            "name what runs (UX6) and which name the host "
+                            "(D12)"),
     ("web_ui.py", "create_handler.WebHandler._update_banner",
      "same_running"): (3, "render: the banners the page knows, and the "
                           "one beside a held-back count (Q16g)"),
@@ -656,9 +657,10 @@ BUSY_MESSAGES = {
     ("web_ui.py", "create_handler.WebHandler._update_banner",
      "web_update_queue_full"): (1, "render: the queue was full"),
     ("web_ui.py", "create_handler.WebHandler._update_banner",
-     "t(web_update_…)"): (3, "render: title, the sentences without "
-                             "numbers (same_running among them), and the "
-                             "held-back counts (Q16f, Q16g)"),
+     "t(web_update_…)"): (2, "render: the sentences without numbers "
+                             "(same_running among them) and the "
+                             "held-back counts (Q16f, Q16g); the title "
+                             "goes through a variable since D12"),
     # claim_or_queue_many's answers, turned into the page's (Q14).
     ("web_ui.py", "create_handler.WebHandler._queue_redirect",
      "update_queue_full"): (2, "queue: the request did not fit"),
@@ -1801,13 +1803,13 @@ EXPECTED_BUSY = {
         {'kind': 'QUEUE',
          'lock_after': 'held',
          'queue_after': ['nas/web'],
-         'returned': '/?update=queued&pos=1'},
+         'returned': '/?update=queued&pos=1&host=nas'},
     (('web_ui.py', 'create_handler.WebHandler._start_web_update'),
      'update click for nas/web, Telegram off'):
         {'kind': 'QUEUE',
          'lock_after': 'held',
          'queue_after': ['nas/web'],
-         'returned': '/?update=queued&pos=1'},
+         'returned': '/?update=queued&pos=1&host=nas'},
     (('web_ui.py', 'create_handler.WebHandler._start_web_update'),
      'bulk update web,nas/web'):
         {'kind': 'QUEUE',

@@ -101,7 +101,8 @@ _PENDING = [{"name": "db", "image": "postgres:16", "host": "local"},
             {"name": "web", "image": "nginx:1.25"}]
 
 
-def _post_update(name="db", engine=None, thread_fails=False, pending=None):
+def _post_update(name="db", engine=None, thread_fails=False, pending=None,
+                 hosts=None, bulk=False):
     """POST /api/update on `engine`; returns (redirect target, threads
     started). A started thread is recorded, not run. `pending` is what
     the pending file holds (default `_PENDING`)."""
@@ -118,10 +119,10 @@ def _post_update(name="db", engine=None, thread_fails=False, pending=None):
             web_auth_disabled=True,
             pending_file=_pending_file(
                 _PENDING if pending is None else pending)),
-        checker=None, bot=bot, store=None)
+        checker=None, bot=bot, store=None, hosts=hosts)
     h = handler_cls.__new__(handler_cls)
-    h.path = "/api/update"
-    body = f"name={name}".encode()
+    h.path = "/api/bulk" if bulk else "/api/update"
+    body = (f"action=update&names={name}" if bulk else f"name={name}").encode()
     h.headers = {"Content-Length": str(len(body)), "Host": "x",
                  "Origin": "http://x"}
     h.client_address = ("127.0.0.1", 0)
@@ -400,7 +401,7 @@ class _PageChecker:
     def read_advisories(self): return {}
 
 
-def _status_page(path):
+def _status_page(path, hosts=None):
     """The status page for `path`, as the browser gets it after the
     redirect."""
     missing = "/nonexistent/docksentry-test"
@@ -410,7 +411,7 @@ def _status_page(path):
         pending_file=missing, history_file=missing, maintenance_file=missing)
     bot = types.SimpleNamespace(engine=types.SimpleNamespace(updating={}))
     cls = web_ui.create_handler(cfg, _PageChecker(), bot=bot,
-                                store=_FakeStore())
+                                store=_FakeStore(), hosts=hosts)
     h = cls.__new__(cls)
     h.path = path
     out = {}
@@ -517,6 +518,130 @@ checks["a position that is not a number is not shown"] = (
 checks["no banner without an answer"] = (
     _fmt("web_update_queued_title") not in _status_page("/")
     and "web_update_queued_title" in _keys)
+
+# ── the banner names the host the click was for (D12) ────────────────
+# On an install with several hosts the three calm answers say which host
+# they are about; the host rides in the URL as a NAME and is shown only
+# when the registry has it (the URL is anybody's to type). A single-host
+# install reads as before.
+from hosts import HostRegistry, ManagedHost  # noqa: E402
+
+
+def _two_hosts():
+    return HostRegistry([
+        ManagedHost("local", None, None, None, is_local=True),
+        ManagedHost("nas", None, None, None, endpoint="ssh://nas")])
+
+
+_PENDING2 = [{"name": "db", "image": "postgres:16", "host": "local"},
+             {"name": "web", "image": "nginx:1.25", "host": "nas"},
+             {"name": "app", "image": "app:1", "host": "nas"}]
+_title = {w: _keys.get(f"web_update_{w}_title_on", "\0missing")
+          for w in ("started", "queued", "already_queued")}
+
+
+def _on(what, host):
+    return _title[what].format(host=host)
+
+
+_hosts = _two_hosts()
+# A free lock: the click for nas/web starts, and says on which host.
+_to, _started = _post_update(name="nas/web", pending=_PENDING2, hosts=_hosts,
+                             engine=_engine())
+checks["a click on host B starts and the redirect names B"] = (
+    _to == "/?update=started&host=nas" and _started == ["nas/web"])
+_page = _status_page(_to, hosts=_hosts)
+checks["…the banner says 'started' on B"] = _on("started", "nas") in _page
+# While host A updates, a click for host B queues: the banner names B.
+_eng = _engine()
+assert _eng.claim_update()
+_to, _started = _post_update(name="nas/web", pending=_PENDING2, hosts=_hosts,
+                             engine=_eng)
+checks["a click on B while A updates is queued with B in the redirect"] = (
+    _to == "/?update=queued&pos=1&host=nas" and _queued(_eng) == ["nas/web"])
+_page = _status_page(_to, hosts=_hosts)
+checks["…the banner says 'queued' on B, not on A"] = (
+    _on("queued", "nas") in _page and _on("queued", "local") not in _page)
+_to, _started = _post_update(name="nas/web", pending=_PENDING2, hosts=_hosts,
+                             engine=_eng)
+checks["clicking it again names B in 'already queued'"] = (
+    _to.startswith("/?update=already_queued&since=")
+    and _to.endswith("&host=nas"))
+_page = _status_page(_to, hosts=_hosts)
+checks["…and the banner says so"] = _on("already_queued", "nas") in _page
+# The local host is a host too once there are two.
+_eng = _engine()
+assert _eng.claim_update()
+_to, _started = _post_update(name="db", pending=_PENDING2, hosts=_hosts,
+                             engine=_eng)
+checks["the local host is named on a multi-host install"] = (
+    _to == "/?update=queued&pos=1&host=local")
+# A selection on one host names it; one across hosts names none.
+_eng = _engine()
+assert _eng.claim_update()
+_to, _started = _post_update(name="nas/web", pending=_PENDING2, hosts=_hosts,
+                             engine=_eng)
+_to2, _ = _post_update(name="nas/app", pending=_PENDING2, hosts=_hosts,
+                       engine=_eng)
+checks["a second one on the same host keeps the host"] = (
+    _to2 == "/?update=queued&pos=2&host=nas")
+_eng = _engine()
+assert _eng.claim_update()
+_to, _started = _post_update(name="db,nas/web", pending=_PENDING2,
+                             hosts=_hosts, engine=_eng, bulk=True)
+checks["a selection across hosts is queued and names none"] = (
+    _to == "/?update=queued&n=2" and _queued(_eng) == ["db", "nas/web"])
+_eng = _engine()
+assert _eng.claim_update()
+_to, _started = _post_update(name="nas/web,nas/app", pending=_PENDING2,
+                             hosts=_hosts, engine=_eng, bulk=True)
+checks["a selection on one host names it"] = (
+    _to == "/?update=queued&n=2&host=nas")
+# Single host: the redirect and the words are what they were.
+_eng = _engine()
+assert _eng.claim_update()
+_to, _started = _post_update(engine=_eng)
+checks["single host: the redirect carries no host"] = (
+    _to == "/?update=queued&pos=1")
+_page = _status_page(_to)
+checks["…and the title is the old one"] = (
+    _fmt("web_update_queued_title") in _page and "host=" not in _to)
+_page = _status_page("/?update=queued&pos=1&host=nas")
+checks["single host: a host in the URL is not shown"] = (
+    _fmt("web_update_queued_title") in _page and "nas" not in _page)
+# A registry of one host (the local one) is a single-host install too.
+_one = HostRegistry([ManagedHost("local", None, None, None, is_local=True)])
+_eng = _engine()
+assert _eng.claim_update()
+_to, _started = _post_update(pending=_PENDING2, hosts=_one, engine=_eng)
+checks["a registry of one host adds no host to the redirect"] = (
+    _to == "/?update=queued&pos=1")
+_page = _status_page("/?update=queued&pos=1&host=local", hosts=_one)
+checks["…and the banner shows none from the URL"] = (
+    _fmt("web_update_queued_title") in _page
+    and _on("queued", "local") not in _page)
+
+# Typed URLs: only a host of the registry is shown, and nothing else.
+_page = _status_page("/?update=started&host=nas", hosts=_hosts)
+checks["a registry host from the URL is shown"] = (
+    _on("started", "nas") in _page)
+_page = _status_page("/?update=started&host=NAS%20", hosts=_hosts)
+checks["…in the registry's own spelling"] = _on("started", "nas") in _page
+for _bad in ("mars", "%3Cb%3Ex%3C%2Fb%3E", "%3Cscript%3Ealert(1)%3C%2Fscript%3E",
+             "nas%22%3E%3Cimg", ""):
+    _page = _status_page(f"/?update=started&host={_bad}", hosts=_hosts)
+    checks[f"host={_bad or '(empty)'} shows no host and no markup"] = (
+        not _page.startswith("RAISED")
+        and _fmt("web_update_started_title") in _page
+        and "mars" not in _page and "<b>x" not in _page
+        and "<script>alert" not in _page and "<img" not in _page)
+_page = _status_page("/?update=gone&host=nas", hosts=_hosts)
+checks["the other states take no host"] = (
+    _fmt("web_update_gone_title") in _page
+    and not any(_on(w, "nas") in _page for w in _title))
+for _l in ("started", "queued", "already_queued"):
+    checks[f"the 'on host' title of '{_l}' has the host placeholder"] = (
+        "{host}" in _keys.get(f"web_update_{_l}_title_on", ""))
 
 import shutil  # noqa: E402
 

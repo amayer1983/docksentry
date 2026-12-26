@@ -176,8 +176,10 @@ def bulk_checks(src):
     # The server half, driven with what the page sends (or with the
     # path it should send, so this half is measured on its own).
     path = path or "/api/bulk"
-    want = "/?update=queued&n=3"
     for setup in w.SETUPS:
+        # With several hosts the answer names the host (D12).
+        want = "/?update=queued&n=3" + ("&host=local" if setup == "multi"
+                                        else "")
         rec, escapes = w.run_scenario(setup, _bulk_steps(path))
         http = rec["steps"][-1].get("http", "")
         out.append((f"[{setup}] bulk Update of 3, lock held: one answer, "

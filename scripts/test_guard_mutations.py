@@ -200,7 +200,8 @@ GUARDED = [
     # Since Q14 the claim and its answer live in `_start_web_update`.
     ("clicking Update in the Web UI is answered, not swallowed",
      "app/web_ui.py",
-     "            return \"/?update=started\" + (f\"&held={len(held)}\" if held else \"\")\n",
+     "            return (\"/?update=started\" + (f\"&held={len(held)}\" if held else \"\")\n"
+     "                    + _host_param(keys))\n",
      "            return \"/\"\n",
      "test_web_update_feedback.py"),
 
@@ -3962,6 +3963,46 @@ GUARDED = [
      "                return self._queue_redirect(outcomes)\n",
      "                return \"/\"\n",
      "test_web_update_feedback.py"),
+    # D12: the banner names the host the click was for. Applied by hand
+    # in a copy, each red without a traceback.
+    ("the redirect of a started update names the host",
+     "app/web_ui.py",
+     "                    + _host_param(keys))\n",
+     "                    + \"\")\n",
+     "test_web_update_feedback.py"),
+    ("…a queued click with its place names the host",
+     "app/web_ui.py",
+     "                        + more + on)\n",
+     "                        + more)\n",
+     "test_web_update_feedback.py"),
+    ("…a selection across hosts names none",
+     "app/web_ui.py",
+     "        if len(names) != 1:\n",
+     "        if False:\n",
+     "test_web_update_feedback.py"),
+    ("…a single-host install adds no host to the redirect",
+     "app/web_ui.py",
+     "        reg = _multi_hosts()\n        if reg is None:\n            return \"\"\n",
+     "        reg = hosts\n        if reg is None:\n            return \"\"\n",
+     "test_web_update_feedback.py"),
+    ("…the banner shows the host in its title",
+     "app/web_ui.py",
+     "                _title = t(_tk + \"_on\" if _hn is not None else _tk,\n",
+     "                _title = t(_tk,\n",
+     "test_web_update_feedback.py"),
+    ("…and only one the registry has, nothing else from the URL",
+     "app/web_ui.py",
+     "                    _hn = _reg.get((_uq.get(\"host\") or [\"\"])[0]) \\\n"
+     "                        if _reg is not None else None\n",
+     "                    _hn = (type(\"H\", (), {\"name\": _uq[\"host\"][0]})\n"
+     "                           if _reg is not None and _uq.get(\"host\")\n"
+     "                           else None)\n",
+     "test_web_update_feedback.py"),
+    ("…and a single-host install does not show one from the URL",
+     "app/web_ui.py",
+     "                    _reg = _multi_hosts()\n                    _hn = ",
+     "                    _reg = hosts\n                    _hn = ",
+     "test_web_update_feedback.py"),
     ("…a request that does not fit the queue is told it is full",
      "app/web_ui.py",
      "            if \"update_queue_full\" in answers:\n",
@@ -7368,13 +7409,13 @@ GUARDED = [
 
     ("…and passes the count on with several queued",
      'app/web_ui.py',
-     '                return f"/?update=queued&n={len(waiting)}{more}"\n',
+     '                return f"/?update=queued&n={len(waiting)}{more}{on}"\n',
      '                return f"/?update=queued&n={len(waiting)}"\n',
      'test_queue_held_back.py'),
 
     ("…and with an already-queued answer",
      'app/web_ui.py',
-     "                    f\"{int(params.get('since_seconds', 0))}{more}\")\n",
+     "                    f\"{int(params.get('since_seconds', 0))}{more}{on}\")\n",
      "                    f\"{int(params.get('since_seconds', 0))}\")\n",
      'test_queue_held_back.py'),
 
@@ -7534,8 +7575,8 @@ GUARDED = [
 
     ("…and a selection with some held is 'started' with the count",
      'app/web_ui.py',
-     '            return "/?update=started" + (f"&held={len(held)}" if held else "")\n',
-     '            return "/?update=started"\n',
+     '            return ("/?update=started" + (f"&held={len(held)}" if held else "")\n',
+     '            return ("/?update=started"\n',
      'test_queue_held_back.py'),
 
     ('…an unreadable pin list at the claim is the pin-list answer',

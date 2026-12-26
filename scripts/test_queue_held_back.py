@@ -490,7 +490,7 @@ def web_checks():
     out.append(("[multi] Web: bulk web,nas/web with nas's pinned, busy: web "
                 "queued, one held back, only web runs",
                 st[2].get("http")
-                == "303 | Location: /?update=queued&pos=1&held=1"
+                == "303 | Location: /?update=queued&pos=1&held=1&host=local"
                 and _ran(st[3]) == ["update_container@local:web"],
                 f"http {st[2].get('http')!r}, release {st[3]!r}"))
     # Several waiting, one held: the count goes on the multi answer.
@@ -504,7 +504,7 @@ def web_checks():
     out.append(("[multi] Web: bulk web,db,nas/web with nas's pinned, "
                 "busy: two queued, the page says one held back",
                 st[2].get("http")
-                == "303 | Location: /?update=queued&n=2&held=1",
+                == "303 | Location: /?update=queued&n=2&held=1&host=local",
                 f"http {st[2].get('http')!r}"))
     # Already queued, one held: the count goes on that answer too. The
     # seconds are the wall clock's, so only the shape is compared.
@@ -519,7 +519,7 @@ def web_checks():
                 "nas's pinned: already queued, the page says one held back",
                 http.startswith("303 | Location: /?update=already_queued"
                                 "&since=")
-                and http.endswith("&held=1"),
+                and http.endswith("&held=1&host=local"),
                 f"http {http!r}"))
     rec, esc = t5.run_scenario("multi", [
         ("lock",), P("/api/update", ("name", "web")),

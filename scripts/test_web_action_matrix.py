@@ -2848,7 +2848,7 @@ EXPECTED = {
     ('multi', 'connections: telegram switched off, then an update'): {'steps': [{'do': 'POST /connections conn_page=1&channel_telegram_enabled_shown=1',
                 'http': '303 | Location: /connections?saved=1'},
                {'do': 'POST /api/update name=web',
-                'http': '303 | Location: /?update=started',
+                'http': '303 | Location: /?update=started&host=local',
                 'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
@@ -2919,7 +2919,7 @@ EXPECTED = {
     # `bot.enabled`. A queued key is run later by the engine's drainer
     # (Q13).
     ('multi', 'update: name=web'): {'steps': [{'do': 'POST /api/update name=web',
-                'http': '303 | Location: /?update=started',
+                'http': '303 | Location: /?update=started&host=local',
                 'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
@@ -2966,7 +2966,7 @@ EXPECTED = {
                          '"web"}, "source": "web", "target": "web"}'],
                'backups': 1}},
     ('multi', 'update: name=nas/web'): {'steps': [{'do': 'POST /api/update name=nas/web',
-                'http': '303 | Location: /?update=started',
+                'http': '303 | Location: /?update=started&host=nas',
                 'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
@@ -3046,7 +3046,7 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'update: dead/web pending'): {'steps': [{'do': 'add_pending web nginx:1.25 dead'},
                {'do': 'POST /api/update name=dead/web',
-                'http': '303 | Location: /?update=started',
+                'http': '303 | Location: /?update=started&host=dead',
                 'out': ['<log> Host dead did not answer during the update, not tried: web '
                         "(Command '['docker', '-H', 'ssh://dead', 'inspect', '--format', "
                         "'{{.HostConfig.NetworkMode}}', 'web']' timed out after 30 "
@@ -3082,7 +3082,7 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'update: lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/update name=web',
-                'http': '303 | Location: /?update=queued&pos=1'},
+                'http': '303 | Location: /?update=queued&pos=1&host=local'},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'queued': ['web'],
@@ -3109,7 +3109,7 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'update: lock held, then released'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/update name=web',
-                'http': '303 | Location: /?update=queued&pos=1'},
+                'http': '303 | Location: /?update=queued&pos=1&host=local'},
                {'do': 'release',
                 'out': ['<telegram> ⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
                         '<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
@@ -3175,9 +3175,9 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'update: lock held, clicked twice'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/update name=web',
-                'http': '303 | Location: /?update=queued&pos=1'},
+                'http': '303 | Location: /?update=queued&pos=1&host=local'},
                {'do': 'POST /api/update name=web',
-                'http': '303 | Location: /?update=already_queued&since=0'},
+                'http': '303 | Location: /?update=already_queued&since=0&host=local'},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'queued': ['web'],
@@ -3327,7 +3327,7 @@ EXPECTED = {
                          '"db"}, "source": "web", "target": "db"}'],
                'backups': 1}},
     ('multi', 'update: twice'): {'steps': [{'do': 'POST /api/update name=web',
-                'http': '303 | Location: /?update=started',
+                'http': '303 | Location: /?update=started&host=local',
                 'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
@@ -3395,7 +3395,7 @@ EXPECTED = {
                                    '--format --type t=10'}},
                {'do': 'unlock'},
                {'do': 'POST /api/update name=web',
-                'http': '303 | Location: /?update=started',
+                'http': '303 | Location: /?update=started&host=local',
                 'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
@@ -3786,7 +3786,7 @@ EXPECTED = {
                          '"update", "names": "web,nas/web"}, "source": "web"}'],
                'backups': 1}},
     ('multi', 'bulk: update web,db (db not pending)'): {'steps': [{'do': 'POST /api/bulk action=update&names=web,db',
-                'http': '303 | Location: /?update=started',
+                'http': '303 | Location: /?update=started&host=local',
                 'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
@@ -3834,7 +3834,7 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'bulk: update web,db (db not pending), lock held, then released'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/bulk action=update&names=web,db',
-                'http': '303 | Location: /?update=queued&pos=1'},
+                'http': '303 | Location: /?update=queued&pos=1&host=local'},
                {'do': 'release',
                 'out': ['<telegram> ⏳ Updating · 0/1 · `local`\n\n⏳ `web`',
                         '<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
@@ -3963,7 +3963,7 @@ EXPECTED = {
                'backups': 1}},
     ('multi', 'bulk: update, lock held'): {'steps': [{'do': 'lock'},
                {'do': 'POST /api/bulk action=update&names=web',
-                'http': '303 | Location: /?update=queued&pos=1'},
+                'http': '303 | Location: /?update=queued&pos=1&host=local'},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas'],
                'queued': ['web'],
@@ -4110,7 +4110,7 @@ EXPECTED = {
                {'do': 'add_pending webdav bytemark/webdav:2.4 local'},
                {'do': 'lock'},
                {'do': 'POST /api/bulk action=update&names=web,db,webdav',
-                'http': '303 | Location: /?update=queued&n=3'},
+                'http': '303 | Location: /?update=queued&n=3&host=local'},
                {'do': 'unlock'}],
      'state': {'pending': ['web@local', 'web@nas', 'db@local', 'webdav@local'],
                'queued': ['web', 'db', 'webdav'],
@@ -4144,7 +4144,7 @@ EXPECTED = {
                 'http': '303 | Location: /groups'},
                {'do': 'add_pending db postgres:16 local'},
                {'do': 'POST /api/bulk action=update&names=db,web',
-                'http': '303 | Location: /?update=started',
+                'http': '303 | Location: /?update=started&host=local',
                 'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '
@@ -4236,7 +4236,7 @@ EXPECTED = {
                {'do': 'add_pending db postgres:16 local'},
                {'do': 'lock'},
                {'do': 'POST /api/bulk action=update&names=db,web',
-                'http': '303 | Location: /?update=queued&n=2'},
+                'http': '303 | Location: /?update=queued&n=2&host=local'},
                {'do': 'release',
                 'out': ['<telegram> ⏳ Updating · 0/2 · `local`\n\n⏳ `web`\n· `db`',
                         '<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
@@ -9107,7 +9107,7 @@ EXPECTED = {
     ('multi', 'full disk: update web'): {'steps': [{'do': 'add_pending db postgres:16 local'},
                {'do': 'full pending'},
                {'do': 'POST /api/update name=web',
-                'http': '303 | Location: /?update=started',
+                'http': '303 | Location: /?update=started&host=local',
                 'out': ['<webhook ok> {"container": "web", "detail": "updated (stand-in)", '
                         '"event": "update_result", "image": "nginx:1.25", "source_url": '
                         '"https://github.com/example/web/releases/latest", "success": '

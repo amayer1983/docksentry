@@ -854,6 +854,21 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 return True
         return False
 
+    def _host_param(keys):
+        """`&host=<name>` for the banner when `keys` all sit on one host
+        and more than one is managed, else "". The name goes into the URL
+        and is checked against the registry again when the page is drawn
+        (`_update_banner`); a selection across hosts names none."""
+        reg = _multi_hosts()
+        if reg is None:
+            return ""
+        from container_store import split_host_key
+        names = {split_host_key(k)[0] for k in keys}
+        if len(names) != 1:
+            return ""
+        found = reg.get(next(iter(names)))
+        return f"&host={quote(found.name)}" if found is not None else ""
+
     def _still_pending(keys):
         """`(keys, answer)`: the `keys` that have an entry in their own
         host's slice of the pending file, in the order asked, and — when
@@ -5564,9 +5579,20 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     # …or, on a free lock, is not updated (Q16g).
                     _text += " " + t("web_update_pinned",
                                      count=_unum("held"))
+                _tk = "web_update_" + _upd + "_title"
+                _hn = None
+                if _upd in ("started", "queued", "already_queued"):
+                    # The host the click was for (D12): from the URL, but
+                    # shown only if it is a host of the registry, and
+                    # then in the registry's own spelling.
+                    _reg = _multi_hosts()
+                    _hn = _reg.get((_uq.get("host") or [""])[0]) \
+                        if _reg is not None else None
+                _title = t(_tk + "_on" if _hn is not None else _tk,
+                           host=_e(_hn.name) if _hn is not None else "")
                 update_banner = (
                     f'<div class="card {_kind}">'
-                    f'<h2>{_icon} {t("web_update_" + _upd + "_title")}</h2>'
+                    f'<h2>{_icon} {_title}</h2>'
                     f'<p class="card-intro">{_text}</p>'
                     f'</div>')
             return update_banner
@@ -8898,15 +8924,17 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 return "/?update=pinlist"
             if not started:
                 return f"/?update=pinned&n={len(held)}"
-            return "/?update=started" + (f"&held={len(held)}" if held else "")
+            return ("/?update=started" + (f"&held={len(held)}" if held else "")
+                    + _host_param(keys))
 
         def _queue_redirect(self, outcomes):
             """The status-page answer for a request that was queued
             instead of claimed: `claim_or_queue_many`'s outcomes, one
             `(key, i18n key, params)` per container.
 
-            Only numbers go into the URL, never a name: the banner reads
-            them back off a link anybody can type.
+            Only numbers go into the URL, and one host name (D12): the
+            banner reads them back off a link anybody can type, shows
+            the name only when the registry has it and no other text.
             """
             answers = [a for _k, a, _p in outcomes]
             if "update_batch_running" in answers:
@@ -8928,8 +8956,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 full = next(p for _k, a, p in outcomes
                             if a == "update_queue_full")
                 return f"/?update=queue_full&max={int(full.get('max', 0))}"
-            waiting = [(a, p) for _k, a, p in outcomes
+            waiting = [(k, a, p) for k, a, p in outcomes
                        if a in ("update_queued", "update_already_queued")]
+            # The host the waiting entries are on (D12), when one.
+            on = _host_param([k for k, _a, _p in waiting])
             # Pinned or excluded, kept off the queue (Q16f): counted, and
             # said under whatever else the page says.
             held = sum(a in ("update_not_queued_pinned",
@@ -8944,13 +8974,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                                                   else "")
             more = f"&held={held}" if held else ""
             if len(waiting) > 1:
-                return f"/?update=queued&n={len(waiting)}{more}"
-            answer, params = waiting[0]
+                return f"/?update=queued&n={len(waiting)}{more}{on}"
+            _k, answer, params = waiting[0]
             if answer == "update_queued":
                 return (f"/?update=queued&pos={int(params.get('pos', 0))}"
-                        + more)
+                        + more + on)
             return ("/?update=already_queued&since="
-                    f"{int(params.get('since_seconds', 0))}{more}")
+                    f"{int(params.get('since_seconds', 0))}{more}{on}")
 
         def _api_update(self, key):
             """Update a single container from the Web UI, under the claim
