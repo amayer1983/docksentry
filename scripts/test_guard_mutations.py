@@ -3962,7 +3962,7 @@ GUARDED = [
     # in a copy, each red without a traceback.
     ("the redirect of a started update names the host",
      "app/web_ui.py",
-     "                    + _host_param(keys))\n",
+     "                    + _host_param(runs))\n",
      "                    + \"\")\n",
      "test_web_update_feedback.py"),
     ("…a queued click with its place names the host",
@@ -7558,8 +7558,8 @@ GUARDED = [
     ("a Web UI click on a pinned container is answered 'not updated', not "
      "'started'",
      'app/web_ui.py',
-     '                held = [why for why in (engine.held_back(k) for k in keys)\n',
-     '                held = [why for why in (None for k in keys)\n',
+     '                whys = [(k, engine.held_back(k)) for k in keys]\n',
+     '                whys = [(k, None) for k in keys]\n',
      'test_queue_held_back.py'),
 
     ('…with how many',
@@ -23981,10 +23981,10 @@ GUARDED = [
      'app/update_engine.py',
      '        if targets is None:\n'
      '            return self.update_running\n'
-     '        return any(',
+     '        # A queued',
      '        if targets is None:\n'
      '            return False\n'
-     '        return any(',
+     '        # A queued',
      'test_telegram_dispatch_matrix.py'),
     ('Discord /check is not refused for the update of another host',
      'app/discord_bot.py',
