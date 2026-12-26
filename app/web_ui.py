@@ -5498,8 +5498,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
             # (audit, 07.11.2026).
             #
             # Since Q14 a click during another update is queued, and the
-            # page says where it went. Only numbers ride along, and they
-            # are read back as numbers: the URL is anybody's to type.
+            # page says where it went. Numbers ride along, read back as
+            # numbers, and one host name, which is shown only if the
+            # registry has it: the URL is anybody's to type.
             _uq = parse_qs(urlparse(self.path).query)
             _upd = (_uq.get("update") or [""])[0]
 
@@ -5526,7 +5527,8 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # What the queue waits behind (UX6): the batch running
                 # on each host something waits on, how far it is and
                 # what is left of it. Read now, from the engine: the URL
-                # carries numbers only. With none running, the banner
+                # carries numbers and a host name, never what is shown
+                # about the batch. With none running, the banner
                 # says what it said.
                 _jobs = []
                 if _upd in ("queued", "already_queued"):
@@ -8909,8 +8911,9 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 # not say "started" over nothing. The pin list and the
                 # setting only: the page is not kept waiting on a host
                 # for its labels. Nothing to run starts no worker.
-                held = [why for why in (engine.held_back(k) for k in keys)
-                        if why is not None]
+                whys = [(k, engine.held_back(k)) for k in keys]
+                held = [why for _k, why in whys if why is not None]
+                runs = [k for k, why in whys if why is None]
                 if ("pin_list_unreadable" not in held
                         and len(held) < len(keys)):
                     threading.Thread(target=target, args=args).start()
@@ -8924,8 +8927,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                 return "/?update=pinlist"
             if not started:
                 return f"/?update=pinned&n={len(held)}"
+            # The host of what runs, not of what was held back: the same
+            # selection names the same host whether it started or queued.
             return ("/?update=started" + (f"&held={len(held)}" if held else "")
-                    + _host_param(keys))
+                    + _host_param(runs))
 
         def _queue_redirect(self, outcomes):
             """The status-page answer for a request that was queued

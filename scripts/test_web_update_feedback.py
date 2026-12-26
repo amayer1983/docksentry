@@ -42,16 +42,18 @@ import types
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
 import web_ui  # noqa: E402
-from update_engine import UpdateEngine  # noqa: E402
+from update_engine import HostLocks, UpdateEngine  # noqa: E402
 
 checks = {}
 
 
-def _engine():
+def _engine(per_host=False):
     """A real UpdateEngine with the lock and queue fields only, as in the
-    Q0 fixtures: what the handler gets is the engine's own answer."""
+    Q0 fixtures: what the handler gets is the engine's own answer. With
+    `per_host` the lock knows its hosts (a claim on one host leaves the
+    others free); the plain lock is every host at once."""
     eng = UpdateEngine.__new__(UpdateEngine)
-    eng._update_lock = threading.Lock()
+    eng._update_lock = (HostLocks() if per_host else threading.Lock())
     eng._queued_selfupdate = None
     eng._swap_in_flight = False
     eng._update_queue = []
@@ -557,7 +559,8 @@ _eng = _engine()
 assert _eng.claim_update()
 _to, _started = _post_update(name="nas/web", pending=_PENDING2, hosts=_hosts,
                              engine=_eng)
-checks["a click on B while A updates is queued with B in the redirect"] = (
+checks["a click on B while every host is held is queued with B in the "
+       "redirect"] = (
     _to == "/?update=queued&pos=1&host=nas" and _queued(_eng) == ["nas/web"])
 _page = _status_page(_to, hosts=_hosts)
 checks["…the banner says 'queued' on B, not on A"] = (
@@ -569,6 +572,39 @@ checks["clicking it again names B in 'already queued'"] = (
     and _to.endswith("&host=nas"))
 _page = _status_page(_to, hosts=_hosts)
 checks["…and the banner says so"] = _on("already_queued", "nas") in _page
+# Only A updates: B is free and starts, A's own click queues.
+_eng = _engine(per_host=True)
+assert _eng._update_lock.try_hosts(["local"])
+_to, _started = _post_update(name="nas/web", pending=_PENDING2, hosts=_hosts,
+                             engine=_eng)
+checks["per host: local updates, a click on nas starts and names nas"] = (
+    _to == "/?update=started&host=nas" and _started == ["nas/web"]
+    and _queued(_eng) == [])
+_eng = _engine(per_host=True)
+assert _eng._update_lock.try_hosts(["nas"])
+_to, _started = _post_update(name="nas/web", pending=_PENDING2, hosts=_hosts,
+                             engine=_eng)
+checks["per host: nas updates, a click on nas is queued and names nas"] = (
+    _to == "/?update=queued&pos=1&host=nas" and _queued(_eng) == ["nas/web"]
+    and _started == [])
+_page = _status_page(_to, hosts=_hosts)
+checks["per host: …and the banner says 'queued' on nas"] = (
+    _on("queued", "nas") in _page)
+_eng = _engine(per_host=True)
+assert _eng._update_lock.try_hosts(["nas"])
+_to, _started = _post_update(name="db", pending=_PENDING2, hosts=_hosts,
+                             engine=_eng)
+checks["per host: nas updates, a click on the local host starts and names "
+       "local"] = (_to == "/?update=started&host=local"
+                   and _started == ["db"])
+# The same selection names the same host whether it starts or queues: the
+# host of what runs, not of what was held back.
+_eng = _engine(per_host=True)
+_eng.held_back = lambda k: "pinned" if k == "nas/web" else None
+_to, _started = _post_update(name="db,nas/web", pending=_PENDING2,
+                             hosts=_hosts, engine=_eng, bulk=True)
+checks["a selection with one entry held back names the host of the one "
+       "that runs"] = (_to == "/?update=started&held=1&host=local")
 # The local host is a host too once there are two.
 _eng = _engine()
 assert _eng.claim_update()
@@ -634,7 +670,18 @@ for _bad in ("mars", "%3Cb%3Ex%3C%2Fb%3E", "%3Cscript%3Ealert(1)%3C%2Fscript%3E"
         not _page.startswith("RAISED")
         and _fmt("web_update_started_title") in _page
         and "mars" not in _page and "<b>x" not in _page
-        and "<script>alert" not in _page and "<img" not in _page)
+        and "<script>alert" not in _page and "<img" not in _page
+        # "Update started" is the front of "Update started on {host}":
+        # the fixed part of the long title is what must be missing.
+        and _title["started"].split("{host}")[0].rstrip() not in _page)
+# A registry name is escaped where it is shown, whatever config lets
+# through today.
+_odd = HostRegistry([
+    ManagedHost("local", None, None, None, is_local=True),
+    ManagedHost("x<i>y", None, None, None, endpoint="ssh://x")])
+_page = _status_page("/?update=started&host=x%3Ci%3Ey", hosts=_odd)
+checks["a host name with markup is shown escaped"] = (
+    "x&lt;i&gt;y" in _page and "x<i>y" not in _page)
 _page = _status_page("/?update=gone&host=nas", hosts=_hosts)
 checks["the other states take no host"] = (
     _fmt("web_update_gone_title") in _page

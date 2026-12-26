@@ -782,7 +782,7 @@ def web_free_checks():
                 "local web runs, nas's does not and is said, the page "
                 "counts it",
                 st[-1].get("http")
-                == "303 | Location: /?update=started&held=1"
+                == "303 | Location: /?update=started&held=1&host=local"
                 and _ran(st[-1]) == ["update_container@local:web"]
                 and _said(st[-1], HELD_PIN.format(NWEB))
                 and _pending(rec) == ["web@nas"] and not esc,

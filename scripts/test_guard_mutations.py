@@ -24261,6 +24261,16 @@ GUARDED = [
      '            return True\n',
      '        if False:\n            return True\n',
      'test_telegram_dispatch_matrix.py'),
+    ("an update that starts names the host of what runs, not of what was held back",
+     'app/web_ui.py',
+     '                    + _host_param(runs))\n',
+     '                    + _host_param(keys))\n',
+     'test_web_update_feedback.py'),
+    ("a host name from the registry is escaped in the banner",
+     'app/web_ui.py',
+     '                           host=_e(_hn.name) if _hn is not None else "")',
+     '                           host=_hn.name if _hn is not None else "")',
+     'test_web_update_feedback.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
