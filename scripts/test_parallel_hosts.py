@@ -374,6 +374,28 @@ checks["a sweep starts a free host's queued entry while another host is "
                   and w4.wait_for(lambda: w4.starts("nas") == [("nas", "web")])
                   and eng4.host_busy("local"))
 
+# The chats hand the engine a ManagedHost or None, the Web a string: all
+# three spellings name a host, and the answer is that host's.
+import types as _types
+_ns = lambda n: _types.SimpleNamespace(name=n)                # noqa: E731
+def _ask(fn, *a):
+    """The answer, or "raised": a wrong key is a red row, not a crash."""
+    try:
+        return fn(*a)
+    except Exception:                                       # noqa: BLE001
+        return "raised"
+
+
+checks["host_busy takes a host object, None and a name alike"] = (
+    _ask(eng4.host_busy, _ns("local")) is True
+    and _ask(eng4.host_busy, None) is True
+    and _ask(eng4.host_busy, "") is True
+    and _ask(eng4.host_busy, "local") is True
+    and _ask(eng4.host_busy, _ns("nas")) is False
+    and _ask(eng4.host_busy, "nas") is False
+    and _ask(eng4.hosts_busy, [_ns("nas")]) is False
+    and _ask(eng4.hosts_busy, [_ns("nas"), _ns("local")]) is True)
+
 # Two kicks before that host's drainer has claimed anything start one
 # drainer, not two: the slot is per host, and the host is still free.
 eng5, w5, _r5, _c5 = build(pending=[("local", "web")])

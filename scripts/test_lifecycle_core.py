@@ -361,6 +361,42 @@ checks["per host: a glob's plan asks about the other host's matches only"] = (
     [(h.name, sorted(ns)) for h, ns in work] == [("b", ["web", "webdav"])]
     and [r.host.name for r in o.replies] == ["a", "a"])
 
+# One command looks once per host. An update that starts while a glob is
+# being worked through must not split the answer: the host was free at the
+# first look, so the whole command runs; and the other way round.
+class Flips:
+    """`busy` that answers `first` once and the opposite afterwards."""
+    def __init__(self, first):
+        self.first, self.n = first, 0
+
+    def __call__(self, host):
+        self.n += 1
+        return self.first if self.n == 1 else not self.first
+
+
+for first in (False, True):
+    for how in ("act", "plan"):
+        bes, cks, core = world(names_a=("web-1", "web-2", "web-3"), names_b=())
+        flip = Flips(first)
+        if how == "act":
+            o = lifecycle.act("restart", hosts[:1], partial="web-*",
+                              busy=flip, **core)
+            keys = [r.key for r in o.replies if r.key != "glob_action_header"]
+            same = len(set(keys)) == 1
+        else:
+            o, work = lifecycle.plan("restart", hosts[:1], partial="web-*",
+                                     busy=flip, **core)
+            same = (len(work) == 1 and len(work[0][1]) == 3) if not first \
+                else (not work and len(o.replies) == 3)
+        checks[f"one look per host: a glob's {how} gives one answer when "
+               f"the host is {'busy' if first else 'free'} at the first "
+               f"look and flips after"] = same
+bes, cks, core = world(names_a=("web-1", "web-2"), names_b=("web-1",))
+asked = Asked()
+lifecycle.act("restart", hosts, partial="web-*", busy=asked, **core)
+checks["one look per host: …and each host is asked once, not per container"] = (
+    sorted(asked.about) == ["a", "b"])
+
 # The order of the refusals holds per host too: "that is me" before
 # "busy" before "protected".
 bes, cks, core = world(names_a=("docksentry", "plex"), names_b=("plex",))

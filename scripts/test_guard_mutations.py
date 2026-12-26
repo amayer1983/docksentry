@@ -24227,6 +24227,28 @@ GUARDED = [
      '    if gone:\n        return []\n',
      '    if False:\n        return []\n',
      'test_scheduler_pass_queue.py'),
+    # should-fix batch 2/2
+    ("one command asks each host once: a glob does not get a mixed answer",
+     'app/lifecycle.py',
+     '            return busy(host)\n    return ask\n',
+     '            return busy(host)\n    return busy\n',
+     'test_lifecycle_core.py'),
+    ("…in plan",
+     'app/lifecycle.py',
+     '    busy = _once_per_host(busy)\n    work, refusals = [], []\n',
+     '    work, refusals = [], []\n',
+     'test_lifecycle_core.py'),
+    ("…and in act",
+     'app/lifecycle.py',
+     '    busy = _once_per_host(busy)\n\n    replies = []\n',
+     '    replies = []\n',
+     'test_lifecycle_core.py'),
+    ("the engine's busy question takes a host object, None or a name and "
+     "answers for that host",
+     'app/update_engine.py',
+     '    return lock.holds(host_name_of(name))\n',
+     '    return lock.holds(name)\n',
+     'test_parallel_hosts.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

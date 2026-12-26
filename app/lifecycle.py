@@ -26,8 +26,10 @@ exist:
     steps. It is asked per host (`busy(host)`, the engine's
     `host_busy`): an update on one machine used to refuse a stop on
     every other one too. A flow that holds every host — the scheduled
-    pass, a self-update, a cleanup — still refuses everywhere. This
-    only looks; it takes no claim of its own.
+    pass, a self-update, a cleanup — still refuses everywhere. One
+    command asks each host once: a glob does not get a mixed answer
+    because an update started halfway through it. This only looks; it
+    takes no claim of its own.
   * Never stop a stop-protected container (#38) — typically the VPN or
     tunnel carrying the owner's remote access, i.e. the one whose loss
     also costs them the way back in. Restart stays allowed: brief
@@ -126,6 +128,29 @@ def is_protected(name, checker, store):
         return bool(store.is_protect_stop(name))
     except Exception:
         return False
+
+
+def _once_per_host(busy):
+    """`busy`, but each host is asked once for the whole command.
+
+    Before the lock knew its hosts the question was one look per command,
+    so a glob over twenty containers got one answer. Asked afresh per
+    container, an update that starts (or ends) in the middle of `/restart
+    web-*` would split the answer: the first restarted, the rest refused.
+    The look is taken when a host is first asked about and kept."""
+    if busy is None:
+        return None
+    seen = {}
+
+    def ask(host):
+        try:
+            return seen[host]
+        except KeyError:
+            seen[host] = bool(busy(host))
+            return seen[host]
+        except TypeError:
+            return busy(host)
+    return ask
 
 
 def _guard(action, name, checker, store, busy, host):
@@ -236,6 +261,7 @@ def plan(action, targets, *, backend_for, checker_for, store_for, partial,
         return Outcome((), Reply("lifecycle_usage", ok=False),
                        defaulted_to_local, False), []
     partial = partial.strip()
+    busy = _once_per_host(busy)
     work, refusals = [], []
 
     if is_glob(partial):
@@ -325,6 +351,7 @@ def act(action, targets, *, backend_for, checker_for, store_for, partial,
         return Outcome((), Reply("lifecycle_usage", ok=False),
                        defaulted_to_local, False)
     partial = partial.strip()
+    busy = _once_per_host(busy)
 
     replies = []
     changed = False
