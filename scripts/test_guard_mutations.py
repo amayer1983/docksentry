@@ -3043,8 +3043,8 @@ GUARDED = [
 
     ("…and keeps the monitor quiet while it lasts",
      "app/scheduler.py",
-     "                                and not _maint_active2(self.config)):",
-     "                                ):",
+     "                            and not _maint_active2(self.config)):",
+     "                            ):",
      "test_scheduler_maintenance.py"),
 
     ("a scheduled auto-update touches nothing while a manual update holds "
@@ -6737,11 +6737,19 @@ GUARDED = [
      "                if False:  # MUTATION\n",
      "test_scheduler_pass_queue.py"),
 
+    # The pass lets its hold go itself, on its worker thread, when it
+    # ends (`_run_pass`); until 3.0.0-beta.4 the loop did, in
+    # `_after_tick`.
     ("…the end of the pass lets the kept kick go",
      "app/scheduler.py",
+     "            try:\n"
      "                self._let_queue_go()\n"
-     "                engine.sweep_queue(engine.kick_drain)\n",
-     "                engine.sweep_queue(engine.kick_drain)\n",
+     "            finally:\n"
+     "                self._pass.let_go()\n",
+     "            try:\n"
+     "                pass  # MUTATION\n"
+     "            finally:\n"
+     "                self._pass.let_go()\n",
      "test_scheduler_pass_queue.py"),
 
     ("…and letting the hold go starts the drainer it kept",
@@ -6750,17 +6758,24 @@ GUARDED = [
      "            started = None  # MUTATION\n",
      "test_scheduler_pass_queue.py"),
 
-    # Every way out of `_run` lets the pass's hold go, in one `finally`:
-    # the applied self-update's `return` and an error out of the loop.
-    # Before, the `return` let go by itself and an error left the hold
-    # counted for good (followup to cbd4790: a raising host list froze
-    # the queue for every front end). Applied by hand: the self-update
-    # row and the three raising-pass rows go red, no traceback.
-    ("…an applied self-update leaves no hold behind, and neither does "
-     "a pass that raises out of the loop",
+    # Every way out of the pass lets its hold go, in the one `finally`
+    # of `_run_pass`: its end, the applied self-update's `return`, and
+    # whatever raised (followup to cbd4790: a raising host list froze
+    # the queue for every front end). It is one line for all three now,
+    # so the mutation above turns the raising-pass rows red as well
+    # (applied by hand: eleven rows, no traceback). This one keeps the
+    # hold on the self-update's way out only.
+    ("…an applied self-update leaves no hold behind",
      "app/scheduler.py",
-     "        finally:\n            self._let_queue_go()\n",
-     "        finally:\n            pass  # MUTATION\n",
+     "            try:\n"
+     "                self._let_queue_go()\n"
+     "            finally:\n"
+     "                self._pass.let_go()\n",
+     "            try:\n"
+     "                if not self._restarting:  # MUTATION\n"
+     "                    self._let_queue_go()\n"
+     "            finally:\n"
+     "                self._pass.let_go()\n",
      "test_scheduler_pass_queue.py"),
 
     ("…the deferred check after a restart holds the drainer too",
@@ -6886,8 +6901,8 @@ GUARDED = [
     ("every pass of the scheduler loop ends in _after_tick, before the "
      "sleep",
      "app/scheduler.py",
-     "                self._after_tick()\n\n                time.sleep(30)\n",
-     "                time.sleep(30)  # MUTATION: no end-of-pass work\n",
+     "            self._after_tick()\n\n            time.sleep(30)\n",
+     "            time.sleep(30)  # MUTATION: no end-of-pass work\n",
      "test_scheduler_after_tick.py"),
 
     ("_after_tick gives held notifications their next go",
@@ -6907,20 +6922,21 @@ GUARDED = [
 
     ("the cron minute in maintenance mode skips _after_tick",
      "app/scheduler.py",
-     "                        # check, monitor and `_after_tick`.\n"
-     "                        time.sleep(30)\n",
-     "                        # check, monitor and `_after_tick`.\n"
-     "                        self._after_tick()  # MUTATION\n"
-     "                        time.sleep(30)\n",
+     "                    # check, monitor and `_after_tick`.\n"
+     "                    time.sleep(30)\n",
+     "                    # check, monitor and `_after_tick`.\n"
+     "                    self._after_tick()  # MUTATION\n"
+     "                    time.sleep(30)\n",
      "test_scheduler_after_tick.py"),
 
     ("an applied self-update leaves the loop without _after_tick",
      "app/scheduler.py",
-     "                        # hold go on the way out.\n"
-     "                        return\n",
-     "                        # hold go on the way out.\n"
-     "                        self._after_tick()  # MUTATION\n"
-     "                        return\n",
+     "            # without `_after_tick`, as it always did.\n"
+     "            if getattr(self, \"_restarting\", False):\n"
+     "                return\n",
+     "            # without `_after_tick`, as it always did.\n"
+     "            if False:  # MUTATION\n"
+     "                return\n",
      "test_scheduler_after_tick.py"),
 
     # Q13: one drainer, the engine's, kicked by every release and by
@@ -11287,9 +11303,9 @@ GUARDED = [
      'test_cleanup_queue.py'),
     ('…and the end of the hold starts it',
      'app/update_engine.py',
-     '        # loop early do too, and neither sweeps.\n'
+     '        # deferred check after a restart on its own, and neither sweeps.\n'
      '        _kick_waiting_cleanup(self)\n',
-     '        # loop early do too, and neither sweeps.\n'
+     '        # deferred check after a restart on its own, and neither sweeps.\n'
      '        pass\n',
      'test_cleanup_queue.py'),
     ("a host whose look breaks is not clean, it is unreadable",
@@ -13423,13 +13439,13 @@ GUARDED = [
      'test_schedule_wizard_backup.py'),
     ("a host list that throws as the scheduler starts does not end its thread",
      'app/scheduler.py',
-     '                    except Exception as e:                  # noqa: BLE001\n                        print(f"Monitors not started yet',
-     '                    except KeyboardInterrupt as e:\n                        print(f"Monitors not started yet',
+     '                except Exception as e:                  # noqa: BLE001\n                    print(f"Monitors not started yet',
+     '                except KeyboardInterrupt as e:\n                    print(f"Monitors not started yet',
      'test_schedule_wizard_backup.py'),
     ("the monitors are built in a later round once the host list answers",
      'app/scheduler.py',
-     '                if not monitors_built:\n',
-     '                if False:\n',
+     '            if not monitors_built:\n',
+     '            if False:\n',
      'test_schedule_wizard_backup.py'),
     ("a failure on a host's last container that another host follows goes out under that host's own closing line",
      'app/telegram_bot.py',
@@ -13902,8 +13918,8 @@ GUARDED = [
      "test_scheduler_offthread.py"),
     ('…the weekly report is sent off the loop',
      'app/scheduler.py',
-     '                            self._post(self._weekly_report,\n                                       maybe_send_weekly_report, t, today)\n',
-     '                            self._weekly_report(maybe_send_weekly_report, t, today)\n',
+     '                        self._post(self._weekly_report,\n                                   maybe_send_weekly_report, t, today)\n',
+     '                        self._weekly_report(maybe_send_weekly_report, t, today)\n',
      'test_scheduler_offthread.py'),
     ("…and the weekly report's day is remembered once it went out",
      'app/scheduler.py',
@@ -14042,13 +14058,13 @@ GUARDED = [
      'test_scheduler_dead_hosts.py'),
     ('the scheduler hands each monitor its host',
      'app/scheduler.py',
-     '                host=self._host_named(host_name))\n',
-     '                host=None)\n',
+     '                host=self._host_named(host_name),\n',
+     '                host=None,\n',
      'test_scheduler_dead_hosts.py'),
     ('the loop pings the heartbeat on every round',
      'app/scheduler.py',
-     '                    beat.beat()\n',
-     '                    pass\n',
+     '                beat.beat()\n',
+     '                pass\n',
      'test_heartbeat.py'),
     ('…the scheduler builds it from the config',
      'app/scheduler.py',
@@ -15826,18 +15842,28 @@ GUARDED = [
      '                _in_range(start_s); _in_range(end_s)\n'
      '            else:\n',
      'test_schedule_wizard_backup.py'),
+    # Two places since the pass has its own thread. What throws before
+    # the pass is on its worker (the thread's start) is caught in the
+    # loop; what throws inside the pass is caught on the worker, where
+    # the pass ends in its `finally` whatever the `except` does, so
+    # there the line that can be taken away is the log's.
     ('a pass that throws ends the pass, the scheduler thread goes on',
      'app/scheduler.py',
-     '                    except Exception as e:                  # noqa: BLE001\n'
-     '                        # Whatever throws outside',
-     '                    except KeyboardInterrupt as e:          # noqa: BLE001\n'
-     '                        # Whatever throws outside',
+     '                except Exception as e:                  # noqa: BLE001\n'
+     '                    # Whatever throws before',
+     '                except KeyboardInterrupt as e:          # noqa: BLE001\n'
+     '                    # Whatever throws before',
      'test_schedule_wizard_backup.py'),
     ('…the failed pass is logged with its minute and the reason',
      'app/scheduler.py',
-     '                        print(f"Scheduled check at {current_minute} "\n'
-     '                              f"failed: {e}", flush=True)\n',
-     '                        pass\n',
+     '            print(f"Scheduled check at {minute} failed: {e}", flush=True)\n',
+     '            pass\n',
+     'test_schedule_wizard_backup.py'),
+    ('…and so is a pass whose worker thread could not be started',
+     'app/scheduler.py',
+     '                    print(f"Scheduled check at {current_minute} "\n'
+     '                          f"failed: {e}", flush=True)\n',
+     '                    pass\n',
      'test_schedule_wizard_backup.py'),
     ('…and says so once per schedule, not every round',
      'app/scheduler.py',
@@ -16057,8 +16083,8 @@ GUARDED = [
     # A14: maintenance skips the disk check and the cleanup behind it.
     ("maintenance mode skips the disk check (and its cleanup)",
      'app/scheduler.py',
-     '                            and not _maint_active(self.config)):\n',
-     '                            and True):\n',
+     '                        and not _maint_active(self.config)):\n',
+     '                        and True):\n',
      'test_scheduler_maintenance.py'),
     # A15: the persisted once-a-day disk warning holds across a restart.
     ("the disk warning is said once a day, across a restart too",
@@ -24307,15 +24333,22 @@ GUARDED = [
      '                import selfupdate\n                selfupdate.wait_while_watching(self.config)\n',
      '                import selfupdate\n                if __import__("maintenance").is_active(self.config):\n                    return\n                selfupdate.wait_while_watching(self.config)\n',
      'test_scheduler_one_pass.py'),
+    # The pass lets its guard go on its worker thread, in the `finally`
+    # of `_run_pass`. What raises inside the pass is caught before that
+    # `finally`, so "a cron pass that raised" has no way out of its own
+    # there any more: its row goes red with this mutation (applied by
+    # hand, with the applied self-update's). The way out that is left
+    # for a raise is the worker that could not be started, which never
+    # gets to that `finally`.
     ('a cron pass that is over lets the next pass in',
      'app/scheduler.py',
-     '            # or something raised.\n            self._pass.let_go()\n',
-     '            # or something raised.\n            pass\n',
+     '            finally:\n                self._pass.let_go()\n',
+     '            finally:\n                pass\n',
      'test_scheduler_one_pass.py'),
-    ('…also a cron pass that raised',
+    ('…also a cron pass whose worker could not be started',
      'app/scheduler.py',
-     '            # or something raised.\n            self._pass.let_go()\n',
-     '            # or something raised.\n            if __import__("sys").exc_info()[0] is None:\n                self._pass.let_go()\n',
+     '        except BaseException:\n            self._pass.let_go()\n            raise\n',
+     '        except BaseException:\n            raise\n',
      'test_scheduler_one_pass.py'),
     ('a resumed pass that is over lets the next pass in',
      'app/scheduler.py',
@@ -24347,6 +24380,106 @@ GUARDED = [
      '        """The pass that took it is over."""\n        with self._lock:\n            self._running = None\n',
      '        """The pass that took it is over."""\n        with self._lock:\n            pass\n',
      'test_scheduler_one_pass.py'),
+
+    # ── the scheduled pass on its own thread (3.0.0-beta.4) ───────────
+    # Each applied by hand, one mutation and one procedure on a copy of
+    # the tree: red by its checks, no traceback. The first is the old
+    # behaviour itself, the pass on the loop's thread.
+    ('the scheduled pass runs beside the loop: disk check, monitors and heartbeat go on during it',
+     'app/scheduler.py',
+     '            worker.start()\n',
+     '            worker.run()\n',
+     'test_scheduler_offthread.py'),
+    ('…and the heartbeat is pinged while a pass stands in a check',
+     'app/scheduler.py',
+     '            worker.start()\n',
+     '            worker.run()\n',
+     'test_heartbeat.py'),
+    ("the loop's round goes on only once the pass holds the queue",
+     'app/scheduler.py',
+     '        holds.wait(self.PASS_HOLD_WAIT)\n',
+     '        pass\n',
+     'test_scheduler_offthread.py'),
+    ('…for PASS_HOLD_WAIT at most, when the pass does not get to its hold',
+     'app/scheduler.py',
+     '        holds.wait(self.PASS_HOLD_WAIT)\n',
+     '        holds.wait()\n',
+     'test_scheduler_one_pass.py'),
+    ('…and at once when it does',
+     'app/scheduler.py',
+     '            if holds is not None:\n                holds.set()\n',
+     '',
+     'test_scheduler_one_pass.py'),
+    ("the loop's _after_tick beside a pass leaves the pass's hold alone",
+     'app/scheduler.py',
+     '            try:\n                engine.sweep_queue(engine.kick_drain)\n',
+     '            try:\n                self._let_queue_go()\n                engine.sweep_queue(engine.kick_drain)\n',
+     'test_cleanup_queue.py'),
+    ("…so a disk warning's cleanup between two hosts' batches does not prune",
+     'app/scheduler.py',
+     '            try:\n                engine.sweep_queue(engine.kick_drain)\n',
+     '            try:\n                self._let_queue_go()\n                engine.sweep_queue(engine.kick_drain)\n',
+     'test_scheduler_offthread.py'),
+    ('a pass lets its hold on the queue go before its guard',
+     'app/scheduler.py',
+     '            try:\n                self._let_queue_go()\n            finally:\n                self._pass.let_go()\n',
+     '            try:\n                self._pass.let_go()\n            finally:\n                self._let_queue_go()\n',
+     'test_scheduler_one_pass.py'),
+    ('a pass that applied a self-update tells the loop',
+     'app/scheduler.py',
+     '                        self._restarting = True\n',
+     '                        pass\n',
+     'test_selfupdate_cleanup_handover.py'),
+    ('…and no cron minute after it starts a pass',
+     'app/scheduler.py',
+     '        if getattr(self, "_restarting", False):\n            self._pass.let_go()\n            return TICK_RESTARTING\n',
+     '        if False:\n            self._pass.let_go()\n            return TICK_RESTARTING\n',
+     'test_scheduler_one_pass.py'),
+    ('…nor keeps the guard',
+     'app/scheduler.py',
+     '        if getattr(self, "_restarting", False):\n            self._pass.let_go()\n            return TICK_RESTARTING\n',
+     '        if getattr(self, "_restarting", False):\n            return TICK_RESTARTING\n',
+     'test_scheduler_one_pass.py'),
+    ('…and the loop ends at its next round, with nothing run in it',
+     'app/scheduler.py',
+     '            if getattr(self, "_restarting", False):\n                return\n            # The outside monitor\'s ping',
+     '            if False:\n                return\n            # The outside monitor\'s ping',
+     'test_scheduler_offthread.py'),
+    # The monitors keep their baseline over the scheduled pass's
+    # updates. With the pass on the loop no monitor pass fell into it and
+    # the baseline survived by itself; called beside it, the monitor
+    # dropped it and lost what died meanwhile (measured before this was
+    # built: a death during a held batch, never reported).
+    ("a container that dies while the scheduled pass updates is reported once the host is free again",
+     'app/monitor.py',
+     '            if not keep:\n',
+     '            if True:\n',
+     'test_scheduler_offthread.py'),
+    ('…the scheduler tells its monitors that its pass runs',
+     'app/scheduler.py',
+     '                keep_baseline=self._cron_pass_running)\n',
+     '                keep_baseline=None)\n',
+     'test_scheduler_offthread.py'),
+    ('…only while it runs: a pass that is over keeps no baseline',
+     'app/scheduler.py',
+     '        return worker is not None and worker.is_alive()\n',
+     '        return worker is not None\n',
+     'test_scheduler_offthread.py'),
+    ('an update outside a scheduled pass still drops the baseline of the monitor it pauses',
+     'app/monitor.py',
+     '            if not keep:\n',
+     '            if False:\n',
+     'test_scheduler_offthread.py'),
+    ('a stop does not wait for a pass that is running',
+     'app/scheduler.py',
+     '        box = getattr(self, "_outbox", None)\n        if box is not None:\n            box.drain(self.STOP_GRACE)\n',
+     '        box = getattr(self, "_outbox", None)\n        if self._worker is not None:\n            self._worker.join()\n        if box is not None:\n            box.drain(self.STOP_GRACE)\n',
+     'test_scheduler_offthread.py'),
+    ("…and neither does the end of the process: the pass's thread is a daemon",
+     'app/scheduler.py',
+     'name="scheduled pass", daemon=True)',
+     'name="scheduled pass", daemon=False)',
+     'test_scheduler_offthread.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was

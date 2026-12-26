@@ -23,6 +23,7 @@ TICK_RAN = "ran"
 TICK_MAINTENANCE = "maintenance"
 TICK_RESTARTING = "restarting"
 TICK_SKIPPED = "skipped"
+TICK_STARTED = "started"
 
 
 def _dow_matches_seven(pattern):
@@ -241,8 +242,9 @@ class _OnePass:
     """The guard for "a pass over the hosts is running", with the time
     it began.
 
-    Two things start a pass: the cron minute, on the loop's thread, and
-    the check resumed after a self-update, on a thread of its own.
+    Two things start a pass: the cron minute, which the loop hands to a
+    worker thread (`Scheduler._tick`), and the check resumed after a
+    self-update, on a thread of its own.
     `_resumed_minute` keeps them apart for the minute the process
     started in and no longer: measured before beta.4, a resumed pass
     still inside a host's check when the next cron minute came had the
@@ -322,9 +324,20 @@ class Scheduler:
         # times are read from; a test hands in its own.
         self._clock = time.monotonic
         self._pass = _OnePass()
+        # The cron minute's pass runs on a worker thread (`_tick` starts
+        # it, `_run_pass` is what it runs); `_worker` is the last one
+        # started. `_restarting` is how a pass that applied a self-update
+        # tells the loop to end.
+        self._worker = None
+        self._restarting = False
 
     #: How long a stop waits for messages that are still on their way.
     STOP_GRACE = 5.0
+
+    #: How long the loop waits for a pass it started to take its hold on
+    #: the queue (`_tick`). The worker's first step, so this is reached
+    #: only by a thread that was not given a turn.
+    PASS_HOLD_WAIT = 10.0
 
     def _post(self, fn, *args, key=None):
         """Run `fn(*args)` on the scheduler's outbox, or right here on a
@@ -771,6 +784,9 @@ class Scheduler:
 
     def stop(self):
         self.running = False
+        # A pass that is still running is not waited for. Its worker is
+        # a daemon thread, as the loop's is, and ends with the process:
+        # what a stop cuts is what it cut while the pass ran on the loop.
         # Messages still on their way get a moment, not the whole stop:
         # a channel that is down would otherwise hold the shutdown.
         box = getattr(self, "_outbox", None)
@@ -836,134 +852,148 @@ class Scheduler:
                 self.config, checker, self.bot,
                 backend=getattr(checker, "backend", None),
                 host_name=host_name, post=self._post,
-                host=self._host_named(host_name))
+                host=self._host_named(host_name),
+                keep_baseline=self._cron_pass_running)
                 for checker, host_name in self._checkers()]
 
         print(f"Scheduler started with schedule: {self.config.cron_schedule}")
         if last_check:
             print(f"Initial cron tick for {last_check} claimed by deferred-check (post-selfupdate)")
 
-        # The hold a pass takes (`_hold_queue`) is let go in `_after_tick`,
-        # and on every way out of `_run` here: the applied self-update's
-        # `return`, and anything that raises out of the loop. Before this
-        # only `_after_tick` and that `return` let go, and measured on
-        # cbd4790 a host list that raised after its first host left the
-        # engine's hold counted for good: no release on any front end
-        # started a drainer again, and the queue stayed frozen.
-        try:
-            while self.running:
-                # The outside monitor's ping, when one is set: first, so
-                # a round that ends early (maintenance) still counts.
-                beat = getattr(self, "_heartbeat", None)
-                if beat is not None:
-                    beat.beat()
-                now = datetime.now()
-                current_minute = now.strftime("%Y-%m-%d %H:%M")
+        # The cron minute's pass runs on a worker thread (`_tick`), and the
+        # hold on the queue it takes (`_hold_queue`) is the worker's: taken
+        # and let go there, on every way out of the pass. The loop holds
+        # nothing, so nothing is left to let go when it ends. Before
+        # beta.4 the pass ran right here, and for as long as it took —
+        # a held update, a channel that hung on every send — the loop
+        # did nothing else: no disk check, no monitor pass, no heartbeat.
+        while self.running:
+            # A pass that applied a self-update says so here
+            # (`_run_pass`), and the loop ends as it did when the pass
+            # ran on this thread: the helper is about to stop the
+            # process, and nothing else is started in its last seconds.
+            if getattr(self, "_restarting", False):
+                return
+            # The outside monitor's ping, when one is set: first, so
+            # a round that ends early (maintenance) still counts.
+            beat = getattr(self, "_heartbeat", None)
+            if beat is not None:
+                beat.beat()
+            now = datetime.now()
+            current_minute = now.strftime("%Y-%m-%d %H:%M")
 
-                # Weekly report: independent of the cron schedule. Fires at the
-                # configured weekday + hour, at most once per day.
-                current_hour = now.strftime("%Y-%m-%d %H")
-                if current_hour != last_weekly:
-                    last_weekly = current_hour
-                    try:
-                        from weekly_report import maybe_send_weekly_report
-                        from i18n import get_translator
-                        today = now.date().isoformat()
-                        # In-memory guard: if the state file couldn't be written
-                        # last time (e.g. full disk), should_send_now would re-fire
-                        # the report every hour. Skip if we already sent it today.
-                        if self._weekly_sent_date != today:
-                            t = get_translator(self.config.language)
-                            self._post(self._weekly_report,
-                                       maybe_send_weekly_report, t, today)
-                    except Exception as e:
-                        print(f"Weekly report check error: {e}")
-
-                if current_minute != last_check and self._matches_cron(now):
-                    last_check = current_minute
-                    try:
-                        ran = self._tick(current_minute)
-                    except Exception as e:                  # noqa: BLE001
-                        # Whatever throws outside the guarded parts of a
-                        # pass (maintenance check, queue hold, host list)
-                        # ends this pass, not the thread: the next cron
-                        # minute runs again. The hold it took is let go
-                        # in `_after_tick` below.
-                        print(f"Scheduled check at {current_minute} "
-                              f"failed: {e}", flush=True)
-                        ran = TICK_RAN
-                    if ran == TICK_MAINTENANCE:
-                        # The rest of the round is skipped with it: disk
-                        # check, monitor and `_after_tick`.
-                        time.sleep(30)
-                        continue
-                    if ran == TICK_RESTARTING:
-                        # The `finally` round the loop lets the pass's
-                        # hold go on the way out.
-                        return
-
-                # Disk monitoring on its OWN cadence — decoupled from the update
-                # cron. A disk can fill in minutes; tying the check to a once-a-day
-                # cron meant a crash-looping container filled the disk between two
-                # daily ticks with no warning at all (2026-06-18). Runs every
-                # disk_check_interval_seconds (default 300). Skipped in maintenance.
+            # Weekly report: independent of the cron schedule. Fires at the
+            # configured weekday + hour, at most once per day.
+            current_hour = now.strftime("%Y-%m-%d %H")
+            if current_hour != last_weekly:
+                last_weekly = current_hour
                 try:
-                    from maintenance import is_active as _maint_active
-                    disk_interval = int(getattr(self.config, "disk_check_interval_seconds", 300) or 300)
-                    if ((last_disk_ts is None
-                            or time.monotonic() - last_disk_ts >= disk_interval)
-                            and not _maint_active(self.config)):
-                        last_disk_ts = time.monotonic()
-                        self._check_disk_space()
+                    from weekly_report import maybe_send_weekly_report
+                    from i18n import get_translator
+                    today = now.date().isoformat()
+                    # In-memory guard: if the state file couldn't be written
+                    # last time (e.g. full disk), should_send_now would re-fire
+                    # the report every hour. Skip if we already sent it today.
+                    if self._weekly_sent_date != today:
+                        t = get_translator(self.config.language)
+                        self._post(self._weekly_report,
+                                   maybe_send_weekly_report, t, today)
                 except Exception as e:
-                    print(f"Disk space check error: {e}")
+                    print(f"Weekly report check error: {e}")
 
-                # Container state monitor — transitions only, quiet during
-                # updates (the tick itself checks the update mutex) and in
-                # maintenance mode.
-                if not monitors_built:
-                    try:
-                        monitors = build_monitors()
-                        monitors_built = True
-                    except Exception as e:                  # noqa: BLE001
-                        print(f"Monitors not started yet: {e}", flush=True)
+            if current_minute != last_check and self._matches_cron(now):
+                last_check = current_minute
                 try:
-                    if monitors:
-                        from maintenance import is_active as _maint_active2
-                        mon_interval = int(getattr(self.config, "monitor_interval_seconds", 60) or 60)
-                        if ((last_mon_ts is None
-                                or time.monotonic() - last_mon_ts >= mon_interval)
-                                and not _maint_active2(self.config)):
-                            last_mon_ts = time.monotonic()
-                            for mon in monitors:
-                                try:
-                                    mon.tick()
-                                except Exception as e:
-                                    # One unreachable host must not silence the
-                                    # others — that would turn a network blip on
-                                    # the NAS into a blind spot at home.
-                                    print(f"Monitor error ({mon.host_name or 'local'}): {e}")
-                except Exception as e:
-                    print(f"Monitor error: {e}")
+                    ran = self._tick(current_minute)
+                except Exception as e:                  # noqa: BLE001
+                    # Whatever throws before the pass is on its worker
+                    # (the maintenance check, the thread's start) ends
+                    # this minute's pass, not the loop: the next cron
+                    # minute runs again. What throws inside the pass
+                    # is caught on the worker, in the same words
+                    # (`_run_pass`).
+                    print(f"Scheduled check at {current_minute} "
+                          f"failed: {e}", flush=True)
+                    ran = None
+                if ran == TICK_MAINTENANCE:
+                    # The rest of the round is skipped with it: disk
+                    # check, monitor and `_after_tick`.
+                    time.sleep(30)
+                    continue
 
-                self._after_tick()
+            # Disk monitoring on its OWN cadence — decoupled from the update
+            # cron. A disk can fill in minutes; tying the check to a once-a-day
+            # cron meant a crash-looping container filled the disk between two
+            # daily ticks with no warning at all (2026-06-18). Runs every
+            # disk_check_interval_seconds (default 300). Skipped in maintenance.
+            try:
+                from maintenance import is_active as _maint_active
+                disk_interval = int(getattr(self.config, "disk_check_interval_seconds", 300) or 300)
+                if ((last_disk_ts is None
+                        or time.monotonic() - last_disk_ts >= disk_interval)
+                        and not _maint_active(self.config)):
+                    last_disk_ts = time.monotonic()
+                    self._check_disk_space()
+            except Exception as e:
+                print(f"Disk space check error: {e}")
 
-                time.sleep(30)
-        finally:
-            self._let_queue_go()
+            # Container state monitor — transitions only, quiet during
+            # updates (the tick itself checks the update mutex) and in
+            # maintenance mode.
+            if not monitors_built:
+                try:
+                    monitors = build_monitors()
+                    monitors_built = True
+                except Exception as e:                  # noqa: BLE001
+                    print(f"Monitors not started yet: {e}", flush=True)
+            try:
+                if monitors:
+                    from maintenance import is_active as _maint_active2
+                    mon_interval = int(getattr(self.config, "monitor_interval_seconds", 60) or 60)
+                    if ((last_mon_ts is None
+                            or time.monotonic() - last_mon_ts >= mon_interval)
+                            and not _maint_active2(self.config)):
+                        last_mon_ts = time.monotonic()
+                        for mon in monitors:
+                            try:
+                                mon.tick()
+                            except Exception as e:
+                                # One unreachable host must not silence the
+                                # others — that would turn a network blip on
+                                # the NAS into a blind spot at home.
+                                print(f"Monitor error ({mon.host_name or 'local'}): {e}")
+            except Exception as e:
+                print(f"Monitor error: {e}")
+
+            # Asked again: the pass runs beside this round, and one
+            # that applied a self-update meanwhile ends the loop
+            # without `_after_tick`, as it always did.
+            if getattr(self, "_restarting", False):
+                return
+            self._after_tick()
+
+            time.sleep(30)
 
     def _tick(self, minute):
-        """The scheduled pass of one cron minute (`minute` as `_run` keeps
-        it, "YYYY-MM-DD HH:MM"): the self-update first, then every host's
-        check and auto-updates, then the cleanup after them. Returns
-        TICK_RAN, TICK_MAINTENANCE, TICK_RESTARTING or TICK_SKIPPED for
-        `_run`, which keeps the loop's own state (the minute already
-        done, the disk and monitor clocks, the monitors) and decides
-        what the round does next.
+        """The cron minute `minute` (as `_run` keeps it, "YYYY-MM-DD
+        HH:MM"), on the loop's thread: it starts the scheduled pass on a
+        worker thread (`_run_pass`) and comes back. Returns TICK_STARTED,
+        TICK_MAINTENANCE, TICK_SKIPPED or TICK_RESTARTING for `_run`,
+        which keeps the
+        loop's own state (the minute already done, the disk and monitor
+        clocks, the monitors) and decides what the round does next.
 
         TICK_SKIPPED: another pass was running (`_OnePass`), and this
         minute did nothing. `_run` has the minute down as done, so it is
         logged once and not tried again.
+
+        TICK_STARTED: the pass has the guard and its hold on the queue,
+        and runs beside the loop from here. The round goes on with the
+        disk check, the monitors and `_after_tick`, and so does every
+        round after it, however long the pass takes.
+
+        TICK_RESTARTING: the pass before this one applied a self-update.
+        No pass is started, and `_run` ends the next time it looks.
         """
         # Maintenance-mode short-circuit: skip the entire tick.
         # Disk-warning, weekly-report etc. all get skipped too —
@@ -983,12 +1013,63 @@ class Scheduler:
             print(f"Scheduled check at {minute} skipped — "
                   + _still_running(held, now))
             return TICK_SKIPPED
+        # A pass that applied a self-update says so before it lets the
+        # guard go (`_run_pass`). So whoever gets the guard knows here
+        # whether that happened, and starts no pass after it. The loop
+        # reads `_restarting` itself and ends before this round is over.
+        if getattr(self, "_restarting", False):
+            self._pass.let_go()
+            return TICK_RESTARTING
+        # The guard is the pass's from here. Its worker lets it go on
+        # every way out (`_run_pass`); a worker that could not be started
+        # never will, so that case lets go here.
+        try:
+            holds = threading.Event()
+            worker = threading.Thread(
+                target=self._run_pass, args=(minute, holds),
+                name="scheduled pass", daemon=True)
+            self._worker = worker
+            worker.start()
+        except BaseException:
+            self._pass.let_go()
+            raise
+        # The round goes on only once the pass holds the queue
+        # (`_hold_queue`, the first thing the worker does). What this
+        # round can claim beside a pass — the disk warning's cleanup, the
+        # sweep in `_after_tick` — is kept back by that hold and by
+        # nothing else. Measured with the worker's first step held up:
+        # without this wait the disk warning's cleanup pruned at once,
+        # beside a pass that was about to claim.
+        # Bounded, like every wait of the loop: a worker that has not got
+        # there after PASS_HOLD_WAIT does not keep the round any longer.
+        holds.wait(self.PASS_HOLD_WAIT)
+        return TICK_STARTED
+
+    def _run_pass(self, minute, holds=None):
+        """The scheduled pass of one cron minute, on its worker thread:
+        the self-update first, then every host's check and auto-updates,
+        then the cleanup after them. `_tick` took the guard for it
+        (`_OnePass`); it is let go here, with the hold on the queue, on
+        every way out. `holds` is set once the hold is taken, which is
+        what `_tick` waits for.
+
+        Returns TICK_RAN, or TICK_RESTARTING after an applied
+        self-update; then `_restarting` is set as well, which is what
+        the loop reads. Whatever raises in here ends this pass and is
+        logged with its minute; the next cron minute runs again.
+
+        The pass's messages are sent from this thread, as they were
+        from the loop's: a channel that hangs slows the pass by its
+        timeouts, one message after the other, and no longer the loop.
+        """
         try:
             print(f"Scheduled check triggered at {minute}")
-            # From here to `_after_tick` the pass claims and releases
-            # the lock several times, and a queued update must not
-            # take it in between (see `_hold_queue`).
+            # From here to its end the pass claims and releases the
+            # lock several times, and a queued update must not take it
+            # in between (see `_hold_queue`).
             self._hold_queue()
+            if holds is not None:
+                holds.set()
 
             # Auto self-update FIRST. If a new image is available we
             # restart this process before running the container-update
@@ -1007,6 +1088,9 @@ class Scheduler:
                         # deferred-check marker, so the freshly-booted
                         # process will run check_all() in our place.
                         print("Self-update applied, exiting tick — check will resume after restart")
+                        # Said before the guard goes, so `_tick` never
+                        # starts another pass after this one.
+                        self._restarting = True
                         return TICK_RESTARTING
                 except Exception as e:
                     print(f"Auto selfupdate error: {e}")
@@ -1034,10 +1118,33 @@ class Scheduler:
                 except Exception as e:
                     print(f"Auto cleanup error: {e}")
             return TICK_RAN
+        except Exception as e:                              # noqa: BLE001
+            # What the loop caught while the pass ran on its thread
+            # (the queue hold, the host list): this pass is over, the
+            # scheduler is not.
+            print(f"Scheduled check at {minute} failed: {e}", flush=True)
+            return TICK_RAN
         finally:
             # Every way out: the pass ran, a self-update was applied,
-            # or something raised.
-            self._pass.let_go()
+            # or something raised. The hold first and the guard last:
+            # while the guard is held no second pass exists, so
+            # `_queue_held` is this pass's alone.
+            try:
+                self._let_queue_go()
+            finally:
+                self._pass.let_go()
+
+    def _cron_pass_running(self):
+        """Whether the cron minute's pass is running right now. What the
+        monitors ask while an update holds their host
+        (`ContainerMonitor.tick`): during this pass they keep their
+        baseline, so what died while the pass updated is reported once
+        the host is free again, as it was after the pass while the loop
+        ran it. Not the check resumed after a self-update: that one
+        always ran beside the loop, and its updates drop the baseline as
+        before."""
+        worker = getattr(self, "_worker", None)
+        return worker is not None and worker.is_alive()
 
     def _auto_pass_begin(self):
         """Start one Telegram status message for a pass over several
@@ -1068,24 +1175,26 @@ class Scheduler:
             print(f"Auto-update status could not be closed: {e}")
 
     def _after_tick(self):
-        """The end of a pass of `_run`, right before its sleep.
+        """The end of a round of `_run`, right before its sleep.
 
         Work that must not depend on a front end hangs off here, and it
-        inherits two ways out of a pass that skip this. In maintenance
-        mode every pass that lands in a cron minute sleeps and goes round
-        early, and that is every pass of the minute, not only the first:
-        a pass that starts at :30 or later has its next one in a new
-        minute too. With a cron of every minute the gap between two runs
-        of this is 30 s or 60 s, depending on where in the minute the
-        loop started. An applied self-update returns from `_run` on the
-        spot, without it. Both are pinned in
+        inherits two ways out of a round that skip this. In maintenance
+        mode every round that lands in a cron minute sleeps and goes on
+        early, and that is every round of the minute, not only the
+        first: a round that starts at :30 or later has its next one in a
+        new minute too. With a cron of every minute the gap between two
+        runs of this is 30 s or 60 s, depending on where in the minute
+        the loop started. After a pass applied a self-update the loop
+        ends the next time it looks, without this. Both are pinned in
         scripts/test_scheduler_after_tick.py. A queued update therefore
         waits up to 60 s here on an install whose only sweep this is;
         the release that ends the update it queued behind kicks the
         drain sooner, wherever that release is — except inside a
-        scheduled pass, which holds the drainer back until here
+        scheduled pass, which holds the drainer back until its own end
         (`_hold_queue`), so that it does not take the lock between two
-        hosts.
+        hosts. That hold is the pass's, taken and let go on its worker:
+        this runs beside a pass every 30 s and must leave it alone, so
+        the sweep here only leaves a kick that the hold keeps.
         """
         # Anything a dead network swallowed is still waiting. This loop
         # is the only thing that runs on its own no matter what else is
@@ -1106,7 +1215,6 @@ class Scheduler:
         engine = getattr(self, "engine", None)
         if engine is not None:
             try:
-                self._let_queue_go()
                 engine.sweep_queue(engine.kick_drain)
             except Exception as e:                      # noqa: BLE001
                 print(f"Queue sweep error: {e}")
@@ -1171,16 +1279,23 @@ class Scheduler:
 
         A scheduled pass claims and releases the update lock once per
         step — the self-update check, each host's `handle_autoupdates`,
-        the post-update cleanup and the disk-warning cleanup — and every
-        release kicks the drainer. Measured on the first Q13 tree: a key
+        the post-update cleanup — and every release kicks the drainer.
+        Measured on the first Q13 tree: a key
         queued during the first host's batch was drained in the gap, the
         second host's batch printed "Auto-update skipped" and waited for
         the next cron match, and with the key queued during the last
         host's batch both cleanups said they skipped. Kicks that land
-        while this holds are kept, and `_after_tick` lets them go, or the
-        `finally` round the loop in `_run` does when the pass leaves early
-        (an applied self-update, or an error out of the loop). Scheduled
-        passes only; outside one a release kicks at once, as before.
+        while this holds are kept, and the end of the pass lets them go
+        (`_run_pass`, on every way out: the pass ran, a self-update was
+        applied, something raised). Scheduled passes only; outside one a
+        release kicks at once, as before.
+
+        Called on the pass's worker thread, and that matters: the engine
+        keeps which thread holds, and only that thread's cleanup counts
+        as the pass's own (`_cleanup_must_wait`). The disk warning's
+        cleanup comes from the loop, which goes on beside the pass since
+        beta.4; while this holds it is answered "busy" and goes to the
+        cleanup queue, which runs it after the pass.
         """
         engine = getattr(self, "engine", None)
         if engine is None or getattr(self, "_queue_held", False):

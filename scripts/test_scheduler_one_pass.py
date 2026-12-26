@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """One pass over the hosts at a time, and none in maintenance mode.
 
-Two things start a pass: the cron minute (`Scheduler._tick`, on the
-loop's thread) and the check that is resumed after a self-update
-(`_resume_deferred_check`, on a thread of its own). `_resumed_minute`
+Two things start a pass: the cron minute (`Scheduler._tick`, which
+since beta.4 starts it on a worker thread and comes back) and the check
+that is resumed after a self-update (`_resume_deferred_check`, on a
+thread of its own). `_resumed_minute`
 only keeps the two apart for the minute the process started in. Measured
 before beta.4: a resumed pass that was still inside a host's check when
 the next cron minute came had the cron pass walk the same hosts beside
@@ -24,8 +25,12 @@ What holds now, each with its other direction:
 - in maintenance mode the resumed pass does not run and says nothing,
   asked after the wait, not before it; its marker goes either way;
 - every way out lets the next pass in: a pass that raises, an opening
-  line that cannot be said, an applied self-update, a skipped or
-  dropped pass.
+  line that cannot be said, a skipped or dropped pass, a worker thread
+  that could not be started; after an applied self-update the guard is
+  free too, and no cron minute starts another pass;
+- the cron pass lets its hold on the queue go before its guard, and
+  `_tick` comes back once the pass holds the queue: at once when it
+  does, after PASS_HOLD_WAIT when it does not.
 
 The scheduler is the real one, on real threads where two passes meet.
 Stand-ins: the hosts' `check_all` (it counts how many run at once and
@@ -232,6 +237,10 @@ class World:
         self.s._check_disk_space = lambda: None
         # The clock the guard reads is the driven counter.
         self.s._clock = lambda: w.t
+        # How long `_tick` waits for the pass to hold the queue: two
+        # real seconds here instead of ten, so that a pass that never
+        # says it holds costs a row two seconds.
+        self.s.PASS_HOLD_WAIT = 2.0
         real_checkers = self.s._checkers
 
         def checkers():
@@ -303,7 +312,7 @@ class World:
         scheduler.time = types.SimpleNamespace(
             monotonic=lambda: w.t, time=lambda: w.t, sleep=sleep)
         scheduler.threading = types.SimpleNamespace(
-            Thread=Thread, Lock=threading.Lock)
+            Thread=Thread, Lock=threading.Lock, Event=threading.Event)
         weekly_report.maybe_send_weekly_report = lambda *a, **k: False
         notify_retry.flush = lambda *a, **k: (0, 0)
         selfupdate.wait_while_watching = wait_while_watching
@@ -343,28 +352,60 @@ class World:
         th.join(LIMIT)
         return not th.is_alive()
 
-    def loop(self, rounds, on_round=None):
-        """`_run` for `rounds` rounds of its 30 s sleep, on this thread."""
+    def loop(self, rounds, on_round=None, pass_first=False):
+        """`_run` for `rounds` rounds of its 30 s sleep, on this thread.
+
+        `pass_first`: the loop waits for a cron pass it started before
+        its round goes on, so a hook at that round's sleep finds the
+        pass over."""
         self.loop_thread = threading.current_thread()
         self.rounds, self.stop_after = 0, rounds
         self.on_round = dict(on_round or {})
         self.s.running = True
+        if pass_first:
+            real_tick = self.s._tick
+
+            def tick(minute):
+                got = real_tick(minute)
+                self.pass_over()
+                return got
+            self.s._tick = tick
         self.s._run()
 
-    def tick_thread(self, minute):
-        """`_tick(minute)` on a thread; what it returned ends up in
-        `.result`."""
-        box = types.SimpleNamespace(result=None, error=None)
+    def pass_over(self):
+        """Wait for the cron pass `_tick` started last; whether it is
+        over."""
+        worker = self.s._worker
+        if worker is None:
+            return None
+        worker.join(LIMIT)
+        return not worker.is_alive()
 
-        def run():
-            try:
-                box.result = self.s._tick(minute)
-            except Exception as e:               # noqa: BLE001
-                box.error = e
-        box.thread = threading.Thread(target=run, daemon=True)
-        self.threads.append(box.thread)
-        box.thread.start()
+    def tick(self, minute):
+        """`_tick(minute)`, which starts the pass on its worker thread
+        and comes back; `.result` is what it answered, `.thread` the
+        worker it started (None when it started none)."""
+        box = types.SimpleNamespace(result=None, error=None, thread=None)
+        before = self.s._worker
+        try:
+            box.result = self.s._tick(minute)
+        except Exception as e:                   # noqa: BLE001
+            box.error = e
+        if self.s._worker is not before:
+            box.thread = self.s._worker
         return box
+
+    def tick_to_end(self, minute):
+        """`_tick(minute)` and the pass it started, to its end: what
+        `_tick` answered, or "the pass did not end"."""
+        box = self.tick(minute)
+        if box.error is not None:
+            raise box.error
+        if box.thread is not None:
+            box.thread.join(LIMIT)
+            if box.thread.is_alive():
+                return "the pass did not end"
+        return box.result
 
     # ── what came out ────────────────────────────────────────────────
     def logged(self, part):
@@ -451,7 +492,7 @@ def during_the_wait():
         w.helper_watches()
         w.resume()
         waiting = w.in_watch.wait(LIMIT)
-        tick = w.tick_thread("2026-11-20 03:01")
+        tick = w.tick("2026-11-20 03:01")
         in_walk = w.entered["nas"].wait(LIMIT)
         before = (list(w.walk()), list(w.logged(SKIPPED)), w.has_marker())
         w.t += 45
@@ -459,14 +500,14 @@ def during_the_wait():
         ended = w.resumed_done_only()
         mid = (dict(w.peak), list(w.told), w.ev.count("hold"),
                w.has_marker(), list(w.walk()))
-        # A second cron pass would be turned away the same way (the
-        # loop has one thread today, so this is `_tick` asked by hand).
+        # A second cron minute is turned away the same way: the pass
+        # runs on its worker, and the loop's next minute finds it there.
         w.t += 30
         second = w.s._tick("2026-11-20 03:02")
         second_did = (list(w.walk()), w.ev.count("hold"))
         w.let("nas")
         tick.thread.join(LIMIT)
-        after = w.s._tick("2026-11-20 03:03")
+        after = w.tick_to_end("2026-11-20 03:03")
     check("2 a cron minute inside the resumed pass's wait runs as before",
           waiting and in_walk
           and before[0] == ["check local", "handle local", "check nas"]
@@ -496,10 +537,10 @@ def during_the_wait():
               "(began 75 s ago)"],
           f"{second!r}, {second_did}, {w.logged(SKIPPED)}")
     check("2 the cron pass does its work to the end",
-          tick.error is None and tick.result == "ran"
+          tick.error is None and tick.result == "started"
           and w.walk()[:4] == WALK, f"{tick.result!r} {tick.error!r}")
     check("2 …and the minute after it runs",
-          after == "ran" and w.walk() == WALK + WALK,
+          after == "started" and w.walk() == WALK + WALK,
           f"{after!r} {w.walk()}")
 
     # Other way: the cron pass is over when the wait ends.
@@ -508,11 +549,11 @@ def during_the_wait():
         w.helper_watches()
         w.resume()
         waiting = w.in_watch.wait(LIMIT)
-        first = w.s._tick("2026-11-20 03:01")
+        first = w.tick_to_end("2026-11-20 03:01")
         w.watch.set()
         ended = w.resumed_done()
     check("2 other way: a resumed pass that finds the cron pass over runs",
-          waiting and ended and first == "ran"
+          waiting and ended and first == "started"
           and w.walk() == WALK + WALK and w.told == OPENING
           and w.logged(DROPPED) == [] and not w.has_marker(),
           f"{first!r}, {w.walk()}, said {w.told}, {w.logged(DROPPED)}")
@@ -530,7 +571,7 @@ def in_maintenance():
         ended = w.resumed_done()
         did, said = list(w.ev), list(w.told)
         maintenance.disable(w.cfg)
-        nxt = w.s._tick("2026-11-20 03:01")
+        nxt = w.tick_to_end("2026-11-20 03:01")
         walked = list(w.walk())
     check("3 maintenance mode: the resumed pass does not walk",
           ended and not [e for e in did if e.startswith(("check", "handle"))],
@@ -542,7 +583,7 @@ def in_maintenance():
           f"{w.logged('maintenance mode active')}")
     check("3 …and its marker is gone", not w.has_marker())
     check("3 the cron minute after maintenance mode ended runs",
-          nxt == "ran" and walked == WALK, f"{nxt!r} {walked}")
+          nxt == "started" and walked == WALK, f"{nxt!r} {walked}")
 
     w = World()
     with w.driven():
@@ -603,7 +644,7 @@ def ways_out():
 
         def mend():
             w.host_list_raises = None
-        w.loop(3, on_round={1: mend})
+        w.loop(3, on_round={1: mend}, pass_first=True)
     check("4 a cron pass that raised lets the next minute run",
           len(w.logged("Scheduled check at 2026-11-20 03:00 failed")) == 1
           and w.walk() == WALK and w.logged(SKIPPED) == [],
@@ -616,11 +657,11 @@ def ways_out():
         w.resume()
         ended = w.resumed_done()
         w.host_list_raises = None
-        got = w.s._tick("2026-11-20 03:01")
+        got = w.tick_to_end("2026-11-20 03:01")
     check("4 a resumed pass that raised lets its hold go and the next "
           "minute run",
           ended and w.logged("Deferred check error: no host list") != []
-          and w.ev[:2] == ["hold", "let go"] and got == "ran"
+          and w.ev[:2] == ["hold", "let go"] and got == "started"
           and w.walk() == WALK and w.logged(SKIPPED) == [],
           f"ended {ended}, {got!r}, events {w.ev}, "
           f"{w.logged('Deferred check')}")
@@ -633,26 +674,145 @@ def ways_out():
         w.resume()
         ended = w.resumed_done()
         walked = list(w.walk())
-        got = w.s._tick("2026-11-20 03:01")
+        got = w.tick_to_end("2026-11-20 03:01")
     check("4 a resumed pass whose opening line raised does not walk, and "
           "the next minute runs",
           ended and walked == []
           and w.logged("Deferred check error: channel broke") != []
-          and got == "ran" and w.walk() == WALK
+          and got == "started" and w.walk() == WALK
           and w.logged(SKIPPED) == [],
           f"ended {ended}, walked {walked}, {got!r}, {w.walk()}, "
           f"{w.logged(SKIPPED)}")
 
-    # An applied self-update ends the pass early.
+    # An applied self-update ends the pass early: guard and hold go,
+    # and the loop is told. A cron minute that comes after it starts no
+    # pass, the helper is about to stop the process; it does not read
+    # as "still running" either.
     w = World(selfupdate=True)
     with w.driven():
-        first = w.s._tick("2026-11-20 03:00")
-        second = w.s._tick("2026-11-20 03:01")
+        first = w.tick_to_end("2026-11-20 03:00")
+        told = w.s._restarting
+        free = w.s._pass.running()
+        after_first = list(w.ev)
+        second = w.tick_to_end("2026-11-20 03:01")
+        free_again = w.s._pass.running()
     check("4 a pass that ended in an applied self-update is not still "
-          "running for the next one",
-          first == second == "restarting" and w.ev.count("selfupdate") == 2
+          "running afterwards",
+          first == "started" and told is True and free is None
+          and after_first == ["hold", "selfupdate", "let go"]
           and w.logged(SKIPPED) == [],
-          f"{first!r} {second!r} {w.ev} {w.logged(SKIPPED)}")
+          f"{first!r} restarting {told} guard {free!r} {after_first} "
+          f"{w.logged(SKIPPED)}")
+    check("4 …and the cron minute after it starts no pass: it answers "
+          "'restarting' and leaves the guard free",
+          second == "restarting" and w.ev == after_first
+          and free_again is None and w.walk() == [],
+          f"{second!r}, events {w.ev}, guard {free_again!r}, {w.walk()}")
+    # Other way: without an applied self-update the next minute runs.
+    w = World(selfupdate=False)
+    with w.driven():
+        first = w.tick_to_end("2026-11-20 03:00")
+        second = w.tick_to_end("2026-11-20 03:01")
+    check("4 other way: after a pass that applied nothing the next cron "
+          "minute runs a pass",
+          first == second == "started" and w.ev.count("hold") == 2
+          and w.s._restarting is False,
+          f"{first!r} {second!r} {w.ev}")
+
+    # A worker that cannot be started: the guard `_tick` took for it is
+    # let go there, and the next minute runs.
+    w = World()
+    with w.driven():
+        real_thread = scheduler.threading.Thread
+
+        class NoThread:
+            def __init__(self, *a, **k):
+                raise RuntimeError("can't start new thread")
+        scheduler.threading.Thread = NoThread
+        box = w.tick("2026-11-20 03:00")
+        scheduler.threading.Thread = real_thread
+        free = w.s._pass.running()
+        got = w.tick_to_end("2026-11-20 03:01")
+    check("4 a pass whose worker could not be started is not still "
+          "running for the next one",
+          isinstance(box.error, RuntimeError) and free is None
+          and got == "started" and w.walk() == WALK
+          and w.logged(SKIPPED) == [],
+          f"{box.error!r}, guard {free!r}, {got!r}, {w.walk()}")
+
+    # The hold goes before the guard. While the guard is held there is
+    # no second pass, so the hold that is let go is this pass's; the
+    # other way round the next pass could take its hold first and lose
+    # it to this one's end.
+    w = World()
+    with w.driven():
+        seen = []
+        real_let_go = w.s._pass.let_go
+
+        def let_go():
+            seen.append((getattr(w.s, "_queue_held", None), w.ev[-1:]))
+            real_let_go()
+        w.s._pass.let_go = let_go
+        got = w.tick_to_end("2026-11-20 03:00")
+    check("4 a pass lets its hold on the queue go before its guard",
+          got == "started" and seen == [(False, ["let go"])],
+          f"{got!r}, when the guard went: {seen}")
+
+    # The loop's round goes on as soon as the pass holds the queue; it
+    # does not sit out PASS_HOLD_WAIT, set to an hour here. The pass
+    # stands in its first host's check meanwhile.
+    w = World(hold_first=("local",))
+    with w.driven():
+        w.s.PASS_HOLD_WAIT = 3600
+        box = {}
+        asks = threading.Thread(
+            target=lambda: box.update(got=w.tick("2026-11-20 03:00")),
+            daemon=True)
+        asks.start()
+        asks.join(LIMIT)
+        back = not asks.is_alive()
+        held = w.ev[:1]
+        running = w.s._pass.running()
+        w.let("local")
+        over = w.pass_over() if back else None
+    check("4 the loop's round goes on as soon as the pass holds the "
+          "queue, the pass still running",
+          back and box["got"].result == "started" and held == ["hold"]
+          and running is not None and over is True,
+          f"back {back}, first event {held}, pass then {running!r}, "
+          f"over {over}")
+
+    # A pass that does not get to its hold keeps the loop for
+    # PASS_HOLD_WAIT and no longer. Here the engine's hold stands until
+    # the row ends, and the wait is cut to 0.2 s.
+    w = World()
+    with w.driven():
+        stands = threading.Event()
+        real_hold = w.s.engine.hold_drain
+
+        def hold_drain():
+            stands.wait(LIMIT * 3)
+            real_hold()
+        w.s.engine.hold_drain = hold_drain
+        w.s.PASS_HOLD_WAIT = 0.2
+        box = {}
+        asks = threading.Thread(
+            target=lambda: box.update(got=w.tick("2026-11-20 03:00")),
+            daemon=True)
+        asks.start()
+        asks.join(LIMIT)
+        back = not asks.is_alive()
+        running = w.s._pass.running()
+        stands.set()
+        asks.join(LIMIT)
+        over = w.pass_over()
+    check("4 a pass that does not get to its hold keeps the loop's round "
+          "for PASS_HOLD_WAIT, not for good",
+          back and box.get("got") is not None
+          and box["got"].result == "started" and running is not None
+          and over is True and w.walk() == WALK,
+          f"back {back}, {box.get('got') and box['got'].result!r}, "
+          f"pass then {running!r}, over {over}, {w.walk()}")
 
 
 # ═════ 5. The guard itself, with hand values ═════════════════════════

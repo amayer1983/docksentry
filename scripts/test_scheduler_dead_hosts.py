@@ -210,6 +210,23 @@ def drive(s, passes, between=None):
         if clk["n"] >= passes:
             s.running = False
 
+    # The cron minute's pass runs on a worker thread of its own. The
+    # rows here are about what the pass and the monitor leave each other
+    # in the memory of dead hosts, in the order the loop had while it ran
+    # the pass itself: the pass, then the round's monitor pass. So the
+    # loop waits for the pass right after starting it.
+    real_tick = s._tick
+
+    def tick(minute):
+        got = real_tick(minute)
+        worker = getattr(s, "_worker", None)
+        if worker is not None:
+            worker.join(10)
+            if worker.is_alive():
+                print("the scheduled pass did not end")
+        return got
+    s._tick = tick
+
     saved = (scheduler.time, scheduler.datetime, notify_retry.flush,
              weekly_report.maybe_send_weekly_report)
     scheduler.time = types.SimpleNamespace(
@@ -233,6 +250,7 @@ def drive(s, passes, between=None):
     finally:
         (scheduler.time, scheduler.datetime, notify_retry.flush,
          weekly_report.maybe_send_weekly_report) = saved
+        s._tick = real_tick
     return crashed
 
 

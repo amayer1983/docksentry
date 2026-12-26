@@ -14,26 +14,30 @@ after the first lost its unattended updates until the next cron match,
 usually a day later (Q13 review, measured on d165e6e: 6 of 6 runs).
 
 So the scheduler holds the drainer back for the length of a pass: kicks
-that land meanwhile are kept, and the end of the pass (`_after_tick`)
-lets them go. Driven here through the real `_run` with a real
+that land meanwhile are kept, and the end of the pass lets them go
+(`_run_pass`, on the pass's worker thread since beta.4; until then
+`_after_tick` did). Driven here through the real `_run` with a real
 TelegramBot and engine; stood in for are the wall clock and the sleep,
 the hosts' `check_all`, the container work (`_process_update_batch`),
 the queued update's work (`_drain_one`) and the docker calls behind
 the cleanup and the disk check.
 
 - three hosts, a tap queued during the first host's batch: both hosts
-  with updates run, nothing says "skipped", both cleanups run, and the
-  tap runs once, after all of it;
-- a tap during the last host's batch: the post-update cleanup and the
-  disk-warning cleanup both still run, and the tap after them;
+  with updates run, nothing says "skipped", the cleanup after the
+  updates runs, and the tap runs once, after all of it;
+- a tap during the last host's batch: the post-update cleanup still
+  runs, and the tap after it;
+- the disk warning's cleanup is no step of the pass any more: the loop
+  asks for it, and after a pass with a tap queued it waits in the
+  cleanup queue behind that tap; with nothing queued it runs at once;
 - the same with the queue filled during the automatic self-update
   check, which releases first;
-- an applied self-update returns from `_run` without `_after_tick`, and
-  leaves no hold behind: the tap still runs;
+- an applied self-update ends the pass and the loop, and leaves no hold
+  behind: the tap still runs;
 - the deferred check after a self-update restart walks the hosts the
   same way, on its own thread, and holds the drainer back too;
-- a pass that raises between its hold and `_after_tick` lets the hold
-  go on its way out, and later releases kick as before;
+- a pass that raises after its hold lets the hold go on its way out,
+  and later releases kick as before;
 - the other direction: outside a pass, a release still starts the
   drainer at once, and so does a hold that is let go.
 
@@ -211,12 +215,48 @@ def _settle(w, timeout=5.0):
     return False
 
 
+def _pass_over(w, timeout=20.0):
+    """Wait for the cron pass the loop started (its worker thread)."""
+    worker = getattr(w.s, "_worker", None)
+    if worker is None:
+        return True
+    worker.join(timeout)
+    return not worker.is_alive()
+
+
+def _disk_cleanup_waits(w):
+    """Whether a cleanup waits in the engine's cleanup queue, taken off
+    again: its gate looks at the containers for at least 30 s of real
+    time before it prunes, which no row here waits for, and a gate left
+    behind would go on looking at this world's stand-in checker."""
+    if getattr(w.eng, "_queued_cleanup", None) is None:
+        return False
+    import cleanup_queue
+    cleanup_queue.drop(w.eng, "cleanup_queue_dropped_stopping")
+    return True
+
+
 _BASE = datetime(2026, 11, 20, 3, 0, 0)
 
 
 def run_pass(w):
-    """One pass of the real `_run` in a cron minute; returns the log."""
+    """One round of the real `_run` in a cron minute, with the pass it
+    starts; returns the log.
+
+    The pass runs on a worker thread of its own since beta.4. Here the
+    loop waits for it right after starting it and then goes on with its
+    round, so "the disk check" is the first thing after the pass, as it
+    was while the pass ran on the loop's thread, and the rows that hang
+    a hook on it still mean "after the walk". The round beside a pass
+    that is still running is scripts/test_scheduler_offthread.py."""
     clk = {"t": 1000.0}
+    real_tick = w.s._tick
+
+    def tick(minute):
+        got = real_tick(minute)
+        w.pass_over = _pass_over(w)
+        return got
+    w.s._tick = tick
 
     class _Clock(datetime):
         @classmethod
@@ -246,9 +286,11 @@ def run_pass(w):
         with contextlib.redirect_stdout(log):
             w.s._run()
             _settle(w)
+            w.disk_cleanup_queued = _disk_cleanup_waits(w)
     finally:
         (scheduler.time, weekly_report.maybe_send_weekly_report,
          notify_retry.flush, scheduler.datetime) = saved
+        w.s._tick = real_tick
     return log.getvalue()
 
 
@@ -264,20 +306,34 @@ check("every host with updates runs its unattended batch",
       "batch:web" in ev and "batch:db" in ev, f"events {ev}")
 check("…and nothing in the pass says it skipped",
       not _skips(log), f"skips {_skips(log)}")
-check("both cleanups run: after the updates and on the disk warning",
-      ev.count("cleanup") == 2, f"events {ev}")
+check("the cleanup after the updates runs inside the pass, before the tap",
+      ev.count("cleanup") == 1 and "drain:tapped" in ev
+      and ev.index("cleanup") < ev.index("drain:tapped"), f"events {ev}")
+# The disk warning's cleanup was a step of the pass while the loop ran
+# the pass itself: it pruned under the pass's hold, before the tap. The
+# loop asks for it now, the hold is the pass's worker's, and after the
+# pass the tap goes first: the cleanup waits in the cleanup queue, as
+# any cleanup does that finds an update ahead of it.
+check("the disk warning's cleanup is the loop's: it finds the tap ahead "
+      "and waits in the cleanup queue",
+      getattr(w, "disk_cleanup_queued", False)
+      and "Disk auto cleanup queued" in log
+      and "Disk auto cleanup skipped" not in log,
+      f"queued {getattr(w, 'disk_cleanup_queued', None)}, log {log!r}")
 check("the tapped update runs once, after the whole pass",
       ev.count("drain:tapped") == 1 and ev[-1] == "drain:tapped"
       and ev.index("drain:tapped") > ev.index("check:c"),
       f"events {ev}")
 check("…and the queue is empty afterwards",
       w.eng.queued_updates() == [], f"left {w.eng.queued_updates()}")
-# The pass ends at its sleep, and the loop goes round; `_run`'s own way
-# out only comes when the scheduler stops. So the kept kick has to be
-# gone by the sleep, or the next passes would all run under the hold.
+# The hold is the pass's and ends with it; the loop goes round and
+# `_run`'s own way out only comes when the scheduler stops. So the kept
+# kick has to be gone when the pass is over (here: by the round's
+# sleep, the loop having waited for the pass), or the next passes would
+# all run under the hold.
 _at = getattr(w, "at_sleep", {})
-check("…and the pass let its hold go and started the drainer before its "
-      "sleep, not only on the way out of _run",
+check("…and the pass let its hold go and started the drainer by the "
+      "round's sleep",
       _at.get("holds") == 0 and _at.get("drainer"), f"at sleep {_at}")
 
 # ── a tap during the last host's batch, and the two cleanups ─────────
@@ -287,9 +343,13 @@ check("…and the pass let its hold go and started the drainer before its "
 w = _world(tap_on="db")
 log = run_pass(w)
 ev = list(w.events)
-check("a tap during the last host's batch leaves both cleanups to run",
-      ev.count("cleanup") == 2 and not _skips(log),
-      f"events {ev}, skips {_skips(log)}")
+check("a tap during the last host's batch leaves the cleanup after the "
+      "updates to run, and the disk warning's is queued behind the tap",
+      ev.count("cleanup") == 1 and not _skips(log)
+      and getattr(w, "disk_cleanup_queued", False)
+      and "Disk auto cleanup queued" in log,
+      f"events {ev}, skips {_skips(log)}, "
+      f"queued {getattr(w, 'disk_cleanup_queued', None)}")
 check("…and runs once after them",
       ev.count("drain:tapped") == 1 and ev[-1] == "drain:tapped",
       f"events {ev}")
@@ -371,7 +431,7 @@ check("…and the tap runs once, after its last host",
       ev.count("drain:tapped") == 1 and ev[-1] == "drain:tapped",
       f"events {ev}")
 
-# ── a pass that raises between its hold and _after_tick ──────────────
+# ── a pass that raises after its hold ────────────────────────────────
 # The hold is the pass's, and so is letting it go. Measured on cbd4790:
 # a host list that raised after the first host left `_run` with the hold
 # still counted, and from then on no release anywhere (Telegram, Web,

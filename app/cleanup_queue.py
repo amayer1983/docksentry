@@ -28,8 +28,8 @@ Container alle sauber laufen und sicher auf healthy stehen"):
   looks: the lock's claim count tells. A scheduled pass that begins
   during the gate's last look holds it back too, and there it is the
   end of the pass's hold that starts it again (`let_drain_go`, or the
-  sweep in the scheduler's `_after_tick`), not a release: the gate's
-  own last kick finds the hold still there.
+  next sweep in the scheduler's `_after_tick`), not a release: the
+  gate's own last kick finds the hold still there.
 * A stop or a self-update while it waits: it does not run, and the asker
   is told — the queue lives in memory and goes with the process.
 

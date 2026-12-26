@@ -122,6 +122,12 @@ def run(maint_on, cron, passes=6):
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             s._run()
+            # The pass the loop started runs on a worker thread of its
+            # own; what it did is counted once it is over.
+            worker = getattr(s, "_worker", None)
+            if worker is not None:
+                worker.join(10)
+                done["pass over"] = not worker.is_alive()
     finally:
         (scheduler.time, scheduler.datetime, monitor.ContainerMonitor,
          weekly_report.maybe_send_weekly_report, notify_retry.flush) = saved
@@ -142,7 +148,8 @@ check("maintenance on: nothing is handed to auto-update",
 # once — so the zeros above are the gate, not a tick that never fired.
 check("maintenance off: the same tick asks for a self-update once",
       off["selfupdate"] == 1)
-check("maintenance off: the host is checked once", off["check_all"] == 1)
+check("maintenance off: the host is checked once",
+      off["check_all"] == 1 and off.get("pass over") is True)
 check("maintenance off: its update goes to auto-update",
       off["autoupdate"] == [["web"]])
 

@@ -20,6 +20,16 @@ once, off the loop's thread. The second half is the one that keeps the
 first honest: a scheduler that dropped its messages would pass the
 first on its own.
 
+Since 3.0.0-beta.4 the loop does not wait for the scheduled pass
+either: the pass runs on a worker thread. Sections 9 to 15 drive that
+on one driven clock, with the real bot and engine: a channel that hangs
+on every send, an update that is held for half an hour, a container
+that dies meanwhile, a disk warning between two hosts' batches, a
+self-update applied by the pass, a stop. What they pin that did not
+change is said there too: the monitors pause while a batch holds its
+claim, and a container that dies in those minutes is reported
+afterwards.
+
 Exits non-zero on any failure.
 """
 import contextlib
@@ -148,14 +158,41 @@ class Clock(datetime):
         return cls.base + timedelta(seconds=cls.offset)
 
 
-def drive(s, passes):
+def pass_over(s, limit=None):
+    """Whether the pass the loop started last is over within `limit`
+    (PATIENCE unless given). The cron minute's pass runs on a worker
+    thread of its own; a scheduler that started none answers yes, and
+    so does one whose pass ran on the loop's thread."""
+    worker = getattr(s, "_worker", None)
+    if worker is None or worker.ident is None:
+        return True
+    worker.join(PATIENCE if limit is None else limit)
+    return not worker.is_alive()
+
+
+def drive(s, passes, pass_first=False):
     """Run `s._run` on a thread of its own for `passes` rounds.
 
     Returns (reached, thread): whether the loop got to its last sleep
-    within PATIENCE, and its thread (still running if it did not)."""
+    within PATIENCE, and its thread (still running if it did not).
+
+    `pass_first`: the loop waits for a pass it started before its round
+    goes on (up to PATIENCE), so two cron minutes in one drive are two
+    passes and not a pass and a skipped minute. `drive.late` then says
+    how many passes were not over in that time."""
     clk = {"t": 1000.0, "n": 0}
     done = threading.Event()
     Clock.offset = 0.0
+    drive.late = 0
+    if pass_first:
+        real_tick = s._tick
+
+        def tick(minute):
+            got = real_tick(minute)
+            if not pass_over(s):
+                drive.late += 1
+            return got
+        s._tick = tick
 
     def fake_sleep(sec):
         clk["t"] += sec
@@ -238,9 +275,14 @@ s = scheduler.Scheduler(_config(tmp, cron_schedule="* * * * *"), object(),
 with quiet(), patched(notify_retry, "flush", no_flush), \
         patched(weekly_report, "maybe_send_weekly_report", no_weekly):
     reached, th = drive(s, 1)
+    # The pass is over while the channel still hangs: it is the pass
+    # that must not wait for its host-down message, on whichever thread
+    # it runs.
+    passed = pass_over(s)
     settle(s, ch, th)
 check("the scheduled pass goes on while the host-down message hangs",
-      reached, "the loop waited for the channel")
+      reached and passed,
+      f"the loop reached its sleep: {reached}, the pass ended: {passed}")
 told = [g for g in ch.got if g[0] == "tell"]
 check("…and the host-down message arrives afterwards, once",
       len(told) == 1 and "nas" in told[0][1], f"got {ch.got!r}")
@@ -274,13 +316,15 @@ with quiet(), patched(notify_retry, "flush", no_flush), \
         patched(scheduler.Scheduler, "_check_host",
                 lambda self, c, h: c.check_all()):
     # Rounds at 03:00:00, 03:00:30 (same minute) and 03:01:00.
-    reached, th = drive(s, 3)
+    reached, th = drive(s, 3, pass_first=True)
+    late = drive.late
     settle(s, ch, th)
 told = [g for g in ch.got if g[0] == "tell"]
 back_line = T("host_check_recovered", host="nas")
 check("the next pass goes on while the host-back message hangs too",
-      reached and FlakyChecker.calls == 2,
-      f"reached {reached}, checks {FlakyChecker.calls}")
+      reached and late == 0 and FlakyChecker.calls == 2,
+      f"reached {reached}, passes that waited {late}, "
+      f"checks {FlakyChecker.calls}")
 check("…and it arrives after the host-down message, off the loop's thread",
       len(told) == 2 and "nas" in told[0][1] and told[1][1] == back_line
       and all(g[2] != "scheduler-loop" for g in told), f"got {ch.got!r}")
@@ -575,6 +619,898 @@ with quiet():
 ch.open()
 check("…and comes back after its grace when the channel stays dead",
       grace is not None and took < 2.0, f"grace {grace!r}, took {took:.1f}s")
+
+# ═════ beta.4: the scheduled pass runs on a worker thread ═════════════
+# Until beta.4 the loop ran the cron minute's pass itself, and for as
+# long as the pass took — a channel that hangs on every send, an update
+# held back while a self-update helper watches — it did nothing else:
+# no heartbeat, no disk check, no monitor pass. The pass runs on a
+# worker thread now and the loop goes on beside it.
+#
+# Driven with the real Scheduler and its real loop, the real TelegramBot
+# and UpdateEngine (the claim, the hold on the queue, the cleanup queue),
+# the real ContainerMonitor, Heartbeat, Notifier and Outbox. Stood in:
+# the hosts' checks and daemons, the container work of a batch, the
+# Telegram send, the plugins behind the notifier, the heartbeat's HTTP
+# call, and time. Time is one counter. The loop's 30 s sleep moves it on;
+# a send that hangs, an update that is held and a check that is slow
+# wait on it (`Driven.hang`) or on a gate the row opens (`Driven.gate`).
+# After every step of the clock the loop waits until the pass and the
+# outbox are waiting again or over, so each round sees the same state on
+# every run. The machine's clock is read in one place: STUCK, how long a
+# thread waits for the driven clock before the row counts it as stuck.
+# On a loop that runs the pass itself nobody moves the clock while the
+# pass waits, and that is what shows there.
+import heartbeat as heartbeat_mod                            # noqa: E402
+import hosts as hosts_mod                                    # noqa: E402
+import notifier as notifier_mod                              # noqa: E402
+from container_store import ContainerStore                   # noqa: E402
+from telegram_bot import TelegramBot                         # noqa: E402
+
+#: Real seconds a thread waits for the driven clock or a gate.
+STUCK = 3.0
+#: Driven seconds one send to the hanging plugin takes: its timeout.
+SEND_TIMEOUT = 60
+#: Driven seconds the held update is held (HEALTH_WAIT_MAX's default).
+HELD = 1800
+BASE = datetime(2026, 11, 20, 3, 0, 0)
+
+
+def _try(label, fn):
+    """One group of rows; a raise is a red check, not a traceback."""
+    try:
+        fn()
+    except Exception as e:                                  # noqa: BLE001
+        check(f"{label} (raised {type(e).__name__}: {e})", False)
+
+
+class Driven:
+    """The one clock of a row, and what waits on it."""
+
+    def __init__(self):
+        self.cv = threading.Condition()
+        self.t = 1000.0
+        self.parked = {}
+        self.closed = set()
+        self.stuck = []
+        self.free = False
+
+    def _wait(self, me, what):
+        if not self.cv.wait_for(lambda: me not in self.parked, STUCK):
+            # Nobody moved the clock: the row has its answer. Everything
+            # else that would wait on it goes through, so a row that is
+            # stuck costs STUCK once and not once per wait.
+            self.stuck.append(what)
+            self.free = True
+            self.closed.clear()
+            self.parked.clear()
+            self.cv.notify_all()
+
+    def hang(self, seconds, what):
+        """Wait until the clock has moved on by `seconds`."""
+        me = threading.get_ident()
+        with self.cv:
+            if self.free:
+                return
+            self.parked[me] = ("until", self.t + seconds)
+            self._wait(me, what)
+
+    def gate(self, name):
+        """Wait while the gate `name` is closed."""
+        me = threading.get_ident()
+        with self.cv:
+            if name not in self.closed or self.free:
+                return
+            self.parked[me] = ("gate", name)
+            self._wait(me, name)
+
+    def advance(self, seconds):
+        with self.cv:
+            self.t += seconds
+            for k, (kind, v) in list(self.parked.items()):
+                if kind == "until" and v <= self.t:
+                    del self.parked[k]
+            self.cv.notify_all()
+
+    def let(self, name):
+        with self.cv:
+            self.closed.discard(name)
+            for k, (kind, v) in list(self.parked.items()):
+                if kind == "gate" and v == name:
+                    del self.parked[k]
+            self.cv.notify_all()
+
+    def let_all(self):
+        with self.cv:
+            self.free = True
+            self.closed.clear()
+            self.parked.clear()
+            self.cv.notify_all()
+
+    def waiting(self, thread):
+        """Whether `thread` is over or waits on this clock."""
+        with self.cv:
+            return (thread is None or not thread.is_alive()
+                    or thread.ident in self.parked)
+
+
+class PassWorld:
+    """A scheduler over `local` and `nas`; the row begins at 03:00:00
+    and 03:00 is the cron minute, unless `cron` says otherwise.
+
+    `found` is what each host's check finds; `hang` the driven seconds
+    each plugin send takes; `held` the driven seconds a batch's
+    container work takes."""
+
+    NAMES = ("local", "nas")
+
+    def __init__(self, found, *, hang=0, plugins=1, held=0, auto_all=True,
+                 selfupdate=None, disk_cleanup=False, cron="0 3 * * *"):
+        w = self
+        self.d = Driven()
+        self.ev = []
+        self.lock = threading.Lock()
+        self.sent = []
+        self.pings = []
+        self.disk = ("ok", 10, 100.0)
+        self.rounds = 0
+        self.unsettled = 0
+        self.pass_at_loop_end = "the loop did not end"
+        #: Whether the loop waits, right after `_tick`, until the pass it
+        #: started waits on the driven clock (or is over).
+        self.settle_after_tick = True
+        self.log = io.StringIO()
+        d = tempfile.mkdtemp(prefix="offthread-")
+        cfg = types.SimpleNamespace(
+            bot_token="x", chat_id="1", language="en", debug=False,
+            container_cli="docker", auto_update_all=auto_all,
+            update_policy="all", channel_telegram_enabled=True,
+            bot_label="", telegram_topic_id="", quiet_hours_start="",
+            quiet_hours_end="", data_dir=d,
+            pending_file=os.path.join(d, "p.json"),
+            history_file=os.path.join(d, "h.json"),
+            maintenance_file=os.path.join(d, "maintenance.json"),
+            deferred_check_file=os.path.join(d, "deferred.json"),
+            monitor_events_file=os.path.join(d, "events.json"),
+            cron_schedule=cron, monitor_enabled=True,
+            monitor_interval_seconds=30, monitor_events_enabled=False,
+            monitor_mass_stop_enabled=True, exclude_containers=[],
+            disk_check_interval_seconds=30,
+            auto_selfupdate=selfupdate is not None, auto_cleanup=False,
+            disk_warn_auto_cleanup=disk_cleanup)
+        for n in ("pinned", "autoupdate", "update_windows",
+                  "ask_before_major", "trust_running", "cooldown",
+                  "protect_stop", "major_pending", "groups", "notes",
+                  "links"):
+            setattr(cfg, f"{n}_file", os.path.join(d, f"{n}.json"))
+        self.cfg = cfg
+
+        class Backend:
+            def __init__(self, host, names):
+                self.host = host
+                self.up = {n: True for n in names}
+
+            def ps(self, all=True, fmt="", timeout=None):
+                w.note(f"monitor looks at {self.host}")
+                return types.SimpleNamespace(
+                    returncode=0, stderr="",
+                    stdout="".join(f"{n}\n" for n in self.up))
+
+            def inspect(self, names, timeout=None):
+                return types.SimpleNamespace(
+                    returncode=0, stderr="", stdout=json.dumps([{
+                        "Name": "/" + n, "RestartCount": 0,
+                        "Config": {"Labels": {}},
+                        "State": {
+                            "Status": ("running" if self.up[n]
+                                       else "exited"),
+                            "ExitCode": 0 if self.up[n] else 1,
+                            "OOMKilled": False,
+                            "StartedAt": "2026-11-20T02:00:00Z"}}
+                        for n in names]))
+
+        class HostChecker:
+            def __init__(self, name):
+                self.name = name
+                self.backend = Backend(name, [f"{name}-app", f"{name}-db"])
+
+            def check_all(self, **kw):
+                w.note(f"check {self.name}")
+                w.d.gate(f"check {self.name}")
+                w.note(f"checked {self.name}")
+                return [dict(u) for u in found.get(self.name, ())]
+
+            def get_container_labels(self, name):
+                return {}
+
+            @staticmethod
+            def label_bool(labels, key):
+                return None
+
+            def _own_container_name(self):
+                return "docksentry"
+
+            def _tail_logs(self, name, lines=10, none_on_error=False):
+                return ""
+
+            def check_disk_usage(self):
+                w.note("disk check")
+                return w.disk
+
+            def reclaimable_bytes(self):
+                return 0
+
+            def cleanup_images(self):
+                w.note("prune")
+                return True, "✅ freed 1.2 GB"
+
+        class Plugin:
+            def __init__(self, name):
+                self.name = name
+
+            def active(self):
+                return True
+
+            def _take(self, text):
+                w.note(f"{self.name} is handed: {text}")
+                if hang:
+                    w.d.hang(hang, f"{self.name}: {text}")
+                with w.lock:
+                    w.sent.append((self.name, text,
+                                   threading.current_thread().name))
+
+            def send_message(self, text):
+                self._take(text)
+
+            def send_update_result(self, name, image, success, detail="",
+                                   source_url=""):
+                self._take(f"result {name}")
+
+            def send_updates_available(self, updates):
+                self._take("available " + ",".join(
+                    u["name"] for u in updates))
+
+        self.chk = {n: HostChecker(n) for n in self.NAMES}
+        self.reg = hosts_mod.HostRegistry([
+            hosts_mod.ManagedHost(
+                n, self.chk[n].backend, self.chk[n], None,
+                endpoint="" if n == "local" else f"ssh://{n}",
+                is_local=(n == "local"))
+            for n in self.NAMES])
+        bot = TelegramBot(cfg, ContainerStore(cfg))
+
+        def telegram(text, *a, **k):
+            w.note(f"telegram is handed: {text}")
+            with w.lock:
+                w.sent.append(("telegram", text,
+                               threading.current_thread().name))
+            return None
+        bot.send_message = telegram
+        bot.link_resolver = types.SimpleNamespace(
+            resolve_container_link=lambda *a, **k: "")
+        bot.notifier = notifier_mod.Notifier(cfg)
+        bot.notifier._plugins = [Plugin(f"plugin{i + 1}")
+                                 for i in range(plugins)]
+        bot.notifier._by_name = {p.name: p for p in bot.notifier._plugins}
+
+        def batch(updates, checker, *, auto, **_k):
+            # The container work of one host's batch, under its claim.
+            names = [u["name"] for u in updates]
+            w.note("batch " + ",".join(names))
+            if held:
+                w.d.hang(held, "the held update")
+            w.note("batch done " + ",".join(names))
+            return ([f"✅ `{n}`: updated" for n in names], len(names), [])
+        bot._process_update_batch = batch
+
+        def available(updates, **k):
+            # "Updates available" for what is not updated unattended:
+            # said after the batch's claim is given back.
+            bot.announce("available: " + ",".join(
+                u["name"] for u in updates))
+        bot.notify_updates = available
+        if selfupdate is not None:
+            bot.check_selfupdate_auto = selfupdate
+        self.bot, self.eng = bot, bot.engine
+        s = scheduler.Scheduler(cfg, self.chk["local"], bot, hosts=self.reg,
+                                engine=self.eng)
+        s._clock = lambda: w.d.t
+        s._heartbeat = heartbeat_mod.Heartbeat(
+            "https://hc.example/ping", 60, clock=lambda: w.d.t,
+            spawn=lambda fn: (w.note("heartbeat"), w.pings.append(w.d.t),
+                              types.SimpleNamespace(
+                                  is_alive=lambda: False))[2])
+        self.s = s
+
+    # ── the environment ──────────────────────────────────────────────
+    def note(self, what):
+        with self.lock:
+            self.ev.append((self.d.t - 1000.0, what))
+
+    def dies(self, host, name):
+        self.chk[host].backend.up[name] = False
+        self.note(f"{name} dies")
+
+    def settle(self):
+        """Wait until the pass's worker and the outbox wait on the
+        driven clock again, or are over."""
+        end = time.monotonic() + STUCK
+        box = self.s._outbox
+        while time.monotonic() < end:
+            if (self.d.waiting(getattr(self.s, "_worker", None))
+                    and (box.pending() == 0
+                         or self.d.waiting(box._thread))):
+                return
+            time.sleep(0.0005)
+        self.unsettled += 1
+
+    def run(self, rounds, on_round=None, until=None):
+        """The real loop on a thread of its own, for at most `rounds`
+        rounds; `on_round[n]()` at the sleep of round n, before the
+        clock moves; `until()` true at a sleep ends the loop there.
+        Returns the loop's thread, joined or stuck."""
+        w, s, hooks = self, self.s, dict(on_round or {})
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return BASE + timedelta(seconds=w.d.t - 1000.0)
+
+        def sleep(sec):
+            if threading.current_thread().name != "scheduler-loop":
+                return
+            # What this round handed to the outbox is on its way
+            # before the clock moves.
+            w.settle()
+            w.rounds += 1
+            w.note(f"round {w.rounds} ends")
+            hook = hooks.get(w.rounds)
+            if hook is not None:
+                hook()
+                w.settle()
+            if w.rounds >= rounds or (until is not None and until()):
+                s.running = False
+                return
+            w.d.advance(sec)
+            w.settle()
+
+        real_tick = s._tick
+
+        def tick(minute):
+            got = real_tick(minute)
+            if w.settle_after_tick:
+                w.settle()
+            return got
+        s._tick = tick
+        fake = types.SimpleNamespace(monotonic=lambda: w.d.t, sleep=sleep,
+                                     time=lambda: w.d.t)
+
+        def loop():
+            s.running = True
+            try:
+                s._run()
+            except Exception as e:                          # noqa: BLE001
+                w.note(f"the loop raised {type(e).__name__}: {e}")
+            w.pass_at_loop_end = s._pass.running()
+            w.note("the loop ended")
+
+        class QuietMonitor(monitor.ContainerMonitor):
+            """The real monitor, without `docker stats` and /proc; each
+            call of `tick` is noted, whatever it then does."""
+
+            def _resources_for(self, kind, name):
+                return {}
+
+            def tick(self):
+                w.note(f"monitor called for {self.host_name}")
+                return super().tick()
+
+        hosts_mod.forget_unreachable()
+        saved = (scheduler.time, scheduler.datetime, sys.stdout,
+                 monitor.ContainerMonitor, notify_retry.flush,
+                 weekly_report.maybe_send_weekly_report)
+        scheduler.time, scheduler.datetime = fake, Clock
+        monitor.ContainerMonitor = QuietMonitor
+        notify_retry.flush = no_flush
+        weekly_report.maybe_send_weekly_report = no_weekly
+        sys.stdout = self.log
+        th = threading.Thread(target=loop, name="scheduler-loop",
+                              daemon=True)
+        try:
+            th.start()
+            # Every wait inside is bounded by STUCK; this is the
+            # backstop for a loop that hangs anywhere else.
+            th.join(60)
+        finally:
+            self.end()
+            (scheduler.time, scheduler.datetime, sys.stdout,
+             monitor.ContainerMonitor, notify_retry.flush,
+             weekly_report.maybe_send_weekly_report) = saved
+            s._tick = real_tick
+            hosts_mod.forget_unreachable()
+        return th
+
+    def end(self):
+        """Let everything that still waits go, and wait for it."""
+        self.s.running = False
+        self.d.let_all()
+        worker = getattr(self.s, "_worker", None)
+        if worker is not None and worker.ident is not None:
+            worker.join(10)
+        self.s._outbox.drain(10)
+        if getattr(self.eng, "_queued_cleanup", None) is not None:
+            # Its gate looks at the containers for 30 real seconds
+            # before it prunes; no row waits for that.
+            import cleanup_queue
+            cleanup_queue.drop(self.eng, "cleanup_queue_dropped_stopping")
+
+    # ── what came out ────────────────────────────────────────────────
+    def whats(self):
+        return [what for _t, what in self.ev]
+
+    def at(self, what):
+        """Driven seconds since the row began at which `what` happened
+        first, or None."""
+        return next((t for t, x in self.ev if x == what), None)
+
+    def between(self, first, last, what):
+        """How often `what` happened after `first` and before `last`."""
+        names = self.whats()
+        if first not in names or last not in names:
+            return 0
+        a, b = names.index(first), names.index(last)
+        return sum(1 for x in names[a + 1:b] if x == what)
+
+    def logged(self, part):
+        return [x for x in self.log.getvalue().splitlines() if part in x]
+
+    def texts(self, leg, thread=None):
+        """What `leg` was sent, in order; `thread` keeps what one thread
+        sent (the pass's worker is "scheduled pass")."""
+        return [text for name, text, th in self.sent
+                if name == leg and thread in (None, th)]
+
+    def pass_said(self, leg):
+        """What the pass itself sent to `leg`, in order: everything that
+        did not go through the scheduler's outbox (the monitor's alerts
+        and the disk warning do)."""
+        return [text for name, text, th in self.sent
+                if name == leg and th != "scheduler outbox"]
+
+
+WEB = {"name": "web", "image": "nginx:1", "host": "local"}
+CACHE = {"name": "cache", "image": "redis:7", "host": "local"}
+DBU = {"name": "db", "image": "pg:1", "host": "nas"}
+
+
+# ── 9. a channel that hangs on every send ────────────────────────────
+def hanging_channel():
+    def world(hang, cron="0 3 * * *"):
+        # `web` is on the auto-update list, `cache` is not: the pass
+        # says its opening and closing line under the batch's claim and
+        # "available" after the claim is given back.
+        w = PassWorld({"local": [WEB, CACHE]}, hang=hang, auto_all=False,
+                      cron=cron)
+        w.bot.store.toggle_auto("web")
+        return w
+
+    w = world(SEND_TIMEOUT)
+
+    def crashes_outside_claim():
+        w.dies("nas", "nas-app")
+    # Rounds of 30 s. The plugin is handed three messages, 60 s each:
+    # the opening line (rounds 1-2) and the closing line (3-4) while the
+    # batch holds every host, "available" (5-6) after its release.
+    th = w.run(8, on_round={5: crashes_outside_claim})
+    sends = len(w.texts("plugin1", "scheduled pass"))
+    took = None
+    if w.at("checked nas") is not None and w.at("check local") is not None:
+        took = w.at("checked nas") - w.at("check local")
+    bound = 3 * SEND_TIMEOUT
+    during = lambda what: w.between("check local", "checked nas", what)
+    check("9 a channel that hangs on every send: nothing waited for the "
+          "clock in vain, on any thread",
+          not th.is_alive() and w.d.stuck == [] and w.unsettled == 0,
+          f"loop alive {th.is_alive()}, stuck {w.d.stuck}, "
+          f"unsettled {w.unsettled}")
+    check("9 …the loop goes round while the pass waits for the channel",
+          during("round 1 ends") + during("round 2 ends") == 2
+          and during("heartbeat") >= 1 and during("disk check") >= 1,
+          f"heartbeats {during('heartbeat')}, disk checks "
+          f"{during('disk check')}, events {w.whats()}")
+    check("9 …a heartbeat every 60 s (at 0, 60, 120, 180) and a disk "
+          "check every 30 s of the pass's 180 s",
+          [p - 1000.0 for p in w.pings[:4]] == [0, 60, 120, 180]
+          and during("heartbeat") == 2 and during("disk check") == 6,
+          f"heartbeats at {w.pings}, in the pass {during('heartbeat')}, "
+          f"disk checks {during('disk check')}")
+    check("9 …and the pass ends within its bound: three messages to one "
+          "plugin, each its timeout (3 x 60 = 180 driven seconds)",
+          sends == 3 and took is not None and 0 < took <= bound,
+          f"sends {sends}, took {took}, bound {bound}")
+    crash = [t for t in w.texts("telegram") if "nas-app" in t]
+    said_at = next((t for t, x in w.ev
+                    if x.startswith("telegram is handed") and "nas-app" in x),
+                   None)
+    check("9 a container on the other host that dies while a send hangs "
+          "outside a claim is reported during the pass, 30 s later",
+          len(crash) == 1 and said_at == 150.0 and took is not None
+          and said_at < w.at("checked nas"),
+          f"alerts {crash}, said at {said_at}, pass over at "
+          f"{w.at('checked nas')}")
+    # While the batch holds its claim the monitor of every host pauses
+    # (`ContainerMonitor.tick`; the scheduled batch claims every host),
+    # as it always did. It keeps its baseline over the pass's updates,
+    # so a container that died meanwhile is reported at the first
+    # monitor pass after the claim. Before beta.4 that was after the
+    # whole pass: no monitor pass fell into it, and the baseline from
+    # before was still there. Measured on that tree with this world, the
+    # death put inside the batch: reported, after the pass.
+    looks_claim = w.between("batch web", "plugin1 is handed: available: "
+                            "cache", "monitor looks at nas")
+    calls_claim = w.between("batch web", "plugin1 is handed: available: "
+                            "cache", "monitor called for nas")
+    check("9 while the batch holds its claim the monitors are called and "
+          "pause: no look at the daemon",
+          looks_claim == 0 and calls_claim >= 1
+          and during("monitor looks at nas") == 2,
+          f"under the claim: called {calls_claim}, looks {looks_claim}; "
+          f"looks in the pass {during('monitor looks at nas')}")
+    # The same pass one minute later, at 03:01, so that the monitors
+    # have their baseline before it begins: the claim is held from 60 s
+    # to 180 s (the opening line, the batch, the closing line), and a
+    # container on the other host dies at 120 s.
+    w2 = world(SEND_TIMEOUT, cron="1 3 * * *")
+    w2.run(10, on_round={5: lambda: w2.dies("nas", "nas-db")})
+    under = [t for t in w2.texts("telegram") if "nas-db" in t]
+    under_at = next((t for t, x in w2.ev
+                     if x.startswith("telegram is handed") and "nas-db" in x),
+                    None)
+    check("9 …and a container that dies under the claim is reported once, "
+          "at the first monitor pass after the claim",
+          w2.d.stuck == [] and w2.at("nas-db dies") == 120.0
+          and under == ["💥 nas/nas-db exited with code 1."]
+          and under_at == 180.0,
+          f"stuck {w2.d.stuck}, died at {w2.at('nas-db dies')}, alerts "
+          f"{under}, said at {under_at}")
+
+    # Other way: without the hanging channel the pass says the same, in
+    # the same order, on both legs.
+    quick = world(0)
+    quick.run(2)
+    # The lists are what the loop said when it ran the pass itself
+    # (this check is green on the tree before the pass moved, too).
+    said = ["⚡ Auto-updating 1 container(s): `web`",
+            "⚡ Auto-update complete: 1 updated",
+            "available: cache"]
+    said_tg = ["⚡ Auto-updating 1 container(s): `web`",
+               "available: cache",
+               "⚡ Auto-update complete · `local`: 1 updated\n\n"
+               "✅ `web`: updated"]
+    check("9 other way: a channel that answers gets the pass's messages "
+          "as they were, in the same order, on both legs",
+          quick.pass_said("plugin1") == said
+          and quick.pass_said("telegram") == said_tg,
+          f"{quick.pass_said('plugin1')} / {quick.pass_said('telegram')}")
+    check("9 …and a channel that hangs gets the same ones",
+          w.pass_said("plugin1") == said
+          and w.pass_said("telegram") == said_tg,
+          f"{w.pass_said('plugin1')} / {w.pass_said('telegram')}")
+
+    # Two plugins: the notifier hands a message to one after the other,
+    # so the bound is the sum of their timeouts.
+    two = PassWorld({"local": [WEB, CACHE]}, hang=SEND_TIMEOUT, plugins=2,
+                    auto_all=False)
+    two.bot.store.toggle_auto("web")
+    two.run(14)
+    took2 = None
+    if two.at("checked nas") is not None:
+        took2 = two.at("checked nas") - two.at("check local")
+    check("9 two hanging plugins are waited for one after the other: the "
+          "pass takes twice as long (6 x 60 = 360 driven seconds)",
+          took2 == 2 * bound and two.d.stuck == [],
+          f"took {took2}, stuck {two.d.stuck}")
+
+
+# ── 10. an update that is held ───────────────────────────────────────
+def held_update():
+    # Every minute a cron minute. 61 rounds: 03:00:00 to 03:30:00, where
+    # the held update ends and the next minute's pass begins.
+    w = PassWorld({"local": [WEB]}, held=HELD, cron="* * * * *")
+    th = w.run(61)
+    during = lambda what: w.between("batch web", "batch done web", what)
+    check("10 an update held for 1800 s: nothing waited for the clock in "
+          "vain",
+          not th.is_alive() and w.d.stuck == [] and w.unsettled == 0,
+          f"loop alive {th.is_alive()}, stuck {w.d.stuck}, "
+          f"unsettled {w.unsettled}")
+    check("10 …the disk check and the heartbeat run meanwhile: every 30 s "
+          "and every 60 s",
+          during("disk check") == HELD // 30
+          and [p - 1000.0 for p in w.pings]
+          == [60.0 * i for i in range(HELD // 60 + 1)],
+          f"disk checks {during('disk check')}, heartbeats at {w.pings}")
+    # Pinned as it is: the batch claims every host, so both monitors
+    # pause for as long as it holds (`ContainerMonitor.tick`).
+    check("10 …the monitors are called every 30 s and pause while the "
+          "batch holds its claim: no look at either daemon",
+          during("monitor called for local") == HELD // 30
+          and during("monitor called for nas") == HELD // 30
+          and during("monitor looks at local") == 0
+          and during("monitor looks at nas") == 0,
+          f"called: local {during('monitor called for local')}, nas "
+          f"{during('monitor called for nas')}; looks: local "
+          f"{during('monitor looks at local')}, nas "
+          f"{during('monitor looks at nas')}")
+    skipped = w.logged("skipped — ")
+    check("10 every cron minute that comes during the pass is skipped, "
+          "each logged once with how long the pass has run",
+          len(skipped) == HELD // 60 - 1
+          and skipped[0] == "Scheduled check at 2026-11-20 03:01 skipped "
+          "— the scheduled check of 2026-11-20 03:00 is still running "
+          "(began 60 s ago)"
+          and skipped[-1] == "Scheduled check at 2026-11-20 03:29 skipped "
+          "— the scheduled check of 2026-11-20 03:00 is still running "
+          "(began 1740 s ago)",
+          f"{len(skipped)} skipped, first {skipped[:1]}, last "
+          f"{skipped[-1:]}")
+    # A container on the other host dies a few minutes into the hold.
+    # It is reported when the claim is back, half an hour after the pass
+    # began: the baseline is kept over the pass's update.
+    # The pass at 03:01 here, so that the monitors have their baseline
+    # before it: the claim is held from 60 s to 1860 s.
+    late = PassWorld({"local": [WEB]}, held=HELD, cron="1 3 * * *")
+    late.run(64, on_round={10: lambda: late.dies("nas", "nas-db")})
+    died_at = late.at("nas-db dies")
+    said_at = next((t for t, x in late.ev
+                    if x.startswith("telegram is handed") and "nas-db" in x),
+                   None)
+    check("10 a container that dies during the held update is reported "
+          "once the claim is back, not lost",
+          late.d.stuck == [] and died_at == 270.0 and said_at == 1860.0
+          and len([t for t in late.texts("telegram") if "nas-db" in t])
+          == 1,
+          f"stuck {late.d.stuck}, died at {died_at}, said at {said_at}")
+    check("10 …and the first cron minute after the pass runs the next one",
+          w.logged("Scheduled check triggered")
+          == ["Scheduled check triggered at 2026-11-20 03:00",
+              "Scheduled check triggered at 2026-11-20 03:30"]
+          and w.whats().count("check local") == 2,
+          f"{w.logged('Scheduled check triggered')}")
+
+
+# ── 10b. other way: an update while no scheduled pass runs ───────────
+def update_outside_a_pass():
+    # Unchanged, and the reason the baseline is kept for the scheduled
+    # pass only: an update from a chat (here: the whole lock, claimed by
+    # hand) pauses the monitors and drops their baseline, so a container
+    # that dies under it is not reported. The 03:00 pass of this world
+    # found nothing and is long over when the claim is taken.
+    w = PassWorld({})
+    took = {}
+
+    def claims():
+        took["pass"] = w.s._pass.running()
+        took["claimed"] = w.eng.claim_update()
+    th = w.run(8, on_round={2: claims,
+                            3: lambda: w.dies("nas", "nas-db"),
+                            5: lambda: w.eng.release_update(),
+                            7: lambda: w.dies("nas", "nas-app")})
+    looks = w.between("nas-db dies", "nas-app dies", "monitor looks at nas")
+    check("10b an update outside a scheduled pass pauses the monitors and "
+          "drops their baseline: a container that dies under it is not "
+          "reported (as before)",
+          not th.is_alive() and took.get("claimed") is True
+          and took.get("pass") is None and looks == 2
+          and not [t for t in w.texts("telegram") if "nas-db" in t],
+          f"claimed {took.get('claimed')!r}, pass then "
+          f"{took.get('pass')!r}, looks after it {looks}, telegram "
+          f"{w.texts('telegram')}")
+    check("10b …and one that dies after it is reported",
+          [t for t in w.texts("telegram") if "exited" in t]
+          == ["💥 nas/nas-app exited with code 1."],
+          f"telegram {w.texts('telegram')}")
+
+
+# ── 11. a container that dies while a host is being checked ──────────
+def check_phase():
+    w = PassWorld({})
+    w.d.closed.add("check local")           # a slow check on local
+    th = w.run(6, on_round={2: lambda: w.dies("nas", "nas-app"),
+                            4: lambda: w.d.let("check local")})
+    crash = [t for t in w.texts("telegram") if "nas-app" in t]
+    said_at = next((i for i, x in enumerate(w.whats())
+                    if x.startswith("telegram is handed") and "nas-app" in x),
+                   None)
+    over_at = (w.whats().index("checked local")
+               if "checked local" in w.whats() else None)
+    check("11 a container that dies while the pass checks a host is "
+          "reported while the check still runs",
+          not th.is_alive() and w.d.stuck == [] and len(crash) == 1
+          and said_at is not None and over_at is not None
+          and said_at < over_at,
+          f"stuck {w.d.stuck}, alerts {crash}, said at event {said_at}, "
+          f"check over at event {over_at}")
+    check("11 …and the pass goes on to its end afterwards",
+          "checked nas" in w.whats() and w.s._pass.running() is None,
+          f"{w.whats()[-6:]}")
+
+
+# ── 12. a disk warning with automatic cleanup beside a pass ──────────
+def disk_cleanup_beside_a_pass():
+    w = PassWorld({"local": [WEB], "nas": [DBU]}, disk_cleanup=True)
+    w.d.closed.add("check nas")             # the gap between two batches
+
+    def disk_fills():
+        w.disk = ("warn", 95, 1.0)
+    th = w.run(6, on_round={1: disk_fills,
+                            4: lambda: w.d.let("check nas")})
+    names = w.whats()
+    warned = [i for i, x in enumerate(names)
+              if x.startswith("telegram is handed") and "Disk usage at 95"
+              in x]
+    over = names.index("batch done db") if "batch done db" in names else None
+    check("12 a disk warning between two hosts' batches is sent during "
+          "the pass",
+          not th.is_alive() and w.d.stuck == [] and len(warned) == 1
+          and over is not None and warned[0] < over,
+          f"stuck {w.d.stuck}, warned at {warned}, nas's batch at {over}")
+    check("12 …its cleanup does not prune in the gap: it waits in the "
+          "cleanup queue",
+          over is not None and "prune" not in names[:over]
+          and w.logged("Disk auto cleanup queued") != []
+          and w.logged("Disk auto cleanup skipped") == [],
+          f"events {names}, log {w.logged('Disk auto cleanup')}")
+    check("12 …and no host's batch is skipped or put back",
+          "batch web" in names and "batch db" in names
+          and w.logged("Auto-update skipped") == []
+          and w.logged("Auto-update put back") == [],
+          f"events {names}, log {w.logged('Auto-update')}")
+
+    # Other way: with no pass running the cleanup runs at once.
+    w = PassWorld({}, disk_cleanup=True, cron="0 0 31 2 *")
+    w.disk = ("warn", 95, 1.0)
+    w.run(1)
+    check("12 other way: with no pass running the disk warning's cleanup "
+          "prunes at once and says what it freed",
+          w.whats().count("prune") == 1
+          and w.logged("Disk auto cleanup queued") == []
+          and any("freed 1.2 GB" in t for t in w.texts("telegram")),
+          f"events {w.whats()}, telegram {w.texts('telegram')}")
+
+
+# ── 13. the hold is in place before the round goes on ────────────────
+def hold_before_the_round():
+    # The worker gets its first turn late: it starts only once the loop
+    # has asked for the disk check, or half a second has gone by (real
+    # time: this row is about two threads' first steps, which no driven
+    # clock orders). A loop that went on without waiting for the pass's
+    # hold would prune here, beside a pass that is about to claim. The
+    # pass then stands in its first host's check until round 2.
+    w = PassWorld({"local": [WEB]}, disk_cleanup=True)
+    w.disk = ("warn", 95, 1.0)
+    w.settle_after_tick = False
+    w.d.closed.add("check local")
+    asked = threading.Event()
+    real_usage = w.chk["local"].check_disk_usage
+
+    def usage():
+        asked.set()
+        return real_usage()
+    w.chk["local"].check_disk_usage = usage
+    real_thread = threading.Thread
+
+    class Late(real_thread):
+        def run(self):
+            if self.name == "scheduled pass":
+                asked.wait(0.5)
+            super().run()
+    saved = scheduler.threading
+    scheduler.threading = types.SimpleNamespace(
+        Thread=Late, Event=threading.Event, Lock=threading.Lock)
+    try:
+        w.run(3, on_round={2: lambda: w.d.let("check local")})
+    finally:
+        scheduler.threading = saved
+    names = w.whats()
+    check("13 the loop's round goes on only once the pass holds the "
+          "queue: a disk warning's cleanup in that round is queued, not "
+          "pruned beside the pass",
+          "batch web" in names and "prune" not in names
+          and w.logged("Disk auto cleanup queued") != []
+          and w.logged("Auto-update put back") == []
+          and w.logged("Auto-update skipped") == [],
+          f"events {names}, log {w.logged('Disk auto')} "
+          f"{w.logged('Auto-update')}")
+
+
+# ── 14. a self-update applied by the pass ────────────────────────────
+def selfupdate_applied():
+    box = {}
+
+    def check_selfupdate(defer_check=False):
+        # The pull of the new image takes 90 s, then the swap is on.
+        w.note("self-update check")
+        w.d.hang(90, "the self-update's pull")
+        w.note("self-update applied")
+        return box["applied"]
+    box["applied"] = True
+    w = PassWorld({"local": [WEB]}, selfupdate=check_selfupdate)
+    th = w.run(10)
+    names = w.whats()
+    after = (names[names.index("self-update applied") + 1:]
+             if "self-update applied" in names else None)
+    check("14 the loop goes round while the pass pulls its own image",
+          w.d.stuck == []
+          and w.between("self-update check", "self-update applied",
+                        "disk check") == 3,
+          f"stuck {w.d.stuck}, events {names}")
+    check("14 a self-update applied by the pass ends the loop: no round, "
+          "no heartbeat, no disk check, no monitor pass after it",
+          not th.is_alive() and after == ["the loop ended"]
+          and w.rounds == 3,
+          f"loop alive {th.is_alive()}, rounds {w.rounds}, after it "
+          f"{after}")
+    check("14 …no host is checked, and the pass leaves neither its guard "
+          "nor its hold behind",
+          "check local" not in names and w.s._pass.running() is None
+          and getattr(w.eng, "_drain_holds", None) == 0
+          and getattr(w.s, "_restarting", None) is True,
+          f"events {names}, guard {w.s._pass.running()!r}, holds "
+          f"{getattr(w.eng, '_drain_holds', None)}")
+
+    # Other way: a check that finds nothing new leaves the loop running.
+    box["applied"] = False
+    w = PassWorld({"local": [WEB]}, selfupdate=check_selfupdate)
+    th = w.run(6)
+    check("14 other way: a self-update check that applies nothing leaves "
+          "the loop running, and the pass checks its hosts",
+          not th.is_alive() and w.rounds == 6
+          and "check local" in w.whats() and "batch web" in w.whats()
+          and not getattr(w.s, "_restarting", False),
+          f"rounds {w.rounds}, events {w.whats()}")
+
+
+# ── 15. a stop during a pass ─────────────────────────────────────────
+def stop_during_a_pass():
+    w = PassWorld({"local": [WEB]})
+    w.d.closed.add("check local")
+    took = {}
+
+    def stop():
+        t0 = time.monotonic()
+        w.s.stop()
+        took["stop"] = time.monotonic() - t0
+        took["pass"] = w.s._pass.running()
+        took["daemon"] = getattr(getattr(w.s, "_worker", None), "daemon",
+                                 None)
+    th = w.run(5, on_round={2: stop})
+    check("15 a stop during a pass comes back without waiting for the "
+          "pass",
+          took.get("stop") is not None and took["stop"] < 2.0
+          and took.get("pass") is not None,
+          f"stop took {took.get('stop')}, pass then {took.get('pass')!r}")
+    check("15 …and the loop ends at its next look, the pass still "
+          "running",
+          not th.is_alive() and w.rounds == 2
+          and "the loop ended" in w.whats()
+          and isinstance(w.pass_at_loop_end, tuple),
+          f"rounds {w.rounds}, pass when the loop ended "
+          f"{w.pass_at_loop_end!r}")
+    check("15 …and the pass's thread is a daemon: the end of the process "
+          "does not wait for it either",
+          took.get("daemon") is True, f"daemon {took.get('daemon')!r}")
+
+
+_try("9 a channel that hangs", hanging_channel)
+_try("10 an update that is held", held_update)
+_try("10b an update outside a pass", update_outside_a_pass)
+_try("11 a death in the check phase", check_phase)
+_try("12 a disk warning beside a pass", disk_cleanup_beside_a_pass)
+_try("13 the hold before the round", hold_before_the_round)
+_try("14 a self-update applied by the pass", selfupdate_applied)
+_try("15 a stop during a pass", stop_during_a_pass)
+
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

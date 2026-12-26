@@ -11,9 +11,10 @@ Three things moved, none of them should change what a pass does:
 - the hosts a pass walks are `container_flags.targets_for`'s answer to a
   read with no host named (`HostRegistry.checkers`), the rule /check
   follows in the chats;
-- the cron minute's pass is `Scheduler._tick`, and it walks the hosts
-  with `_walk_hosts`, the same walk the pass resumed after a self-update
-  takes; `_run` keeps the loop and its own state.
+- the cron minute's pass is one method (`Scheduler._tick`, since
+  beta.4 `_run_pass`, which `_tick` starts on a worker thread), and it
+  walks the hosts with `_walk_hosts`, the same walk the pass resumed
+  after a self-update takes; `_run` keeps the loop and its own state.
 
 GOLDEN holds what the old code did, generated with `--snapshot` on
 467d45d: `handle_autoupdates` over a matrix of batches (every gate, two
@@ -24,7 +25,11 @@ said and what it left pending; and the real `_run` over cron passes
 broken daemon and a batch that raises, maintenance, a self-update
 applied and one that raised, cleanup after the pass or not) plus the
 resumed pass, each with what it checked, handed on, held, said and
-logged, and what the memory of dead hosts holds afterwards. The rest
+logged, and what the memory of dead hosts holds afterwards. The loop
+rows wait for the pass's worker right after it is started
+(`_pass_first`), and with that they are the lines of 467d45d unchanged:
+moving the pass to its own thread changed nothing a pass does or says.
+The rest
 drives the new pieces with hand values and checks that neither
 Telegram nor the loop keeps a copy of what moved.
 
@@ -367,6 +372,29 @@ def _world(names, plans, handle=(), selfupdate=False, registry=True,
 
 
 _BASE = datetime(2026, 11, 20, 3, 0, 0)
+#: How long a row waits for the pass's worker thread.
+LIMIT = 10
+
+
+def _pass_first(w):
+    """Since beta.4 the cron minute's pass runs on a worker thread and
+    the loop's round goes on beside it. GOLDEN is the pass with the loop
+    waiting for it, as on 467d45d, so here the loop waits for the worker
+    right after starting it: the same pass on its own thread, and the
+    round's rest after it. A worker that is not over in LIMIT seconds is
+    a line in the trace."""
+    s = w.s
+    real_tick = s._tick
+
+    def tick(minute):
+        got = real_tick(minute)
+        worker = getattr(s, "_worker", None)
+        if worker is not None:
+            worker.join(LIMIT)
+            if worker.is_alive():
+                w.ev.append("the pass did not end")
+        return got
+    s._tick = tick
 
 
 def _norm(line):
@@ -392,6 +420,7 @@ def run_pass(w, passes=1):
         if clk["n"] >= passes:
             s.running = False
 
+    _pass_first(w)
     saved = (scheduler.time, weekly_report.maybe_send_weekly_report,
              notify_retry.flush, scheduler.datetime)
     scheduler.datetime = _Clock
@@ -1204,32 +1233,53 @@ def core_select():
 
 
 # ── the loop: _tick and _walk_hosts on their own ─────────────────────
+def _tick_to_end(w, minute):
+    """`_tick(minute)` and then the pass it started, on its worker
+    thread, to its end. Returns what `_tick` answered and whether the
+    pass was over within LIMIT."""
+    got = w.s._tick(minute)
+    worker = getattr(w.s, "_worker", None)
+    if worker is None:
+        return got, None
+    worker.join(LIMIT)
+    return got, not worker.is_alive()
+
+
 def core_tick():
     hosts.forget_unreachable()
     w = _world(["local", "nas"], {"local": [UPD["web"]], "nas": [[]]},
                handle=[1], auto_cleanup=True)
     with contextlib.redirect_stdout(io.StringIO()):
-        got = w.s._tick("2026-11-20 03:00")
-    check("_tick: a pass that ran says so",
-          got == scheduler.TICK_RAN, f"{got!r}")
-    check("…after holding the queue, the pass, both hosts and the cleanup",
+        got, over = _tick_to_end(w, "2026-11-20 03:00")
+    check("_tick: a pass it started says so, and the pass runs to its end "
+          "on its worker",
+          got == scheduler.TICK_STARTED and over is True
+          and w.s._restarting is False and w.s._pass.running() is None,
+          f"{got!r}, over {over}")
+    check("…holding the queue, the pass, both hosts, the cleanup, and the "
+          "hold let go at its end",
           w.ev == ["hold", "pass begin", "check local", "handle web on local",
-                   "check nas", "pass end PASS", "cleanup on local"],
+                   "check nas", "pass end PASS", "cleanup on local",
+                   "let go"],
           f"{w.ev}")
 
     w = _world(["local"], {"local": [UPD["web"]]}, maintenance=True)
     with contextlib.redirect_stdout(io.StringIO()):
-        got = w.s._tick("2026-11-20 03:00")
-    check("_tick: maintenance says so and touches nothing",
-          got == scheduler.TICK_MAINTENANCE and w.ev == [], f"{got!r} {w.ev}")
+        got, over = _tick_to_end(w, "2026-11-20 03:00")
+    check("_tick: maintenance says so, starts no pass and touches nothing",
+          got == scheduler.TICK_MAINTENANCE and over is None and w.ev == [],
+          f"{got!r}, worker over {over}, {w.ev}")
 
     w = _world(["local"], {"local": [UPD["web"]]}, selfupdate=True,
                auto_selfupdate=True)
     with contextlib.redirect_stdout(io.StringIO()):
-        got = w.s._tick("2026-11-20 03:00")
-    check("_tick: an applied self-update says the process is going",
-          got == scheduler.TICK_RESTARTING
-          and w.ev == ["hold", "selfupdate defer=True"], f"{got!r} {w.ev}")
+        got, over = _tick_to_end(w, "2026-11-20 03:00")
+    check("_tick: a pass that applied a self-update tells the loop the "
+          "process is going",
+          got == scheduler.TICK_STARTED and over is True
+          and w.s._restarting is True
+          and w.ev == ["hold", "selfupdate defer=True", "let go"],
+          f"{got!r}, over {over}, restarting {w.s._restarting}, {w.ev}")
 
     w = _world(["local", "nas"], {"local": [_timeout()], "nas": [[]]})
     with contextlib.redirect_stdout(io.StringIO()):
@@ -1240,7 +1290,7 @@ def core_tick():
     hosts.forget_unreachable()
 
     # A cleanup that raises is logged, and the loop goes on: the next
-    # cron minute runs its pass. Out of `_tick` it would end `_run`.
+    # cron minute runs its pass.
     w = _world(["local"], {"local": [UPD["web"], UPD["web"]]},
                handle=[1, 1], auto_cleanup=True)
 
@@ -1255,20 +1305,24 @@ def core_tick():
           and not any(x.startswith("crashed") for x in trace), f"{trace}")
 
     # Something that escapes the host walk still closes the pass's
-    # status message (the exception goes on up, as before).
+    # status message. It ends the pass on its worker, where it is logged
+    # with the minute, in the words the loop had for it; the guard and
+    # the hold are let go.
     w = _world(["local", "nas"], {"local": [_timeout()], "nas": [[]]})
 
     def _fails(*_a, **_k):
         raise RuntimeError("could not say it")
     w.s._host_failed = _fails
-    caught = None
-    with contextlib.redirect_stdout(io.StringIO()):
-        try:
-            w.s._tick("2026-11-20 03:00")
-        except RuntimeError as e:
-            caught = e
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        got, over = _tick_to_end(w, "2026-11-20 03:00")
     check("_tick: a pass that raises in its walk still closes its status",
-          caught is not None and w.ev[-1] == "pass end PASS", f"{w.ev}")
+          got == scheduler.TICK_STARTED and over is True
+          and w.ev[-2:] == ["pass end PASS", "let go"], f"{got!r} {w.ev}")
+    check("…is logged with its minute and the reason, and leaves the "
+          "next pass free to run",
+          "Scheduled check at 2026-11-20 03:00 failed: could not say it"
+          in out.getvalue() and w.s._pass.running() is None,
+          f"{out.getvalue()!r}, guard {w.s._pass.running()!r}")
     hosts.forget_unreachable()
 
 
@@ -1327,16 +1381,25 @@ def no_copies():
         return [m for m, fn in fns.items() if any(
             isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute)
             and x.func.attr == name for x in ast.walk(fn))]
-    check("the loop leaves the cron pass to _tick",
-          calls("_tick") == ["_run"]
-          and calls("check_selfupdate_auto") == ["_tick"],
-          f"_tick from {calls('_tick')}, self-update from "
-          f"{calls('check_selfupdate_auto')}")
+    def names(name):
+        """Methods that mention `….name` at all, called or handed on."""
+        return [m for m, fn in fns.items() if any(
+            isinstance(x, ast.Attribute) and x.attr == name
+            for x in ast.walk(fn))]
+    check("the loop leaves the cron minute to _tick, and _tick hands the "
+          "pass to its worker (_run_pass)",
+          calls("_tick") == ["_run"] and names("_run_pass") == ["_tick"]
+          and calls("_run_pass") == []
+          and calls("check_selfupdate_auto") == ["_run_pass"],
+          f"_tick from {calls('_tick')}, _run_pass named in "
+          f"{names('_run_pass')} and called in {calls('_run_pass')}, "
+          f"self-update from {calls('check_selfupdate_auto')}")
     # `_try_again` is the walk's own second try for a batch that found
     # the lock held; nobody but the walk calls it.
     check("both passes walk the hosts through _walk_hosts, and only it "
           "hands updates on",
-          sorted(calls("_walk_hosts")) == ["_resume_deferred_check", "_tick"]
+          sorted(calls("_walk_hosts")) == ["_resume_deferred_check",
+                                           "_run_pass"]
           and sorted(calls("handle_autoupdates")) == ["_try_again",
                                                       "_walk_hosts"]
           and calls("_try_again") == ["_walk_hosts"],

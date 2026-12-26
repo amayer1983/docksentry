@@ -752,8 +752,18 @@ def run_pass(x):
     _wr.maybe_send_weekly_report = lambda *a, **k: False
     _nr.flush = lambda *a, **k: (0, 0)
     s.running = True
+
+    def _round_and_pass():
+        # The pass runs on a worker thread of its own; the loop's one
+        # round is over before it is.
+        s._run()
+        worker = getattr(s, "_worker", None)
+        if worker is not None:
+            worker.join(30)
+            if worker.is_alive():
+                raise RuntimeError("the scheduled pass did not end")
     try:
-        ok, err = attempt(quiet, s._run)
+        ok, err = attempt(quiet, _round_and_pass)
         settle(x.eng)
     finally:
         (_sched.time, _wr.maybe_send_weekly_report, _nr.flush,

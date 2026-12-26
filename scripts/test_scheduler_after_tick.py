@@ -22,11 +22,12 @@ Driven here:
 - the real `_run`, with the clock and the sleep stood in for: every pass
   goes through `_after_tick`, and the flush happens before that pass's
   sleep, not after it;
-- the two ways out of a pass that skip `_after_tick`, pinned as
+- the two ways out of a round that skip `_after_tick`, pinned as
   measured: the cron minute in maintenance mode (sleeps and goes round
   early; started at :40, two passes in a row land in a cron minute) and
-  an applied self-update (returns from `_run`), each next to the same
-  pass without that reason, which does reach it;
+  an applied self-update (the loop ends when it looks next; here the
+  pass is over before the round gets to `_after_tick`), each next to
+  the same pass without that reason, which does reach it;
 - read as a tree: the loop's last two statements are `self._after_tick()`
   and `time.sleep(30)`, the flush sits in `_flush_held` alone, and
   `_after_tick` is the one place that hands it to the outbox.
@@ -179,6 +180,22 @@ def run_loop(passes, spy_tick=False, flush=_flush_rec, cfg=None,
                             object() if checker is None else checker,
                             object() if bot is None else bot)
     s._check_disk_space = lambda: None
+    # The cron minute's pass runs on a worker thread of its own. Here
+    # the loop waits for it right after starting it, so the pass's
+    # events come before the rest of that round, in the order they had
+    # while the pass ran on the loop's thread. The pass beside the
+    # round is scripts/test_scheduler_offthread.py.
+    real_tick = s._tick
+
+    def _tick_then_wait(minute):
+        got = real_tick(minute)
+        worker = getattr(s, "_worker", None)
+        if worker is not None:
+            worker.join(10)
+            if worker.is_alive():
+                events.append("the pass did not end")
+        return got
+    s._tick = _tick_then_wait
     if spy_tick:
         real = srcslice.attr(s, "_after_tick", label="Scheduler._after_tick")
 

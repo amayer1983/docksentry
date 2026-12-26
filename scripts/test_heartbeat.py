@@ -16,7 +16,8 @@ What it holds: nothing is sent while the URL is unset; with it, a ping
 on the first round and then one per interval, never faster; a monitor
 that hangs does not hold the loop, and the next ping waits for the
 stuck one instead of stacking; maintenance mode still pings (Docksentry
-is alive, it is only not updating); a failing monitor is one log line
+is alive, it is only not updating); a scheduled pass that takes long
+does not stop the pings; a failing monitor is one log line
 and its recovery another; the secret in the URL never reaches the log.
 
 Exits non-zero on any failure.
@@ -134,13 +135,14 @@ class Clock(datetime):
         return cls.base + timedelta(seconds=cls.offset)
 
 
-def drive(cfg, passes, patience=3.0, pace=True):
+def drive(cfg, passes, patience=3.0, pace=True, checker=None):
     """The real loop for `passes` rounds of 30 s on one fake clock.
     Returns whether it got through them within `patience` real seconds.
 
     `pace`: each sleep lets a ping that is out finish first, as the 30 s
     of a real sleep would; without it the rounds follow each other in
-    microseconds."""
+    microseconds. `checker` is the local host's, for a row whose cron
+    minute runs a pass; `drive.s` is the scheduler of the last drive."""
     clk = {"t": 1000.0, "n": 0}
     Clock.offset = 0.0
     done = threading.Event()
@@ -159,9 +161,13 @@ def drive(cfg, passes, patience=3.0, pace=True):
             done.set()
 
     fake.sleep = fake_sleep
-    s = scheduler.Scheduler(cfg, object(), types.SimpleNamespace(
-        enabled=False, t=lambda k, **kw: k, broadcast=None, notifier=None))
+    s = scheduler.Scheduler(
+        cfg, object() if checker is None else checker,
+        types.SimpleNamespace(
+            enabled=False, t=lambda k, **kw: k, broadcast=None,
+            notifier=None))
     s._check_disk_space = lambda: None
+    drive.s = s
 
     def run():
         saved = (scheduler.time, scheduler.datetime, notify_retry.flush,
@@ -302,6 +308,41 @@ finally:
     maintenance.disable(mcfg)
 check("maintenance mode still pings: Docksentry is alive, only not updating",
       ok and len(srv.hits) == 2, f"hits {srv.hits!r}")
+
+# ── 2b. beside a scheduled pass ──────────────────────────────────────
+# Until beta.4 the loop ran the scheduled pass itself, and a pass that
+# took long (a host that answers slowly, an update that is held, a
+# channel that hangs) stopped the pings for as long: the outside monitor
+# read a long night of updates as a dead Docksentry. The pass runs on a
+# worker thread now and the loop goes on. Here the pass stands in its
+# host's check for all five rounds; the gate is opened afterwards.
+srv.hits.clear()
+in_check, let_go = threading.Event(), threading.Event()
+
+
+class SlowHost:
+    def check_all(self, **kw):
+        in_check.set()
+        let_go.wait(10)
+        return []
+
+
+ok, th = drive(_config(srv.url, 60, cron_schedule="* * * * *"), 5,
+               checker=SlowHost())
+srv.wait_for(3)
+time.sleep(0.3)
+during = (in_check.is_set(), not let_go.is_set(), len(srv.hits))
+let_go.set()
+th.join(15)
+worker = getattr(drive.s, "_worker", None)
+if worker is not None and worker.ident is not None:
+    worker.join(5)
+check("a scheduled pass that stands in a host's check does not hold the "
+      "loop", ok and during[:2] == (True, True),
+      f"the loop got through its rounds: {ok}, the pass was in its "
+      f"check: {during[0]}")
+check("…and the pings go on beside it: three in five rounds of 30 s at "
+      "60 s", during == (True, True, 3), f"hits while it stood {during[2]}")
 srv.close()
 
 # ── 3. the log ───────────────────────────────────────────────────────

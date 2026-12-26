@@ -239,9 +239,13 @@ class FixedClock(datetime):
         return TICK
 
 
-def run_loop(cron, passes=4, throwing_checkers=False, flaky_hosts=False):
+def run_loop(cron, passes=4, throwing_checkers=False, flaky_hosts=False,
+             no_worker=False):
     """Drive the real `Scheduler._run` on a thread of its own, `passes`
-    rounds. Returns what happened, the log and what ended the thread."""
+    rounds. Returns what happened, the log and what ended the thread.
+
+    The cron minute's pass runs on a worker thread the loop starts
+    (`_tick`); `no_worker` makes that start fail."""
     done = {"rounds": 0, "check_all": 0, "disk": 0, "monitor": 0,
             "died": []}
     tmp = tempfile.mkdtemp(dir=_ROOT)
@@ -289,14 +293,14 @@ def run_loop(cron, passes=4, throwing_checkers=False, flaky_hosts=False):
         return _real_after()
     s._after_tick = _count_after
     if throwing_checkers:
-        # The real `_tick`, with the host list throwing: it lies outside
-        # every try of the pass.
+        # The real `_tick` and the real pass on its worker, with the
+        # host list throwing: it lies outside every try of the walk.
         def _boom():
             raise RuntimeError("host list gone")
         s._checkers = _boom
-    else:
+    elif not no_worker:
         s._tick = lambda minute: done.__setitem__(
-            "check_all", done["check_all"] + 1) or scheduler.TICK_RAN
+            "check_all", done["check_all"] + 1) or scheduler.TICK_STARTED
     if flaky_hosts:
         # The monitors are built from the host list when the loop starts;
         # it throws once, then answers.
@@ -318,7 +322,13 @@ def run_loop(cron, passes=4, throwing_checkers=False, flaky_hosts=False):
 
     saved = (scheduler.time, scheduler.datetime, monitor.ContainerMonitor,
              weekly_report.maybe_send_weekly_report, notify_retry.flush,
-             threading.excepthook)
+             threading.excepthook, scheduler.threading)
+    if no_worker:
+        class _NoThread:
+            def __init__(self, *a, **k):
+                raise RuntimeError("can't start new thread")
+        scheduler.threading = types.SimpleNamespace(
+            Thread=_NoThread, Event=threading.Event, Lock=threading.Lock)
     scheduler.time = types.SimpleNamespace(
         monotonic=lambda: clk["t"], sleep=fake_sleep, time=lambda: clk["t"])
     scheduler.datetime = FixedClock
@@ -336,12 +346,19 @@ def run_loop(cron, passes=4, throwing_checkers=False, flaky_hosts=False):
             th = threading.Thread(target=s._run, daemon=True)
             th.start()
             th.join(20)
+            # The pass the loop started, to its end: what it logs and
+            # how its thread ends belong to this run.
+            worker = getattr(s, "_worker", None)
+            if worker is not None:
+                worker.join(20)
+                done["pass_alive_after"] = worker.is_alive()
     finally:
         (scheduler.time, scheduler.datetime, monitor.ContainerMonitor,
          weekly_report.maybe_send_weekly_report, notify_retry.flush,
-         threading.excepthook) = saved
+         threading.excepthook, scheduler.threading) = saved
     s.running = False
     done["alive_after"] = th.is_alive()
+    done["guard"] = s._pass.running()
     done["log"] = out.getvalue()
     return done
 
@@ -369,6 +386,11 @@ checks["…while a schedule it can use still runs its pass"] = (
 thr = run_loop("0 18 * * *", throwing_checkers=True)
 checks["a pass whose host list throws does not end the scheduler thread"] = (
     not thr["died"] and thr["rounds"] == 4 and not thr["alive_after"])
+# The pass runs on its own worker thread; the throw ends the pass there,
+# caught, and the guard is free for the next cron minute.
+checks["…nor does its own thread die of it, and the next pass may run"] = (
+    not thr["died"] and thr.get("pass_alive_after") is False
+    and thr["guard"] is None)
 checks["…the round still ends in `_after_tick`, every round"] = (
     thr["after_tick"] == 4)
 _failed = [ln for ln in thr["log"].splitlines()
@@ -378,6 +400,22 @@ checks["…and the log says which pass failed and why"] = (
 if thr["died"] or thr["after_tick"] != 4:
     print(f"      → died {thr['died']}, rounds {thr['rounds']}, "
           f"after_tick {thr['after_tick']}")
+
+# The pass's worker cannot be started: that minute has no pass, the loop
+# goes on, and the guard `_tick` took for the pass is free again.
+nw = run_loop("0 18 * * *", no_worker=True)
+checks["a pass whose worker thread cannot be started does not end the "
+       "scheduler thread"] = (
+    not nw["died"] and nw["rounds"] == 4 and not nw["alive_after"]
+    and nw["after_tick"] == 4)
+_nw_failed = [ln for ln in nw["log"].splitlines() if "failed" in ln]
+checks["…the log says which pass failed and why, once"] = (
+    _nw_failed == ["Scheduled check at 2026-11-18 18:00 failed: "
+                   "can't start new thread"])
+checks["…and the next pass may run"] = nw["guard"] is None
+if nw["died"] or len(_nw_failed) != 1:
+    print(f"      → no worker: died {nw['died']}, rounds {nw['rounds']}, "
+          f"log {_nw_failed}, guard {nw['guard']!r}")
 
 # The monitors come from the same host list, built as the loop starts.
 # That list throwing once must not end the thread either, and they come up

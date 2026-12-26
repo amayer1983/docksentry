@@ -617,8 +617,10 @@ def _forget_batches(engine, hosts=None):
 #: How long a scheduled pass waits for a cleanup's prune that holds the
 #: lock (`claim_update_behind_prune`), in seconds, over all its hosts
 #: together: the limit one `docker image prune` is given
-#: (`cleanup_images`). The pass still runs on the scheduler's thread, so
-#: it waits no longer than the prune itself may take on one host.
+#: (`cleanup_images`). Chosen while the pass still ran on the scheduler's
+#: loop and kept it waiting: no longer than the prune itself may take on
+#: one host. The pass has a thread of its own since 3.0.0-beta.4; the
+#: limit is unchanged.
 PRUNE_WAIT_MAX = 180
 #: …and how long between two looks.
 PRUNE_WAIT_POLL = 2
@@ -2106,8 +2108,8 @@ class UpdateEngine:
         """Keep the drainer back until `let_drain_go`, for one pass.
 
         The scheduler's pass is a row of claims: the automatic self-update
-        check, `handle_autoupdates` once per host, the post-update cleanup
-        and the disk-warning cleanup each claim and release on their own.
+        check, `handle_autoupdates` once per host and the post-update
+        cleanup each claim and release on their own.
         Every one of those releases kicks the drainer, and a queued update
         then took the lock in the gap between two hosts: the next host's
         batch failed its claim and was "skipped" until the next cron match,
@@ -2167,9 +2169,9 @@ class UpdateEngine:
         if kept is not None:
             started = self.kick_drain(after=kept[0])
         # The hold kept a waiting cleanup's gate back as well
-        # (`cleanup_queue.blocked`). Not only `_after_tick` ends a hold:
-        # the deferred check after a restart and a pass that leaves its
-        # loop early do too, and neither sweeps.
+        # (`cleanup_queue.blocked`). No sweep follows the end of a hold:
+        # the scheduled pass ends it on its worker thread and the
+        # deferred check after a restart on its own, and neither sweeps.
         _kick_waiting_cleanup(self)
         return started
 

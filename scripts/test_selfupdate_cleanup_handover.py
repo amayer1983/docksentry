@@ -628,6 +628,20 @@ def _auto_tick(d, build_raises=False):
     s._heartbeat = None
     s._check_disk_space = lambda: None
     s._post = lambda *a, **k: None
+    # The tick's pass runs on a worker thread of its own. The loop waits
+    # for it here before its round goes on, so what the pass answered
+    # is known at the first sleep, as it was while the pass ran on the
+    # loop's thread; the loop's rounds beside a pass that is still at
+    # its self-update are scripts/test_scheduler_offthread.py.
+    _real_tick = s._tick
+
+    def _tick_then_wait(minute):
+        got = _real_tick(minute)
+        worker = getattr(s, "_worker", None)
+        if worker is not None:
+            worker.join(10)
+        return got
+    s._tick = _tick_then_wait
 
     def _sleep(x):
         sleeps.append(x)

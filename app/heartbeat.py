@@ -16,10 +16,10 @@ a thread of its own, so a monitor that does not answer never holds the
 loop up. While one ping is still waiting for its answer the next is
 left out rather than stacked behind it.
 
-The loop goes round every 30 seconds, and a scheduled update pass holds
-it for as long as the updates take. The grace period on the monitor's
-side has to cover the longest pass, or a long night of updates reads as
-a dead Docksentry. docs/configuration.md says so.
+The loop goes round every 30 seconds. A scheduled update pass runs on a
+thread of its own since 3.0.0-beta.4 and no longer holds the loop, so
+the pings go on for as long as the pass takes. Before that the grace
+period on the monitor's side had to cover the longest pass.
 
 The URL usually carries the check's secret, so it is never printed
 whole: the log names the scheme and the host.

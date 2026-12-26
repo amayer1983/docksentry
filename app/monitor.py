@@ -98,8 +98,13 @@ class ContainerMonitor:
     MAX_COOLDOWN_SECONDS = 6 * 3600
 
     def __init__(self, config, checker, bot, backend=None, host_name="",
-                 post=None, host=None):
+                 post=None, host=None, keep_baseline=None):
         self.config = config
+        #: Asked in `tick` while an update holds this host: true keeps
+        #: the baseline over that update. The scheduler hands in "my
+        #: scheduled pass is running". Without one the baseline is
+        #: dropped, as it always was.
+        self._keep_baseline = keep_baseline
         #: How the alerts are handed on (S8): the scheduler passes its
         #: outbox, so a channel that does not answer does not hold the
         #: monitor's next round. Without one they go out right here.
@@ -510,6 +515,17 @@ class ContainerMonitor:
             pass
         return bool(getattr(self.bot, "update_running", False))
 
+    def _keeps_baseline(self):
+        """Whether an update that holds this host right now leaves the
+        baseline alone (see `tick`). Never raises."""
+        keep = getattr(self, "_keep_baseline", None)
+        if not callable(keep):
+            return False
+        try:
+            return bool(keep())
+        except Exception:                                   # noqa: BLE001
+            return False
+
     def tick(self):
         """One monitoring pass. Returns the list of notified events (for
         tests); [] when skipped or quiet."""
@@ -519,13 +535,30 @@ class ContainerMonitor:
         # Containers bounce legitimately while updates run — skip, and
         # also drop the baseline: diffing across an update window would
         # read every recreate as a crash.
+        #
+        # The baseline stays while the scheduler's own pass runs. Until
+        # 3.0.0-beta.4 the loop ran that pass itself, so no monitor pass
+        # fell into it: the baseline from before was still there
+        # afterwards, and a container that died during the pass's updates
+        # was reported after it. The pass has its own thread now and
+        # this is called during its updates. Measured with the baseline
+        # dropped here: a container on the other host that died while a
+        # batch was held was never reported.
+        # Asked before `_host_updating`, in this order: the loop that
+        # calls this is the one that starts a pass, so "no pass runs"
+        # cannot turn while this runs; and "a pass runs" followed by "the
+        # host is held" keeps the baseline whoever holds the host, which
+        # is what the loop's standstill did.
+        keep = self._keeps_baseline()
         if self._host_updating():
-            self._prev = None
-            # Baseline reset -> the health debounce resets with it, so a
-            # stale "already alerted" entry can't swallow a real alert after
-            # the update window (and pending flips don't survive it either).
-            self._health_pending = {}
-            self._alerted_unhealthy = set()
+            if not keep:
+                self._prev = None
+                # Baseline reset -> the health debounce resets with it, so
+                # a stale "already alerted" entry can't swallow a real
+                # alert after the update window (and pending flips don't
+                # survive it either).
+                self._health_pending = {}
+                self._alerted_unhealthy = set()
             return []
 
         if self._skip_dead_host():

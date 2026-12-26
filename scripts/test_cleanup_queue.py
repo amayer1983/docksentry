@@ -1306,8 +1306,13 @@ checks["…and the end of the pass starts it"] = (
     done16 and sorted(w.pruned) == ["local", "nas"]
     and getattr(eng, "_queued_cleanup", "missing") is None)
 
-# The scheduler's own end of a pass: `_after_tick` lets the hold go and
-# sweeps; the cleanup runs from there.
+# The scheduler's own end of a pass. The pass runs on a worker thread
+# since beta.4 and the hold is the pass's: its end lets it go
+# (`_let_queue_go`, in `_run_pass`'s way out), and the cleanup runs from
+# there. `_after_tick` comes round every 30 s beside the pass and sweeps;
+# it leaves the hold alone, so the cleanup does not prune in the gap
+# between two hosts. Until then `_after_tick` was the end of the pass
+# and let the hold go.
 eng, w, reg, cfg, clk = build(hosts=("local",))
 got = []
 _s16 = object.__new__(_sched.Scheduler)
@@ -1321,11 +1326,16 @@ snapped(eng)
 quiet(eng.release_update)
 gone(eng)
 _mid16c = list(w.pruned)
-quiet(_s16._after_tick)
+quiet(_s16._after_tick)                     # the loop's round, mid-pass
+gone(eng)
+_mid16d = (list(w.pruned), getattr(eng, "_drain_holds", None))
+quiet(_s16._let_queue_go)                   # the pass ends
 done16c = settle(eng, got)
-checks["a cleanup queued during a scheduled pass runs once _after_tick "
-       "ends the pass"] = (
+checks["a cleanup queued during a scheduled pass runs once the pass lets "
+       "its hold go"] = (
     _mid16c == [] and done16c and w.pruned == ["local"])
+checks["…and the loop's _after_tick beside the pass neither ends the hold "
+       "nor starts the cleanup"] = (_mid16d == ([], 1))
 
 # The pass begins during the gate's last look, clean and at the end of
 # its window: `blocked` at the top of that turn saw no hold yet. The gate
