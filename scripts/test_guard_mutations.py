@@ -201,7 +201,7 @@ GUARDED = [
     ("clicking Update in the Web UI is answered, not swallowed",
      "app/web_ui.py",
      "            return (\"/?update=started\" + (f\"&held={len(held)}\" if held else \"\")\n"
-     "                    + _host_param(keys))\n",
+     "                    + _host_param(runs))\n",
      "            return \"/\"\n",
      "test_web_update_feedback.py"),
 
