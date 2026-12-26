@@ -1294,7 +1294,7 @@ checks["an update that raises and a result line that raises: the batch "
      if ln[:1] in "✅❌" and "`" in ln] == ["❌web", "❌db"] and _ok == 0)
 checks["…each with its one failed card"] = (
     [(r[0], r[2]) for r in rec.results] == [("web", False), ("db", False)])
-checks["…and the log names the container and the error"] = (
+checks["…and the log names the container and the error, in the except path too"] = (
     "web" in _log and "render broke (stand-in)" in _log)
 _done(row)
 
