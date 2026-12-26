@@ -1805,9 +1805,10 @@ def let_host_go(engine, name):
     engine._update_lock.release_hosts([name])
 
 
-def _held_row(setup, text, host):
+def _held_row(setup, text, host, queued_selfupdate=False):
     """`run_row` with a claim on `host` alone for the length of the
-    command: an update runs on that host and on no other."""
+    command: an update runs on that host and on no other. With
+    `queued_selfupdate` a /selfupdate waits behind it."""
     import hosts as hostslib
     hostslib.forget_unreachable()
     EVENTS.clear()
@@ -1816,9 +1817,12 @@ def _held_row(setup, text, host):
     del THREAD_ERRORS[:]
     bot, checker, backends, log, data = build(setup)
     hold_host(bot.engine, host)
+    if queued_selfupdate:
+        bot.engine._queued_selfupdate = "queued"
     try:
         record = _drive(bot, checker, backends, log, data, text)
     finally:
+        bot.engine._queued_selfupdate = None
         let_host_go(bot.engine, host)
     escapes = list(ESCAPES)
     shutil.rmtree(data, ignore_errors=True)
@@ -1984,6 +1988,20 @@ def check_per_host_checks():
         add(f"D11 [multi] {text!r} under the whole lock says busy",
             rec["out"] == busy and quiet(rec) and not esc,
             f"got {rec['out']!r}, escapes {esc!r}")
+    # A self-update queued behind one host's update waits for every host,
+    # and `claim_update` refuses all of them: a check or an update of
+    # another host says what the whole lock says, not three sentences.
+    for text in ("/check @nas", "/check web @nas", "/dryrun @nas",
+                 "/update web @nas"):
+        rec, esc = _held_row("multi", text, "local", queued_selfupdate=True)
+        whole = _locked_row("multi", text)[0]
+        add(f"D11 [multi] {text!r} with a self-update queued behind `local` "
+            f"says what the whole lock says",
+            rec["out"] == whole["out"] and quiet(rec) and not esc
+            and not any("Checking" in o or "available" in o
+                        for o in rec["out"]),
+            f"got {rec['out']!r}, whole lock {whole['out']!r}, "
+            f"escapes {esc!r}")
     # One host: any claim is its claim.
     for setup in ("none", "one"):
         for text in ("/check", "/check web", "/dryrun"):

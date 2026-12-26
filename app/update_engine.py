@@ -1319,9 +1319,17 @@ class UpdateEngine:
         None asks the whole lock, as every read of this kind did before
         the lock knew its hosts; a list is busy when any host in it is
         held, so a check over every host still waits for any claim and
-        a check of one host does not wait for another's. Only looks."""
+        a check of one host does not wait for another's, unless a
+        self-update is queued: it waits for every host. Only looks."""
         if targets is None:
             return self.update_running
+        # A queued self-update waits for every host and `claim_update`
+        # refuses all of them meanwhile; a look that said "free" here
+        # would start a check and then queue its update.
+        lock = self._update_lock
+        if (getattr(self, "_queued_selfupdate", None)
+                and hasattr(lock, "locked") and lock.locked()):
+            return True
         return any(_host_busy(self, h) for h in targets)
 
     @property

@@ -24249,6 +24249,18 @@ GUARDED = [
      '    return lock.holds(host_name_of(name))\n',
      '    return lock.holds(name)\n',
      'test_parallel_hosts.py'),
+    ("a monitor whose bot has no engine behind it still pauses while any update runs",
+     'app/monitor.py',
+     '        return bool(getattr(self.bot, "update_running", False))\n',
+     '        return False\n',
+     'test_monitor.py'),
+    ("a check or an update of one host waits while a self-update is queued behind another host's update",
+     'app/update_engine.py',
+     '        if (getattr(self, "_queued_selfupdate", None)\n'
+     '                and hasattr(lock, "locked") and lock.locked()):\n'
+     '            return True\n',
+     '        if False:\n            return True\n',
+     'test_telegram_dispatch_matrix.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
