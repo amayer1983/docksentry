@@ -115,6 +115,20 @@ checks["a second 'Update all' in a stop gets the stop's answer"] = (
                             "b": "update_refused_stopping",
                             "c": "update_refused_stopping"})
 
+# In a swap (the helper is launched, this process is about to be stopped)
+# the same: the queue's own refusal, not "already running", and nothing
+# is queued.
+e = engine()
+e.claim_or_queue_many(["a", "b", "c"])
+e._updating = {"a": "2"}
+e._swap_in_flight = True
+_c6, out6 = e.claim_or_queue_many(["a", "b", "c"])
+checks["a second 'Update all' in a swap gets the swap's answer"] = (
+    dict(answers(out6)) == {"a": "update_same_running",
+                            "b": "update_refused_selfupdate",
+                            "c": "update_refused_selfupdate"})
+checks["…and nothing is queued behind it"] = e._update_queue == []
+
 # A batch of one is not a batch: a second tap on that container is the
 # same one, as it has always been told.
 e = engine()
@@ -272,11 +286,12 @@ def batch(entries, *, auto, last=None, cooldown=30, now=5.0, ask=True,
     if last is not None:
         b._last_recreate = {last: (last, None, "tapped", 0.0)}
     try:
-        UpdateEngine._process_update_batch(
+        got = UpdateEngine._process_update_batch(
             b, entries, _Updater(), auto=auto, held=held,
             **({"wait_cooldown": True} if ask else {}))
     except TypeError:
         return None, b
+    b.result_lines = list(got[0])
     return sleeps, b
 
 
@@ -296,6 +311,11 @@ s, _b = batch([dict(u) for u in E], auto=False, last="local",
               pin_in_wait="one", held=_held, updated=_up)
 checks["a pin set during the wait keeps that entry back"] = (
     _up == ["two"] and _held == {("local", "one"): "pinned"})
+checks["…and the held entry has its line in the batch's result, the other "
+       "its own"] = (
+    len(_b0 := _b.result_lines) == 2
+    and "one" in _b0[0] and "pinned" in _b0[0].lower()
+    and "two" in _b0[1] and _b0[1].startswith("✅"))
 s, _b = batch([dict(u) for u in E], auto=False, last="local", now=40.0)
 checks["…and not at all when the cooldown is over"] = s == []
 s, _b = batch([dict(u) for u in E], auto=False, last="nas")

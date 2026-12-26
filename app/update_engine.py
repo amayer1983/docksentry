@@ -1279,6 +1279,12 @@ class UpdateEngine:
         prune: an update somebody started, a drainer, a self-update can
         take as long as a pull does.
 
+        The prune holds ALL hosts of the cleanup under one claim, and a
+        host's prune is given up to 180 s; the backup of the local
+        images before it can outlast `PRUNE_WAIT_MAX`. A batch that
+        waited that long is skipped like any other that finds the lock
+        held, and tried again at the next cron match.
+
         `_pruning` is set under the whole lock and cleared by the release
         (`_prune_over`) just before the lock is free, so one more look
         follows a turn that still saw it: otherwise a look between those
@@ -1512,6 +1518,9 @@ class UpdateEngine:
                                  nothing is queued (fifth review of the
                                  self-update edge cases)
 
+        (`update_batch_running` is only `claim_or_queue_many`'s: a
+        request for the keys of a batch that runs.)
+
         A key and its parameters, never a sentence: every connection
         adds the container's name and says it in its own words, and
         `since_seconds` stays raw so each renders it as it likes.
@@ -1563,6 +1572,11 @@ class UpdateEngine:
         refuses every new key (-2), answered `update_refused_selfupdate`
         (Q16h; by the queue under its own lock since Q16i); in a stop it
         refuses every new key (-3), answered `update_refused_stopping`.
+
+        A request for exactly the keys of a batch of two or more that
+        runs (`_batch_keys`) is answered once, `update_batch_running`
+        for every key, and nothing is queued — outside a swap and a
+        stop, where the two refusals above are the truer answer.
         """
         if self.claim_update(keys=keys):
             _note_batch(self, list(dict.fromkeys(keys)))
@@ -2792,8 +2806,13 @@ class UpdateEngine:
                     if report is not None:
                         report(key, entry, success, msg)
                 # What the batch raises outside its per-container guard
-                # (a report that raised twice) ends the call, and the
-                # entry stays in the file.
+                # ends the call, and the entry stays in the file. A
+                # report that raises is not that: the batch logs it with
+                # the container's name and the outcome stands. For a tap
+                # `report` IS the result line in the chat, so a report
+                # that could not be rendered leaves the tapper without a
+                # result sentence (only the log has it). I left it so:
+                # a sentence for that case needs words in every language.
                 held = {}
                 lines, _n, _m = self._process_update_batch(
                     [entry], ck, auto=False, enrich=lambda us: None,
@@ -2815,8 +2834,9 @@ class UpdateEngine:
                     # result.
                     results.append((key, None, None, "host_unknown", None))
                     continue
-                # The last word counts: a report that raised was told
-                # again as a failure.
+                # One outcome per container: the batch no longer tells a
+                # report that raised a second time as a failure, so the
+                # last one is the only one.
                 success, msg = outcome[-1]
                 last_group = None if success else group_of(key)
                 if note is not None:
@@ -3355,6 +3375,14 @@ class UpdateEngine:
           queue stuck (Q11c review, measured); before Q11c the single
           update took no snapshot and the same timeout came up inside
           `update_container`, where it was a failure.
+        * `wait_cooldown=True` (manual runs only; the scheduled pass never
+          waits) waits out the cooldown after the last recreate on a
+          host before the first entry of that host, once per host, as
+          the tap's `run_keys` does. Telegram's `run_updates` (Update
+          all and the typed `/update`), Discord's /updateall and the
+          Web's bulk ask for it; Discord's /update and the Web's single
+          row do not. The entry's pins and the setting are asked again
+          after a wait (see below).
         * `held` is a dict this fills with `{(host, name): why}` for the
           entries the pin check below kept from running, so the caller
           leaves their pending entries where they are.
@@ -3367,8 +3395,12 @@ class UpdateEngine:
           the batch: it is called guarded and a raise is logged.
 
         Every manual entry (`auto` False) is asked `held_back`, labels
-        included, right before its `update_container` — after the
-        group's pause and the cooldown, not once for the batch: a pending
+        included, after the group's pause and before its cooldown wait
+        and its `update_container`, not once for the batch. The first
+        entry of a host after a wait (`wait_cooldown`, when it is
+        asked for, not only when the wait really waited) is asked once
+        more, pins and the setting only: a label changes with a recreate
+        and nothing was recreated during the wait. A pending
         entry outlives a pin set after it was found, and every manual way
         that acts on the pending list ran past that pin on a free lock
         (Q16g, measured on main for the tap, "Update all", Discord and
@@ -3635,9 +3667,10 @@ class UpdateEngine:
                     # group-aborted by the except below, as a raising
                     # update is; nothing is recreated.
                     raise snapshot_failed[(u_host, u["name"])]
-                # Marked around this one call and nothing else, so the
-                # window the UI reads is exactly the window the container
-                # is being pulled and recreated in. `finally`, because a
+                # Marked from here to the update's end: the wait for the
+                # cooldown (`wait_cooldown`) and the update itself, so the
+                # window the UI reads is the one the container is
+                # waiting, being pulled and recreated in. `finally`, because a
                 # failed update must clear it too — a badge stuck on
                 # "updating…" after a rollback would be the same wrong
                 # answer in the other direction.
@@ -3654,13 +3687,17 @@ class UpdateEngine:
                          or functools.partial(
                              UpdateEngine._wait_after_last_recreate, self)
                          )(u_host, u["name"])
-                        # A pin or an exclusion set during the wait holds
-                        # as it does for a single update, which asks
-                        # again after waiting. The first answer above
-                        # came before up to ten minutes of cooldown.
-                        # Pins and the setting only: a label changes
-                        # with a recreate, and nothing of this container
-                        # was recreated during the wait.
+                        # A pin or an exclusion set during the wait holds.
+                        # `run_keys` asks again after its wait, labels
+                        # included; the batch asks pins and the setting
+                        # only (a label changes with a recreate, and
+                        # nothing of this container was recreated during
+                        # the wait; a first try with labels cost one
+                        # inspect more in four matrices). The first
+                        # answer above came before up to ten minutes of
+                        # cooldown. Asked for every first entry of a host
+                        # when `wait_cooldown` is on, whether the wait
+                        # really waited or not.
                         _hk = (u_host, u["name"])
                         why = None if auto else self.held_back(
                             host_key(u_host, u["name"]), checker=u_checker)
@@ -3815,10 +3852,21 @@ class UpdateEngine:
                 # the tapper got the batch's line beside it as a second
                 # one, as it no longer matched (delta audit over F14).
                 _words = _raised_words(self, u, e)
-                _report_result(self, u["name"], u.get("image", "?"), False,
-                               _words, u.get("source_url", ""))
+                # Like the success path: a card or a result line that
+                # cannot be sent is a log line, not the end of the batch
+                # (the containers after this one still run).
+                try:
+                    _report_result(self, u["name"], u.get("image", "?"),
+                                   False, _words, u.get("source_url", ""))
+                except Exception as _re:            # noqa: BLE001
+                    print(f"Result card for {u['name']} could not be "
+                          f"sent: {clip(_re)}")
                 if on_result is not None:
-                    on_result(u, False, _words)
+                    try:
+                        on_result(u, False, _words)
+                    except Exception as _oe:        # noqa: BLE001
+                        print(f"Result line for {u['name']} could not be "
+                              f"said: {clip(_oe)}")
             prev_group = abort_key
             # Remembered past the end of this batch: a single update run
             # right after it (a queued tap) waits what the next entry in
@@ -3877,10 +3925,13 @@ class UpdateEngine:
         count in the first line means the answer is readable from the
         first message whatever happens to the rest.
 
-        Lines that are neither (the group-rollback note) are simply not
-        counted; this reports outcomes per container, and that note is
-        about a group. A line from the batch is counted by its `Result`,
-        any other by its first glyph (`update_result.count`).
+        A line that is no container's outcome is not counted, with two
+        exceptions: a group head's dependents note and the rollback note
+        count by their first glyph, and a ❌ one is a failure of its own
+        in the count (the head's rollback that left dependents down is
+        the head's failure and the note). A line from the batch is
+        counted by its `Result`, any other by its first glyph
+        (`update_result.count`).
         """
         return update_result.count(results)
 

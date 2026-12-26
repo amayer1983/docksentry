@@ -243,11 +243,37 @@ SCENARIOS = [
       ("tap", "update_one:web")]),
     # D5: "Update all" waits for the cooldown after the last recreate on
     # the host, as the tap above does; before it, it did not.
+    # A single update in Telegram waits out the cooldown too: the tap and
+    # the typed `/update <name>` (which goes through the same batch as
+    # "Update all"). Discord's /update and the Web's single row do not
+    # wait (pinned in their own matrices). Said in the changelog.
+    ("tap update_one after a cooldown container",
+     [("cooldown", "local", "web", 60), ("notify", None),
+      ("tap", "update_one:web"),
+      ("add_pending", "web", "nginx:1.25", "local"),
+      ("tap", "update_one:web")]),
+    ("typed /update after a cooldown container",
+     [("cooldown", "local", "web", 60), ("notify", None),
+      ("tap", "update_one:web"),
+      ("add_pending", "web", "nginx:1.25", "local"),
+      ("type", "/update web")]),
     ("update_all after a cooldown container",
      [("cooldown", "local", "web", 60), ("notify", None),
       ("tap", "update_one:web"),
       ("add_pending", "db", "postgres:16", "local"),
       ("tap", "update_all")]),
+    # D8: a group's head that is rolled back, and a dependent that cannot
+    # be restarted. The note about it counts as a failure: it is said in a
+    # message of its own while the batch goes on (like any failure line),
+    # under the closing message when it is the batch's last step, and the
+    # closing count has one failure more than the head's own.
+    ("update_all: head rolled back, a dependent not restarted, more follow",
+     [("add_pending", "db", "postgres:16", "local"),
+      ("notify", ["local"]), ("group", "local", "g1", ["web", "db"]),
+      ("fails", "web"), ("restart_fails", "db"), ("tap", "update_all:<tok>")]),
+    ("update_all: head rolled back, a dependent not restarted, last step",
+     [("notify", ["local"]), ("group", "local", "g1", ["web", "db"]),
+      ("fails", "web"), ("restart_fails", "db"), ("tap", "update_all:<tok>")]),
     ("queue drain after a group head",
      [("group", "local", "g1", ["web", "db"]),
       ("add_pending", "db", "postgres:16", "local"), ("lock",),
@@ -753,6 +779,8 @@ class Row:
             m.FULL.clear()
         elif kind == "fails":
             m.FAILING.add(args[0])
+        elif kind == "restart_fails":
+            m.RESTART_FAILS.add(args[0])
         else:
             raise ValueError(f"unknown step {kind!r}")
 
@@ -1598,13 +1626,69 @@ def disk_checks():
     return results
 
 
+def d5_checks():
+    """Telegram's single updates wait out the cooldown after the last
+    recreate on the host: the tap, and the typed `/update <name>`."""
+    results = []
+    for setup in ("multi", "single"):
+        for name in ("tap update_one after a cooldown container",
+                     "typed /update after a cooldown container"):
+            rec, esc = run_scenario(setup, _STEPS[name])
+            ev = rec["steps"][-1]["events"]
+            results.append((
+                f"D5 [{setup}] {name}: waits 60 s, then updates",
+                not esc and "wait 60s" in ev
+                and ev.index("wait 60s") < ev.index(
+                    "update_container@local:web"), f"events {ev!r}"))
+    return results
+
+
+def d8_checks():
+    """The rollback note of a head whose dependents could not be
+    restarted is a failure line: its own notifying message while the
+    batch goes on, under the closing message on the last step, and one
+    failure more in the closing count (the head's own and the note)."""
+    results = []
+    note = "🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 FAILED"
+    for setup in ("multi", "single"):
+        rec, esc = run_scenario(setup, _STEPS[
+            "update_all: head rolled back, a dependent not restarted, "
+            "more follow"])
+        out = rec["steps"][-1]["out"]
+        own = [o for o in out if o.startswith(note) and "<edit>" not in o]
+        results.append((
+            f"D8 [{setup}] a rollback note with a failed dependent is said "
+            "in a message of its own while the batch goes on",
+            not esc and len(own) == 1, f"out {out!r}"))
+        results.append((
+            f"D8 [{setup}] …and the closing count has the note as a "
+            "failure of its own",
+            not esc and out[-1].endswith("2 failed · 1 skipped"),
+            f"closing {out[-1:]!r}"))
+        rec, esc = run_scenario(setup, _STEPS[
+            "update_all: head rolled back, a dependent not restarted, "
+            "last step"])
+        out = rec["steps"][-1]["out"]
+        own = [o for o in out if o.startswith(note) and "<edit>" not in o]
+        results.append((
+            f"D8 [{setup}] on the last step the note is not a message of "
+            "its own: the closing message carries it",
+            not esc and own == []
+            and out[-1].startswith("*Update Result")
+            and " 2 failed" in out[-1].split("\n")[0]
+            and note in out[-1],
+            f"out {out!r}"))
+    return results
+
+
 def check():
     failed = 0
     for label, ok in trap_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         failed += not ok
     for label, ok, detail in q6_checks() + q16_checks() + b3_checks() \
-            + b6_checks() + disk_checks() + per_host_checks():
+            + b6_checks() + disk_checks() + per_host_checks() \
+            + d8_checks() + d5_checks():
         print(f"  {'PASS' if ok else 'FAIL'}  {label}")
         if not ok:
             print(f"      → {detail}")
@@ -5081,6 +5165,241 @@ EXPECTED = {
                'restores': 0,
                'majors': {},
                'locked': False}},
+    ('multi', 'tap update_one after a cooldown container'): {'steps': [{'do': 'cooldown local web 60',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'notify None',
+                'out': ['🔄 *2 updates*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
+                        '• [web](https://github.com/example/web/releases/latest) @nas '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
+                          'nas': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  [✅ web→noop | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]',
+                        '⏳ Updating `web`...',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format, inspect --format t=10'},
+                'events': ['update_container@local:web'],
+                'raised': None},
+               {'do': 'add_pending web nginx:1.25 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  [✅ web→noop | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]',
+                        '⏳ Updating `web`...',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format, inspect --format t=10'},
+                'events': ['wait 60s', 'update_container@local:web'],
+                'raised': None}],
+     'state': {'pending': ['web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'tap update_one after a cooldown container'): {'steps': [{'do': 'cooldown local web 60',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'notify None',
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  [✅ web→noop]',
+                        '⏳ Updating `web`...',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '✅ All updates completed.'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format, inspect --format t=10'},
+                'events': ['update_container@local:web'],
+                'raised': None},
+               {'do': 'add_pending web nginx:1.25 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  [✅ web→noop]',
+                        '⏳ Updating `web`...',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '✅ All updates completed.'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format, inspect --format t=10'},
+                'events': ['wait 60s', 'update_container@local:web'],
+                'raised': None}],
+     'state': {'pending': [],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'typed /update after a cooldown container'): {'steps': [{'do': 'cooldown local web 60',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'notify None',
+                'out': ['🔄 *2 updates*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
+                        '• [web](https://github.com/example/web/releases/latest) @nas '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5',
+                          'nas': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  [✅ web→noop | 🔄 web '
+                        '@nas→update_one:nas/web] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]',
+                        '⏳ Updating `web`...',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format, inspect --format t=10'},
+                'events': ['update_container@local:web'],
+                'raised': None},
+               {'do': 'add_pending web nginx:1.25 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'type /update web',
+                'out': ['🔍 Checking for updates...',
+                        '⏳ Updating 1 container(s) matching `web`…\n'
+                        '\n'
+                        'ℹ️ Local host only — add `@<host>` or `@all` for the others.',
+                        '⏳ Updating · 0/1 · `local`\n\n· `web`',
+                        '<edit> ⏳ Updating · 0/1 · `local`\n'
+                        '\n'
+                        '⏳ [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 1/1 · `local`\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<edit> *Update Result* · `local`:\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '*Update Result* · `local`: 1 updated'],
+                'hosts': {'local': 'ps -a --format, ps --format, inspect --format --type '
+                                   't=5, ps -q --no-trunc t=10, inspect --format t=20, '
+                                   'inspect --format t=5, inspect t=60, inspect --format '
+                                   '×3, inspect --format t=10, inspect --format t=5, '
+                                   'inspect --format t=10'},
+                'events': ["check_all@local only=['web']",
+                           'wait 60s',
+                           'update_container@local:web'],
+                'raised': None}],
+     'state': {'pending': ['web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'typed /update after a cooldown container'): {'steps': [{'do': 'cooldown local web 60',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'notify None',
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_one:web',
+                'out': ['<toast> Update web...',
+                        '<api> editMessageReplyMarkup  [✅ web→noop]',
+                        '⏳ Updating `web`...',
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '✅ All updates completed.'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format, inspect --format t=10'},
+                'events': ['update_container@local:web'],
+                'raised': None},
+               {'do': 'add_pending web nginx:1.25 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'type /update web',
+                'out': ['🔍 Checking for updates...',
+                        '⏳ Updating 1 container(s) matching `web`…',
+                        '⏳ Updating · 0/1\n\n· `web`',
+                        '<edit> ⏳ Updating · 0/1\n'
+                        '\n'
+                        '⏳ [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 1/1\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '<edit> *Update Result:*\n'
+                        '\n'
+                        '✅ [web](https://github.com/example/web/releases/latest): updated '
+                        '(stand-in)',
+                        '*Update Result:* 1 updated'],
+                'hosts': {'local': 'ps -a --format, ps --format, inspect --format --type '
+                                   't=5, ps -q --no-trunc t=10, inspect --format t=20, '
+                                   'inspect --format t=5, inspect t=60, inspect --format '
+                                   '×3, inspect --format t=10, inspect --format t=5, '
+                                   'inspect --format t=10'},
+                'events': ["check_all@local only=['web']",
+                           'wait 60s',
+                           'update_container@local:web'],
+                'raised': None}],
+     'state': {'pending': None,
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
     ('multi', 'update_all after a cooldown container'): {'steps': [{'do': 'cooldown local web 60',
                 'out': [],
                 'hosts': {},
@@ -5215,6 +5534,304 @@ EXPECTED = {
                 'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
                                    '--format t=5 ×2, inspect --format t=10'},
                 'events': ['wait 60s', 'update_container@local:db'],
+                'raised': None}],
+     'state': {'pending': None,
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'update_all: head rolled back, a dependent not restarted, more follow'): {'steps': [{'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': "notify ['local']",
+                'out': ['🔄 *2 updates* · `local`\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
+                        '• [db](https://hub.docker.com/_/postgres) (postgres:16) 🔖 v1.0.0 '
+                        '→ v1.1.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 '
+                        'db→update_one:db] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format t=10, inspect --format t=5 ×2'},
+                'events': [],
+                'raised': None},
+               {'do': "group local g1 ['web', 'db']",
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'fails web', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'restart_fails db',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_all:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Updates are starting...',
+                        '⏳ Updating · 0/2 · `local`\n'
+                        '\n'
+                        '· [web](https://github.com/example/web/releases/latest)\n'
+                        '· [db](https://hub.docker.com/_/postgres)',
+                        '<edit> ⏳ Updating · 0/2 · `local`\n'
+                        '\n'
+                        '⏳ [web](https://github.com/example/web/releases/latest)\n'
+                        '· [db](https://hub.docker.com/_/postgres)',
+                        '<edit> ⏳ Updating · 1/2 · `local`\n'
+                        '\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed\n'
+                        '· [db](https://hub.docker.com/_/postgres)',
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)',
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed',
+                        '<edit> ⏳ Updating · 2/2 · `local`\n'
+                        '\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed\n'
+                        '⏭ [db](https://hub.docker.com/_/postgres): skipped (group `g1` '
+                        'aborted earlier)',
+                        '<edit> *Update Result* · `local`:\n'
+                        '\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed\n'
+                        '⏭ [db](https://hub.docker.com/_/postgres): skipped (group `g1` '
+                        'aborted earlier)',
+                        '*Update Result* · `local`: 2 failed · 1 skipped'],
+                'hosts': {'local': 'inspect --format ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10, inspect --format '
+                                   't=5 ×2, inspect --format t=10 ×2, inspect --format '
+                                   '--type t=5, ps -q --no-trunc t=10, inspect --format '
+                                   't=20, inspect --format t=5, restart t=30'},
+                'events': ['update_container@local:web', 'wait_healthy@local:web max=30'],
+                'raised': None}],
+     'state': {'pending': ['web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'update_all: head rolled back, a dependent not restarted, more follow'): {'steps': [{'do': 'add_pending db postgres:16 local',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': "notify ['local']",
+                'out': ['🔄 *2 updates*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?\n'
+                        '• [db](https://hub.docker.com/_/postgres) (postgres:16) 🔖 v1.0.0 '
+                        '→ v1.1.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web | 🔄 '
+                        'db→update_one:db] [🚀 Update all→update_all:1 | ✋ '
+                        'Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5, inspect '
+                                   '--format t=10, inspect --format t=5 ×2'},
+                'events': [],
+                'raised': None},
+               {'do': "group local g1 ['web', 'db']",
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'fails web', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'restart_fails db',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_all:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Updates are starting...',
+                        '⏳ Updating · 0/2\n'
+                        '\n'
+                        '· [web](https://github.com/example/web/releases/latest)\n'
+                        '· [db](https://hub.docker.com/_/postgres)',
+                        '<edit> ⏳ Updating · 0/2\n'
+                        '\n'
+                        '⏳ [web](https://github.com/example/web/releases/latest)\n'
+                        '· [db](https://hub.docker.com/_/postgres)',
+                        '<edit> ⏳ Updating · 1/2\n'
+                        '\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed\n'
+                        '· [db](https://hub.docker.com/_/postgres)',
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)',
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed',
+                        '<edit> ⏳ Updating · 2/2\n'
+                        '\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed\n'
+                        '⏭ [db](https://hub.docker.com/_/postgres): skipped (group `g1` '
+                        'aborted earlier)',
+                        '<edit> *Update Result:*\n'
+                        '\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed\n'
+                        '⏭ [db](https://hub.docker.com/_/postgres): skipped (group `g1` '
+                        'aborted earlier)',
+                        '*Update Result:* 2 failed · 1 skipped'],
+                'hosts': {'local': 'inspect --format ×2, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10, inspect --format '
+                                   't=5 ×2, inspect --format t=10 ×2, inspect --format '
+                                   '--type t=5, ps -q --no-trunc t=10, inspect --format '
+                                   't=20, inspect --format t=5, restart t=30'},
+                'events': ['update_container@local:web', 'wait_healthy@local:web max=30'],
+                'raised': None}],
+     'state': {'pending': None,
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('multi', 'update_all: head rolled back, a dependent not restarted, last step'): {'steps': [{'do': "notify ['local']",
+                'out': ['🔄 *1 update* · `local`\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': "group local g1 ['web', 'db']",
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'fails web', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'restart_fails db',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_all:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Updates are starting...',
+                        '⏳ Updating · 0/1 · `local`\n'
+                        '\n'
+                        '· [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 0/1 · `local`\n'
+                        '\n'
+                        '⏳ [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 1/1 · `local`\n'
+                        '\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed',
+                        '<edit> *Update Result* · `local`:\n'
+                        '\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed',
+                        '*Update Result* · `local`: 2 failed\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10 ×2, inspect '
+                                   '--format --type t=5, ps -q --no-trunc t=10, inspect '
+                                   '--format t=20, inspect --format t=5, restart t=30'},
+                'events': ['update_container@local:web', 'wait_healthy@local:web max=30'],
+                'raised': None}],
+     'state': {'pending': ['web@nas'],
+               'queue': [],
+               'stops': 0,
+               'restores': 0,
+               'majors': {},
+               'locked': False}},
+    ('single', 'update_all: head rolled back, a dependent not restarted, last step'): {'steps': [{'do': "notify ['local']",
+                'out': ['🔄 *1 update*\n'
+                        '\n'
+                        '• [web](https://github.com/example/web/releases/latest) '
+                        '(nginx:1.25) 🔖 v1.25.0 → v1.26.0\n'
+                        '  📦 ? | 🗓️ Image from ?  [🔄 web→update_one:web] [🚀 Update '
+                        'all→update_all:1 | ✋ Manual→update_skip:1]'],
+                'hosts': {'local': 'inspect --format t=10, inspect --format t=5'},
+                'events': [],
+                'raised': None},
+               {'do': "group local g1 ['web', 'db']",
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'fails web', 'out': [], 'hosts': {}, 'events': [], 'raised': None},
+               {'do': 'restart_fails db',
+                'out': [],
+                'hosts': {},
+                'events': [],
+                'raised': None},
+               {'do': 'tap update_all:<tok>',
+                'out': ['<unbutton>',
+                        '<toast> Updates are starting...',
+                        '⏳ Updating · 0/1\n'
+                        '\n'
+                        '· [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 0/1\n'
+                        '\n'
+                        '⏳ [web](https://github.com/example/web/releases/latest)',
+                        '<edit> ⏳ Updating · 1/1\n'
+                        '\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed',
+                        '<edit> *Update Result:*\n'
+                        '\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed',
+                        '*Update Result:* 2 failed\n'
+                        '❌ [web](https://github.com/example/web/releases/latest): pull '
+                        'failed (stand-in)\n'
+                        '🔁 head rollback — dependents kicked: ❌ `web` dependents: 1 '
+                        'FAILED\n'
+                        '   • `db`: Error: restart of db failed'],
+                'hosts': {'local': 'inspect --format, inspect --format t=10, inspect '
+                                   '--format t=5, inspect --format t=10 ×2, inspect '
+                                   '--format --type t=5, ps -q --no-trunc t=10, inspect '
+                                   '--format t=20, inspect --format t=5, restart t=30'},
+                'events': ['update_container@local:web', 'wait_healthy@local:web max=30'],
                 'raised': None}],
      'state': {'pending': None,
                'queue': [],

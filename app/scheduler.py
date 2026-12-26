@@ -435,15 +435,20 @@ class Scheduler:
         limit for the whole walk (`claim_update_behind_prune`); a lock
         still held is the "skipped" the first try used to say. A batch
         that raises is that host's error, as in the walk. No host is
-        checked after these, so a failure on a batch's last container
-        goes out with the pass's closing line (the walk's `more` says
-        "none follows" by now)."""
+        checked after these, so a failure on the last container of the
+        last batch goes out with the pass's closing line; one of an
+        earlier batch is said before the next batch runs, and the pass
+        is told so before each batch (`auto_pass_goes_on`: another one
+        follows when this is not the last)."""
         batches, put.batches = put.batches, []
         applied = 0
-        for updates, host_checker, asked in batches:
+        for i, (updates, host_checker, asked) in enumerate(batches):
             host_name = next((n for c, n in seen if c is host_checker), None)
             put.asked = asked
+            goes_on = getattr(self.bot, "auto_pass_goes_on", None)
             try:
+                if goes_on is not None:
+                    goes_on(lambda i=i, n=len(batches): i + 1 < n)
                 done = self.bot.handle_autoupdates(updates, host_checker,
                                                    again=put)
                 applied += done or 0

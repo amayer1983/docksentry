@@ -677,6 +677,11 @@ check("…and one whose confirmation still waits stays in the batch, for "
       "batch:web,db" in ev, f"events {ev}")
 
 # No pending list at the second try: nothing says what is still open.
+# Two different things: a file the holder of the lock deleted (everything
+# was updated and its door took the last entry off, which deletes it:
+# nothing is left, nothing is skipped, nothing is unreadable), and a file
+# that is there and cannot be read (nothing is updated on a guess, and
+# the log says that).
 w = _world(tap_on="nobody")
 _seed(w)
 _go = _busy_drainer(w)
@@ -693,8 +698,32 @@ def _c_loses_file():
 w.hosts[2][0].check_all = _c_loses_file
 log = run_pass(w)
 ev = list(w.events)
-check("a pending list that cannot be read at the second try updates "
-      "nothing",
+check("a pending list the holder of the lock emptied (the file is gone) "
+      "at the second try updates nothing",
+      not [e for e in ev if e.startswith("batch:")], f"events {ev}")
+check("…and the log does not call that skipped or unreadable",
+      not _auto_skips(log) and "could not be read" not in log,
+      f"said {_auto_skips(log)}")
+
+w = _world(tap_on="nobody")
+_seed(w)
+_go = _busy_drainer(w)
+
+
+def _c_garbles_file():
+    w.ev("check:c")
+    _go.set()
+    _settle(w)
+    with open(w.cfg.pending_file, "w", encoding="utf-8") as f:
+        f.write("{not json")
+    return []
+
+
+w.hosts[2][0].check_all = _c_garbles_file
+log = run_pass(w)
+ev = list(w.events)
+check("a pending list that is there and cannot be read at the second try "
+      "updates nothing",
       not [e for e in ev if e.startswith("batch:")], f"events {ev}")
 check("…and the log says that, not that an update was running",
       len(_auto_skips(log)) == 2 and SKIP not in _auto_skips(log)
@@ -763,6 +792,92 @@ check("…and is said as that host's error, in the log and to the channels",
       f"told {_dropped}, log {log[-300:]!r}")
 check("…with the lock given back",
       not w.eng.update_claimed, "the lock is still held")
+
+# Two hosts' batches put back: the notices that touch no container (a
+# closed maintenance window) are said by the first call of each batch and
+# not again at its second try.
+def _window_world():
+    w = _world(tap_on="nobody")
+    _seed(w)
+    for n in ("cache", "media"):
+        w.bot.store.toggle_auto(n)
+    w.hosts[0][0].updates.append({"name": "cache", "image": "redis:7",
+                                  "host": "local"})
+    w.hosts[1][0].updates.append({"name": "media", "image": "jf:1",
+                                  "host": "local"})
+    w.said = []
+    w.bot.announce = lambda text, *a, **k: w.said.append(text)
+    w.bot.store.get_update_windows = lambda: {"cache": "closed",
+                                              "media": "closed"}
+    return w
+
+
+import update_window  # noqa: E402
+_open0 = update_window.is_window_open
+update_window.is_window_open = lambda win: win is None
+try:
+    w = _window_world()
+    log = run_pass(w)
+    _free = [x for x in w.said if "cache" in x or "media" in x]
+    w = _window_world()
+    _through_at_c(w, _busy_drainer(w))
+    log = run_pass(w)
+    _back = [x for x in w.said if "cache" in x or "media" in x]
+    ev = list(w.events)
+finally:
+    update_window.is_window_open = _open0
+check("with the lock free each host's closed window is said once",
+      len(_free) == 2, f"said {_free}")
+check("two put-back batches: the window sentences are said as often as "
+      "with the lock free, not once more at each second try",
+      "batch:web" in ev and "batch:db" in ev and len(_back) == 2,
+      f"said {_back}, events {ev}")
+
+# The walk's `more`, asked inside a second-try batch: another put-back
+# batch follows the first, so a failure on its last container is said
+# before it, not held for the closing line after the later one.
+w = _world(tap_on="nobody")
+_seed(w)
+_through_at_c(w, _busy_drainer(w))
+_more = []
+_inner = w.bot._process_update_batch
+
+
+def _asks_more(updates, checker, **k):
+    from telegram_bot import _auto_pass_of
+    p = _auto_pass_of(w.bot)
+    _more.append((updates[0]["name"],
+                  None if p is None else p.box["more"]()))
+    return _inner(updates, checker, **k)
+
+
+w.bot._process_update_batch = _asks_more
+_pass = w.bot.auto_pass_begin()
+try:
+    log = run_pass(w)
+finally:
+    w.bot.auto_pass_end(_pass)
+check("two put-back batches: the first is told another follows, the last "
+      "that none does",
+      _more == [("web", True), ("db", False)], f"asked {_more}")
+
+# After a walk the place for put-back batches is gone: a call outside a
+# walk skips at once, with the old sentence, and puts nothing back.
+w = _world(tap_on="nobody")
+_seed(w)
+run_pass(w)
+check("after a walk the bot keeps no place for put-back batches",
+      getattr(w.bot, "_auto_put_back", "unset") is None,
+      f"{getattr(w.bot, '_auto_put_back', 'unset')!r}")
+w.eng.claim_update()
+_out = io.StringIO()
+with contextlib.redirect_stdout(_out):
+    w.bot.handle_autoupdates([dict(WEB)], w.hosts[0][0])
+w.eng.release_update()
+check("…so a batch handed to it outside a walk is skipped at once, in the "
+      "old words, and not put back",
+      SKIP in _out.getvalue() and "put back" not in _out.getvalue(),
+      f"said {_out.getvalue()!r}")
 
 # The counter-check to all of it: no drainer, nobody holding the lock.
 w = _world(tap_on="nobody")

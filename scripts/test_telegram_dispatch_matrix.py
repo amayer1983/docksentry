@@ -347,6 +347,8 @@ class MatrixBackend(ContainerBackend):
             name = a[-1]
             if self._find(name) is None:
                 return _CP(a, 1, "", f"Error: No such container: {name}")
+            if verb == "restart" and name in RESTART_FAILS:
+                return _CP(a, 1, "", f"Error: restart of {name} failed")
             return ok(name + "\n")
         if verb == "image" and a[1:2] == ["prune"]:
             return ok("Total reclaimed space: 0B\n")
@@ -499,6 +501,9 @@ FULL = set()
 #: Names whose update the stand-in checker refuses (the `fails` step);
 #: cleared with the world.
 FAILING = set()
+#: Names whose restart the stand-in daemon refuses (the `restart_fails`
+#: step); cleared with the world.
+RESTART_FAILS = set()
 _real_mkstemp = tempfile.mkstemp
 
 
@@ -555,6 +560,7 @@ def build_world(setup, env=None):
 
     FULL.clear()
     FAILING.clear()
+    RESTART_FAILS.clear()
     data = tempfile.mkdtemp(dir=_TMP_ROOT)
     _scrub_env(data)
     os.environ.update(env or {})

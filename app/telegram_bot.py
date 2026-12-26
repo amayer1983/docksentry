@@ -232,11 +232,18 @@ def _still_pending(bot, auto_updates, host_of, asked=()):
     put back; one of those whose request is gone was confirmed or
     declined meanwhile, and is left alone.
 
-    Returns None when the file gives no list: then nothing says these
-    are still open, and nothing is updated on a guess."""
+    A file that is gone says nothing is open: whoever held the lock
+    updated everything and its door took the last entry off the list,
+    which deletes the file (`pending.remove(..., delete_when_empty)`).
+    Returns None when the file is there and gives no list (it cannot be
+    read): then nothing says these are still open, and nothing is updated
+    on a guess."""
     import pending as _pending
     with _pending.LOCK:
         fresh = _pending.load(bot.config.pending_file)
+        gone = fresh is None and not os.path.exists(bot.config.pending_file)
+    if gone:
+        return []
     if fresh is None:
         return None
     still = {(host_of(e), e.get("name")) for e in fresh
@@ -3172,6 +3179,14 @@ class TelegramBot:
                 return
             _held_seen[kind] = signature
             self.announce(text, **kw)
+
+        # The second try of a put-back batch (`again`) said none of the
+        # three held notices below: the first call of it did, before it
+        # found the lock held (they touch no container, so they ran
+        # anyway). Said again, a pass over several hosts repeated its
+        # window sentence once per put-back batch.
+        if again is not None:
+            skipped_window, policy_blocked, age_blocked = [], [], []
 
         # Window-skipped: tell the user once so they're not surprised
         if skipped_window:

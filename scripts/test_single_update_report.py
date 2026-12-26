@@ -1213,6 +1213,51 @@ checks["a card that raises after it went out: no second, failed card"] = (
     and _ok == 2 and not any(ln.startswith("❌") for ln in _lines))
 _done(row)
 
+# The same in a group: the head's result could not be said, and the group
+# is not aborted for it: its member runs, the cascade still kicks the
+# dependents (measured: the old code ended the group with "⏭ skipped").
+row, rec = _world()
+_drive(row, [("group", "local", "g1", ["web", "db"])])
+_lines, _ok, _log = _plain_batch(row, on_result=_rejects)
+checks["a group whose head's result line raises: head and member both "
+       "updated"] = (
+    [ln[:1] + ln.split("`")[1] for ln in _lines
+     if ln[:1] in "✅❌⏭" and "`" in ln and "dependents" not in ln]
+    == ["✅web", "✅db"] and _ok == 2)
+checks["…the group is not aborted: nothing is skipped"] = (
+    not any(ln.startswith("⏭") or "aborted" in ln for ln in _lines))
+checks["…and the cards are one success each"] = (
+    [(r[0], r[2]) for r in rec.results] == [("web", True), ("db", True)])
+_done(row)
+
+row, rec = _world()
+_drive(row, [("group", "local", "g1", ["web", "db"])])
+_lines, _ok = _head_batch(row, on_result=_rejects)
+checks["a head alone whose result line raises: the cascade still runs"] = (
+    any("`web` dependents restarted: `db`" in ln for ln in _lines)
+    and _ok == 1)
+_done(row)
+
+# The card's error is logged with the container's name, like the result
+# line's.
+row, rec = _world()
+_gseam = row.bot.engine.broadcast
+_gu = _gseam.update_result
+
+
+def _card_then_raise2(*a, **kw):
+    _gu(*a, **kw)
+    raise RuntimeError("card broke (stand-in)")
+
+
+_gseam.update_result = _card_then_raise2
+_lines, _ok, _log = _plain_batch(row)
+_gseam.update_result = _gu
+checks["a card that raises: the log names the container and the error"] = (
+    "web" in _log and "card broke (stand-in)" in _log
+    and "db" in _log)
+_done(row)
+
 # Counter-direction: an update that itself raises is still one failed
 # card, with the words `_raised_words` chose.
 row, rec = _world()
@@ -1230,6 +1275,51 @@ checks["an update that raises: one failed card each, as before"] = (
     == [("web", False, "socket gone"), ("db", False, "socket gone")]
     and _got == [("web", False, "socket gone"), ("db", False, "socket gone")]
     and _ok == 0)
+_done(row)
+
+# An update that raises AND a result line that cannot be said: the batch
+# goes on with the next container (measured on the tree before: it raised
+# out of the batch and `db` was never tried).
+row, rec = _world()
+_cls = type(row.checker)
+_ok_uc = _cls.update_container
+_cls.update_container = _raises
+try:
+    _lines, _ok, _log = _plain_batch(row, on_result=_rejects)
+finally:
+    _cls.update_container = _ok_uc
+checks["an update that raises and a result line that raises: the batch "
+       "goes on, both containers are failed"] = (
+    [ln[:1] + ln.split("`")[1] for ln in _lines
+     if ln[:1] in "✅❌" and "`" in ln] == ["❌web", "❌db"] and _ok == 0)
+checks["…each with its one failed card"] = (
+    [(r[0], r[2]) for r in rec.results] == [("web", False), ("db", False)])
+checks["…and the log names the container and the error"] = (
+    "web" in _log and "render broke (stand-in)" in _log)
+_done(row)
+
+# The card of such a failure that cannot be sent is a log line too.
+row, rec = _world()
+_gseam = row.bot.engine.broadcast
+_gu = _gseam.update_result
+
+
+def _card_breaks(*a, **kw):
+    raise RuntimeError("card broke (stand-in)")
+
+
+_gseam.update_result = _card_breaks
+_cls = type(row.checker)
+_cls.update_container = _raises
+try:
+    _lines, _ok, _log = _plain_batch(row)
+finally:
+    _cls.update_container = _ok_uc
+    _gseam.update_result = _gu
+checks["an update that raises and its card that raises: the batch goes on"] = (
+    [ln[:1] + ln.split("`")[1] for ln in _lines
+     if ln[:1] in "✅❌" and "`" in ln] == ["❌web", "❌db"]
+    and "card broke (stand-in)" in _log)
 _done(row)
 
 for k, v in checks.items():
