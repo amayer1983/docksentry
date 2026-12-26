@@ -1655,6 +1655,25 @@ def disk_checks():
                     and sum(o.count(idle) for t in tg for o in t)
                     == (1 if full else 0)
                     and not any(said in o for t in tg for o in t)))
+            else:
+                # Telegram off: nobody is in a chat, so the sentence goes
+                # to the channels that are on (the webhook here), once,
+                # and the later confirmations are answered there too.
+                wh = [[o for o in st.get("out") or []
+                       if o.startswith("<webhook ok> ")
+                       and '"event": "message"' in o] for st in posts]
+                results.append((
+                    f"full disk [{setup}] {name}"
+                    + ("" if full else ", with room")
+                    + ": with Telegram off the list is said on the "
+                      "webhook "
+                    + ("once, and the later confirmations are answered "
+                       "there" if full else "not at all"),
+                    (sum(idle in o for w in wh for o in w) == 1
+                     and sum(said in o for w in wh for o in w) == 0
+                     and all(w and "No pending major update" in w[-1]
+                             for w in wh[1:])) if full
+                    else not any(wh_ for wh_ in wh[:1])))
     return results
 
 
@@ -9280,18 +9299,26 @@ EXPECTED = {
                         '"https://github.com/example/web/releases/latest", "success": '
                         'true}',
                         '<log> Failed to save {DATA}/major_confirmations.json: [Errno 28] '
-                        'No space left on device'],
+                        'No space left on device',
+                        '<webhook ok> {"event": "message", "text": "⚠️ I couldn\'t write '
+                        'my list of pending updates in {DATA} (No space left on device), '
+                        'so the list stays as it was. If the disk is full, free up space '
+                        'there."}'],
                 'hosts': {'local': 'inspect --format t=10 ×2, inspect --format t=5'},
                 'events': ['update_container@local:web',
                            'ENOSPC writing major_confirmations.json']},
                {'do': 'POST /api/major_confirm name=web&action=confirm',
                 'http': '303 | Location: /',
                 'out': ['<log> Failed to save {DATA}/major_confirmations.json: [Errno 28] '
-                        'No space left on device'],
+                        'No space left on device',
+                        '<webhook ok> {"event": "message", "text": "⚠️ No pending major '
+                        'update for `web`."}'],
                 'events': ['ENOSPC writing major_confirmations.json']},
                {'do': 'free'},
                {'do': 'POST /api/major_confirm name=web&action=confirm',
-                'http': '303 | Location: /'}],
+                'http': '303 | Location: /',
+                'out': ['<webhook ok> {"event": "message", "text": "⚠️ No pending major '
+                        'update for `web`."}']}],
      'state': {'pending': ['web@local'],
                'audit': ['{"action": "/api/major_confirm", "actor": "admin", "detail": '
                          '{"action": "confirm", "name": "web"}, "source": "web", "target": '

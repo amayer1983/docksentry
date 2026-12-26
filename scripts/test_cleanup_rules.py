@@ -36,6 +36,7 @@ import os
 import sys
 import tempfile
 import time
+import subprocess
 import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
@@ -464,6 +465,61 @@ checks["old backups that cannot be cleared do not count as a failed "
        "copy"] = (
     len(_b.prunes) == 1 and _b.prunes[0]["all"] is True
     and _warning(_c, "x")[:30] not in _msg)
+
+# An image the step could not look at is not "nothing to copy": the daemon
+# answered `image inspect` with an error, or with something that is not
+# JSON, or `image ls`/`ps -a` failed (measured on b5ace3e: the prune ran
+# with `-a` and the green total was all the answer said).
+class _Odd(_Backend):
+    """A daemon that answers one kind of call the way `how` says."""
+
+    def __init__(self, what, how, **kw):
+        super().__init__(**kw)
+        self._what, self._how = what, how
+
+    def run(self, args, timeout=None):
+        if args[:len(self._what)] == self._what:
+            if self._how == "rc1":
+                return types.SimpleNamespace(
+                    returncode=1, stdout="", stderr="daemon said no")
+            return types.SimpleNamespace(
+                returncode=0, stdout="<html>502</html>", stderr="")
+        return super().run(args, timeout)
+
+
+for _what, _how, _label in (
+        (["image", "inspect"], "rc1", "`image inspect` fails"),
+        (["image", "inspect"], "html", "`image inspect` is not JSON"),
+        (["image", "ls"], "rc1", "`image ls` fails"),
+        (["ps", "-a"], "rc1", "`ps -a` fails")):
+    _b = _Odd(_what, _how, images=["sha256:local"], used=[],
+              inspect={"sha256:local": LOCAL})
+    _c, _ok, _msg = _cleanup(_b)
+    checks[f"{_label}: the tagged images stay (no `all`)"] = (
+        len(_b.prunes) == 1 and _b.prunes[0]["all"] is False)
+    checks[f"…{_label}: and the result says the backup failed"] = (
+        _warning(_c, "")[:30] in _msg)
+_b = _Odd(["image", "inspect"], "rc1", images=["sha256:local"], used=[],
+          inspect={"sha256:local": LOCAL})
+_c, _ok, _msg = _cleanup(_b)
+checks["…the daemon's own words are in the sentence"] = (
+    "daemon said no" in _msg)
+
+# A save that does not answer: the sentence names the time, not the argv.
+class _SlowSave(_Backend):
+    def image_save(self, img_id, path, timeout=None):
+        raise subprocess.TimeoutExpired(
+            ["docker", "image", "save", "-o", path, img_id], 600)
+
+
+_b = _SlowSave(images=["sha256:local"], used=[],
+               inspect={"sha256:local": LOCAL})
+_c, _ok, _msg = _cleanup(_b)
+checks["a save that times out: no `all`, and the sentence names the time "
+       "and not the command"] = (
+    len(_b.prunes) == 1 and _b.prunes[0]["all"] is False
+    and "timeout 600 s" in _msg and "docker" not in _msg
+    and "sha256" not in _msg)
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

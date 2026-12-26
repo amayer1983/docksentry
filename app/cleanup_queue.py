@@ -83,7 +83,13 @@ down whatever its exit code: a recreated container
 that ends at once is an update about to be rolled back, and the rollback
 needs the image the prune would take; one stopped by hand with /stop is
 not a job that ended either, and holds the gate as it did before the
-exemption existed (measured on 4eeb71b). Exit code other than 0, a state
+exemption existed (measured on 4eeb71b) — for a container that ran when
+the cleanup was queued. A container that was already stopped then, or
+is gone (a /stop on it, an update of one that no longer exists), is
+watched from the touch on and holds the gate as well, for the ten
+minutes: that is new with the exemption (measured on b5ace3e), because
+`begin` asks no daemon and cannot tell it from one that is mid-recreate
+and so not in `ps`. It costs a second /cleanup, not an image. Exit code other than 0, a state
 other than `exited` (a container that was created and never ran also
 prints exit code 0), or a rising restart count keep the gate as before.
 
@@ -179,7 +185,17 @@ class Entry:
         #: Host keys Docksentry stopped, started or recreated since, or
         #: was at when this was queued (`begin`, `mark_updating`).
         self.touched = set()
+        #: The engine's cleanup lock, which `touch` adds under; set by
+        #: `queue`. `_look` takes its copy of `touched` under it.
+        self.lock = None
         self.snappers = []
+
+    def touched_now(self):
+        """A copy of `touched` that no `touch` can change halfway."""
+        if self.lock is None:
+            return set(self.touched)
+        with self.lock:
+            return set(self.touched)
 
 
 def blocked(engine):
@@ -246,6 +262,7 @@ def queue(engine, hosts, *, checker_for, deliver, channel):
         entry = getattr(engine, "_queued_cleanup", None)
         if entry is None:
             entry = Entry()
+            entry.lock = _lock(engine)
             engine._queued_cleanup = entry
         names = set()
         for h in hosts:
@@ -332,8 +349,13 @@ def begin(backend, name):
     """Docksentry is about to stop, start, restart or recreate `name` on
     `backend`'s host. A cleanup that waits hears of it now, one queued
     before `end` when it is queued. Returns what `end` takes. Never
-    raises, and asks no daemon."""
+    raises, and asks no daemon. A name that is not a non-empty string
+    is not counted and gives None, which `end` ignores: None is also
+    what a failed `begin` answers, and the local host's key for a name
+    of None would be the same None, in flight for good."""
     try:
+        if not isinstance(name, str) or not name:
+            return None
         key = _key_of(backend, name)
         with _FLIGHT_LOCK:
             _IN_FLIGHT[key] = _IN_FLIGHT.get(key, 0) + 1
@@ -538,7 +560,8 @@ def _look(entry, n, checker, backend, tracks, trust, now, stable, bad,
             down.add(n)
             return
         entry.seen[n] = names
-    names = set(names) | {split_host_key(k)[1] for k in entry.touched
+    touched = entry.touched_now()
+    names = set(names) | {split_host_key(k)[1] for k in touched
                           if split_host_key(k)[0] == n}
     if not names:
         return
@@ -557,7 +580,7 @@ def _look(entry, n, checker, backend, tracks, trust, now, stable, bad,
             except Exception:                               # noqa: BLE001
                 trust[key] = False
         tr = tracks.setdefault(key, Track())
-        tr.see(rows.get(nm), now, trust[key], key in entry.touched)
+        tr.see(rows.get(nm), now, trust[key], key in touched)
         if not tr.clean(now, stable):
             bad.append(key)
 

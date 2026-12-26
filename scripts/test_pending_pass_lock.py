@@ -328,6 +328,51 @@ with tempfile.TemporaryDirectory() as d:
     check("a full disk is said once per pass, not once per host",
           times == 1, f"{times} x in {bot.sent}")
 
+# The disk full for both hosts, but only one of them updated something.
+# Which sentence the pass says must not depend on which host comes first:
+# "the updates ran" is said whenever one did, the weaker "the list stays
+# as it was" only when nothing in the pass did (measured on b5ace3e: with
+# the host that updated nothing first, the once-per-pass memory swallowed
+# "the updates ran").
+for first_fails in (True, False):
+    with tempfile.TemporaryDirectory() as d:
+        bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB, NAS_WEB])
+        bad = checkers[LOCAL_HOST] if first_fails else checkers["nas"]
+        bad.update_container = lambda name, image, **kw: (False, "pull failed")
+        s = scheduler.Scheduler.__new__(scheduler.Scheduler)
+        s.bot, s.config = bot, bot.config
+        s._checkers = lambda: [(checkers[LOCAL_HOST], LOCAL_HOST),
+                               (checkers["nas"], "nas")]
+        real = pending.atomic_write_json
+
+        def failing(path, data, *a, **kw):
+            if os.path.basename(path) == os.path.basename(
+                    bot.config.pending_file):
+                raise OSError(errno.ENOSPC, "No space left on device", path)
+            return real(path, data, *a, **kw)
+
+        pending.atomic_write_json = failing
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                n3 = s._walk_hosts(
+                    lambda c, name: [dict(LOCAL_WEB if name == LOCAL_HOST
+                                          else NAS_WEB)],
+                    what="Check", scheduled=True)
+        finally:
+            pending.atomic_write_json = real
+        ran = T("pending_write_failed", path=d,
+                error="No space left on device")
+        idle = T("pending_list_unwritten", path=d,
+                 error="No space left on device")
+        said = "\n".join(bot.sent)
+        where = "first" if first_fails else "second"
+        check(f"one host updated, the other did not ({where} host fails): "
+              "the pass says 'the updates ran' exactly once",
+              n3 == 1 and said.count(ran) == 1, f"{n3} {bot.sent}")
+        check(f"…and its weaker sentence at most once ({where} host fails)",
+              said.count(idle) == (1 if first_fails else 0),
+              f"{bot.sent}")
+
 with tempfile.TemporaryDirectory() as d:
     # The pass that resumes after a restart (`scheduled=False`) goes through
     # the same walk: two hosts, the disk full for both, said once.

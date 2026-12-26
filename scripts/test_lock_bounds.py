@@ -28,8 +28,28 @@ must end with no call without a limit and with the lock free; in
 The table below is the list of what runs under the lock and with which
 bound. A bound that changes, a call that is new and one that is gone
 all turn the test red, so the list cannot rot. Where a bound comes from
-a setting or from the container's own configuration, the table says
-which; the value here is the one the default settings give.
+a setting, the table says which. DOCKER_STOP_TIMEOUT and PULL_TIMEOUT are
+pinned below to values off the defaults (75 and 900), so a bound that
+follows the setting and one that is a constant of the same size cannot
+be mixed up, and the runner's environment does not matter. Where a bound
+comes from the container's own configuration the stand-in has none: the
+formula in the table is read, not driven.
+
+What the table shows is the limit of each CALL. It does not show how
+long a LOOP runs: the health wait, the helper hold, `wait_while_watching`
+and the cooldown are shown by reading. The health wait counts only its
+own sleeps (`elapsed += interval`), not the three daemon questions of
+each round, so with a slow daemon it holds the lock longer than its
+HEALTHCHECK_MAX_STARTING (600 s by default) says: measured with every
+answer one second inside its limit, 181 questions and 11279 s on the
+fake clock (3.1 h), the lock free afterwards. The swap's hold is
+HELPER_HOLD_MAX (300 s) plus up to one poll and one question (about
+315 s). Neither is changed here.
+
+A daemon that stops answering in the middle is driven too: `hang_at`
+hangs call n for every n of every scenario (and, a second pass, call n
+and all after it), and each of those runs must end with no call without
+a limit and with the lock free.
 
 Not driven, but scanned: no `subprocess.run/call/check_output/
 check_call` anywhere in app/ without a `timeout=`, no `os.system`, no
@@ -88,9 +108,12 @@ def _inspect_json(name):
 class Cli:
     """The `docker` binary, as `subprocess.run` sees it."""
 
-    def __init__(self, mode, fail_run=False):
+    def __init__(self, mode, fail_run=False, at=None, onward=False):
         self.mode = mode
         self.fail_run = fail_run
+        #: mode `hang_at`: the call (counted from 0) that never answers,
+        #: and with `onward` every call after it too.
+        self.at, self.onward, self.count = at, onward, 0
         #: (what the call was, the limit it was given)
         self.calls = []
         #: calls that were given no limit: they would wait for ever
@@ -132,9 +155,13 @@ class Cli:
     def __call__(self, argv, **kw):
         t = kw.get("timeout")
         self.calls.append((self.caller() + ": " + self.key(argv), t))
+        i, self.count = self.count, self.count + 1
         if t is None:
             self.forever.append(list(argv))
             raise subprocess.TimeoutExpired(argv, 0)
+        if self.mode == "hang_at" and (i == self.at
+                                       or (self.onward and i > self.at)):
+            raise subprocess.TimeoutExpired(argv, t)
         if self.mode == "never" or (self.mode == "stop_hangs"
                                     and self.key(argv) == "stop"):
             raise subprocess.TimeoutExpired(argv, t)
@@ -217,6 +244,11 @@ os.environ["DATA_DIR"] = TMP
 CFG = Config.from_env()
 os.environ.pop("DATA_DIR", None)
 CFG.language = "en"
+# Off the defaults (60 and 1800) and not the runner's environment: a
+# bound that follows the setting must show a number the default would
+# not give.
+CFG.docker_stop_timeout = 75
+CFG.pull_timeout = 900
 CFG.cleanup_backup_local_only = True
 CFG.cleanup_backup_dir = os.path.join(TMP, "backups")
 CFG.selfupdate_helper_log = os.path.join(TMP, "selfupdate_helper.log")
@@ -302,19 +334,19 @@ def drive(name, fn, fail_run, mode):
 
 # ── the list ─────────────────────────────────────────────────────────
 # call site: verb -> (the limits it ran with in the drive, where the
-# bound comes from). With the default settings: DOCKER_STOP_TIMEOUT 60,
-# PULL_TIMEOUT 1800.
+# bound comes from). With the settings pinned above: DOCKER_STOP_TIMEOUT 75,
+# PULL_TIMEOUT 900.
 #   const       a number in the call
 #   default     no limit in the call: ContainerBackend.default_timeout,
 #               60 s local, 30 s remote
-#   lifecycle   UpdateChecker._lifecycle_timeout() = max(30, DOCKER_STOP_TIMEOUT)
+#   lifecycle   UpdateChecker._lifecycle_timeout() = max(30, DOCKER_STOP_TIMEOUT) = 75
 #   setting     a setting (the formula is named)
 #   container   the container's own configuration (the formula is named)
 UC = "update_checker."
 SU = "selfupdate."
 EXPECT = {
     # the self-update, up to the helper's start
-    SU + "run: pull": ({1800}, "setting: PULL_TIMEOUT (pull_timeout_of)"),
+    SU + "run: pull": ({900}, "setting: PULL_TIMEOUT (pull_timeout_of)"),
     SU + "run: inspect --format": ({30}, "const: selfupdate.INSPECT_TIMEOUT"),
     SU + "helper_running: inspect --format": ({10}, "const"),
     SU + "_prepare_helper: image inspect": ({10}, "const"),
@@ -325,23 +357,23 @@ EXPECT = {
     UC + "_update_standalone: image inspect --format":
         ({60}, "default"),
     UC + "_update_standalone: pull":
-        ({1800}, "setting: PULL_TIMEOUT"),
+        ({900}, "setting: PULL_TIMEOUT"),
     UC + "_update_standalone: inspect": ({60}, "default"),
-    UC + "_update_standalone: rename": ({60}, "lifecycle"),
+    UC + "_update_standalone: rename": ({75}, "lifecycle"),
     UC + "_update_standalone: rm -f":
-        ({30, 60}, "30 const (the old backup after the start), lifecycle"),
+        ({30, 75}, "30 const (the old backup after the start), lifecycle"),
     UC + "_update_standalone: run": ({120}, "const"),
-    UC + "_update_compose: compose pull": ({1800}, "setting: PULL_TIMEOUT"),
+    UC + "_update_compose: compose pull": ({900}, "setting: PULL_TIMEOUT"),
     UC + "_update_compose: compose up":
-        ({180}, "setting: stop grace + 120 (DOCKER_STOP_TIMEOUT)"),
+        ({195}, "setting: stop grace + 120 (DOCKER_STOP_TIMEOUT)"),
     UC + "_stop_container: stop":
-        ({90}, "container: max(its StopTimeout, DOCKER_STOP_TIMEOUT) + 30"),
-    UC + "_stop_container: kill": ({60}, "lifecycle"),
+        ({105}, "container: max(its StopTimeout, DOCKER_STOP_TIMEOUT) + 30"),
+    UC + "_stop_container: kill": ({75}, "lifecycle"),
     UC + "_stop_container: inspect --format": ({5}, "const"),
     UC + "_container_exit_code: inspect --format": ({5}, "const"),
     UC + "_container_exists: inspect --format": ({10}, "const"),
-    UC + "_probe_id: inspect --format": ({60}, "lifecycle"),
-    UC + "_rename_container: rename": ({60}, "lifecycle"),
+    UC + "_probe_id: inspect --format": ({75}, "lifecycle"),
+    UC + "_rename_container: rename": ({75}, "lifecycle"),
     UC + "_layer_farewell: inspect --format": ({15}, "const"),
     UC + "_get_image_created: image inspect --format": ({60}, "default"),
     UC + "_get_image_size: image inspect --format": ({60}, "default"),
@@ -356,17 +388,18 @@ EXPECT = {
     UC + "running: ps": ({10}, "const"),
     UC + "_tail_logs: logs": ({10}, "const"),
     # the wait for the new container to be healthy: each call is bounded,
-    # the loop by max(600 s, the container's start_period x 1.5)
+    # the loop by HEALTHCHECK_MAX_STARTING (600 s by default) or the
+    # container's start_period x 1.5, counting only its sleeps
     UC + "_wait_healthy: inspect --format": ({60}, "default; the loop: "
-                                             "container, see above"),
+                                             "setting, see above"),
     UC + "_restart_count: inspect --format": ({60}, "default"),
     UC + "_get_start_period_seconds: inspect --format": ({5}, "const"),
     # the rollback
-    UC + "_rollback_to_old: rm -f": ({60}, "lifecycle"),
-    UC + "_start_and_look: start": ({60}, "lifecycle"),
+    UC + "_rollback_to_old: rm -f": ({75}, "lifecycle"),
+    UC + "_start_and_look: start": ({75}, "lifecycle"),
     # a dependent's recreate
     UC + "recreate_dependent: inspect": ({60}, "default"),
-    UC + "recreate_dependent: rm -f": ({60}, "lifecycle"),
+    UC + "recreate_dependent: rm -f": ({75}, "lifecycle"),
     UC + "recreate_dependent: run": ({120}, "const"),
     # the cleanup
     UC + "cleanup_images: image prune": ({180}, "const"),
@@ -403,7 +436,7 @@ seen_never, forever_never = observed("never")
 seen_stop, _ = observed("stop_hangs")
 checks["a stop that never answers is followed by a bounded kill"] = (
     {t for k, v in seen_stop.items() if k.endswith(": kill")
-     for t in v} == {60})
+     for t in v} == {75})
 every = {}
 for part in (seen, seen_never, seen_stop):
     for k, v in part.items():
@@ -422,6 +455,41 @@ checks["the scheduled pass waits for a prune no longer than one prune "
        "is given"] = (
     every.get(UC + "cleanup_images: image prune")
     == {getattr(_ue, "PRUNE_WAIT_MAX", None)})
+
+# A daemon that stops answering in the middle: every call of every
+# scenario hangs once (and, in a second pass, that call and all after
+# it). Each of those runs ends with no call without a limit and the lock
+# free. The calls are counted in the plain run, the hang points follow.
+_points = {name: len(drive(name, fn, fr, "answers")[0].calls)
+           for name, fn, fr in SCENARIOS}
+_hang = {"runs": 0, "unbounded": [], "locked": [], "points": _points}
+for name, fn, fr in SCENARIOS:
+    for onward in (False, True):
+        for n in range(_points[name]):
+            eng, chk = make()
+            cli = Cli("hang_at", fail_run=fr, at=n, onward=onward)
+            with daemon(cli):
+                try:
+                    fn(eng, chk)
+                except Exception:                    # noqa: BLE001
+                    pass     # a hung call may end the update: the batch
+                             # turns that into a failed result
+            _hang["runs"] += 1
+            if cli.forever:
+                _hang["unbounded"].append((name, n, onward))
+            if eng.update_running or (name == "selfupdate"
+                                      and s_selfupdate.lock.locked()):
+                _hang["locked"].append((name, n, onward))
+checks["hang_at: every call of every scenario was hung once, and again "
+       "with all after it"] = (
+    _hang["runs"] == 2 * sum(_points.values())
+    and all(v > 0 for v in _points.values()))
+checks["hang_at: no call without a bound at any hang point"] = (
+    not _hang["unbounded"])
+checks["hang_at: the lock is free after every hang point"] = (
+    not _hang["locked"])
+if _hang["unbounded"] or _hang["locked"]:
+    print("  hang_at:", _hang["unbounded"][:5], _hang["locked"][:5])
 
 # ── the scan ─────────────────────────────────────────────────────────
 POPEN_OK = {("event_watcher.py", "subprocess.Popen")}

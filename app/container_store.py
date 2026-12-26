@@ -530,11 +530,32 @@ class ContainerStore:
     def get_pending_major(self):
         return self._load_dict(self.major_pending_file)
 
+    def major_ran_notes(self):
+        """`(host, name)` → the deferred major that was confirmed and
+        updated although its entry could not be taken out of the file
+        (the data directory full); the confirmation reads it so it does
+        not update a second time. In memory only. It belongs to the
+        request it was made for: a request stored again ends it
+        (`add_pending_major`), so a later request of the same payload is
+        asked for as a new one. One that was skipped is gone from the
+        file, and a confirmation finds no request before it looks here."""
+        notes = getattr(self, "_major_ran", None)
+        if notes is None:
+            notes = self._major_ran = {}
+        return notes
+
+    def _forget_major_ran(self, key):
+        try:
+            self.major_ran_notes().pop(split_host_key(key), None)
+        except Exception:                                   # noqa: BLE001
+            pass
+
     @guarded("major_pending_file")
     def add_pending_major(self, name, payload):
         pending = self.get_pending_major()
         pending[name] = payload
         self._save_dict(self.major_pending_file, pending)
+        self._forget_major_ran(name)
 
     @guarded("major_pending_file")
     def remove_pending_major(self, name, errors=None):

@@ -2344,6 +2344,13 @@ class TelegramBot:
         write it down: until the entry is gone a second confirmation
         finds it here and runs nothing. A restart forgets it, and a
         confirmation after that runs the update once more."""
+        # The notes live in the store: it knows when the request they
+        # belong to is stored again or taken out. A stand-in store
+        # without them gets a dict of the bot's own.
+        shared = getattr(getattr(self.engine, "store", None),
+                         "major_ran_notes", None)
+        if callable(shared):
+            return shared()
         notes = getattr(self, "_major_ran", None)
         if notes is None:
             notes = self._major_ran = {}
@@ -2756,6 +2763,16 @@ class TelegramBot:
                 tag=self._entry_host_tag({"host": host_name})),
                 reply_markup=self._major_keyboard(host_key(host_name, name)))
             return
+        def _say(text):
+            # A message to the chat goes nowhere when Telegram is off,
+            # and then this is the Web page's confirm of a headless
+            # install: every channel that is on hears it instead, as
+            # the page's own update does (`announce_urgent`).
+            if getattr(self, "enabled", True):
+                self.send_message(text)
+            else:
+                self.announce_urgent(text)
+
         try:
             # Confirmed and updated already, only the entry could not be
             # taken out of the file then: not a second time (measured:
@@ -2769,7 +2786,7 @@ class TelegramBot:
                 store.remove_pending_major(name, errors=errs)
                 if not errs:
                     ran.pop((host_name, name), None)
-                self.send_message(self.t("major_none_pending", name=name))
+                _say(self.t("major_none_pending", name=name))
                 return
             # Pinned or excluded since the prompt (Q16g): the same
             # question the batch asks right before its update, labels
@@ -2813,7 +2830,7 @@ class TelegramBot:
                     # file; the result line above has said the update.
                     self._major_ran_notes()[(host_name, name)] = pending
                     from update_engine import pending_unwritten
-                    self.send_message(pending_unwritten(
+                    _say(pending_unwritten(
                         self.t, self.config.major_pending_file, errs[0], 0))
                 else:
                     self._major_ran_notes().pop((host_name, name), None)
@@ -3121,12 +3138,13 @@ class TelegramBot:
                     # error are the same sentence.
                     _said = getattr(self, "_pending_full_said", None)
                     _key = (self.config.pending_file, _e.errno)
-                    if _said is None or _key not in _said:
-                        if _said is not None:
-                            _said.add(_key)
+                    from update_engine import unwritten_once
+                    if unwritten_once(_said, _key, bool(success_count)):
                         # "The updates ran" only when one did; with
                         # none it is the sentence that only says the
-                        # list stays as it was.
+                        # list stays as it was. A host that updated
+                        # something says its own even when an earlier
+                        # host that did not has said its weaker one.
                         self.announce(self._pending_unwritten(
                             _e, success_count))
         finally:
@@ -4675,25 +4693,30 @@ class TelegramBot:
         from container_store import split_host_key
         key = data.split(":", 1)[1]
         host_name, name = split_host_key(key)
-        self.answer_callback(callback["id"],
-                             self.t("major_skipping", name=name))
-        if msg_id and chat_id:
-            self.remove_buttons(chat_id, msg_id)
         # Same refusal as confirm_major: for a host that left
         # DOCKER_HOSTS (or `nas/…` on a single host) `_store_for`
         # hands back the local store, and the local namesake's
         # deferred major would go.
-        if not self.engine._manages_host(host_name):
-            self.send_message(self._unknown_host_text(host_name))
-            return
+        managed = self.engine._manages_host(host_name)
         errs = []
-        self._store_for(host_name).remove_pending_major(name, errors=errs)
+        if managed:
+            self._store_for(host_name).remove_pending_major(
+                name, errors=errs)
         if errs:
-            # Still in the file (the data directory full): "skipped"
-            # would say what did not happen. Nothing was updated here.
+            # Still in the file (the data directory full): the major is
+            # still deferred, so the toast does not say "skipped" and
+            # the prompt keeps its buttons: it can be answered again.
+            self.answer_callback(callback["id"], "")
             from update_engine import pending_unwritten
             self.send_message(pending_unwritten(
                 self.t, self.config.major_pending_file, errs[0], 0))
+            return
+        self.answer_callback(callback["id"],
+                             self.t("major_skipping", name=name))
+        if msg_id and chat_id:
+            self.remove_buttons(chat_id, msg_id)
+        if not managed:
+            self.send_message(self._unknown_host_text(host_name))
             return
         tag = self._entry_host_tag({"host": host_name})
         self.send_message(self.t("major_skipped", name=name, tag=tag))

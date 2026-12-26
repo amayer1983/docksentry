@@ -2635,6 +2635,33 @@ _row("the counter-direction: the same container ended with 0 by itself, "
      _r.done and _r.touched == [] and _r.pruned == ["local"], _r)
 
 
+# A container that was already stopped (or gone) when the cleanup was
+# queued is not in what it saw running. `begin` asks no daemon, so a touch
+# on it is not told from a container that is mid-recreate and so not in
+# `ps` either: it is watched from then on and holds the gate. Measured on
+# b5ace3e: the cleanup gives up after its ten minutes and names it; the
+# cost is a second /cleanup, not an image. Pinned as it is.
+def _already_stopped(d):
+    d.ctr["web"].update(status="exited", exit=0)
+
+
+def _removed_before(d):
+    d.ctr.pop("web")
+
+
+for _name, _arg in (("/stop web", "web"), ("/stop we* (a glob)", "we*")):
+    _r = _watch(_by_hand("stop", _arg), prepare=_already_stopped,
+                claim=False)
+    _row(f"{_name} on a container that was already stopped when the "
+         "cleanup was queued: it is watched from the touch on, holds the "
+         "gate and is named (the cleanup does not run)",
+         _held(_r, "web") and _r.sent == [("stop", "web")], _r)
+_r = _watch(_bare, prepare=_removed_before)
+_row("an update of a container that no longer exists, nothing sent to the "
+     "daemon: it is watched from the touch on and holds the gate",
+     _held(_r, "web") and _r.sent == [], _r)
+
+
 # ── the recovery at the start of the process ──────────────────────────────
 def _recover(eng, ck, d):
     with open(eng.config.inflight_file, "w", encoding="utf-8") as f:
@@ -2742,6 +2769,85 @@ _x23 = attempt(_raises)
 checks["a step that raises is over as well: nothing stays in flight"] = (
     _x23[0] is False and isinstance(_x23[1], RuntimeError)
     and attempt(lambda: sorted(_cq._in_flight())) == (True, []))
+
+
+# `begin` answers None when it failed, and `end(None)` ignores it, so a
+# name that is no name must not be counted under the key None.
+_bk = _reg1.get("local").backend
+for _bad in (None, "", 5):
+    attempt(lambda n=_bad: _cq.end(_cq.begin(_bk, n)))
+    _k = attempt(_cq.begin, _bk, _bad)
+    checks[f"a door called with the name {_bad!r} is not counted, and "
+           "begin answers None"] = (
+        _k == (True, None) and attempt(_cq._in_flight) == (True, []))
+with _cq.touching(_bk, None):
+    pass
+checks["…touching(backend, None) leaves nothing in flight"] = (
+    attempt(_cq._in_flight) == (True, []))
+_ex, _wx, _rgx, _cx, _kx = doors(("local", "nas"))
+with _cq.touching(_rgx.get("local").backend, None):
+    pass
+_gx = []
+quiet(_ex.claim_or_queue, "db")
+attempt(quiet, ask, _ex, _rgx, ["local", "nas"], _gx)
+snapped(_ex)
+_tx = attempt(waits, _ex)
+quiet(_ex.release_update, keys=["db"])
+_dx = settle(_ex, _gx)
+checks["…and a cleanup queued afterwards watches nothing of it and prunes "
+       "both hosts"] = (_dx and _tx == (True, []) and sorted(_wx.pruned)
+                        == ["local", "nas"])
+
+# Doors nest on one key (the cascade around a recreate, compose falling
+# back to standalone, two hands on the same /stop): the count has to go
+# down one step at a time.
+_k1 = _cq.begin(_bk, "web")
+_k2 = _cq.begin(_bk, "web")
+checks["two steps at one container are two in flight, under one key"] = (
+    _k1 == _k2 and _cq._IN_FLIGHT.get(_k1) == 2)
+_cq.end(_k1)
+checks["…one of them over: the container is still in flight"] = (
+    _cq._in_flight() == [_k1] and _cq._IN_FLIGHT.get(_k1) == 1)
+_cq.end(_k2)
+checks["…both over: nothing is"] = (
+    _cq._in_flight() == [] and _k1 not in _cq._IN_FLIGHT)
+
+
+# `_look` reads `touched` while `touch` adds under the engine's cleanup
+# lock: it takes its copy under that lock.
+class _Spy:
+    """A `touched` that notes whether the lock was held while it was read."""
+
+    def __init__(self, inner, lock):
+        self.inner, self.lock, self.locked = set(inner), lock, []
+
+    def __iter__(self):
+        self.locked.append(self.lock.locked())
+        return iter(set(self.inner))
+
+    def __contains__(self, k):
+        return k in self.inner
+
+    def add(self, k):
+        self.inner.add(k)
+
+    def update(self, it):
+        self.inner.update(it)
+
+
+_ey, _wy, _rgy, _cy, _ky = doors(("local",))
+_gy = []
+quiet(_ey.claim_or_queue, "db")
+attempt(quiet, ask, _ey, _rgy, ["local"], _gy)
+snapped(_ey)
+_spy = _Spy({"web"}, _cq._lock(_ey))
+_ey._queued_cleanup.touched = _spy
+quiet(_ey.release_update, keys=["db"])
+_dy = settle(_ey, _gy)
+checks["the gate copies `touched` under the cleanup lock, at every look"] = (
+    _dy and bool(_spy.locked) and all(_spy.locked))
+checks["…and a look sees what was added to it under that lock"] = (
+    _dy and _wy.pruned == ["local"])
 
 
 # ── the list: every place in app/ that sends a daemon such a step ─────────

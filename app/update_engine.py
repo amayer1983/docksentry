@@ -63,6 +63,31 @@ def pending_unwritten(t, pending_file, err, updated):
              error=getattr(err, "strerror", None) or clip(err))
 
 
+def unwritten_once(said, key, updated):
+    """Whether the sentence for a list that could not be written is to be
+    said now, in a pass or a drain that remembers what it said in the set
+    `said` (None: no memory, always).
+
+    Once per `key` and kind, not once: "the updates ran" is the stronger
+    sentence and must not be swallowed because a host that updated nothing
+    said its weaker one first. A host that updated says its sentence
+    unless it was said; one that updated nothing says its own only when
+    neither was. So the pass or drain says "the updates ran" whenever one
+    of its hosts or entries updated, whatever the order they come in."""
+    if said is None:
+        return True
+    ran, idle = (key, True), (key, False)
+    if updated:
+        if ran in said:
+            return False
+        said.add(ran)
+        return True
+    if ran in said or idle in said:
+        return False
+    said.add(idle)
+    return True
+
+
 def _write_or_error(pending_file, entries):
     """`pending.write`, answering the OSError of a write that failed
     (None when it was written) instead of raising it."""
@@ -2224,9 +2249,13 @@ class UpdateEngine:
         def unwritten(k, err, updated):
             # Once per drain run, to every channel, like the drain's
             # other sentences: the queue may come from any of them.
-            if getattr(session, "disk_said", False):
+            said = getattr(session, "disk_said", None)
+            if not isinstance(said, set):
+                said = session.disk_said = set()
+            if not unwritten_once(said, (self.config.pending_file,
+                                         getattr(err, "errno", None)),
+                                  updated):
                 return
-            session.disk_said = True
             seam.tell(pending_unwritten(
                 self._t, self.config.pending_file, err, updated))
 

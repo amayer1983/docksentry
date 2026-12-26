@@ -414,6 +414,8 @@ def _make_checker_class():
 
         def update_container(self, name, image, *a, **kw):
             self.events.append(f"update_container@{self.backend.name}:{name}")
+            if name in FAILING:
+                return False, "pull failed (stand-in)"
             return True, "updated (stand-in)"
 
         def has_selfupdate_available(self):
@@ -494,6 +496,9 @@ LOCAL = [None]
 #: here, for the named file and no other, and the failure is recorded
 #: in the step's events. Emptied with every row (`build_world`).
 FULL = set()
+#: Names whose update the stand-in checker refuses (the `fails` step);
+#: cleared with the world.
+FAILING = set()
 _real_mkstemp = tempfile.mkstemp
 
 
@@ -549,6 +554,7 @@ def build_world(setup, env=None):
     import container_backend
 
     FULL.clear()
+    FAILING.clear()
     data = tempfile.mkdtemp(dir=_TMP_ROOT)
     _scrub_env(data)
     os.environ.update(env or {})

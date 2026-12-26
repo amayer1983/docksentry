@@ -2482,8 +2482,12 @@ class UpdateChecker:
                     backup_failed = failed[0][1]
             except Exception as e:
                 self._debug(f"  Backup step failed: {e}")
-                backup_failed = (getattr(e, "strerror", None) or clip(e)
-                                 or type(e).__name__)
+                if isinstance(e, subprocess.TimeoutExpired):
+                    # Not `clip(e)`: that carries the whole argv.
+                    backup_failed = f"timeout {float(e.timeout):g} s"
+                else:
+                    backup_failed = (getattr(e, "strerror", None) or clip(e)
+                                     or type(e).__name__)
             try:
                 # Old tarballs go either way; that is not a copy failing.
                 self._prune_old_backups()
@@ -2540,18 +2544,28 @@ class UpdateChecker:
         Images that would be pulled-back-from-registry instead of needing
         local restore are skipped — they're considered "safe to delete".
         `failed`, a list, gets `(image_id, error)` for every image whose
-        save failed; a folder that cannot be made raises, as before.
+        save failed, and for every one that could not be looked at (its
+        `image inspect` failed or did not answer in JSON): an image that
+        was not looked at is not "nothing to copy". A folder that cannot
+        be made raises, as before, and so does a failed `ps -a` or
+        `image ls`: without them nothing says which images are unused.
         """
         os.makedirs(self.config.cleanup_backup_dir, exist_ok=True)
 
         # IDs of all images currently in use (running or stopped containers)
         ps_result = self.backend.run(
             ["ps", "-a", "--no-trunc", "--format", "{{.ImageID}}"], timeout=30)
+        if ps_result.returncode != 0:
+            raise RuntimeError(clip(ps_result.stderr)
+                               or f"docker ps -a exit {ps_result.returncode}")
         used_ids = {l.strip() for l in ps_result.stdout.strip().split("\n") if l.strip()}
 
         # All images, full inspect form (need RepoDigests + RepoTags)
         ls_result = self.backend.run(
             ["image", "ls", "-a", "--no-trunc", "--format", "{{.ID}}"], timeout=30)
+        if ls_result.returncode != 0:
+            raise RuntimeError(clip(ls_result.stderr)
+                               or f"docker image ls exit {ls_result.returncode}")
         all_ids = [l.strip() for l in ls_result.stdout.strip().split("\n") if l.strip()]
         # De-dup (image ls can list same ID multiple times for multiple tags)
         all_ids = list(dict.fromkeys(all_ids))
@@ -2566,10 +2580,16 @@ class UpdateChecker:
             inspect = self.backend.run(
                 ["image", "inspect", img_id], timeout=30)
             if inspect.returncode != 0:
+                if failed is not None:
+                    failed.append((img_id, clip(inspect.stderr)
+                                   or f"exit {inspect.returncode}"))
                 continue
             try:
                 meta = json.loads(inspect.stdout)[0]
-            except (json.JSONDecodeError, IndexError):
+            except (json.JSONDecodeError, IndexError, TypeError, KeyError):
+                if failed is not None:
+                    failed.append((img_id, "docker image inspect gave no "
+                                           "readable answer"))
                 continue
             repo_digests = meta.get("RepoDigests") or []
             repo_tags = [t for t in (meta.get("RepoTags") or []) if t and t != "<none>:<none>"]
