@@ -117,10 +117,12 @@ class ContainerMonitor:
             from container_backend import get_backend
             backend = get_backend(config)
         self.backend = backend
-        #: Empty for the local host, the host's name for a remote one. Only
-        #: ever used to LABEL a message — never to key state, which each
-        #: monitor keeps to itself. Local stays unlabelled so single-host
-        #: installs read exactly as they always did.
+        #: Empty for the local host, the host's name for a remote one.
+        #: It labels a message, and it is also the key `_host_updating`
+        #: hands the engine to ask whether an update holds THIS host:
+        #: change what it holds and the monitor asks about another host.
+        #: State is still kept per monitor, never keyed by it. Local stays
+        #: unlabelled so single-host installs read exactly as they always did.
         self.host_name = host_name
         # Live event stream. It never alerts — it only records the memory
         # picture at the *instant* of a death, which this poller then uses

@@ -338,10 +338,20 @@ def _per_host_checks(checks):
     eng._update_lock.release()
 
     # no engine behind the bot: the old global look
-    m = make_monitor(update_running=True)
+    # (a first tick is silent either way, so the row takes a baseline
+    # first and asks whether the pause dropped it)
+    m = make_monitor()
     m.host_name = "nas"
+    m.snapshot = lambda: {"a": c()}
+    m.tick()
+    m.bot.update_running = True
+    quiet_tick = m.tick()
     checks["per host: without an engine any running update pauses"] = (
-        m.tick() == [])
+        quiet_tick == [] and m._prev is None)
+    m.bot.update_running = False
+    m.tick()
+    checks["per host: …and without the update it has a baseline again"] = (
+        m._prev is not None)
 
 
 def last(seq, what="message"):
