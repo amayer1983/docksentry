@@ -225,6 +225,10 @@ LOCK_OPS = {
     # a real claim landing in that moment was refused.
     ("update_engine.py", "UpdateEngine.update_running"):
         ("READER", ["locked"]),
+    # A queued self-update waits for every host: the look a check or an
+    # /update takes says busy for all of them while it waits.
+    ("update_engine.py", "UpdateEngine.hosts_busy"):
+        ("READER", ["locked"]),
     # The sweep's rules are the engine's since Q9. Since Q13 the poll
     # loop, the scheduler's `_after_tick` and the drainer on its way out
     # all hand it `kick_drain`. Asks the door like the Web banner does.
@@ -456,6 +460,20 @@ LOCK_HELPER_CALLS = {
             "before it (C1)"),
     ("cleanup_queue.py", "kick", "blocked"):
         (1, "no gate starts while anything goes before it (C1)"),
+    # Whoever asks `hosts_busy` reads the lock through the engine; the
+    # six pre-gates left the `update_running` table for it (D11).
+    ("telegram_bot.py", "TelegramBot._cmd_check_dry_run", "hosts_busy"):
+        (1, "/check --dry-run over every host"),
+    ("telegram_bot.py", "TelegramBot._cmd_check_dry_run_arg", "hosts_busy"):
+        (1, "/dryrun, with or without @host"),
+    ("telegram_bot.py", "TelegramBot._cmd_check_arg", "hosts_busy"):
+        (1, "/check <name>, with or without @host"),
+    ("telegram_bot.py", "TelegramBot._cmd_update", "hosts_busy"):
+        (1, "/update <name>, with or without @host"),
+    ("telegram_bot.py", "TelegramBot._cmd_check", "hosts_busy"):
+        (1, "/check over every host"),
+    ("discord_bot.py", "DiscordBot._cmd_check", "hosts_busy"):
+        (1, "/check, for the host named or every host"),
 }
 
 
@@ -1416,6 +1434,9 @@ DRIVES = [
     (("update_engine.py", "UpdateEngine.update_running"),
      "busy question", None,
      lambda w: w.engine.update_running),
+    (("update_engine.py", "UpdateEngine.hosts_busy"),
+     "busy question for a list of hosts", None,
+     lambda w: w.engine.hosts_busy([w.local])),
     # One host held? (P1). Held whole, every host is.
     (("update_engine.py", "_host_busy"),
      "is local busy", None,
@@ -1826,6 +1847,9 @@ EXPECTED_BUSY = {
                   'automatically once the…']},
     (('update_engine.py', 'UpdateEngine.update_running'),
      'busy question'):
+        {'kind': 'SAYS_BUSY', 'lock_after': 'held', 'returned': True},
+    (('update_engine.py', 'UpdateEngine.hosts_busy'),
+     'busy question for a list of hosts'):
         {'kind': 'SAYS_BUSY', 'lock_after': 'held', 'returned': True},
     # Q10: the drain claims now, so held it is a claim that skips —
     # nothing said, nothing run, the entry still at the head. Same record
