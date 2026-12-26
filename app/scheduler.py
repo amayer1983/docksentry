@@ -17,10 +17,12 @@ _DEFERRED_CHECK_TTL = timedelta(hours=1)
 #: What `Scheduler._tick` did with its cron minute, and so what `_run`
 #: does next: go on with the round, skip the rest of it (maintenance), or
 #: leave the loop (a self-update was applied and this process is about to
-#: be replaced).
+#: be replaced). TICK_SKIPPED is a minute that found another pass
+#: running and did nothing; the round goes on as after a pass.
 TICK_RAN = "ran"
 TICK_MAINTENANCE = "maintenance"
 TICK_RESTARTING = "restarting"
+TICK_SKIPPED = "skipped"
 
 
 def _dow_matches_seven(pattern):
@@ -235,6 +237,53 @@ class _PutBack:
         self.batches.append((updates, checker, frozenset(asked)))
 
 
+class _OnePass:
+    """The guard for "a pass over the hosts is running", with the time
+    it began.
+
+    Two things start a pass: the cron minute, on the loop's thread, and
+    the check resumed after a self-update, on a thread of its own.
+    `_resumed_minute` keeps them apart for the minute the process
+    started in and no longer: measured before beta.4, a resumed pass
+    still inside a host's check when the next cron minute came had the
+    cron pass check the same host beside it. A pass takes this before it
+    walks and lets it go on every way out; nobody waits for it, and a
+    pass that does not get it does not run.
+
+    The time is handed in with the take, on whatever clock the caller
+    reads (`Scheduler._clock`, a monotonic one), and comes back with the
+    pass that runs."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._running = None
+
+    def take(self, what, now):
+        """`what` begins at `now` if no pass runs: None then, else
+        `(what, began)` of the pass that does. Never waits."""
+        with self._lock:
+            if self._running is not None:
+                return self._running
+            self._running = (what, now)
+            return None
+
+    def let_go(self):
+        """The pass that took it is over."""
+        with self._lock:
+            self._running = None
+
+    def running(self):
+        """`(what, began)` of the pass that runs, or None."""
+        with self._lock:
+            return self._running
+
+
+def _still_running(held, now):
+    """The log's words for the pass a refused one found running."""
+    what, began = held
+    return f"{what} is still running (began {int(now - began)} s ago)"
+
+
 class Scheduler:
     def __init__(self, config, checker, bot, hosts=None, engine=None):
         self.config = config
@@ -268,6 +317,11 @@ class Scheduler:
         # HEARTBEAT_URL is set (`heartbeat.py`).
         import heartbeat
         self._heartbeat = heartbeat.from_config(config)
+        # One pass over the hosts at a time (`_OnePass`): the cron pass
+        # and the resumed pass both take it. `_clock` is what the guard's
+        # times are read from; a test hands in its own.
+        self._clock = time.monotonic
+        self._pass = _OnePass()
 
     #: How long a stop waits for messages that are still on their way.
     STOP_GRACE = 5.0
@@ -589,6 +643,13 @@ class Scheduler:
         in Telegram because of timing offsets). Reported by the user
         from a real-world v1.17.0 deployment.
 
+        That covers the one minute. For every later one the pass takes
+        the scheduler's guard (`_OnePass`) once its wait is over, right
+        before its opening line: a cron minute that comes while it walks
+        is skipped, and if a cron pass is at work when the wait ends,
+        this pass is dropped. In maintenance mode it does not run
+        either. The marker is gone in each of these cases.
+
         Wrapped in a broad try/except — a malformed marker must never
         prevent the bot from starting up. Worst case the user waits for
         the next cron tick."""
@@ -625,6 +686,9 @@ class Scheduler:
             # Tiny delay so the bot listener / Web UI are fully up before
             # we send the "now checking your containers" message.
             time.sleep(3)
+            # Whether this pass holds the guard against a second pass
+            # (`_OnePass`); let go on every way out, below.
+            mine = False
             try:
                 # Then not while the helper still watches this version:
                 # with AUTO_SELFUPDATE this pass started inside its watch,
@@ -642,6 +706,28 @@ class Scheduler:
                     os.remove(path)
                 except OSError:
                     pass
+                # Nothing autonomous in maintenance mode, and that holds
+                # for this pass as for the cron minute's. Asked after the
+                # wait, so it is the answer of the moment the pass would
+                # start, and before the opening line: a pass that does
+                # not run says nothing. Before beta.4 nobody asked here,
+                # and the pass checked every host and handed their
+                # updates on (measured).
+                from maintenance import is_active as _in_maintenance
+                if _in_maintenance(self.config):
+                    print("Deferred check skipped — maintenance mode active")
+                    return
+                # One pass at a time. Taken only now: a cron minute that
+                # matched during the wait above ran as it always did. If
+                # that pass is still at it, it does this one's work — the
+                # same hosts, the same check — and this one is dropped.
+                now = self._clock()
+                held = self._pass.take("the deferred check", now)
+                if held is not None:
+                    print("Deferred check dropped — "
+                          + _still_running(held, now))
+                    return
+                mine = True
                 from version import VERSION
                 resumed_msg = self.bot.t("selfupdate_resumed_check", version=VERSION)
                 # Routine, so the seam's `announce`: quiet hours apply,
@@ -677,6 +763,9 @@ class Scheduler:
                         engine.let_drain_go()
             except Exception as e:
                 print(f"Deferred check error: {e}")
+            finally:
+                if mine:
+                    self._pass.let_go()
 
         threading.Thread(target=_run_deferred, daemon=True).start()
 
@@ -867,10 +956,14 @@ class Scheduler:
         """The scheduled pass of one cron minute (`minute` as `_run` keeps
         it, "YYYY-MM-DD HH:MM"): the self-update first, then every host's
         check and auto-updates, then the cleanup after them. Returns
-        TICK_RAN, TICK_MAINTENANCE or TICK_RESTARTING for `_run`, which
-        keeps the loop's own state (the minute already done, the disk and
-        monitor clocks, the monitors) and decides what the round does
-        next.
+        TICK_RAN, TICK_MAINTENANCE, TICK_RESTARTING or TICK_SKIPPED for
+        `_run`, which keeps the loop's own state (the minute already
+        done, the disk and monitor clocks, the monitors) and decides
+        what the round does next.
+
+        TICK_SKIPPED: another pass was running (`_OnePass`), and this
+        minute did nothing. `_run` has the minute down as done, so it is
+        logged once and not tried again.
         """
         # Maintenance-mode short-circuit: skip the entire tick.
         # Disk-warning, weekly-report etc. all get skipped too —
@@ -879,56 +972,72 @@ class Scheduler:
         if _maint_active(self.config):
             print(f"Scheduled check at {minute} skipped — maintenance mode active")
             return TICK_MAINTENANCE
-        print(f"Scheduled check triggered at {minute}")
-        # From here to `_after_tick` the pass claims and releases
-        # the lock several times, and a queued update must not
-        # take it in between (see `_hold_queue`).
-        self._hold_queue()
-
-        # Auto self-update FIRST. If a new image is available we
-        # restart this process before running the container-update
-        # check — that way the check itself runs on the new code
-        # and the user gets one linear notification story rather
-        # than "5 updates found" → bot dies mid-conversation →
-        # silent restart. The deferred-check marker (handled in
-        # _resume_deferred_check on next boot) carries the intent
-        # across the restart.
-        if self.config.auto_selfupdate:
-            try:
-                applied = self.bot.check_selfupdate_auto(defer_check=True)
-                if applied:
-                    # Helper container is about to stop us.
-                    # check_selfupdate_auto already wrote the
-                    # deferred-check marker, so the freshly-booted
-                    # process will run check_all() in our place.
-                    print("Self-update applied, exiting tick — check will resume after restart")
-                    return TICK_RESTARTING
-            except Exception as e:
-                print(f"Auto selfupdate error: {e}")
-
-        # One status message in Telegram over every host
-        # (UX6); closed below, after the last host.
-        # The status is closed whatever leaves the walk, the way the
-        # resumed pass closes it (`_resume_deferred_check`).
-        auto_pass = self._auto_pass_begin()
+        # One pass at a time (`_OnePass`). The check resumed after a
+        # self-update can still be walking the hosts when this minute
+        # comes; then this minute is skipped, whole: no hold on the
+        # queue, no self-update check, nothing kept for later. The pass
+        # that runs is doing the same work.
+        now = self._clock()
+        held = self._pass.take(f"the scheduled check of {minute}", now)
+        if held is not None:
+            print(f"Scheduled check at {minute} skipped — "
+                  + _still_running(held, now))
+            return TICK_SKIPPED
         try:
-            auto_updated = self._walk_hosts(self._check_host,
-                                            what="Scheduled check",
-                                            scheduled=True)
-        finally:
-            self._auto_pass_end(auto_pass)
+            print(f"Scheduled check triggered at {minute}")
+            # From here to `_after_tick` the pass claims and releases
+            # the lock several times, and a queued update must not
+            # take it in between (see `_hold_queue`).
+            self._hold_queue()
 
-        # Auto cleanup after successful auto-updates. The grace-hours
-        # filter (default 24h) in cleanup_images() prevents removing
-        # images we just pulled — the rollback safety-net stays
-        # intact. With cleanup_backup_local_only enabled, locally-
-        # built images are saved as tarballs first.
-        if self.config.auto_cleanup and auto_updated > 0:
+            # Auto self-update FIRST. If a new image is available we
+            # restart this process before running the container-update
+            # check — that way the check itself runs on the new code
+            # and the user gets one linear notification story rather
+            # than "5 updates found" → bot dies mid-conversation →
+            # silent restart. The deferred-check marker (handled in
+            # _resume_deferred_check on next boot) carries the intent
+            # across the restart.
+            if self.config.auto_selfupdate:
+                try:
+                    applied = self.bot.check_selfupdate_auto(defer_check=True)
+                    if applied:
+                        # Helper container is about to stop us.
+                        # check_selfupdate_auto already wrote the
+                        # deferred-check marker, so the freshly-booted
+                        # process will run check_all() in our place.
+                        print("Self-update applied, exiting tick — check will resume after restart")
+                        return TICK_RESTARTING
+                except Exception as e:
+                    print(f"Auto selfupdate error: {e}")
+
+            # One status message in Telegram over every host
+            # (UX6); closed below, after the last host.
+            # The status is closed whatever leaves the walk, the way the
+            # resumed pass closes it (`_resume_deferred_check`).
+            auto_pass = self._auto_pass_begin()
             try:
-                self._auto_cleanup()
-            except Exception as e:
-                print(f"Auto cleanup error: {e}")
-        return TICK_RAN
+                auto_updated = self._walk_hosts(self._check_host,
+                                                what="Scheduled check",
+                                                scheduled=True)
+            finally:
+                self._auto_pass_end(auto_pass)
+
+            # Auto cleanup after successful auto-updates. The grace-hours
+            # filter (default 24h) in cleanup_images() prevents removing
+            # images we just pulled — the rollback safety-net stays
+            # intact. With cleanup_backup_local_only enabled, locally-
+            # built images are saved as tarballs first.
+            if self.config.auto_cleanup and auto_updated > 0:
+                try:
+                    self._auto_cleanup()
+                except Exception as e:
+                    print(f"Auto cleanup error: {e}")
+            return TICK_RAN
+        finally:
+            # Every way out: the pass ran, a self-update was applied,
+            # or something raised.
+            self._pass.let_go()
 
     def _auto_pass_begin(self):
         """Start one Telegram status message for a pass over several

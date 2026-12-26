@@ -1087,7 +1087,11 @@ def _deferred(log):
         json.dump({"trigger_time": __import__("datetime").datetime.now()
                    .isoformat()}, f)
     fake = types.SimpleNamespace(
-        config=_cfg(deferred_check_file=marker),
+        # The pass asks for maintenance mode (off here) and takes the
+        # scheduler's guard against a second pass.
+        config=_cfg(deferred_check_file=marker,
+                    maintenance_file=os.path.join(WDIR, "maintenance.json")),
+        _pass=_scheduler._OnePass(), _clock=lambda: 0.0,
         bot=types.SimpleNamespace(
             t=lambda k, **kw: k,
             broadcast=types.SimpleNamespace(
