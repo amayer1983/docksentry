@@ -6,7 +6,7 @@
 # not pinned to versions; Alpine drops old ones from its mirrors, and a
 # pinned version that is gone breaks the build. They come from the
 # Alpine branch the digest fixes.
-FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+FROM python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
 
 # Injected at build time from the release tag (see docker-publish.yml);
 # defaults to "dev" for local builds. Drives the OCI version label so
