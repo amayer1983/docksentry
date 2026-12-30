@@ -255,9 +255,9 @@ UPDATE = {"name": "Dozzle", "image": "amir20/dozzle:latest",
 
 sent = []
 web = DiscordNotifier(notifier_cfg())
-web.post = lambda payload: sent.append(("web", payload))
+web.post = lambda payload, **_k: sent.append(("web", payload))
 botch = DiscordBotNotifier(notifier_cfg())
-botch.post = lambda payload: sent.append(("bot", payload))
+botch.post = lambda payload, **_k: sent.append(("bot", payload))
 
 for chan in (web, botch):
     chan.send_update_result(UPDATE["name"], UPDATE["image"], True,
@@ -310,12 +310,12 @@ from notifier import Notifier  # noqa: E402
 
 posts = []
 n = Notifier(notifier_cfg())
-n._by_name["discordbot"].post = lambda p: posts.append(p)
+n._by_name["discordbot"].post = lambda p, **_k: posts.append(p)
 n.send_weekly_report({"successes": 1}, "text", {"title": "weekly"})
 checks["the weekly report's embed reaches the bot channel"] = (
     len(posts) == 1 and "embeds" in posts[0])
 off = Notifier(notifier_cfg(channel_discordbot_enabled=False))
-off._by_name["discordbot"].post = lambda p: posts.append(p)
+off._by_name["discordbot"].post = lambda p, **_k: posts.append(p)
 off.send_weekly_report({"successes": 1}, "text", {"title": "weekly"})
 checks["…and respects the channel's switch"] = len(posts) == 1
 

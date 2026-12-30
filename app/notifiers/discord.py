@@ -91,6 +91,46 @@ class DiscordNotifier(BaseNotifier):
                 break
         return reached[0]
 
+    def _post_held(self, payloads, what):
+        """Post `payloads` in order; what the network kept back is held.
+
+        For the embeds, which used to be posted without a word to the
+        retry queue: "updates available", a result and the weekly report
+        were gone when the network was down at that moment, while a text
+        on the same channel was held.
+
+        The closure keeps what has not arrived yet, so a resend starts
+        there: of two parts, the one that did arrive is not posted a
+        second time. A refusal is an answer and is not held; the parts
+        behind it are still posted, as before.
+
+        The delay line goes into `content`, which Discord shows as plain
+        text above the embed. The embed stays what a fresh one is.
+        """
+        rest = list(payloads)
+
+        def send(delay_line=""):
+            for payload in list(rest):
+                if delay_line:
+                    payload = {**payload, "content": delay_line}
+                reached = [True]
+                self.post(payload,
+                          on_network_failure=lambda: reached.__setitem__(
+                              0, False))
+                if not reached[0]:
+                    return False
+                rest.pop(0)
+                # Once per resend: the parts behind it follow at once.
+                delay_line = ""
+            return True
+
+        if not send():
+            print(f"{self.name} send failed — holding the message "
+                  f"({what}) for redelivery")
+            notify_retry.remember(self.name, what, send,
+                                  still_wanted=lambda: self.enabled,
+                                  payload=True)
+
     def _footer_text(self):
         """Discord-embed footer text. Includes BOT_LABEL when set so
         multiple Docksentry instances posting into the same Discord
@@ -134,6 +174,7 @@ class DiscordNotifier(BaseNotifier):
         # (dc#255, dc#185). Split into messages of 25; the title carries
         # the part number so nobody has to wonder whether they saw it all.
         chunks = [fields[i:i + 25] for i in range(0, len(fields), 25)] or [[]]
+        payloads = []
         for idx, chunk in enumerate(chunks, 1):
             part = f" ({idx}/{len(chunks)})" if len(chunks) > 1 else ""
             # The embed's shape is Discord's own; its WORDS are the
@@ -148,7 +189,8 @@ class DiscordNotifier(BaseNotifier):
                 "fields": chunk,
                 "footer": {"text": self._footer_text()},
             }
-            self.post({"embeds": [embed]})
+            payloads.append({"embeds": [embed]})
+        self._post_held(payloads, "updates available")
 
     def send_update_result(self, name, image, success, detail="", source_url=""):
         """Send update result as Discord embed."""
@@ -178,7 +220,7 @@ class DiscordNotifier(BaseNotifier):
                 "color": 0xf85149,  # Red
                 "footer": {"text": self._footer_text()},
             }
-        self.post({"embeds": [embed]})
+        self._post_held([{"embeds": [embed]}], "update result")
 
     def send_weekly_report(self, stats, text, embed=None):
         """The report as its embed, which is what it has always been here.
@@ -187,7 +229,7 @@ class DiscordNotifier(BaseNotifier):
         so the two Discord paths cannot drift apart on this either.
         """
         if embed:
-            self.post({"embeds": [embed]})
+            self._post_held([{"embeds": [embed]}], "weekly report")
         else:                                             # pragma: no cover
             self.send_message(text)
 

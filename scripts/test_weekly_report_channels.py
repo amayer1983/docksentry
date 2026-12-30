@@ -114,9 +114,9 @@ checks["nothing configured means nobody is sent to"] = recipients(
 # ── each channel keeps the shape it already used ─────────────────────
 n = Notifier(cfg())
 shapes = []
-n._by_name["discord"].post = lambda p: shapes.append(("discord", tuple(p)))
-n._by_name["discordbot"].post = lambda p: shapes.append(("discordbot", tuple(p)))
-n._by_name["webhook"].send_raw = lambda e, d: shapes.append(("webhook", e))
+n._by_name["discord"].post = lambda p, **_k: shapes.append(("discord", tuple(p)))
+n._by_name["discordbot"].post = lambda p, **_k: shapes.append(("discordbot", tuple(p)))
+n._by_name["webhook"].send_raw = lambda e, d, **_k: shapes.append(("webhook", e))
 n._by_name["smtp"].send_message = lambda t: shapes.append(("smtp", t))
 n._by_name["ntfy"].send_message = lambda t: shapes.append(("ntfy", t))
 n._by_name["gotify"].send_message = lambda t: shapes.append(("gotify", t))

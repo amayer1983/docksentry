@@ -85,7 +85,7 @@ def main():
     n._bot_label = lambda: ""
     n._footer_text = lambda: "x"
     n.version_str = lambda u: ""
-    n.post = lambda p: posts.append(p)
+    n.post = lambda p, **_k: posts.append(p)
     for count, want_msgs in ((3, 1), (25, 1), (26, 2), (60, 3)):
         posts.clear()
         DiscordNotifier.send_updates_available(

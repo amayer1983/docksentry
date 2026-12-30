@@ -91,6 +91,14 @@ def _ago(seconds):
     return f"{seconds // 3600}h"
 
 
+def _called(held):
+    """What the log calls a held entry: the channel, and for a payload
+    which message it is. A text entry reads as it always did."""
+    if held.get("payload"):
+        return f"{held['channel']} '{held['text']}'"
+    return held["channel"]
+
+
 class RetryQueue:
     """Messages that failed on the network, waiting for it to come back.
 
@@ -149,8 +157,18 @@ class RetryQueue:
             return before - len(self._items)
 
     # ── the two things it does ───────────────────────────────────────
-    def remember(self, channel, text, send, still_wanted=None):
+    def remember(self, channel, text, send, still_wanted=None,
+                 payload=False):
         """Hold `text` for `channel`; `send(text)` will be tried again later.
+
+        `payload=True` is for a message that is not a text: an embed, a
+        raw event. `send` then already knows what it sends, and is
+        called with the delay line alone, so the channel puts it where
+        its payload has room for it. `text` is then only what the log
+        calls the message ("updates available"), and it still has to
+        say something: empty means nothing to hold. Nothing else about
+        the entry differs: same age, same cap, same order, same
+        `still_wanted`, same `STOP`.
 
         `still_wanted()` is asked again at delivery time. The stored `send`
         is the raw transport — it has to be, or a resend would re-enter the
@@ -180,13 +198,14 @@ class RetryQueue:
                 "text": text,
                 "send": send,
                 "wanted": still_wanted,
+                "payload": bool(payload),
                 "at": self._clock(),
                 "wall": self._wall(),
             })
             while len(self._items) > self.max_items:
                 gone = self._items.pop(0)
                 print(f"Notify retry: queue full at {self.max_items}, dropped "
-                      f"the oldest held {gone['channel']} message")
+                      f"the oldest held {_called(gone)} message")
         return True
 
     def flush(self):
@@ -213,7 +232,7 @@ class RetryQueue:
             if age > self.max_age:
                 dropped += 1
                 print(f"Notify retry: dropped a {_ago(age)} old "
-                      f"{held['channel']} message — too late to still be true")
+                      f"{_called(held)} message — too late to still be true")
                 continue
             if held["channel"] in blocked:
                 keep.append(held)
@@ -224,7 +243,7 @@ class RetryQueue:
                     if not wanted():
                         dropped += 1
                         print(f"Notify retry: dropped a held "
-                              f"{held['channel']} message — the channel was "
+                              f"{_called(held)} message — the channel was "
                               f"switched off while it waited")
                         # Asked as `enabled`, not `active`: a channel
                         # whose credential is empty for a moment because
@@ -238,13 +257,20 @@ class RetryQueue:
                 # The raw result, not `bool()` of it: `STOP` is falsy,
                 # so collapsing it here would lose the one thing it
                 # says and the entry would be retried anyway.
-                result = held["send"](self._prefix(held, now) + held["text"])
+                if held.get("payload"):
+                    # The line alone, without the blank line a text
+                    # needs after it: where it goes is the channel's
+                    # business.
+                    result = held["send"](self._prefix(held, now).strip())
+                else:
+                    result = held["send"](
+                        self._prefix(held, now) + held["text"])
             except Exception as e:                        # pragma: no cover
                 print(f"Notify retry: {held['channel']} resend error: {e}")
                 result = False
             if result:
                 sent += 1
-                print(f"Notify retry: delivered a held {held['channel']} "
+                print(f"Notify retry: delivered a held {_called(held)} "
                       f"message, {_ago(age)} late")
             elif result is STOP:
                 dropped += 1
@@ -255,7 +281,7 @@ class RetryQueue:
                 # no sends him looking for a mail that does not exist.
                 # The channel printed which it was on the way here.
                 print(f"Notify retry: giving up on a held "
-                      f"{held['channel']} message — the channel says "
+                      f"{_called(held)} message — the channel says "
                       f"another attempt would not help")
                 # Blocked for the rest of the pass like any other
                 # failure: a connection that takes a message and then
@@ -281,7 +307,7 @@ class RetryQueue:
                 gone = self._items.pop(0)
                 dropped += 1
                 print(f"Notify retry: queue full at {self.max_items}, "
-                      f"dropped the oldest held {gone['channel']} message")
+                      f"dropped the oldest held {_called(gone)} message")
         return (sent, dropped)
 
     # ── how a late message says it is late ───────────────────────────
@@ -307,9 +333,10 @@ class RetryQueue:
 queue = RetryQueue()
 
 
-def remember(channel, text, send, still_wanted=None):
+def remember(channel, text, send, still_wanted=None, payload=False):
     """Hold a message on the shared queue."""
-    return queue.remember(channel, text, send, still_wanted)
+    return queue.remember(channel, text, send, still_wanted,
+                          payload=payload)
 
 
 def flush():
