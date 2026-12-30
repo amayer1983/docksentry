@@ -486,7 +486,7 @@ class SmtpNotifier(BaseNotifier):
             lang=notify_text.lang_of(self))
         self.send_raw(subject, body)
 
-    def _send_text(self, text, msgid=None):
+    def _send_text(self, text, msgid=None, subject="Docksentry"):
         """One plain mail: `True`, `False`, or `notify_retry.STOP`.
 
         This is what the retry queue calls, and the only place that can
@@ -510,8 +510,10 @@ class SmtpNotifier(BaseNotifier):
 
         `msgid` is the identity of the NOTIFICATION, not of the attempt:
         the queue hands back the one the first try used, so the retry is
-        the same mail rather than a second one."""
-        ok, why, _m = self._attempt("Docksentry", text.replace("*", ""),
+        the same mail rather than a second one. `subject` is the first
+        try's too: the text handed in here starts with the delay line, and
+        a subject built from that would say only that the mail is late."""
+        ok, why, _m = self._attempt(subject, text.replace("*", ""),
                                     msgid=msgid)
         if ok:
             return True
@@ -530,8 +532,8 @@ class SmtpNotifier(BaseNotifier):
         answers `STOP` for that, so the cap sits where the knowledge is
         rather than being a counter set here in advance.
         """
-        ok, why, msgid = self._attempt(_subject_for(text),
-                                       text.replace("*", ""))
+        subject = _subject_for(text)
+        ok, why, msgid = self._attempt(subject, text.replace("*", ""))
         if ok or why == PERMANENT:
             # A refusal is not held: the queue would ask the same server
             # the same question every thirty seconds for a quarter of an
@@ -539,5 +541,6 @@ class SmtpNotifier(BaseNotifier):
             return
         notify_retry.remember(
             self.name, text,
-            lambda t, _m=msgid: self._send_text(t, msgid=_m),
+            lambda t, _m=msgid, _s=subject: self._send_text(
+                t, msgid=_m, subject=_s),
             still_wanted=lambda: self.enabled)

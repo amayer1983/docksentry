@@ -24,6 +24,7 @@ Telegram's transport records instead of sending):
     stays beside it.
 """
 
+import json
 import os
 import sys
 import tempfile
@@ -244,6 +245,74 @@ try:
         err is None and not any(t_ in bot._update_snapshots
                                 for t_ in toks[:5])
         and all(t_ in bot._update_snapshots for t_ in toks[5:]))
+
+    # ── a card that could not be sent, delivered later ────────────────
+    # The real send path and the real retry queue; only Telegram's API is
+    # replaced, and the queue's clock handed in.
+    import io as _io
+    import contextlib as _ctx
+    import notify_retry as _nr
+
+    bot, checker = m.build("multi")[:2]
+    log = []
+    del bot.send_message
+    wire = {"up": False}
+    posted = []
+
+    def api_call(method, data=None, *a, **k):
+        if method != "sendMessage":
+            return {"ok": True, "result": {}}
+        if not wire["up"]:
+            return None
+        posted.append(dict(data))
+        return {"ok": True, "result": {"message_id": 7}}
+    bot.api_call = api_call
+    bot.answer_callback = lambda cid, text: log.append(("toast", text))
+    bot.remove_buttons = lambda c, i: log.append(("remove", i))
+    ran = []
+    bot.run_updates = lambda *a, **k: ran.append(k.get("updates"))
+    orig_queue = _nr.queue
+    clock = [0.0]
+    _nr.queue = _nr.RetryQueue(clock=lambda: clock[0], wall=lambda: 0.0)
+    try:
+        with _ctx.redirect_stdout(_io.StringIO()):
+            bot.notify_updates([_u("web", "local", "182 MB")])
+            wire["up"] = True
+            clock[0] = 120.0
+            _nr.flush()
+        card = posted[-1] if posted else {}
+        markup = json.loads(card.get("reply_markup") or "{}")
+        datas = [b.get("callback_data") or "" for r in _rows(markup) for b in r]
+        checks["an update card delivered late still has its buttons"] = (
+            "update_one:web" in datas
+            and any(d.startswith("update_all:") for d in datas))
+        # Twenty newer cards push its snapshot out of the store.
+        with _ctx.redirect_stdout(_io.StringIO()):
+            for i in range(20):
+                bot.notify_updates([_u(f"c{i}", "local", "1 MB")])
+        for kind in ("update_all", "update_skip"):
+            data = next((d for d in datas if d.startswith(kind + ":")), "")
+            del posted[:], log[:], ran[:]
+            with _ctx.redirect_stdout(_io.StringIO()):
+                bot._handle_callback(
+                    {"id": "cb", "data": data, "from": {"id": int(m.USER)},
+                     "message": {"message_id": 7,
+                                 "chat": {"id": int(m.CHAT)},
+                                 "reply_markup": markup}}, checker)
+            said = [p.get("text") for p in posted]
+            if kind == "update_all":
+                checks["…and with its snapshot gone, Update all on it "
+                       "answers 'expired' and updates nothing"] = (
+                    ("toast", bot.t("update_snapshot_stale")) in log
+                    and said == [bot.t("update_snapshot_stale_msg")]
+                    and ran == [])
+            else:
+                checks["…and Manual on it answers as under any expired "
+                       "card, and updates nothing"] = (
+                    ("toast", bot.t("ok_manual_cb")) in log
+                    and said == [bot.t("manual_message")] and ran == [])
+    finally:
+        _nr.queue = orig_queue
 finally:
     shutil.rmtree(m._TMP_ROOT, ignore_errors=True)
 

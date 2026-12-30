@@ -78,14 +78,16 @@ class _Wire:
 
     def __init__(self):
         self.mode, self.html = "ok", False
-        self.calls, self.texts = [], []
+        self.calls, self.texts, self.sent = [], [], []
 
     def __call__(self, req, timeout=None):
         import json as _j
         import urllib.parse as _p
         self.calls.append(self.mode)
         if req.data:
-            self.texts.extend(_p.parse_qs(req.data.decode()).get("text", []))
+            form = _p.parse_qs(req.data.decode())
+            self.texts.extend(form.get("text", []))
+            self.sent.append({k: v[0] for k, v in form.items()})
         if self.mode == "ok":
             return _Resp(_j.dumps({"ok": True, "result": {}}).encode())
         if self.mode == "net":
@@ -421,6 +423,42 @@ try:
         landed.startswith("⏳ Delayed 2m"))
     checks["…without blaming the network for a 502"] = (
         "no network" not in landed and "the alert" in landed)
+    # ── 10. what is sent again keeps its buttons and its silence ────────
+    import json as _json
+    keyboard = {"inline_keyboard": [[
+        {"text": "go", "callback_data": "update_all:x1"}]]}
+
+    def resent(text, **kw):
+        """Send while nothing answers, then flush once it does. Returns
+        the sendMessage forms of the redelivery."""
+        notify_retry.queue.clear()
+        clock[0] = 0.0
+        wire.mode = "net"
+        with contextlib.redirect_stdout(io.StringIO()):
+            TelegramBot.send_message(_bot(), text, **kw)
+        wire.mode = "ok"
+        wire.sent.clear()
+        clock[0] = 60.0
+        with contextlib.redirect_stdout(io.StringIO()):
+            notify_retry.flush()
+        return list(wire.sent)
+
+    out = resent("the card", reply_markup=keyboard, silent=True)
+    checks["a resent message still has its keyboard"] = (
+        len(out) == 1
+        and _json.loads(out[0].get("reply_markup") or "null") == keyboard)
+    checks["…and is still sent without a sound"] = (
+        len(out) == 1 and out[0].get("disable_notification") == "true")
+    out = resent("the alert")
+    checks["a plain alert is resent without a keyboard"] = (
+        len(out) == 1 and "reply_markup" not in out[0])
+    checks["…and with a sound, as it was first sent"] = (
+        len(out) == 1 and "disable_notification" not in out[0])
+    out = resent("a" * 3000 + "\n" + "b" * 3000, reply_markup=keyboard)
+    checks["a card in two parts: only the last one gets the keyboard back"] = (
+        len(out) == 2 and "reply_markup" not in out[0]
+        and _json.loads(out[1].get("reply_markup") or "null") == keyboard)
+    notify_retry.queue.clear()
     # The long poll, counter-direction: a reset IS no answer.
     b = _bot()
     b._poll_drop_since = time.time() - 4 * 60

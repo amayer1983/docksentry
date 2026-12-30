@@ -1033,8 +1033,8 @@ GUARDED = [
 
     ("the mail subject says which container and what happened",
      "app/notifiers/smtp.py",
-     "        ok, why, msgid = self._attempt(_subject_for(text),",
-     '        ok, why, msgid = self._attempt("Docksentry",',
+     "        subject = _subject_for(text)\n",
+     '        subject = "Docksentry"\n',
      "test_smtp.py"),
 
     ("a mail the server took is not delivered a third time",
@@ -1336,6 +1336,42 @@ GUARDED = [
      "            return notify_retry.STOP",
      "            return False",
      "test_telegram_transient.py"),
+
+    ('a message sent again has the buttons it was first sent with',
+     'app/telegram_bot.py',
+     '                               data.get("reply_markup") and reply_markup))\n',
+     '                               None))\n',
+     'test_update_buttons.py'),
+
+    ('…on the part that had them, not on every part',
+     'app/telegram_bot.py',
+     'data.get("reply_markup") and reply_markup))\n',
+     'reply_markup))\n',
+     'test_telegram_transient.py'),
+
+    ('…handed on by the redelivery itself',
+     'app/telegram_bot.py',
+     'self.send_message(text, reply_markup=reply_markup, silent=silent,\n',
+     'self.send_message(text, silent=silent,\n',
+     'test_telegram_transient.py'),
+
+    ('…and is sent without a sound if the first try was',
+     'app/telegram_bot.py',
+     't, reply_markup=_k, silent=_s))\n',
+     't, reply_markup=_k))\n',
+     'test_telegram_transient.py'),
+
+    ("a mail sent again keeps the first attempt's subject",
+     'app/notifiers/smtp.py',
+     't, msgid=_m, subject=_s),\n',
+     't, msgid=_m),\n',
+     'test_smtp_resilience.py'),
+
+    ('…formed from the message, not from the delayed text',
+     'app/notifiers/smtp.py',
+     'self._attempt(subject, text.replace("*", ""),\n                                    msgid=msgid)',
+     'self._attempt(_subject_for(text), text.replace("*", ""),\n                                    msgid=msgid)',
+     'test_smtp_resilience.py'),
 
     ("a gateway's HTML error page is classified by its status",
      "app/telegram_bot.py",

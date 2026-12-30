@@ -417,6 +417,37 @@ try:
     checks["a held mail is re-sent without registering itself again"] = (
         _spied == [])
 
+    # 7b — a mail that is delivered late has the subject of the first
+    # attempt, not the bare constant and not the delay line (#63).
+    import email as _email
+    import email.header as _header
+
+    def _subject(raw):
+        return str(_header.make_header(_header.decode_header(
+            _email.message_from_string(raw)["Subject"])))
+
+    _text = "💥 *gitlab* exited with code 137."
+    _c = {"t": 0.0}
+    _q = notify_retry.RetryQueue(clock=lambda: _c["t"], wall=lambda: 0.0)
+    notify_retry.queue = _q
+    _ACCEPTED.clear()
+    _Transport.where = None
+    _notifier().send_message(_text)
+    _first = _subject(_ACCEPTED[-1]) if _ACCEPTED else ""
+    _ACCEPTED.clear()
+    _Transport.where = "connect"
+    _notifier().send_message(_text)
+    _Transport.where = None
+    _c["t"] = 120.0
+    _q.flush()
+    _late = _ACCEPTED[-1] if _ACCEPTED else ""
+    checks["a resent mail has the subject of the first attempt"] = bool(
+        _late and "gitlab" in _first and _subject(_late) == _first)
+    checks["…with no delay line in the subject"] = bool(
+        _late and "Delayed" not in _subject(_late)
+        and "Delayed" in _email.message_from_string(_late).get_payload(
+            decode=True).decode("utf-8", "replace"))
+
     # 8 — `quit()` talks to the server too, so on a broken connection it
     # raises as well, and an exception from a `finally` REPLACES the one
     # that got us here. We would then classify the wrong failure.

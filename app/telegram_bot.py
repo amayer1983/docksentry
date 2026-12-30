@@ -1726,7 +1726,8 @@ class TelegramBot:
                 result = self.api_call("sendMessage", data, timeout=timeout,
                                        once=_held or once, answer=answer)
             if result is None:
-                unsent.append((part, answer.get("code")))
+                unsent.append((part, answer.get("code"),
+                               data.get("reply_markup") and reply_markup))
             elif not result.get("ok"):
                 rejected.append(result.get("description") or result)
 
@@ -1740,7 +1741,7 @@ class TelegramBot:
         # going for fifteen minutes. Measured before this: 93 sendMessage
         # attempts for one alert under 15 minutes of 504.
         taken = (_held or _notice) and any(code == 504
-                                           for _p, code in unsent)
+                                           for _p, code, _k in unsent)
         self._last_send_problem = ("taken" if taken
                                    else "network" if unsent
                                    else "rejected" if rejected else "")
@@ -1776,7 +1777,7 @@ class TelegramBot:
                   f"{getattr(self, '_migrated_chat_id', '')} (Settings › "
                   f"Telegram, or your compose file)")
         if unsent and not _held and not once:
-            for part, code in unsent:
+            for part, code, keyboard in unsent:
                 if code == 504:
                     print("Telegram send failed: Telegram answered 504 "
                           "(gateway timeout), so it may have arrived anyway "
@@ -1788,12 +1789,17 @@ class TelegramBot:
                 else:
                     print("Telegram send failed: no answer from Telegram — "
                           "holding the message for redelivery")
-                notify_retry.remember("telegram", part, self._redeliver)
+                # The buttons and the silence travel with the part that
+                # had them, or the late copy is a card nobody can act on.
+                notify_retry.remember(
+                    "telegram", part,
+                    lambda t, _k=keyboard, _s=silent: self._redeliver(
+                        t, reply_markup=_k, silent=_s))
         if rejected or unsent:
             return False
         return result
 
-    def _redeliver(self, text):
+    def _redeliver(self, text, reply_markup=None, silent=False):
         """Send a message the queue held: no answer, or a temporary status.
 
         True means stop holding it — it landed, or Telegram refused it and
@@ -1806,7 +1812,8 @@ class TelegramBot:
         while nothing answers, and the first attempt that may have been
         taken is the last.
         """
-        self.send_message(text, _held=True)
+        self.send_message(text, reply_markup=reply_markup, silent=silent,
+                          _held=True)
         problem = getattr(self, "_last_send_problem", "")
         if problem == "taken":
             return notify_retry.STOP
