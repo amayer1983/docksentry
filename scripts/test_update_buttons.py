@@ -287,9 +287,14 @@ try:
             "update_one:web" in datas
             and any(d.startswith("update_all:") for d in datas))
         # Twenty newer cards push its snapshot out of the store.
-        with _ctx.redirect_stdout(_io.StringIO()):
-            for i in range(20):
-                bot.notify_updates([_u(f"c{i}", "local", "1 MB")])
+        crash = None
+        try:
+            with _ctx.redirect_stdout(_io.StringIO()):
+                for i in range(20):
+                    bot.notify_updates([_u(f"c{i}", "local", "1 MB")])
+        except Exception as e:                              # noqa: BLE001
+            crash = e
+        checks["twenty newer cards after it do not raise"] = crash is None
         for kind in ("update_all", "update_skip"):
             data = next((d for d in datas if d.startswith(kind + ":")), "")
             del posted[:], log[:], ran[:]
