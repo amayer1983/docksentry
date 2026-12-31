@@ -24,6 +24,10 @@ What holds now, each with its other direction:
   hold; one that finds it over runs;
 - in maintenance mode the resumed pass does not run and says nothing,
   asked after the wait, not before it; its marker goes either way;
+- a resumed pass that does not run (maintenance, or a cron pass at work)
+  says the plain start line where the start left it unsaid, and nothing
+  where the start said its own;
+- a cron minute in maintenance mode leaves the guard alone;
 - every way out lets the next pass in: a pass that raises, an opening
   line that cannot be said, a skipped or dropped pass, a worker thread
   that could not be started; after an applied self-update the guard is
@@ -421,6 +425,8 @@ OPENING = ["announce " + get_translator("en")(
     version=__import__("version").VERSION)]
 SKIPPED = "skipped — "
 DROPPED = "Deferred check dropped"
+STARTED = ["announce " + get_translator("en")(
+    "startup_message", version=__import__("version").VERSION)]
 
 
 # ═════ 1. A cron minute while the resumed pass walks ═════════════════
@@ -543,6 +549,27 @@ def during_the_wait():
           after == "started" and w.walk() == WALK + WALK,
           f"{after!r} {w.walk()}")
 
+    # Dropped, on a start that left its start line to this pass: the
+    # restart is still said, without claiming a check of its own.
+    w = World(hold_first=("nas",))
+    with w.driven():
+        w.s.restart_unannounced = True
+        w.helper_watches()
+        w.resume()
+        waiting = w.in_watch.wait(LIMIT)
+        tick = w.tick("2026-11-20 03:01")
+        inside = w.entered["nas"].wait(LIMIT)
+        w.watch.set()
+        ended = w.resumed_done_only()
+        said, held = list(w.told), w.ev.count("hold")
+        w.let("nas")
+        w.pass_over()
+    check("2 a dropped resumed pass whose start said nothing says the "
+          "plain start line, once, takes no hold and does not walk",
+          waiting and inside and ended and said == STARTED and held == 1
+          and w.walk() == WALK and len(w.logged(DROPPED)) == 1,
+          f"said {said}, holds {held}, walk {w.walk()}")
+
     # Other way: the cron pass is over when the wait ends.
     w = World()
     with w.driven():
@@ -582,6 +609,26 @@ def in_maintenance():
           w.logged("maintenance mode active") == [MAINT],
           f"{w.logged('maintenance mode active')}")
     check("3 …and its marker is gone", not w.has_marker())
+
+    w = World()
+    with w.driven():
+        maintenance.enable(w.cfg)
+        w.s.restart_unannounced = True
+        w.resume()
+        ended = w.resumed_done()
+    check("3 maintenance mode on a start that said nothing: the plain "
+          "start line, no walk, no hold",
+          ended and w.told == STARTED and w.walk() == []
+          and "hold" not in w.ev and not w.has_marker(),
+          f"said {w.told}, it did {w.ev}")
+    w = World()
+    with w.driven():
+        w.s.restart_unannounced = True
+        w.resume()
+        ended = w.resumed_done()
+    check("3 other way: a resumed pass that walks says its own line alone",
+          ended and w.told == OPENING and w.walk() == WALK,
+          f"said {w.told}, {w.walk()}")
     check("3 the cron minute after maintenance mode ended runs",
           nxt == "started" and walked == WALK, f"{nxt!r} {walked}")
 
@@ -633,6 +680,34 @@ def in_maintenance():
           and w.logged("maintenance mode active")
           == ["Scheduled check at 2026-11-20 03:01 skipped — "
               "maintenance mode active"], f"{got!r} {w.ev}")
+
+    # …and it takes no guard: the minute after maintenance mode runs.
+    w = World()
+    with w.driven():
+        maintenance.enable(w.cfg)
+        first = w.s._tick("2026-11-20 03:01")
+        maintenance.disable(w.cfg)
+        nxt = w.tick_to_end("2026-11-20 03:02")
+    check("3 after a cron minute in maintenance mode the next cron minute, "
+          "maintenance over, runs",
+          first == "maintenance" and nxt == "started" and w.walk() == WALK,
+          f"{first!r} {nxt!r} {w.walk()}")
+
+    # `main` tells the scheduler before it starts it, or the resumed
+    # pass cannot know that nobody said the start line.
+    tree = ast.parse(open(os.path.join(APP, "main.py"),
+                          encoding="utf-8").read())
+    told = [n.lineno for n in ast.walk(tree)
+            if isinstance(n, ast.Assign)
+            and ast.unparse(n) == "scheduler.restart_unannounced = "
+                                  "post_selfupdate_restart"]
+    started = [n.lineno for n in ast.walk(tree)
+               if isinstance(n, ast.Call)
+               and ast.unparse(n) == "scheduler.start()"]
+    check("3 main hands the scheduler 'the start line is yours' before it "
+          "starts it",
+          len(told) == 1 and len(started) == 1 and told[0] < started[0],
+          f"{told} {started}")
 
 
 # ═════ 4. Every way out lets the next pass in ════════════════════════

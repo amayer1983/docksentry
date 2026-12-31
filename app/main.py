@@ -835,6 +835,10 @@ def main():
     _announce_heartbeat(config)
 
     # Start scheduler in background
+    # On a self-update restart the start line below is left to the resumed
+    # check; the scheduler has to know, so that a resumed check that does
+    # not run still says it.
+    scheduler.restart_unannounced = post_selfupdate_restart
     scheduler.start()
 
     # We are PID 1, so every orphan in the container lands on us — the

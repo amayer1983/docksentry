@@ -443,6 +443,45 @@ with tempfile.TemporaryDirectory() as d:
     check("…and still no host is reported as dropped out",
           "could not be checked" not in said, said)
 
+# Two hosts whose updates both fail: the weaker sentence is said once for
+# the pass too, as the stronger one is.
+with tempfile.TemporaryDirectory() as d:
+    bot, checkers = seeded(d, [LOCAL_WEB, LOCAL_DB, NAS_WEB])
+    tried = []
+    for _host in (LOCAL_HOST, "nas"):
+        checkers[_host].update_container = \
+            lambda name, image, _h=_host, **kw: (
+                tried.append((_h, name)), (False, "pull failed"))[1]
+    s = scheduler.Scheduler.__new__(scheduler.Scheduler)
+    s.bot, s.config = bot, bot.config
+    s._checkers = lambda: [(checkers[LOCAL_HOST], LOCAL_HOST),
+                           (checkers["nas"], "nas")]
+    real = pending.atomic_write_json
+
+    def failing(path, data, *a, **kw):
+        if os.path.basename(path) == os.path.basename(bot.config.pending_file):
+            raise OSError(errno.ENOSPC, "No space left on device", path)
+        return real(path, data, *a, **kw)
+
+    pending.atomic_write_json = failing
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            n = s._walk_hosts(
+                lambda c, name: [dict(LOCAL_WEB if name == LOCAL_HOST
+                                      else NAS_WEB)],
+                what="Check", scheduled=True)
+    finally:
+        pending.atomic_write_json = real
+    ran = T("pending_write_failed", path=d, error="No space left on device")
+    idle = T("pending_list_unwritten", path=d,
+             error="No space left on device")
+    said = "\n".join(bot.sent)
+    check("two hosts that updated nothing: the list sentence is said once "
+          "per pass, not once per host",
+          n == 0 and sorted(tried) == [(LOCAL_HOST, "web"), ("nas", "web")]
+          and said.count(idle) == 1 and ran not in said,
+          f"{n} {tried} {bot.sent}")
+
 
 # ── 3. a major update that could not be stored for confirmation ───────
 # The card's two buttons read major_confirmations.json. When the batch

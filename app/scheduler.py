@@ -330,6 +330,9 @@ class Scheduler:
         # tells the loop to end.
         self._worker = None
         self._restarting = False
+        # Set by `main` on a self-update restart, where it says no start
+        # line of its own (`_resume_deferred_check`).
+        self.restart_unannounced = False
 
     #: How long a stop waits for messages that are still on their way.
     STOP_GRACE = 5.0
@@ -661,7 +664,9 @@ class Scheduler:
         before its opening line: a cron minute that comes while it walks
         is skipped, and if a cron pass is at work when the wait ends,
         this pass is dropped. In maintenance mode it does not run
-        either. The marker is gone in each of these cases.
+        either. The marker is gone in each of these cases. Where the
+        start line was left to this pass (`restart_unannounced`), a pass
+        that does not run still says that one.
 
         Wrapped in a broad try/except — a malformed marker must never
         prevent the bot from starting up. Worst case the user waits for
@@ -727,22 +732,36 @@ class Scheduler:
                 # and the pass checked every host and handed their
                 # updates on (measured).
                 from maintenance import is_active as _in_maintenance
+                walk = True
                 if _in_maintenance(self.config):
                     print("Deferred check skipped — maintenance mode active")
-                    return
+                    walk = False
                 # One pass at a time. Taken only now: a cron minute that
                 # matched during the wait above ran as it always did. If
                 # that pass is still at it, it does this one's work — the
                 # same hosts, the same check — and this one is dropped.
-                now = self._clock()
-                held = self._pass.take("the deferred check", now)
-                if held is not None:
-                    print("Deferred check dropped — "
-                          + _still_running(held, now))
+                if walk:
+                    now = self._clock()
+                    held = self._pass.take("the deferred check", now)
+                    if held is not None:
+                        print("Deferred check dropped — "
+                              + _still_running(held, now))
+                        walk = False
+                    else:
+                        mine = True
+                # A pass that does not walk has no "checking your
+                # containers" to say. But the line that does say the
+                # restart happened is this one: `main` leaves its start
+                # line out on such a start (`restart_unannounced`), so
+                # without it nobody would hear the new version is up.
+                # Then the plain start line, which claims no check.
+                if not walk and not getattr(self, "restart_unannounced",
+                                            False):
                     return
-                mine = True
                 from version import VERSION
-                resumed_msg = self.bot.t("selfupdate_resumed_check", version=VERSION)
+                resumed_msg = self.bot.t(
+                    "selfupdate_resumed_check" if walk else "startup_message",
+                    version=VERSION)
                 # Routine, so the seam's `announce`: quiet hours apply,
                 # on every channel alike.
                 # The seam fans out by itself — Telegram and every
@@ -758,6 +777,8 @@ class Scheduler:
                     notifier = getattr(self.bot, "notifier", None)
                     if notifier and notifier.has_channels():
                         notifier.send_message(resumed_msg)
+                if not walk:
+                    return
                 # The same row of claims as a scheduled pass, so the
                 # same hold on the drainer (see `_hold_queue`).
                 engine = getattr(self, "engine", None)
