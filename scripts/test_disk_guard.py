@@ -9,12 +9,14 @@ the disk drops back below the threshold.
 import os, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
+from i18n import get_translator
 from scheduler import Scheduler
 
 
 class Bot:
     enabled = True
     notifier = None
+    t = staticmethod(get_translator("en"))
 
     def __init__(self):
         self.sent = []

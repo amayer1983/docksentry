@@ -40,6 +40,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 import maintenance                                       # noqa: E402
 import telegram_bot                                      # noqa: E402
 import web_ui                                            # noqa: E402
+from i18n import get_translator                          # noqa: E402
 from scheduler import Scheduler                          # noqa: E402
 from update_checker import UpdateChecker                 # noqa: E402
 
@@ -80,8 +81,7 @@ def disk_after_restart(last_warn):
         def send_message(self, msg, auto=False):
             sent.append(msg)
 
-        def t(self, key, **kw):
-            return key
+        t = staticmethod(get_translator("en"))
 
         def cleanup_guarded(self, checker):
             cleanups.append(checker)

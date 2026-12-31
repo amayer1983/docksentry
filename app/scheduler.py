@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from errfmt import clip, human
+from i18n import get_translator
 
 
 # Markers older than this are considered stale (a previous self-update
@@ -218,6 +219,16 @@ def _told_ok(r):
     if r.text:
         return bool(r.ok)
     return r.key != "cleanup_error"
+
+
+def _disk_size(n_bytes, always_gb=False):
+    """A size as the disk warning writes it (base 1024): GB with one decimal
+    from 0.1 GB up, whole MB below. `always_gb` is for the free space, which
+    is GB however little is left."""
+    gib = n_bytes / (1024 ** 3)
+    if always_gb or gib >= 0.1:
+        return f"{gib:.1f} GB"
+    return f"{n_bytes / (1024 ** 2):.0f} MB"
 
 
 class _PutBack:
@@ -1452,16 +1463,12 @@ class Scheduler:
         # in the noise. Tell the user how much can be reclaimed with
         # `/cleanup` and whether auto-cleanup would have already done it —
         # then the warning is actionable, not just informational.
-        msg = f"⚠️ Disk usage at {percent}% — {free_gb:.1f} GB free."
         reclaim = self.checker.reclaimable_bytes()
-        if reclaim > 0:
-            gib = reclaim / (1024 ** 3)
-            unit = f"{gib:.1f} GB" if gib >= 0.1 else f"{reclaim / (1024 ** 2):.0f} MB"
-            msg += f"\n🧹 {unit} reclaimable via `/cleanup` (unused images / build cache)."
-        if not self.config.disk_warn_auto_cleanup:
-            msg += "\n💡 Auto-cleanup is OFF — set `DISK_WARN_AUTO_CLEANUP=true` (or enable it in Web UI → Settings) to reclaim automatically next time."
+        msg = self._disk_warning_text(self.bot.t, percent, free_gb, reclaim)
         self._post(self._announce_disk_warning, msg)
-        print(msg)
+        # The log stays English, whatever the install speaks.
+        print(self._disk_warning_text(get_translator("en"), percent, free_gb,
+                                      reclaim))
 
         if self.config.disk_warn_auto_cleanup:
             print("Disk warning + auto-cleanup enabled — running cleanup")
@@ -1477,6 +1484,16 @@ class Scheduler:
                 self._queue_disk_cleanup(cmsg)
                 return
             self._post(self._announce_disk_cleanup, cmsg)
+
+    def _disk_warning_text(self, t, percent, free_gb, reclaim):
+        """The disk warning in the language of `t`."""
+        lines = [t("disk_warn_usage", percent=percent,
+                   free=_disk_size(free_gb * 1024 ** 3, always_gb=True))]
+        if reclaim > 0:
+            lines.append(t("disk_warn_reclaimable", size=_disk_size(reclaim)))
+        if not self.config.disk_warn_auto_cleanup:
+            lines.append(t("disk_warn_auto_off"))
+        return "\n".join(lines)
 
     def _announce_disk_warning(self, msg):
         """The disk warning, on both legs (on the outbox)."""

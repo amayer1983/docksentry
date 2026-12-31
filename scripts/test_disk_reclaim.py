@@ -6,18 +6,105 @@ warning now tells the user how much `/cleanup` could free AND whether
 auto-cleanup is off — making it actionable.
 
 Covers _parse_human_size, reclaimable_bytes (docker system df mocked), and
-the message composition in scheduler._check_disk_space. No Docker.
+the warning scheduler._check_disk_space posts: its figures, its sentences in
+the install's language, and the English log line. No Docker.
 """
-import sys, os, types
+import contextlib, io, json, sys, os, types
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 import update_checker
 from update_checker import UpdateChecker
+from scheduler import Scheduler
+from i18n import get_translator
 
 
 class _Res:
     def __init__(self, rc=0, out=""):
         self.returncode, self.stdout, self.stderr = rc, out, ""
+
+
+def run_warning(reclaim, lang="en", auto_cleanup=False, free_gb=1.2,
+                percent=90.0):
+    """Drive the real `_check_disk_space`; (messages posted, log output)."""
+    sent = []
+    bot = types.SimpleNamespace(
+        enabled=True, notifier=None, t=get_translator(lang),
+        send_message=lambda msg, auto=False: sent.append(msg),
+        cleanup_guarded=lambda checker: (True, "cleaned"))
+    checker = types.SimpleNamespace(
+        check_disk_usage=lambda: ("warn", percent, free_gb),
+        reclaimable_bytes=lambda: reclaim)
+    config = types.SimpleNamespace(disk_warn_auto_cleanup=auto_cleanup,
+                                   language=lang)
+    s = Scheduler(config, checker, bot)
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        s._check_disk_space()
+        box = getattr(s, "_outbox", None)
+        if box is not None:
+            box.drain(10)
+    return sent, log.getvalue()
+
+
+def warning(checks):
+    mib, gib = 1024 ** 2, 1024 ** 3
+    head = "⚠️ Disk usage at 90.0% — 1.2 GB free."
+    hint = ("💡 Auto-cleanup is OFF — set `DISK_WARN_AUTO_CLEANUP=true` (or "
+            "enable it in Web UI → Settings) to reclaim automatically next time.")
+
+    def line(size):
+        return f"🧹 {size} reclaimable via `/cleanup` (unused images / build cache)."
+
+    # Byte for byte what the English warning has always said.
+    for label, reclaim, size in (
+            ("50 MiB", 50 * mib, "50 MB"),
+            ("102 MiB, just under a tenth of a GiB", 102 * mib, "102 MB"),
+            ("103 MiB, just over it", 103 * mib, "0.1 GB"),
+            ("512 MiB", 512 * mib, "0.5 GB"),
+            ("5 GiB", 5 * gib, "5.0 GB")):
+        sent, _ = run_warning(reclaim)
+        checks[f"en, {label}: the whole warning reads '{size}'"] = (
+            sent[:1] == ["\n".join([head, line(size), hint])])
+
+    sent, _ = run_warning(0)
+    checks["nothing reclaimable: no second sentence"] = (
+        sent[:1] == [head + "\n" + hint])
+    sent, _ = run_warning(5 * gib, auto_cleanup=True)
+    checks["auto-cleanup on: no hint"] = (
+        sent[:1] == [head + "\n" + line("5.0 GB")])
+    sent, _ = run_warning(0, free_gb=0.04)
+    checks["free space stays in GB, however little"] = (
+        sent[:1] != [] and "— 0.0 GB free." in sent[0])
+
+    sent, log = run_warning(512 * mib, lang="de")
+    lines = sent[0].split("\n") if sent else []
+    lines += [""] * (3 - len(lines))
+    checks["de: the usage sentence is German"] = (
+        lines[0] == "⚠️ Speicher zu 90.0% belegt — 1.2 GB frei.")
+    checks["de: the reclaimable sentence is German"] = (
+        lines[1].startswith("🧹 0.5 GB lassen sich mit `/cleanup` freimachen"))
+    checks["de: the auto-cleanup hint is German"] = (
+        lines[2].startswith("💡 Auto-Cleanup ist AUS"))
+    checks["de: the log keeps the English text"] = (
+        "\n".join([head, line("0.5 GB"), hint]) in log)
+
+
+def translations(checks):
+    lang_dir = os.path.join(os.path.dirname(__file__), "..", "app", "lang")
+    files = sorted(f for f in os.listdir(lang_dir) if f.endswith(".json"))
+    checks["sixteen language files"] = len(files) == 16
+    with open(os.path.join(lang_dir, "en.json"), encoding="utf-8") as fh:
+        en = json.load(fh)
+    for key in ("disk_warn_usage", "disk_warn_reclaimable",
+                "disk_warn_auto_off"):
+        missing = []
+        for name in files:
+            with open(os.path.join(lang_dir, name), encoding="utf-8") as fh:
+                value = json.load(fh).get(key)
+            if not value or (name != "en.json" and value == en.get(key)):
+                missing.append(name[:-5])
+        checks[f"{key}: translated in all 16 ({', '.join(missing) or 'ok'})"] = (
+            not missing)
 
 
 def main():
@@ -64,29 +151,8 @@ def main():
     finally:
         update_checker.subprocess.run = orig
 
-    # Message composition — mirror scheduler._check_disk_space's builder.
-    def build(reclaim, auto_cleanup, percent=90, free_gb=1.2):
-        m = f"⚠️ Disk usage at {percent}% — {free_gb:.1f} GB free."
-        if reclaim > 0:
-            gib = reclaim / (1024 ** 3)
-            unit = f"{gib:.1f} GB" if gib >= 0.1 else f"{reclaim / (1024 ** 2):.0f} MB"
-            m += f"\n🧹 {unit} reclaimable via `/cleanup` (unused images / build cache)."
-        if not auto_cleanup:
-            m += "\n💡 Auto-cleanup is OFF — set `DISK_WARN_AUTO_CLEANUP=true` (or enable it in Web UI → Settings) to reclaim automatically next time."
-        return m
-
-    msg1 = build(20 * 1024**3, False)
-    checks["msg: shows GB reclaimable"] = "20.0 GB reclaimable" in msg1
-    checks["msg: warns auto-cleanup OFF"] = "Auto-cleanup is OFF" in msg1
-
-    msg2 = build(20 * 1024**3, True)
-    checks["msg: no auto-cleanup hint when ON"] = "Auto-cleanup is OFF" not in msg2
-
-    msg3 = build(0, False)
-    checks["msg: no reclaim line when 0"] = "reclaimable via" not in msg3
-
-    msg4 = build(50 * 1024**2, False)  # 50 MB
-    checks["msg: falls back to MB for small totals"] = "50 MB reclaimable" in msg4
+    warning(checks)
+    translations(checks)
 
     for k, v in checks.items():
         print(("  ✅" if v else "  ❌"), k)
