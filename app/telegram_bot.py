@@ -1818,10 +1818,10 @@ class TelegramBot:
     def _redeliver(self, text, reply_markup=None, silent=False, box=None):
         """Send a message the queue held: no answer, or a temporary status.
 
-        True means stop holding it — it landed, or Telegram refused it and
-        will refuse it again next time. False while there is still no
-        answer or a "not now" status (408/429/502/503). `notify_retry.STOP`
-        for a 504 on this redelivery — the gateway gave up, Telegram may
+        True means it landed. False while there is still no answer or a
+        "not now" status (408/429/502/503). `notify_retry.STOP` to give
+        it up: Telegram refused it and will refuse it again next time,
+        so nothing may say it was delivered; and for a 504 on this redelivery — the gateway gave up, Telegram may
         have finished, and another attempt could be a second or third
         copy. Same rule SMTP follows for a line that died after the body
         went out (`notifiers/smtp.py`, TAKEN): the queue keeps trying
@@ -1833,7 +1833,7 @@ class TelegramBot:
         if box:
             self._remember_owner(sent, box.get("owner"))
         problem = getattr(self, "_last_send_problem", "")
-        if problem == "taken":
+        if problem in ("taken", "rejected"):
             return notify_retry.STOP
         return problem != "network"
 

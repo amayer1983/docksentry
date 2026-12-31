@@ -289,8 +289,10 @@ try:
     # attempt and stays held; a refusal on one stops the holding.
     # A 400 is two: `send_message` tries once more without Markdown,
     # which is its answer to a parse error and not a retry of the same
-    # request.
-    for mode, want, tries in (("net", False, 1), (400, True, 2)):
+    # request. Let go means `STOP`: given up, and not logged as
+    # delivered.
+    for mode, want, tries in (("net", False, 1),
+                              (400, notify_retry.STOP, 2)):
         wire.mode = mode
         wire.calls.clear()
         waits.clear()

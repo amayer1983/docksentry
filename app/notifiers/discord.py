@@ -67,7 +67,8 @@ class DiscordNotifier(BaseNotifier):
     def _post_text(self, text):
         """Render `text` the way this channel does, and post it.
 
-        False ONLY when the network was the reason it did not arrive, so it
+        False ONLY when the network was the reason it did not arrive (`STOP`
+        for a no, `_outcome`), so it
         can be handed to the retry queue as-is — the queue calls this again
         with the delay notice prepended, and never goes through
         `send_message`, which is what stops a resend from re-queueing
@@ -83,13 +84,15 @@ class DiscordNotifier(BaseNotifier):
         # text again, so a reader may see the first pieces twice rather
         # than not see the last ones.
         reached = [True]
+        answered = True
         for piece in split_content(clean):
-            self.post({"content": piece},
-                      on_network_failure=lambda: reached.__setitem__(0,
-                                                                     False))
+            got = self.post({"content": piece},
+                            on_network_failure=lambda: reached.__setitem__(
+                                0, False))
             if not reached[0]:
                 break
-        return reached[0]
+            answered = answered and bool(got)
+        return self._outcome(reached[0], answered)
 
     def _post_held(self, payloads, what):
         """Post `payloads` in order; what the network kept back is held.
@@ -108,23 +111,27 @@ class DiscordNotifier(BaseNotifier):
         text above the embed. The embed stays what a fresh one is.
         """
         rest = list(payloads)
+        refused = []
 
         def send(delay_line=""):
             for payload in list(rest):
                 if delay_line:
                     payload = {**payload, "content": delay_line}
                 reached = [True]
-                self.post(payload,
-                          on_network_failure=lambda: reached.__setitem__(
-                              0, False))
+                got = self.post(
+                    payload,
+                    on_network_failure=lambda: reached.__setitem__(
+                        0, False))
                 if not reached[0]:
                     return False
+                if not got:
+                    refused.append(payload)
                 rest.pop(0)
                 # Once per resend: the parts behind it follow at once.
                 delay_line = ""
-            return True
+            return self._outcome(True, not refused)
 
-        if not send():
+        if send() is False:
             print(f"{self.name} send failed — holding the message "
                   f"({what}) for redelivery")
             notify_retry.remember(self.name, what, send,
@@ -238,7 +245,7 @@ class DiscordNotifier(BaseNotifier):
 
         Inherited unchanged by the bot channel, which only swaps the pipe.
         """
-        if not self._post_text(text):
+        if self._post_text(text) is False:
             # Not "no answer": since the "not now" statuses are held
             # too, this reaches a rate limit and a gateway error as
             # well, and both of those ARE answers. The line above has

@@ -216,28 +216,29 @@ class NtfyNotifier(BaseNotifier):
         body, the title and the priority stay what they were."""
         def send(delay_line=""):
             reached = [True]
-            self._post(title, self._late(delay_line, body), priority,
-                       on_network_failure=lambda: reached.__setitem__(
-                           0, False))
-            return reached[0]
+            got = self._post(
+                title, self._late(delay_line, body), priority,
+                on_network_failure=lambda: reached.__setitem__(0, False))
+            return self._outcome(reached[0], got)
 
         self._try_or_hold(send, what)
 
     def _post_text(self, text):
         """Push `text`, False ONLY when the network was the reason it did
-        not arrive.
+        not arrive (`STOP` for a no, `_outcome`).
 
         The queue's resend entry point — see `DiscordNotifier._post_text`
         for why it is this and not `send_message`.
         """
         # Strip Telegram *bold* markers for a clean plain-text push.
         reached = [True]
-        self._post("Docksentry", text.replace("*", ""),
-                   on_network_failure=lambda: reached.__setitem__(0, False))
-        return reached[0]
+        got = self._post(
+            "Docksentry", text.replace("*", ""),
+            on_network_failure=lambda: reached.__setitem__(0, False))
+        return self._outcome(reached[0], got)
 
     def send_message(self, text):
-        if not self._post_text(text):
+        if self._post_text(text) is False:
             # Not "no answer": since the "not now" statuses are held
             # too, this reaches a rate limit and a gateway error as
             # well, and both of those ARE answers. The line above has

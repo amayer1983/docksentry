@@ -1387,7 +1387,7 @@ GUARDED = [
 
     ('a Discord embed the network kept back is held',
      'app/notifiers/discord.py',
-     '        if not send():\n            print(f"{self.name} send failed — holding the message "\n                  f"({what}) for redelivery")\n',
+     '        if send() is False:\n            print(f"{self.name} send failed — holding the message "\n                  f"({what}) for redelivery")\n',
      '        if send() and False:\n            print(f"{self.name} send failed — holding the message "\n                  f"({what}) for redelivery")\n',
      'test_notifier_retry.py'),
 
@@ -1411,13 +1411,13 @@ GUARDED = [
 
     ('…once per resend, not above every part',
      'app/notifiers/discord.py',
-     '                delay_line = ""\n            return True\n',
-     '                pass\n            return True\n',
+     '                delay_line = ""\n            return self._outcome(True, not refused)\n',
+     '                pass\n            return self._outcome(True, not refused)\n',
      'test_notifier_retry.py'),
 
     ('a webhook event the network kept back is held',
      'app/notifiers/webhook.py',
-     '        if not send():\n            print(f"{self.name} send failed — holding the message "\n                  f"({what}) for redelivery")\n',
+     '        if send() is False:\n            print(f"{self.name} send failed — holding the message "\n                  f"({what}) for redelivery")\n',
      '        if send() and False:\n            print(f"{self.name} send failed — holding the message "\n                  f"({what}) for redelivery")\n',
      'test_notifier_retry.py'),
 
@@ -1435,7 +1435,7 @@ GUARDED = [
 
     ('a title-and-body message the network kept back is held (ntfy, Gotify, Apprise, Matrix)',
      'app/notifiers/base.py',
-     '        if not send():\n            print(f"{self.name} send failed — holding the message "\n                  f"({what}) for redelivery")\n',
+     '        if send() is False:\n            print(f"{self.name} send failed — holding the message "\n                  f"({what}) for redelivery")\n',
      '        if send() and False:\n            print(f"{self.name} send failed — holding the message "\n                  f"({what}) for redelivery")\n',
      'test_notifier_held_table.py'),
 
@@ -1501,8 +1501,8 @@ GUARDED = [
 
     ('…a Matrix card is sent again under the transaction ID of its first try',
      'app/notifiers/matrix.py',
-     '            self._send(self._late(delay_line, plain), late_rich, txn=txn,\n',
-     '            self._send(self._late(delay_line, plain), late_rich, txn=None,\n',
+     '                self._late(delay_line, plain), late_rich, txn=txn,\n',
+     '                self._late(delay_line, plain), late_rich, txn=None,\n',
      'test_notifier_held_table.py'),
 
     ('…and its HTML form says it is late too',
@@ -24716,6 +24716,36 @@ GUARDED = [
      '        if data.startswith("update_skip:"):\n',
      '        if False:\n',
      'test_update_buttons.py'),
+    ('a held message the service refuses at the resend is given up, not logged as delivered',
+     'app/notifiers/base.py',
+     '        return True if answered else notify_retry.STOP\n',
+     '        return True\n',
+     'test_notifier_held_table.py'),
+    ("…also on Telegram",
+     'app/telegram_bot.py',
+     '        if problem in ("taken", "rejected"):\n',
+     '        if problem == "taken":\n',
+     'test_notifier_held_table.py'),
+    ('…also when one part of a Discord list is refused and the next arrives',
+     'app/notifiers/discord.py',
+     '                    refused.append(payload)\n',
+     '                    pass\n',
+     'test_notifier_held_table.py'),
+    ('…or one piece of a long Discord text',
+     'app/notifiers/discord.py',
+     '            answered = answered and bool(got)\n',
+     '            answered = bool(got)\n',
+     'test_notifier_held_table.py'),
+    ('…and a refusal at the first try is still not held, for a card or a result',
+     'app/notifiers/base.py',
+     '        if send() is False:\n            print(f"{self.name} send failed — holding the message "\n',
+     '        if send() is not True:\n            print(f"{self.name} send failed — holding the message "\n',
+     'test_notifier_held_table.py'),
+    ('…nor for a plain text',
+     'app/notifiers/ntfy.py',
+     '        if self._post_text(text) is False:\n',
+     '        if self._post_text(text) is not True:\n',
+     'test_notifier_held_table.py'),
     # The monitors keep their baseline over the scheduled pass's
     # updates. With the pass on the loop no monitor pass fell into it and
     # the baseline survived by itself; called beside it, the monitor

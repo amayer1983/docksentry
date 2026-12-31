@@ -71,11 +71,16 @@ class _Wire:
         self.mode = "up"
         self.landed = []          # flat text of what arrived
         self.urls = []            # where each of those went
+        self.refuse_next = 0      # this many requests get a 400 first
 
     # HTTP: every channel but e-mail and Telegram ends here.
     def urlopen(self, req, timeout=None):
         if self.mode == "down":
             raise urllib.error.URLError("network is unreachable")
+        if self.refuse_next and self.mode == "up":
+            self.refuse_next -= 1
+            raise urllib.error.HTTPError(req.full_url, 400, "no", {},
+                                         io.BytesIO(b"{}"))
         if self.mode in ("refused", "later"):
             raise urllib.error.HTTPError(
                 req.full_url, 400 if self.mode == "refused" else 503,
@@ -99,6 +104,8 @@ class _Wire:
             return {"ok": True, "result": {}}
         if self.mode == "down":
             return None
+        if self.mode == "refused":
+            return {"ok": False, "description": "Bad Request: no"}
         self.landed.append(json.dumps(dict(data), ensure_ascii=False,
                                       sort_keys=True))
         return {"ok": True, "result": {"message_id": 7}}
@@ -276,7 +283,7 @@ def _channels():
 
 
 def run(build, send, at_send="down", then="up", flush_at=180.0,
-        switch_off=False, flushes=2):
+        switch_off=False, flushes=2, refuse_first=0):
     """One message into a network that is `at_send`, then `flushes`
     flushes with the network `then`, the first at `flush_at` seconds.
 
@@ -312,6 +319,7 @@ def run(build, send, at_send="down", then="up", flush_at=180.0,
             waiting = q.pending()
             at_first = list(wire.landed)
             wire.mode = then
+            wire.refuse_next = refuse_first
             if switch_off:
                 setattr(ch.config, f"channel_{ch.name}_enabled", False)
             per_flush = []
@@ -328,6 +336,49 @@ def run(build, send, at_send="down", then="up", flush_at=180.0,
         time.sleep = real_sleep
         discord_rest.DiscordREST = real_rest
         notify_retry.queue = real_queue
+
+
+def _refused_at_the_resend():
+    """Every channel, every message: the network is down at the send and
+    the service says no at the flush. Nothing arrived, so nothing may
+    say it did, and it is not tried again. A no at the send itself is
+    not held at all."""
+    for cname, (build, sends) in _channels().items():
+        for mname in MESSAGES:
+            send, _word = sends[mname]
+            tag = f"{cname}, {mname.lower()}"
+            waiting, _a, flushed, left, log, _w = run(build, send,
+                                                      then="refused")
+            checks[f"{tag}: refused at the resend -> given up, not logged "
+                   f"as delivered"] = (
+                waiting == 1 and flushed == [[], []] and left == 0
+                and "delivered a held" not in log
+                and "another attempt would not help" in log)
+            waiting, at_first, flushed, left, _log, _w = run(
+                build, send, at_send="refused")
+            checks[f"{tag}: refused at the send -> nothing waits"] = (
+                waiting == 0 and at_first == [] and flushed == [[], []])
+
+
+def _one_part_refused():
+    """Discord sends a long list in two messages, and a long text in
+    pieces. A held one whose first part is refused at the resend still
+    sends the rest, and does not count as delivered."""
+    many = [dict(_update(), name=f"plex{i}") for i in range(30)]
+    sends = {
+        "a list in two parts": lambda ch: ch.send_updates_available(many),
+        "a text in pieces": lambda ch: ch.send_message("x" * 3000),
+    }
+    for cname in ("Discord webhook", "Discord bot"):
+        for what, send in sends.items():
+            waiting, _a, flushed, left, log, _w = run(
+                _plugins()[cname], send, refuse_first=1)
+            checks[f"{cname}, {what}: the first refused at the resend -> "
+                   f"the other arrives, and it is not logged as "
+                   f"delivered"] = (
+                waiting == 1 and len(flushed[0]) >= 1 and flushed[1] == []
+                and left == 0 and "delivered a held" not in log
+                and "another attempt would not help" in log)
 
 
 def measure():
@@ -566,6 +617,8 @@ def main():
         table = measure()
         _the_five(table)
         _telegram_not_held()
+        _refused_at_the_resend()
+        _one_part_refused()
     finally:
         shutil.rmtree(m._TMP_ROOT, ignore_errors=True)
     _docs(table)

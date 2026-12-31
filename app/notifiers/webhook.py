@@ -60,12 +60,12 @@ class WebhookNotifier(BaseNotifier):
             if delay_line:
                 body["delayed"] = delay_line
             reached = [True]
-            self.send_raw(event, body,
-                          on_network_failure=lambda: reached.__setitem__(
-                              0, False))
-            return reached[0]
+            got = self.send_raw(
+                event, body,
+                on_network_failure=lambda: reached.__setitem__(0, False))
+            return self._outcome(reached[0], got)
 
-        if not send():
+        if send() is False:
             print(f"{self.name} send failed — holding the message "
                   f"({what}) for redelivery")
             notify_retry.remember(self.name, what, send,
@@ -108,18 +108,20 @@ class WebhookNotifier(BaseNotifier):
         }, "update result")
 
     def _post_text(self, text):
-        """The `message` event for `text`. False only on a network failure.
+        """The `message` event for `text`. False only on a network failure,
+        `STOP` for a no (`_outcome`).
 
         The queue's resend entry point — see `DiscordNotifier._post_text`
         for why it is not `send_message`.
         """
         reached = [True]
-        self.send_raw("message", {"text": text},
-                      on_network_failure=lambda: reached.__setitem__(0, False))
-        return reached[0]
+        got = self.send_raw(
+            "message", {"text": text},
+            on_network_failure=lambda: reached.__setitem__(0, False))
+        return self._outcome(reached[0], got)
 
     def send_message(self, text):
-        if not self._post_text(text):
+        if self._post_text(text) is False:
             # Not "no answer": since the "not now" statuses are held
             # too, this reaches a rate limit and a gateway error as
             # well, and both of those ARE answers. The line above has

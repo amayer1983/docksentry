@@ -312,6 +312,18 @@ class BaseNotifier:
         a line, so a fresh message is what it always was."""
         return f"{delay_line}\n\n{body}" if delay_line else body
 
+    @staticmethod
+    def _outcome(reached, answered):
+        """What one attempt came to, as the retry queue reads it: False
+        for "not now" (`reached` is False: no answer, a temporary
+        status), True for delivered, `notify_retry.STOP` for a no
+        (`answered` falsy or None). A no is not held, and on a resend
+        it must not count as delivered either: the queue logs STOP as
+        given up."""
+        if not reached:
+            return False
+        return True if answered else notify_retry.STOP
+
     def _try_or_hold(self, send, what):
         """Send now; what the network kept back goes to the retry queue.
 
@@ -323,11 +335,11 @@ class BaseNotifier:
 
         `send(delay_line="")` is the channel's own closure. It returns
         False only for "not now" (no answer, a temporary status); a
-        refusal is an answer and is not held. `what` is what the log
+        refusal is an answer (`STOP`, see `_outcome`) and is not held. `what` is what the log
         calls the message. The switch is asked again at delivery, as
         for a text.
         """
-        if not send():
+        if send() is False:
             print(f"{self.name} send failed — holding the message "
                   f"({what}) for redelivery")
             notify_retry.remember(self.name, what, send,

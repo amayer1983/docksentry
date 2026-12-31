@@ -87,6 +87,9 @@ class DiscordBotNotifier(DiscordNotifier):
                 content = content[:1899] + "…"
             DiscordREST(self._token()).create_message(
                 self._channel(), content, embeds=payload.get("embeds"))
+            # Truthy, as the webhook's status is: a caller that holds
+            # for later tells an arrival from a no by it.
+            return True
         except DiscordRESTError as e:
             print(f"Discord bot channel error: {e}")
             # `DiscordREST` uses status 0 for "the request never got an

@@ -276,10 +276,10 @@ class MatrixNotifier(BaseNotifier):
             reached = [True]
             late_rich = (f"<p>{_esc(delay_line)}</p>{rich}"
                          if delay_line else rich)
-            self._send(self._late(delay_line, plain), late_rich, txn=txn,
-                       on_network_failure=lambda: reached.__setitem__(
-                           0, False))
-            return reached[0]
+            got = self._send(
+                self._late(delay_line, plain), late_rich, txn=txn,
+                on_network_failure=lambda: reached.__setitem__(0, False))
+            return self._outcome(reached[0], got is not None)
 
         self._try_or_hold(send, what)
 
@@ -302,7 +302,8 @@ class MatrixNotifier(BaseNotifier):
         message arrives normally.
 
         Returns False ONLY when the network was the reason it did not
-        arrive, so it is usable as a queue `send` as-is.
+        arrive and `STOP` for a no, so it is usable as a queue `send`
+        as-is.
         """
         txn = _new_txn()
 
@@ -312,14 +313,15 @@ class MatrixNotifier(BaseNotifier):
             def dead():
                 reached[0] = False
 
-            self._send(self._prefix(text), txn=txn, on_network_failure=dead)
-            return reached[0]
+            got = self._send(self._prefix(text), txn=txn,
+                             on_network_failure=dead)
+            return self._outcome(reached[0], got is not None)
 
         return send
 
     def send_message(self, text):
         send = self._text_sender()
-        if not send(text):
+        if send(text) is False:
             # "no answer" was the only case this had when it was
             # written; a rate limit or a gateway error is an answer, and
             # saying otherwise sends the reader looking at his network.
