@@ -72,9 +72,14 @@ class _Wire:
         self.landed = []          # flat text of what arrived
         self.urls = []            # where each of those went
         self.refuse_next = 0      # this many requests get a 400 first
+        self.script = []          # modes for the first requests, in order
 
     # HTTP: every channel but e-mail and Telegram ends here.
     def urlopen(self, req, timeout=None):
+        step = self.script.pop(0) if self.script else self.mode
+        if step == "refused" and step != self.mode:
+            raise urllib.error.HTTPError(req.full_url, 400, "no", {},
+                                         io.BytesIO(b"{}"))
         if self.mode == "down":
             raise urllib.error.URLError("network is unreachable")
         if self.refuse_next and self.mode == "up":
@@ -283,7 +288,7 @@ def _channels():
 
 
 def run(build, send, at_send="down", then="up", flush_at=180.0,
-        switch_off=False, flushes=2, refuse_first=0):
+        switch_off=False, flushes=2, refuse_first=0, script=()):
     """One message into a network that is `at_send`, then `flushes`
     flushes with the network `then`, the first at `flush_at` seconds.
 
@@ -305,6 +310,7 @@ def run(build, send, at_send="down", then="up", flush_at=180.0,
 
     wire = _Wire()
     wire.mode = at_send
+    wire.script = list(script)
     urllib.request.urlopen = wire.urlopen
     smtplib.SMTP = _smtp_class(wire)
     time.sleep = lambda *_a, **_k: None
@@ -379,6 +385,17 @@ def _one_part_refused():
                 waiting == 1 and len(flushed[0]) >= 1 and flushed[1] == []
                 and left == 0 and "delivered a held" not in log
                 and "another attempt would not help" in log)
+    # The other direction: the first try itself was answered "no" for
+    # one part and got no answer for the next. Only that next one is
+    # held, and it arrives.
+    waiting, _a, flushed, left, log, _w = run(
+        _plugins()["Discord webhook"], sends["a list in two parts"],
+        script=("refused",))
+    checks["Discord webhook: the first part refused at the send, the second "
+           "held -> it arrives and is logged as delivered, not given up"] = (
+        waiting == 1 and len(flushed[0]) == 1 and flushed[1] == []
+        and left == 0 and "delivered a held" in log
+        and "another attempt would not help" not in log)
 
 
 def measure():

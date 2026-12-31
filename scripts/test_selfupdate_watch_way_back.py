@@ -500,12 +500,16 @@ def counted(held, *ago):
     return prep
 
 
-r = start("ds", full=True, cs=lay(**_lay),
+_kept = tempfile.mkdtemp(prefix="hk-watch-")
+r = start("ds", full=True, cs=lay(**_lay), dir=_kept,
           prep=[log_text(K.log), version_file(V), counted(False, 600, 60)])
 checks["…the third within an hour, held for the watch: 'keeps happening' "
        "once the watch kept it, not the plain one"] = (
     r["error"] is None and not hard_kill(r)
     and sum(EN("startup_hard_kill_again") in m for m in r["told"]) == 1)
+with open(os.path.join(_kept, "hard_kill_starts.json")) as f:
+    _held = json.load(f).get("held")
+checks["…and, said, it is held from then on"] = _held is True
 r = start("ds", full=True, cs=lay(**_lay),
           prep=[log_text(K.log), version_file(V), counted(True, 600)])
 checks["…and nothing of it where that has been said"] = (

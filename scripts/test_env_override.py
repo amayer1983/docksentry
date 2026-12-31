@@ -308,6 +308,21 @@ def main():
     checks["no settings.json -> nothing reported"] = c.env_overrides == []
     checks["no settings.json -> env applies"] = c.debug is True
 
+    # ── the docs' ⚙ mark ──────────────────────────────────────
+    # The legend says that everything without it is environment-only.
+    doc = open(os.path.join(os.path.dirname(__file__), "..", "docs",
+                            "configuration.md"), encoding="utf-8").read()
+    unmarked = []
+    for key, var in PERSISTENT_ENV_VARS.items():
+        rows = [ln for ln in doc.splitlines()
+                if ln.startswith(f"| `{var}`")]
+        if rows and "⚙" not in rows[0].split("|")[1]:
+            unmarked.append(var)
+    checks["every Web UI setting with a row in configuration.md is marked "
+           "⚙ there"] = not unmarked
+    if unmarked:
+        print(f"      → unmarked: {unmarked}")
+
     for k, v in checks.items():
         print(("  ✅" if v else "  ❌"), k)
     if not all(checks.values()):

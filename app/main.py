@@ -470,7 +470,8 @@ def main():
     # Docksentry exited 137 and said nothing about it).
     from recovery import (consume_marker, previous_run_died,
                           recover_interrupted_updates,
-                          hard_kill_sentence, note_clean_stop)
+                          hard_kill_sentence, note_hard_kill_said,
+                          note_clean_stop)
     hard_kill = previous_run_died(config)
     note_clean_stop(config)
     # `<own>_old` ran beside us on the same data (F11): its start may
@@ -1424,6 +1425,7 @@ def main():
     if hard_kill or recovery_msg or killed_stopping or (
             pair_msg and not _taken_back):
         parts = []
+        _sentence = ""
         if hard_kill:
             _sentence = hard_kill_sentence(config, t, time.time())
             if _sentence:
@@ -1438,6 +1440,7 @@ def main():
         # crash loop has been told already.
         if parts:
             boot_announce("\n".join(parts))
+            note_hard_kill_said(config, t, _sentence)
     if _taken_back:
         boot_announce(pair_msg, reply=True)
 
@@ -1447,6 +1450,7 @@ def main():
             _sentence = hard_kill_sentence(config, t, time.time())
             if _sentence:
                 boot_announce(_sentence)
+                note_hard_kill_said(config, t, _sentence)
         if _version_due and watch_open:
             from container_store import atomic_write_json
             atomic_write_json(_version_due, {"version": VERSION})

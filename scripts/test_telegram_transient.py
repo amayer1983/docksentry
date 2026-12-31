@@ -478,6 +478,37 @@ finally:
         notify_retry.queue = orig_queue
 
 
+def _setting_names():
+    """A setting's name in a sentence reaches Telegram as written: its
+    underscore is escaped, or one of them makes the whole message
+    unparsable and it is sent again without any Markdown."""
+    line = ("❌ [web](https://e.org/x): Pull failed: no answer within 1800 "
+            "seconds (PULL_TIMEOUT)")
+    want = line.replace("PULL_TIMEOUT", "PULL\\_TIMEOUT")
+    bot, wire = _bot(), _Wire()
+    real = telegram_bot.urllib.request.urlopen
+    telegram_bot.urllib.request.urlopen = wire
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            bot.send_message(line)
+            bot.send_message(want)
+            bot.send_message("set `PULL_TIMEOUT` or\n```\nPULL_TIMEOUT=1\n```")
+            bot.edit_message_text(7, line)
+    finally:
+        telegram_bot.urllib.request.urlopen = real
+    got = [s.get("text") for s in wire.sent]
+    checks["PULL_TIMEOUT in a sentence reaches Telegram with its underscore "
+           "escaped"] = got[:1] == [want]
+    checks["…once escaped it is not escaped again"] = got[1:2] == [want]
+    checks["…inside a code span or block it is left as it is"] = (
+        got[2:3] == ["set `PULL_TIMEOUT` or\n```\nPULL_TIMEOUT=1\n```"])
+    checks["…and an edit of a status message escapes it too"] = (
+        got[3:4] == [want])
+
+
+_setting_names()
+
+
 def main():
     ok = True
     for desc, passed in checks.items():

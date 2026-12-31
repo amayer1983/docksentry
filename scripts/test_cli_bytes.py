@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """A byte that is not UTF-8 in the CLI's output ends no reader.
 
-A container's log, a label or an error message need not be UTF-8. Every
-read used `text=True` without `errors=`, so one such byte raised
-`UnicodeDecodeError` out of the whole call, and in the event watcher it
-ended the thread that reads the stream.
+A container's log, a label or an error message need not be UTF-8. The
+reads used `text=True` without `errors=` (log reads through
+`backend.logs()` excepted, they replaced already), so one such byte
+raised `UnicodeDecodeError` out of the whole call, and in the event
+watcher it ended the thread that reads the stream.
 
 What is checked, against a stand-in CLI (a script that writes a 0xff
 byte into everything it prints), through the real `DockerBackend` and the

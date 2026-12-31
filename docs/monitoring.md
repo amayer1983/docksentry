@@ -40,8 +40,13 @@ alert goes out. If it recovers earlier you hear nothing, neither the alert
 nor a recovery. The default `0` alerts at the next pass. Crash, exit and
 OOM alerts are never delayed.
 
-The count starts again after a pause for updates: what nobody looked at
-does not count as unbroken. A restart of Docksentry forgets it altogether,
+The count starts again after a pause for updates, after maintenance mode
+and after monitoring was switched off: what nobody looked at does not
+count as unbroken. The same goes for a container that was paused or
+stopped for a moment while the count ran; it starts again when the
+container is found running and still unhealthy. That has a price: where
+updates on a host come more often than the wait, each one starts the
+count again and the alert can be postponed without end. A restart of Docksentry forgets it altogether,
 and a container that is already unhealthy when monitoring starts is not
 announced, with or without a delay. A remote host that does not answer for
 a while is different: the time goes on counting from the first pass that saw

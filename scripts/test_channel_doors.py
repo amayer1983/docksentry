@@ -487,7 +487,9 @@ _PAIRS = {
     ("monitor.py", "_deliver_mass", "send_message"):
         "two texts: only Telegram is offered the log attachment",
     ("monitor.py", "_deliver", "send_message"):
-        "reads what the Telegram send answered, which `announce` drops",
+        "guards the Telegram send with its own try, so a raising Telegram "
+        "does not keep the alert from the plugins; `announce` leaves that "
+        "send unguarded",
     ("scheduler.py", "_tell", "send_message"):
         "fallback for a bot nobody wired a seam into",
     ("scheduler.py", "_run_deferred", "send_message"):

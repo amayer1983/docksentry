@@ -99,6 +99,17 @@ def _escape_underscores(text):
     return "`".join(parts)
 
 
+def _literal_settings(text):
+    """`text` with the underscore of PULL_TIMEOUT escaped outside code
+    spans. The sentence for a pull that timed out names that setting, and
+    one unpaired `_` makes legacy Markdown unparsable: the message would
+    go out again without any formatting, every link in it raw."""
+    parts = str(text).split("`")
+    for i in range(0, len(parts), 2):
+        parts[i] = parts[i].replace("PULL_TIMEOUT", "PULL\\_TIMEOUT")
+    return "`".join(parts)
+
+
 # ── a batch's status message (UX1) ────────────────────────────────────
 # "Update all" and the scheduled batch open one message, edit it as each
 # container starts and ends, and close with a short line; see
@@ -1637,6 +1648,8 @@ class TelegramBot:
             except Exception:
                 pass
 
+        text = _literal_settings(text)
+
         # Prepend optional bot label (e.g. "🖥 pve1") to distinguish
         # multiple Docksentry instances posting into a shared Telegram
         # group. Empty by default — no-op on single-host setups.
@@ -2308,7 +2321,7 @@ class TelegramBot:
         label = (self.config.bot_label or "").strip()
         if label:
             text = f"{label} · {text}"
-        text = text[:TELEGRAM_MAX]
+        text = _literal_settings(text)[:TELEGRAM_MAX]
         data = {
             "chat_id": self.config.chat_id,
             "message_id": message_id,

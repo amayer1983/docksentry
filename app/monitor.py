@@ -423,7 +423,14 @@ class ContainerMonitor:
             # alerted container that merely stops gets no "recovered" event,
             # just a silent flag cleanup.
             if now.get("status") != "running":
-                new_pending.pop(name, None)
+                if delay > 0 and name in new_pending:
+                    # A pause by a backup job, a stop and start: the next
+                    # running look would read "was unhealthy already" from
+                    # the frozen health and say nothing, however long it
+                    # lasts. So the flip is kept and counted afresh.
+                    new_pending[name] = _Pending(new_pending[name], None)
+                else:
+                    new_pending.pop(name, None)
                 new_alerted.discard(name)
                 continue
             h_now = now["health"]
@@ -464,6 +471,10 @@ class ContainerMonitor:
                 if name in new_alerted:
                     events.append(("recovered", name, {}))
                     new_alerted.discard(name)
+            else:
+                # A flip kept over a look that found it not running, and
+                # it came back as something else: that stretch is over.
+                new_pending.pop(name, None)
         # A vanished (or recreated) container must not drag a stale flag into
         # its next life — prune anything no longer present so it starts clean.
         new_pending = {n: v for n, v in new_pending.items() if n in cur}
@@ -552,6 +563,13 @@ class ContainerMonitor:
         except (TypeError, ValueError):
             return 0
 
+    def restart_health_wait(self):
+        """Nobody looks for a while (maintenance, monitoring switched off,
+        an update): "unhealthy without a break" cannot be said across
+        that, so a pending flip is counted from the next look."""
+        self._health_pending = {
+            n: _Pending(o, None) for n, o in self._health_pending.items()}
+
     def _keeps_baseline(self):
         """Whether an update that holds this host right now leaves the
         baseline alone (see `tick`). Never raises."""
@@ -567,6 +585,7 @@ class ContainerMonitor:
         """One monitoring pass. Returns the list of notified events (for
         tests); [] when skipped or quiet."""
         if not getattr(self.config, "monitor_enabled", True):
+            self.restart_health_wait()
             return []
         self._ensure_watcher()
         # Containers bounce legitimately while updates run — skip, and
@@ -595,9 +614,7 @@ class ContainerMonitor:
             # dropped baseline, or a container that stays unhealthy would
             # read as "was like that at the start" and never be told.
             if delay:
-                self._health_pending = {
-                    n: _Pending(o, None)
-                    for n, o in self._health_pending.items()}
+                self.restart_health_wait()
             if not keep:
                 self._prev = None
                 # Baseline reset -> the health debounce resets with it, so
@@ -626,13 +643,20 @@ class ContainerMonitor:
         if self._prev is None:
             self._prev = cur          # silent baseline
             # Only the flips carried over an update pause are here (with a
-            # wait set): whoever is not unhealthy and running now is done,
-            # and for the others the count starts with this look.
-            self._health_pending = {
-                n: _Pending(o, time.monotonic())
-                for n, o in self._health_pending.items()
-                if (cur.get(n) or {}).get("status") == "running"
-                and cur[n].get("health") == "unhealthy"}
+            # wait set): whoever runs and is not unhealthy now, or is
+            # gone, is done. For the unhealthy ones the count starts with
+            # this look, for one that is not running with the look that
+            # finds it running.
+            kept = {}
+            for n, o in self._health_pending.items():
+                now = cur.get(n)
+                if now is None:
+                    continue
+                if now.get("status") != "running":
+                    kept[n] = _Pending(o, None)
+                elif now.get("health") == "unhealthy":
+                    kept[n] = _Pending(o, time.monotonic())
+            self._health_pending = kept
             return []
 
         health_events, self._health_pending, self._alerted_unhealthy = \
@@ -1454,10 +1478,11 @@ class ContainerMonitor:
         # alert had gone out (#66, @NotRetarded). `False` means it did not:
         # `None` is the deliberate silences — channel off, quiet hours,
         # maintenance — and must stay quiet here too.
-        # Not the seam, on purpose: this reads the return value to
-        # know the alert did not arrive, and `Broadcast.announce` throws
-        # that away. A monitor that cannot tell a delivered alert from a
-        # lost one is the #66 shape.
+        # Not the seam, on purpose: the Telegram send has its own guard
+        # here, so the plugins still get the alert when it raises, while
+        # `Broadcast.announce` leaves that send unguarded. The answer is
+        # read for the log line below: a lost alert that looks delivered
+        # is the #66 shape.
         # The event first, then how each channel went. This line used
         # to come last, so a channel's failure was printed ABOVE the
         # alert it belonged to and the log read as if SMTP had failed

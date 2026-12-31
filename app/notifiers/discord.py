@@ -131,7 +131,11 @@ class DiscordNotifier(BaseNotifier):
                 delay_line = ""
             return self._outcome(True, not refused)
 
-        if send() is False:
+        first = send()
+        # What was refused just now is answered and not held: a resend
+        # judges only the parts it sends itself.
+        refused.clear()
+        if first is False:
             print(f"{self.name} send failed — holding the message "
                   f"({what}) for redelivery")
             notify_retry.remember(self.name, what, send,

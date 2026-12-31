@@ -379,6 +379,27 @@ for what, bad in (("not JSON", "{{{"), ("not an object", "[1]"),
     checks[f"a damaged counter ({what}): the plain sentence, and counting "
            f"starts over"] = loop((0, 1, 2), d) == [P, P, A]
 
+# A start that dies while it says "this keeps happening" has not said it:
+# the hold is set only once the send has returned.
+d = fresh()
+loop((0, 1), d)
+_said = go["Bot"].announce_urgent
+
+
+def _dies(self, text, skip=()):
+    if AGAIN in text:
+        raise SystemExit(137)
+    _said(self, text, skip)
+
+
+go["Bot"].announce_urgent = _dies
+try:
+    boot(d, 2)
+finally:
+    go["Bot"].announce_urgent = _said
+checks["a start killed at that send: the next one says it keeps happening, "
+       "and the one after is silent"] = loop((3, 4), d) == [A, NONE]
+
 # `<n>_old`'s unknown exit and a start with no hard kill count nothing.
 d = fresh()
 os.remove(os.path.join(d, "version_state.json"))

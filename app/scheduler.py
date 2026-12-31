@@ -1001,6 +1001,11 @@ class Scheduler:
                 if monitors:
                     from maintenance import is_active as _maint_active2
                     mon_interval = int(getattr(self.config, "monitor_interval_seconds", 60) or 60)
+                    if _maint_active2(self.config):
+                        # Nobody looks: the unhealthy wait starts again.
+                        for mon in monitors:
+                            getattr(mon, "restart_health_wait",
+                                    lambda: None)()
                     if ((last_mon_ts is None
                             or time.monotonic() - last_mon_ts >= mon_interval)
                             and not _maint_active2(self.config)):

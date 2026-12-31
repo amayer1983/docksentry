@@ -438,13 +438,54 @@ def _delay_checks(checks):
                       + [(n, "unhealthy") for n in range(6, 13)])
             checks[f"delay 5: a break ({other}) starts the count again"] = (
                 got == {11: alert})
+        # one look that finds it not running (a pause by a backup job, a
+        # stop and start) must not lose the alert: its health reads as
+        # "was unhealthy already" at the next look
+        for gone in ("paused", "exited"):
+            m = build(5)
+            at(m, 0, "healthy")
+            at(m, 1, "unhealthy")
+            at(m, 2, "unhealthy")
+            at(m, 3, "unhealthy", status=gone)
+            got = run(m, [(n, "unhealthy") for n in range(4, 15)])
+            checks[f"delay 5: {gone} for one look while pending: the count "
+                   f"starts again and the alert comes"] = got == {9: alert}
         m = build(5)
-        at(m, 0, "healthy")
-        at(m, 1, "unhealthy")
-        at(m, 2, "unhealthy", status="exited")
-        got = [at(m, n, "unhealthy") for n in range(3, 12)]
-        checks["delay 5: a container that stopped in between is not "
-               "announced later"] = got == [[]] * 9
+        run(m, [(0, "healthy"), (1, "unhealthy")])
+        at(m, 2, "unhealthy", status="paused")
+        run(m, [(3, "healthy")])
+        got = run(m, [(n, "unhealthy") for n in range(4, 12)])
+        checks["delay 5: paused, then healthy: a later stretch is a new "
+               "one"] = got == {9: alert}
+        m = build(5)
+        run(m, [(0, "healthy"), (1, "unhealthy")])
+        at(m, 2, "", status="exited")
+        run(m, [(3, "starting")])
+        m.config.health_alert_delay = 0
+        got = run(m, [(n, "unhealthy") for n in range(4, 8)])
+        checks["delay 5: stopped, then starting: the old stretch is gone, "
+               "a new flip is not alerted at its first look"] = got == {5: alert}
+        m = build(0)
+        run(m, [(0, "healthy"), (1, "unhealthy")])
+        at(m, 2, "unhealthy", status="paused")
+        got = run(m, [(n, "unhealthy") for n in range(3, 12)])
+        checks["delay 0: paused while pending stays silent, as before"] = (
+            got == {})
+        # times nobody looked: monitoring switched off, and maintenance
+        # (the scheduler skips the tick and says so)
+        for how in ("switched off", "maintenance"):
+            m = build(5)
+            run(m, [(0, "healthy"), (1, "unhealthy")])
+            if how == "switched off":
+                m.config.monitor_enabled = False
+                run(m, [(n, "healthy") for n in range(2, 60)])
+                m.config.monitor_enabled = True
+            else:
+                restart = getattr(m, "restart_health_wait", lambda: None)
+                restart()
+            got = run(m, [(n, "unhealthy") for n in range(60, 70)])
+            checks[f"delay 5: after {how} the count starts at the first "
+                   f"look"] = got == {65: alert}
 
         # the setting is read at every pass
         m = build(30)
@@ -465,6 +506,14 @@ def _delay_checks(checks):
             for n in minutes:
                 at(m, n, "unhealthy")
             m.bot.update_running = False
+
+        m = build(5)
+        run(m, [(0, "healthy"), (1, "unhealthy")])
+        paused(m, (2,))
+        at(m, 3, "unhealthy", status="paused")
+        got = run(m, [(n, "unhealthy") for n in range(4, 15)])
+        checks["delay 5: paused at the first look after an update pause: the "
+               "alert still comes"] = got == {9: alert}
 
         m = build(5)
         run(m, [(0, "healthy"), (1, "unhealthy"), (2, "unhealthy")])

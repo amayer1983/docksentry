@@ -820,8 +820,9 @@ def hard_kill_sentence(config, t, now):
     """What a start that found no stop recorded tells the channels at
     `now`: the plain sentence; from the third such start within an hour
     "this keeps happening", once; then "" until a start after a clean
-    stop (`note_clean_stop`). The log has its line every time. A count
-    that cannot be read or written silences nothing."""
+    stop (`note_clean_stop`). That silence begins only with
+    `note_hard_kill_said`, after the send. The log has its line every
+    time. A count that cannot be read or written silences nothing."""
     print("The previous run ended without a clean shutdown: no stop was "
           "recorded.")
     path = getattr(config, "hard_kill_file", "")
@@ -834,13 +835,30 @@ def hard_kill_sentence(config, t, now):
         if held:
             key = ""
         elif len(recent) >= 2:
-            key, held = "startup_hard_kill_again", True
+            key = "startup_hard_kill_again"
         from container_store import atomic_write_json
         atomic_write_json(path, {"starts": recent + [now], "held": held})
     except Exception as e:                              # noqa: BLE001
         print(f"Could not keep the hard-kill count (non-fatal): {e}")
         return t("startup_hard_kill")
     return t(key) if key else ""
+
+
+def note_hard_kill_said(config, t, sentence):
+    """The send of `sentence` (`hard_kill_sentence`'s answer) has returned:
+    if it was "this keeps happening", say nothing more from here on. Set
+    before the send, a start that died in it silenced a sentence nobody
+    had got. A send no channel answered counts as sent: the retry queue
+    holds it in memory, and a death before the retry loses it."""
+    path = getattr(config, "hard_kill_file", "")
+    if not path or sentence != t("startup_hard_kill_again"):
+        return
+    try:
+        starts, _held = _hard_kill_starts(path)
+        from container_store import atomic_write_json
+        atomic_write_json(path, {"starts": starts, "held": True})
+    except Exception as e:                              # noqa: BLE001
+        print(f"Could not keep the hard-kill count (non-fatal): {e}")
 
 
 def note_clean_stop(config):

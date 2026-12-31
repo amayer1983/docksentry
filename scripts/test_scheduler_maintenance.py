@@ -57,7 +57,7 @@ class FixedClock(datetime):
 def run(maint_on, cron, passes=6):
     """Drive `passes` rounds of the real loop. Returns what got done."""
     done = {"selfupdate": 0, "check_all": 0, "autoupdate": [],
-            "monitor": 0, "disk": 0}
+            "monitor": 0, "disk": 0, "restarted": 0}
     tmp = tempfile.mkdtemp()
     cfg = types.SimpleNamespace(
         cron_schedule=cron,
@@ -99,6 +99,9 @@ def run(maint_on, cron, passes=6):
 
         def tick(self):
             done["monitor"] += 1
+
+        def restart_health_wait(self):
+            done["restarted"] += 1
 
     s = scheduler.Scheduler(cfg, Checker(), Bot())
     s._check_disk_space = lambda: done.__setitem__("disk", done["disk"] + 1)
@@ -159,6 +162,9 @@ check("maintenance off: its update goes to auto-update",
 mon_on = run(maint_on=True, cron=NEVER, passes=6)
 mon_off = run(maint_on=False, cron=NEVER, passes=6)
 check("maintenance on: the monitor does not tick", mon_on["monitor"] == 0)
+check("maintenance on: each round tells the monitor that nobody looked (the "
+      "unhealthy wait starts again)", mon_on["restarted"] == 6)
+check("maintenance off: it is not told so", mon_off["restarted"] == 0)
 # 6 passes of 30 s at a 60 s interval: offsets 0, 60, 120 → 3 ticks.
 check("maintenance off: the monitor ticks every 60 s",
       mon_off["monitor"] == 3)
