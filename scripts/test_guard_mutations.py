@@ -24686,6 +24686,16 @@ GUARDED = [
      '            if getattr(self, "_restarting", False):\n                return\n            # The outside monitor\'s ping',
      '            if False:\n                return\n            # The outside monitor\'s ping',
      'test_scheduler_offthread.py'),
+    ('…nor a disk check, when the pass applied it after the round had begun',
+     'app/scheduler.py',
+     '            if getattr(self, "_restarting", False):\n                return\n            try:\n                from maintenance',
+     '            try:\n                from maintenance',
+     'test_scheduler_offthread.py'),
+    ('…nor a monitor pass, when it applied it during the disk check',
+     'app/scheduler.py',
+     '            if getattr(self, "_restarting", False):\n                return\n            if not monitors_built:\n',
+     '            if not monitors_built:\n',
+     'test_scheduler_offthread.py'),
     # The monitors keep their baseline over the scheduled pass's
     # updates. With the pass on the loop no monitor pass fell into it and
     # the baseline survived by itself; called beside it, the monitor

@@ -947,6 +947,12 @@ class Scheduler:
             # cron meant a crash-looping container filled the disk between two
             # daily ticks with no warning at all (2026-06-18). Runs every
             # disk_check_interval_seconds (default 300). Skipped in maintenance.
+            # Not after an applied self-update, which the pass can report
+            # at any moment of the round: a disk warning said in those
+            # last seconds counts as said for 23 hours, and its cleanup
+            # is refused beside the swap.
+            if getattr(self, "_restarting", False):
+                return
             try:
                 from maintenance import is_active as _maint_active
                 disk_interval = int(getattr(self.config, "disk_check_interval_seconds", 300) or 300)
@@ -960,7 +966,10 @@ class Scheduler:
 
             # Container state monitor — transitions only, quiet during
             # updates (the tick itself checks the update mutex) and in
-            # maintenance mode.
+            # maintenance mode. Asked a second time for the pass that
+            # applied a self-update during the disk check.
+            if getattr(self, "_restarting", False):
+                return
             if not monitors_built:
                 try:
                     monitors = build_monitors()

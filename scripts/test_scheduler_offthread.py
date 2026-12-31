@@ -1471,6 +1471,75 @@ def selfupdate_applied():
           f"rounds {w.rounds}, events {w.whats()}")
 
 
+# ── 14b. …applied in the middle of a round ───────────────────────────
+def selfupdate_applied_mid_round():
+    """The answer lands after the loop's first look at it, in round 2:
+    before the disk check (during the heartbeat) or during it. The
+    self-update goes through the real `check_selfupdate_auto`, so the
+    claim is held over the swap as in the program; only what the check
+    finds is stood in."""
+    def run(where):
+        w = PassWorld({"local": [WEB]}, disk_cleanup=True)
+        w.cfg.auto_selfupdate = True
+        w.d.closed.add("self-update")
+
+        def locked(defer_check=False):
+            w.d.gate("self-update")
+            w.eng._swap_in_flight = True
+            w.note("self-update applied")
+            return True
+        w.bot._check_selfupdate_auto_locked = locked
+        armed = []
+
+        def land():
+            if not armed:
+                return
+            armed.clear()
+            w.d.let("self-update")
+            end = time.monotonic() + STUCK
+            while (not getattr(w.s, "_restarting", False)
+                   and time.monotonic() < end):
+                time.sleep(0.001)
+
+        def disk_check():
+            w.note("disk check")
+            if where == "disk check" and armed:
+                land()
+                return ("warn", 95, 1.0)
+            return ("ok", 10, 100.0)
+        w.chk["local"].check_disk_usage = disk_check
+        if where == "heartbeat":
+            beat = w.s._heartbeat.beat
+
+            def beating():
+                beat()
+                land()
+            w.s._heartbeat.beat = beating
+        th = w.run(5, on_round={1: lambda: armed.append(True)})
+        names = w.whats()
+        after = (names[names.index("self-update applied") + 1:]
+                 if "self-update applied" in names else None)
+        return w, th, after
+
+    w, th, after = run("heartbeat")
+    check("14b applied before the round's disk check: the loop ends, no "
+          "disk check and no monitor pass after it",
+          not th.is_alive() and after == ["the loop ended"],
+          f"loop alive {th.is_alive()}, after it {after}")
+
+    w, th, after = run("disk check")
+    check("14b applied during the disk check: no monitor pass after it",
+          not th.is_alive() and after is not None
+          and not [x for x in after if x.startswith("monitor")]
+          and "the loop ended" in after,
+          f"loop alive {th.is_alive()}, after it {after}")
+    check("14b …and nothing is pruned beside the swap: the claim the "
+          "self-update keeps refuses it",
+          after is not None and "prune" not in after
+          and "Disk auto cleanup skipped" in w.log.getvalue(),
+          f"after it {after}")
+
+
 # ── 15. a stop during a pass ─────────────────────────────────────────
 def stop_during_a_pass():
     w = PassWorld({"local": [WEB]})
@@ -1509,6 +1578,7 @@ _try("11 a death in the check phase", check_phase)
 _try("12 a disk warning beside a pass", disk_cleanup_beside_a_pass)
 _try("13 the hold before the round", hold_before_the_round)
 _try("14 a self-update applied by the pass", selfupdate_applied)
+_try("14b a self-update applied mid-round", selfupdate_applied_mid_round)
 _try("15 a stop during a pass", stop_during_a_pass)
 
 
