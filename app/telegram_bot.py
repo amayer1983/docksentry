@@ -1603,6 +1603,9 @@ class TelegramBot:
         failure is left to the queue.
         """
         self._last_send_problem = ""
+        # What this thread's last send held with buttons on it, for
+        # `_remember_owner`: none until the loop below says otherwise.
+        self._held_here().box = None
         # The channel switch, before anything else. Off means off: no
         # notifications and no answers to commands either, because
         # half-off ("why is it still replying?") is the confusing state
@@ -1791,15 +1794,28 @@ class TelegramBot:
                           "holding the message for redelivery")
                 # The buttons and the silence travel with the part that
                 # had them, or the late copy is a card nobody can act on.
+                # So does whose it is (`_remember_owner`): the message
+                # has no id yet, and it gets one only on the resend.
+                box = {} if keyboard else None
+                if box is not None:
+                    self._held_here().box = box
                 notify_retry.remember(
                     "telegram", part,
-                    lambda t, _k=keyboard, _s=silent: self._redeliver(
-                        t, reply_markup=_k, silent=_s))
+                    lambda t, _k=keyboard, _s=silent, _b=box: self._redeliver(
+                        t, reply_markup=_k, silent=_s, box=_b))
         if rejected or unsent:
             return False
         return result
 
-    def _redeliver(self, text, reply_markup=None, silent=False):
+    def _held_here(self):
+        """Per thread: `box` is what that thread's last `send_message`
+        held with buttons on it, or None."""
+        here = getattr(self, "_held_local", None)
+        if here is None:
+            here = self.__dict__.setdefault("_held_local", threading.local())
+        return here
+
+    def _redeliver(self, text, reply_markup=None, silent=False, box=None):
         """Send a message the queue held: no answer, or a temporary status.
 
         True means stop holding it — it landed, or Telegram refused it and
@@ -1812,8 +1828,10 @@ class TelegramBot:
         while nothing answers, and the first attempt that may have been
         taken is the last.
         """
-        self.send_message(text, reply_markup=reply_markup, silent=silent,
-                          _held=True)
+        sent = self.send_message(text, reply_markup=reply_markup,
+                                 silent=silent, _held=True)
+        if box:
+            self._remember_owner(sent, box.get("owner"))
         problem = getattr(self, "_last_send_problem", "")
         if problem == "taken":
             return notify_retry.STOP
@@ -4866,7 +4884,14 @@ class TelegramBot:
     def _remember_owner(self, result, user_id):
         """Note who asked for the message `result` (what `send_message`
         returned) carries buttons under. Nothing to note for a message
-        that did not go out or that nobody asked for."""
+        that did not go out or that nobody asked for. One that is held
+        for later is noted in the queue's entry, and recorded here under
+        its id once it has gone out (`_redeliver`)."""
+        if result is False and user_id:
+            box = getattr(self._held_here(), "box", None)
+            if box is not None:
+                box["owner"] = str(user_id)
+            return
         if not user_id or not isinstance(result, dict):
             return
         mid = (result.get("result") or {}).get("message_id")

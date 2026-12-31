@@ -33,6 +33,7 @@ import shutil
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import test_telegram_dispatch_matrix as m  # noqa: E402
+import pending  # noqa: E402
 
 checks = {}
 
@@ -298,6 +299,10 @@ try:
         for kind in ("update_all", "update_skip"):
             data = next((d for d in datas if d.startswith(kind + ":")), "")
             del posted[:], log[:], ran[:]
+            # What is listed as pending before the press, to be measured
+            # after it.
+            listed = [_u("web", "local", "182 MB"), _u("db", "nas", "1 MB")]
+            pending.write(bot.config.pending_file, listed)
             with _ctx.redirect_stdout(_io.StringIO()):
                 bot._handle_callback(
                     {"id": "cb", "data": data, "from": {"id": int(m.USER)},
@@ -316,6 +321,53 @@ try:
                        "card, and updates nothing"] = (
                     ("toast", bot.t("ok_manual_cb")) in log
                     and said == [bot.t("manual_message")] and ran == [])
+                checks["…and removes nothing from the pending list, whose "
+                       "entries its snapshot no longer names"] = (
+                    pending.read(bot.config.pending_file) == listed)
+
+        # ── a reply to one person's command, delivered late ───────────
+        # The buttons under it are that person's alone, late or not.
+        kb = {"inline_keyboard": [[
+            {"text": "Stop", "callback_data": "lifecycle:stop:web"}]]}
+        cb = {"id": "cb"}
+
+        def press(user, data="lifecycle:stop:web", mid=7):
+            with _ctx.redirect_stdout(_io.StringIO()):
+                return bot._button_refused(cb, data, user, mid)
+
+        def late(user_id):
+            bot._button_owners = None
+            posted.clear()
+            wire["up"] = False
+            with _ctx.redirect_stdout(_io.StringIO()):
+                bot._remember_owner(
+                    bot.send_message("the card", reply_markup=kb), user_id)
+                wire["up"] = True
+                clock[0] += 120.0
+                _nr.flush()
+            return len(posted)
+
+        sent_late = late("42")
+        checks["a reply with owner-only buttons that arrives late is still "
+               "its asker's: another user's press is refused"] = (
+            sent_late == 1 and press("99"))
+        checks["…and the asker's press is not"] = not press("42")
+        sent_late = late(None)
+        checks["a late message nobody asked for stays open to every "
+               "allowed user"] = sent_late == 1 and not press("99")
+        # A message that was not held says nothing about the one before.
+        late("42")
+        bot._button_owners = None
+        with _ctx.redirect_stdout(_io.StringIO()):
+            wire["up"] = False
+            bot.send_message("lost", reply_markup=kb)
+            bot.send_message("status", once=True)
+            bot._remember_owner(False, "55")
+            wire["up"] = True
+            clock[0] += 120.0
+            _nr.flush()
+        checks["a send that held nothing gives its asker to no earlier "
+               "message"] = not press("99")
     finally:
         _nr.queue = orig_queue
 finally:
