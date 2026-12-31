@@ -3171,6 +3171,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     ok, err = _validate_cron(params["cron_schedule"][0].strip())
                     if not ok:
                         errors.append(f"Cron schedule: {err}")
+                # The heartbeat URL is one the server asks for, so it
+                # gets the check the webhooks get.
+                _ping = (params.get("heartbeat_url") or [""])[0].strip()
+                if _ping:
+                    ok, err = _validate_webhook_url(_ping)
+                    if not ok:
+                        errors.append(f"Heartbeat URL: {err}")
                 refusal = self._credentials_refusal(
                     params, (params.get("web_password_current") or [""])[0])
                 if refusal:
@@ -3298,6 +3305,21 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                         # Floor of 15s mirrors the Config constructor — the
                         # monitor loop refuses to poll tighter than that.
                         config.monitor_interval_seconds = _in_range("monitor_interval_seconds", v)
+                    except (ValueError, IndexError):
+                        pass
+
+                # The heartbeat (Monitoring). The URL is a secret like a
+                # webhook: the field is rendered blank, blank means
+                # "unchanged", and the box removes it. The scheduler's
+                # loop follows both at its next round.
+                if _ping:
+                    config.heartbeat_url = _ping
+                if "heartbeat_url_clear" in params:
+                    config.heartbeat_url = ""
+                if "heartbeat_interval" in params:
+                    try:
+                        v = int(params["heartbeat_interval"][0].strip())
+                        config.heartbeat_interval = _in_range("heartbeat_interval", v)
                     except (ValueError, IndexError):
                         pass
 
@@ -7877,6 +7899,17 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
     <div>
       <label>{t("web_monitor_interval")} {help_(t("web_monitor_interval_hint"))}{env_("monitor_interval_seconds")}</label>
       <input type="number" name="monitor_interval_seconds" value="{_e(config.monitor_interval_seconds)}" {_range_attrs("monitor_interval_seconds")} form="settings-form">
+    </div>
+  </div>
+  <div class="grid">
+    <div>
+      <label>{t("web_heartbeat_url")} {help_(t("web_heartbeat_url_hint"))}{env_("heartbeat_url")}</label>
+      <input type="password" name="heartbeat_url" value="" autocomplete="new-password" placeholder="{_e(t("web_secret_saved") if config.heartbeat_url else "https://hc-ping.com/your-check")}" form="settings-form">
+      {f'''<div class="form-checkbox-row"><input type="checkbox" name="heartbeat_url_clear" id="cb-clear-heartbeat-url" form="settings-form"><label for="cb-clear-heartbeat-url">{t("web_secret_clear")}</label></div>''' if config.heartbeat_url else ""}
+    </div>
+    <div>
+      <label>{t("web_heartbeat_interval")} {help_(t("web_heartbeat_interval_hint"))}{env_("heartbeat_interval")}</label>
+      <input type="number" name="heartbeat_interval" value="{_e(config.heartbeat_interval)}" {_range_attrs("heartbeat_interval")} form="settings-form">
     </div>
   </div>
 </div>

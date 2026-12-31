@@ -280,6 +280,12 @@ class _OnePass:
             return self._running
 
 
+#: A pass that has run longer than this silences the heartbeat until it
+#: ends, so that a pass that hangs shows at the outside monitor. Two
+#: hours, fixed, and said in the docs.
+PASS_OVERDUE = 7200
+
+
 def _still_running(held, now):
     """The log's words for the pass a refused one found running."""
     what, began = held
@@ -319,6 +325,12 @@ class Scheduler:
         # HEARTBEAT_URL is set (`heartbeat.py`).
         import heartbeat
         self._heartbeat = heartbeat.from_config(config)
+        # The setting it was built from: the loop builds it anew only when
+        # this changes (`_beat`).
+        self._heartbeat_from = heartbeat.setting(config)
+        # Whether the pings are held back for a pass that runs too long,
+        # so that this is logged once when it begins and once when it ends.
+        self._heartbeat_held = False
         # One pass over the hosts at a time (`_OnePass`): the cron pass
         # and the resumed pass both take it. `_clock` is what the guard's
         # times are read from; a test hands in its own.
@@ -897,9 +909,7 @@ class Scheduler:
                 return
             # The outside monitor's ping, when one is set: first, so
             # a round that ends early (maintenance) still counts.
-            beat = getattr(self, "_heartbeat", None)
-            if beat is not None:
-                beat.beat()
+            self._beat()
             now = datetime.now()
             current_minute = now.strftime("%Y-%m-%d %H:%M")
 
@@ -1003,6 +1013,30 @@ class Scheduler:
             self._after_tick()
 
             time.sleep(30)
+
+    def _beat(self):
+        """This round's heartbeat: follow the configuration, and ping
+        unless a pass has been running for more than `PASS_OVERDUE`."""
+        import heartbeat
+        beat = getattr(self, "_heartbeat", None)
+        setting = heartbeat.setting(self.config)
+        if setting != getattr(self, "_heartbeat_from", None):
+            self._heartbeat_from = setting
+            beat = self._heartbeat = heartbeat.follow(beat, self.config)
+        if beat is None:
+            self._heartbeat_held = False
+            return
+        held = self._pass.running()
+        if held is not None and self._clock() - held[1] > PASS_OVERDUE:
+            if not getattr(self, "_heartbeat_held", False):
+                self._heartbeat_held = True
+                print(f"Heartbeat: {held[0]} has been running for more "
+                      f"than 2 hours — no pings until it ends", flush=True)
+            return
+        if getattr(self, "_heartbeat_held", False):
+            self._heartbeat_held = False
+            print("Heartbeat: that pass is over, pinging again", flush=True)
+        beat.beat()
 
     def _tick(self, minute):
         """The cron minute `minute` (as `_run` keeps it, "YYYY-MM-DD

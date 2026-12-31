@@ -199,6 +199,8 @@ def main():
                             "https://discord.com/api/webhooks/saved-TOKEN"),
         "webhook_url": ("WEBHOOK_URL", "https://ntfy.example/env-TOKEN",
                         "https://ntfy.example/saved-TOKEN"),
+        "heartbeat_url": ("HEARTBEAT_URL", "https://hc.example/env-TOKEN",
+                          "https://hc.example/saved-TOKEN"),
     }
     for key, (var, env_val, saved_val) in SECRETS.items():
         c = build({var: env_val}, {key: saved_val})

@@ -45,6 +45,10 @@ SECRET_MATRIX = "syt_SECRETmatrix-should-never-render-444"
 SECRET_APPRISE = "discord://SECRETapprise-should-never-render-555"
 
 
+# The heartbeat URL carries the check's secret.
+SECRET_HEARTBEAT = "SECRETheartbeat-should-never-render-666"
+
+
 def _config():
     return types.SimpleNamespace(
         language="en",
@@ -73,6 +77,8 @@ def _config():
         weekly_report_hour=9,
         monitor_enabled=True,
         monitor_interval_seconds=60,
+        heartbeat_url=f"https://hc.example/ping/{SECRET_HEARTBEAT}",
+        heartbeat_interval=90,
         telegram_topic_id="",
         telegram_allowed_users=[],
         bot_label="",
@@ -200,6 +206,12 @@ def main():
     checks["monitor_interval shows the current value with a 15s floor"] = (
         'name="monitor_interval_seconds" value="60"' in notifs
         and 'min="15"' in notifs)
+    checks["the heartbeat URL field is in Monitoring, blank and masked"] = (
+        'type="password" name="heartbeat_url" value=""' in notifs)
+    checks["…with a way to remove a saved one"] = (
+        'name="heartbeat_url_clear"' in notifs)
+    checks["the heartbeat interval shows its value and its range"] = (
+        'name="heartbeat_interval" value="90" min="30" max="86400"' in notifs)
 
     # ── Connections page: the interactive Discord bot (#57) ──────────
     # @NotRetarded wrote a screenshot-by-screenshot guide for setting the
@@ -216,6 +228,8 @@ def main():
     checks["bot token value is NOT rendered on either page"] = (
         SECRET_DISCORD_TOKEN not in channels
         and SECRET_DISCORD_TOKEN not in html)
+    checks["the heartbeat URL is NOT rendered on either page"] = (
+        SECRET_HEARTBEAT not in channels and SECRET_HEARTBEAT not in html)
     checks["password value is NOT rendered on either page"] = (
         SECRET_PW not in channels and SECRET_PW not in html)
     checks["SMTP password is NOT rendered on either page"] = (

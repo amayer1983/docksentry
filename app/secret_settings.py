@@ -41,6 +41,7 @@ SECRET_KEYS = (
     "matrix_token",
     "apprise_urls",
     "gotify_token",
+    "heartbeat_url",
 )
 
 #: Persistent settings holding an address that may carry a credential.

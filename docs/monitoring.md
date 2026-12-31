@@ -162,9 +162,15 @@ machine.
 
 ## Who watches Docksentry
 
-When Docksentry itself stops, its alerts stop with it. Set `HEARTBEAT_URL`
-to the push URL of an uptime monitor (healthchecks.io, Uptime Kuma, Better
-Stack, …) and the scheduler's loop pings it every `HEARTBEAT_INTERVAL`
-seconds (60 by default); the monitor raises the alarm when the pings stop.
-Off unless set. The pings go on while a scheduled update pass runs — see
+When Docksentry itself stops, its alerts stop with it. Give it the push URL
+of an uptime monitor (healthchecks.io, Uptime Kuma, Better Stack, …), in the
+Web UI under Settings → Notifications → Monitoring or as `HEARTBEAT_URL`, and
+the scheduler's loop pings it every `HEARTBEAT_INTERVAL` seconds (60 by
+default); the monitor raises the alarm when the pings stop. Off unless set.
+
+A ping means "the scheduler's loop is alive". The pings go on while a
+scheduled update pass runs, with one exception: once a single pass has been
+running for more than two hours, they stop until it ends, so that a hung pass
+shows. A pass that really needs longer than that reads as "down" at the
+monitor until it is done. See
 [configuration](configuration.md#monitoring--events).

@@ -32,6 +32,7 @@ import threading
 import time
 import types
 import urllib.error
+import urllib.parse
 from datetime import datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -135,14 +136,20 @@ class Clock(datetime):
         return cls.base + timedelta(seconds=cls.offset)
 
 
-def drive(cfg, passes, patience=3.0, pace=True, checker=None):
+def drive(cfg, passes, patience=3.0, pace=True, checker=None, at=None,
+          hits=None, disk=None):
     """The real loop for `passes` rounds of 30 s on one fake clock.
     Returns whether it got through them within `patience` real seconds.
 
     `pace`: each sleep lets a ping that is out finish first, as the 30 s
     of a real sleep would; without it the rounds follow each other in
     microseconds. `checker` is the local host's, for a row whose cron
-    minute runs a pass; `drive.s` is the scheduler of the last drive."""
+    minute runs a pass; `drive.s` is the scheduler of the last drive.
+
+    `at[n]` runs at the end of round n (the first is 1); `hits` is a
+    server's list, and `drive.seen[n]` how long it was at the end of
+    round n. `disk` stands in for the round's disk check. `drive.out`
+    is what the loop printed. The pass guard reads the same clock."""
     clk = {"t": 1000.0, "n": 0}
     Clock.offset = 0.0
     done = threading.Event()
@@ -153,9 +160,13 @@ def drive(cfg, passes, patience=3.0, pace=True, checker=None):
         out = getattr(getattr(s, "_heartbeat", None), "_running", None)
         if pace and out is not None:
             out.join(5)
+        clk["n"] += 1
+        if hits is not None:
+            drive.seen[clk["n"]] = len(hits)
+        if at and clk["n"] in at:
+            at[clk["n"]]()
         clk["t"] += sec
         Clock.offset += sec
-        clk["n"] += 1
         if clk["n"] >= passes:
             s.running = False
             done.set()
@@ -166,8 +177,11 @@ def drive(cfg, passes, patience=3.0, pace=True, checker=None):
         types.SimpleNamespace(
             enabled=False, t=lambda k, **kw: k, broadcast=None,
             notifier=None))
-    s._check_disk_space = lambda: None
+    s._check_disk_space = disk or (lambda: None)
+    s._clock = lambda: clk["t"]
     drive.s = s
+    drive.seen, drive.clk = {}, clk
+    drive.out = io.StringIO()
 
     def run():
         saved = (scheduler.time, scheduler.datetime, notify_retry.flush,
@@ -179,7 +193,7 @@ def drive(cfg, passes, patience=3.0, pace=True, checker=None):
         if heartbeat is not None:
             heartbeat.time = fake
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(drive.out):
                 s.running = True
                 s._run()
         except Exception as e:                              # noqa: BLE001
@@ -343,6 +357,184 @@ check("a scheduled pass that stands in a host's check does not hold the "
       f"check: {during[0]}")
 check("…and the pings go on beside it: three in five rounds of 30 s at "
       "60 s", during == (True, True, 3), f"hits while it stood {during[2]}")
+
+# ── 2c. set in the Web UI ────────────────────────────────────────────
+# The URL and the interval are settings of the Web UI since beta.4, and
+# the loop follows them at its next round. The real save handler on a
+# real Config, posted between two rounds of the real loop.
+import test_settings_post as post_mod                        # noqa: E402
+
+
+def live_config(**env):
+    data = tempfile.mkdtemp()
+    cfg = from_env(DATA_DIR=data, MONITOR="false",
+                   CRON_SCHEDULE="0 0 31 2 *",
+                   HEARTBEAT_URL=env.get("HEARTBEAT_URL"),
+                   HEARTBEAT_INTERVAL=None)
+    # Set up without a password: a first run asks every change for the
+    # setup code (test_setup_code_gate).
+    cfg.web_auth_disabled = True
+    return cfg
+
+
+def save(cfg, **fields):
+    body = urllib.parse.urlencode(fields)
+    post_mod.post(cfg, body, path="/settings")
+
+
+srv.hits.clear()
+wcfg = live_config()
+second = srv.url.replace("/ping/", "/second/")
+ok, th = drive(wcfg, 12, patience=15, hits=srv.hits, at={
+    2: lambda: save(wcfg, heartbeat_url=srv.url, heartbeat_interval="60"),
+    5: lambda: save(wcfg, heartbeat_url=second),
+    7: lambda: save(wcfg, heartbeat_url="", heartbeat_interval="30"),
+    9: lambda: save(wcfg, heartbeat_url_clear="on"),
+})
+th.join(15)
+time.sleep(0.3)
+seen = drive.seen
+check("a URL saved in the Web UI is pinged at the next round, no restart",
+      ok and seen.get(2) == 0 and seen.get(3) == 1,
+      f"hits after each round {seen!r}")
+check("…a changed URL at the next round, not after the old interval",
+      seen.get(5) == 2 and seen.get(6) == 3
+      and srv.hits[2][1].startswith("/second/"),
+      f"hits {seen!r} {srv.hits!r}")
+check("…a changed interval at the next round, the empty field keeps the "
+      "URL: one ping a round at 30 s", seen.get(8) == 4 and seen.get(9) == 5,
+      f"hits {seen!r}")
+check("…and a cleared URL ends the pings",
+      seen.get(9) == 5 and seen.get(12) == 5 and wcfg.heartbeat_url == "",
+      f"hits {seen!r}, url {getattr(wcfg, 'heartbeat_url', None)!r}")
+said = drive.out.getvalue()
+check("…the log says where the ping goes and that it stopped, never the URL",
+      said.count("Heartbeat: pinging http://127.0.0.1/") == 3
+      and "Heartbeat: off" in said and SECRET not in said,
+      f"said {said!r}")
+
+# What is saved is there at the next start.
+again = from_env(DATA_DIR=wcfg.data_dir, HEARTBEAT_URL=None,
+                 HEARTBEAT_INTERVAL=None)
+check("a saved interval is read back at the next start",
+      getattr(again, "heartbeat_interval", None) == 30,
+      f"{getattr(again, 'heartbeat_interval', None)!r}")
+kept = live_config()
+save(kept, heartbeat_url=srv.url)
+again = from_env(DATA_DIR=kept.data_dir,
+                 HEARTBEAT_URL="https://env.example/x",
+                 HEARTBEAT_INTERVAL=None)
+check("a saved URL outranks HEARTBEAT_URL, as every saved setting does",
+      getattr(again, "heartbeat_url", None) == srv.url,
+      f"{getattr(again, 'heartbeat_url', None)!r}")
+
+# ── 2d. a pass that runs long, and one that runs too long ────────────
+
+
+class Held:
+    """A host whose check stands until it is let go."""
+
+    def __init__(self):
+        self.inside, self.gate = threading.Event(), threading.Event()
+
+    def check_all(self, **kw):
+        self.inside.set()
+        self.gate.wait(30)
+        return []
+
+
+def end_pass(host):
+    host.gate.set()
+    worker = getattr(drive.s, "_worker", None)
+    if worker is not None and worker.ident is not None:
+        worker.join(5)
+
+
+srv.hits.clear()
+host = Held()
+# 30 driven minutes in one pass: 60 rounds of 30 s.
+ok, th = drive(_config(srv.url, 60, cron_schedule="0 3 * * *"), 60,
+               patience=30, checker=host, hits=srv.hits)
+th.join(15)
+during = (host.inside.is_set(), not host.gate.is_set())
+end_pass(host)
+check("a pass of 30 driven minutes: a ping every interval all through it",
+      ok and during == (True, True)
+      and [drive.seen.get(n) for n in (1, 21, 41, 59)] == [1, 11, 21, 30],
+      f"in the check {during}, hits {drive.seen!r}")
+check("…and no line about a pass that runs too long",
+      "no pings" not in drive.out.getvalue(), drive.out.getvalue()[-300:])
+
+# 2 h 1 min and more. The pass is taken in round 1 at 0 s; round n is at
+# (n - 1) * 30 s, so round 241 is at 7200 s and round 242 past it.
+srv.hits.clear()
+host = Held()
+ok, th = drive(_config(srv.url, 30, cron_schedule="0 3 * * *"), 300,
+               patience=60, checker=host, hits=srv.hits,
+               at={280: lambda: end_pass(host)})
+th.join(15)
+seen = drive.seen
+said = drive.out.getvalue()
+check("a pass of two hours is pinged through to the bound",
+      ok and seen.get(1) == 1 and seen.get(241) == 241,
+      f"hits at rounds 1/241: {seen.get(1)}/{seen.get(241)}")
+check("…past two hours no ping until it ends",
+      seen.get(242) == 241 and seen.get(280) == 241,
+      f"hits at rounds 242/280: {seen.get(242)}/{seen.get(280)}")
+check("…and the pings come back with the first round after it",
+      seen.get(281) == 242 and seen.get(290) == 251,
+      f"hits at rounds 281/290: {seen.get(281)}/{seen.get(290)}")
+check("…one line when the silence begins, one when it ends",
+      said.count("has been running for more than 2 hours") == 1
+      and said.count("Heartbeat: that pass is over") == 1
+      and said.index("more than 2 hours") < said.index("that pass is over"),
+      "\n".join(l for l in said.splitlines() if "Heartbeat" in l))
+
+# The check resumed after a self-update takes the same guard.
+srv.hits.clear()
+ok, th = drive(_config(srv.url, 30), 250, patience=60, hits=srv.hits,
+               at={1: lambda: drive.s._pass.take("the deferred check",
+                                                 drive.clk["t"]),
+                   245: lambda: drive.s._pass.let_go()})
+th.join(15)
+check("…the resumed check counts as a pass",
+      ok and drive.seen.get(241) == 241 and drive.seen.get(245) == 241
+      and drive.seen.get(246) == 242,
+      f"hits {[drive.seen.get(n) for n in (241, 245, 246)]}")
+
+# Unset, a pass that runs too long says nothing about the heartbeat.
+host = Held()
+ok, th = drive(_config("", 30, cron_schedule="0 3 * * *"), 250,
+               patience=60, checker=host)
+th.join(15)
+end_pass(host)
+check("without a URL a long pass says nothing about a heartbeat",
+      ok and "eartbeat" not in drive.out.getvalue(),
+      drive.out.getvalue()[-300:])
+
+# Counter-direction: a loop that really hangs sends nothing.
+srv.hits.clear()
+stuck, free, rounds = threading.Event(), threading.Event(), {"n": 0}
+
+
+def disk():
+    rounds["n"] += 1
+    if rounds["n"] == 2:
+        stuck.set()
+        free.wait(20)
+
+
+hcfg = _config(srv.url, 30, disk_check_interval_seconds=30)
+ok, th = drive(hcfg, 5, patience=0.1, hits=srv.hits, disk=disk)
+stuck.wait(5)
+srv.wait_for(2)
+drive.clk["t"] += 3600
+time.sleep(0.3)
+hung = len(srv.hits)
+free.set()
+th.join(15)
+check("a loop that hangs sends nothing, however long it hangs",
+      hung == 2, f"hits while it hung {hung}")
 srv.close()
 
 # ── 3. the log ───────────────────────────────────────────────────────
@@ -382,6 +574,33 @@ else:
           and "answers again" in logged[1], f"log {logged!r}")
     check("…and the secret never reaches the log",
           logged and all(SECRET not in m for m in logged), f"log {logged!r}")
+
+    def now_ping(url, **kw):
+        lines = []
+        b = heartbeat.Heartbeat(
+            url, 30, clock=lambda: 0.0, log=lines.append,
+            spawn=lambda fn: fn() or types.SimpleNamespace(
+                is_alive=lambda: False), **kw)
+        b.beat()
+        return "\n".join(lines)
+
+    # http.client names the whole path in this refusal.
+    said = now_ping(f"http://127.0.0.1:9/pi ng/{SECRET}")
+    check("…not when the URL itself is what fails",
+          "failed" in said and SECRET not in said, f"log {said!r}")
+    opened = []
+
+    def seen_opener(req, timeout=None):
+        opened.append(req.full_url)
+        return Resp()
+
+    said = now_ping("http://169.254.169.254/latest/meta-data/",
+                    open_url=seen_opener)
+    check("a cloud metadata address is not pinged, wherever it came from",
+          not opened and "refused" in said, f"opened {opened!r} {said!r}")
+    said = now_ping("http://127.0.0.1:9/ping/x", open_url=seen_opener)
+    check("…and a LAN one is", opened == ["http://127.0.0.1:9/ping/x"],
+          f"opened {opened!r} {said!r}")
 
 failed = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

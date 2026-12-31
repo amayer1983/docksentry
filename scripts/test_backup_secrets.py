@@ -72,6 +72,7 @@ SECRETS = {
     "matrix_token": "MATRIXSECRET",
     "apprise_urls": "pover://user@APPRISESECRET",
     "gotify_token": "GOTIFYSECRET",
+    "heartbeat_url": "https://hc.example/ping/HEARTBEATSECRET",
     # The documented form, the one the token reader takes (F12: a dict
     # never matched a request and is left out at the load now).
     "api_tokens": ["ci:APITOKENSECRET"],
@@ -82,6 +83,7 @@ SECRETS = {
 NEEDLES = ("HOOKSECRET", "GENERICSECRET", "BOTTOKENSECRET", "SMTPSECRET",
            "NTFYTOKENSECRET", "NTFYPWSECRET", "MATRIXSECRET",
            "APPRISESECRET", "GOTIFYSECRET", "APITOKENSECRET",
+           "HEARTBEATSECRET",
            "NTFYURLSECRET", "GOTIFYURLSECRET")
 PLAIN = {"language": "de", "smtp_host": "mail.example", "ntfy_topic": "ds",
          "apprise_url": "http://apprise:8000/notify"}

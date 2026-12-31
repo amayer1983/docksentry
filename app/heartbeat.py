@@ -9,7 +9,9 @@ Uptime Kuma's push monitor, Better Stack and the like: the loop asks for
 that URL every `HEARTBEAT_INTERVAL` seconds, and the monitor raises the
 alarm when the pings stop.
 
-Off unless the URL is set. A plain GET, because every one of those
+Off unless the URL is set, in the environment or in the Web UI's
+settings; a change there is followed at the loop's next round
+(`follow`). A plain GET, because every one of those
 services takes one. The ping comes from the loop itself, so it stops
 when the loop stops, not only when the process does — but it is made on
 a thread of its own, so a monitor that does not answer never holds the
@@ -18,17 +20,22 @@ left out rather than stacked behind it.
 
 The loop goes round every 30 seconds. A scheduled update pass runs on a
 thread of its own since 3.0.0-beta.4 and no longer holds the loop, so
-the pings go on for as long as the pass takes. Before that the grace
-period on the monitor's side had to cover the longest pass.
+the pings go on beside it. Before that the grace period on the monitor's
+side had to cover the longest pass. So that a pass that hangs still
+shows outside, the loop stops pinging while one pass has been running
+for more than two hours (`scheduler.PASS_OVERDUE`).
 
 The URL usually carries the check's secret, so it is never printed
 whole: the log names the scheme and the host.
 """
 
+import http.client
 import threading
 import time
 import urllib.parse
 import urllib.request
+
+import link_guard
 
 #: How often the scheduler's loop goes round (`scheduler._run`), and with
 #: it the chance to ping.
@@ -113,12 +120,18 @@ class Heartbeat:
 
     def _ping(self):
         try:
+            # The rule every address from the settings is held to before
+            # a send: not to a cloud metadata service (`link_guard`).
+            link_guard.check(self.url)
             req = urllib.request.Request(
                 self.url, method="GET",
                 headers={"User-Agent": "Docksentry heartbeat"})
             with self._open(req, timeout=TIMEOUT) as resp:
                 status = getattr(resp, "status", 200)
             ok, why = 200 <= int(status) < 300, f"HTTP {status}"
+        except http.client.InvalidURL:
+            # Its message quotes the path, and the path is the secret.
+            ok, why = False, "the URL holds characters that can't be sent"
         except Exception as e:                              # noqa: BLE001
             ok, why = False, str(getattr(e, "reason", "") or e)
         if ok and self._failing:
@@ -167,3 +180,31 @@ def from_config(config):
         interval = DEFAULT_INTERVAL
     interval = max(MIN_INTERVAL, min(interval, MAX_INTERVAL))
     return Heartbeat(url, interval)
+
+
+def setting(config):
+    """What `config` says about the heartbeat, to compare."""
+    return (getattr(config, "heartbeat_url", "") or "",
+            getattr(config, "heartbeat_interval", DEFAULT_INTERVAL))
+
+
+def follow(current, config, log=print):
+    """`current` (a `Heartbeat` or None) brought in line with what
+    `config` says now; the loop calls it when `setting` changes, so a
+    URL or an interval saved in the Web UI is in effect without a
+    restart."""
+    want = from_config(config)
+    if want is None:
+        if current is not None:
+            log("Heartbeat: off, no more pings")
+        return None
+    if current is not None and current.url == want.url:
+        if current.interval != want.interval:
+            current.interval = want.interval
+            log(startup_line(config))
+        return current
+    if current is not None:
+        # One ping at a time also across a change of address.
+        want._running = current._running
+    log(startup_line(config))
+    return want

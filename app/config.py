@@ -207,6 +207,7 @@ INT_RANGES = {
     "docker_stop_timeout": (1, 86400),
     "pull_timeout": (60, 86400),
     "smtp_port": (1, 65535),
+    "heartbeat_interval": (30, 86400),
 }
 
 
@@ -311,6 +312,7 @@ PERSISTENT_KEYS = [
     "channel_discordbot_enabled",
     "discord_bot_channel",
     "discord_public_replies",
+    "heartbeat_url", "heartbeat_interval",
 ]
 
 # Attribute name → environment variable, for every persistent key that can
@@ -395,6 +397,8 @@ PERSISTENT_ENV_VARS = {
     "channel_discordbot_enabled": "CHANNEL_DISCORDBOT_ENABLED",
     "discord_bot_channel": "DISCORD_BOT_CHANNEL",
     "discord_public_replies": "DISCORD_PUBLIC_REPLIES",
+    "heartbeat_url": "HEARTBEAT_URL",
+    "heartbeat_interval": "HEARTBEAT_INTERVAL",
 }
 
 # The value from_env() ends up with when the variable is absent — already
@@ -486,6 +490,8 @@ PERSISTENT_ENV_DEFAULTS = {
     "channel_discordbot_enabled": True,
     "discord_bot_channel": "",
     "discord_public_replies": False,
+    "heartbeat_url": "",
+    "heartbeat_interval": 60,
 }
 
 # Persistent keys whose *value* may be printed (startup log, Web UI hint).
@@ -517,8 +523,10 @@ LOGGABLE_PERSISTENT_KEYS = {
     "channel_telegram_enabled",
     "channel_discordbot_enabled",
     "discord_public_replies",
+    "heartbeat_interval",
 }
 # NOT loggable, for the record: web_password, discord_webhook, webhook_url,
+# heartbeat_url (it carries the check's secret),
 # discord_bot_token (credentials / tokenised URLs) and telegram_topic_id +
 # telegram_allowed_users + discord_allowed_users + discord_guild_id +
 # discord_app_id (personal data, or identifiers for someone's private
@@ -857,6 +865,8 @@ PERSISTENT_SETTINGS_TAB = {
     "cleanup_backup_days": "Cleanup",
     "cleanup_backup_local_only": "Cleanup",
     "disk_warn_percent": "Notifications",
+    "heartbeat_url": "Notifications",
+    "heartbeat_interval": "Notifications",
     "disk_warn_auto_cleanup": "Notifications",
     "quiet_hours_start": "Notifications",
     "quiet_hours_end": "Notifications",
@@ -2225,7 +2235,8 @@ class Config:
                 name="PULL_TIMEOUT"),
             heartbeat_url=_env("HEARTBEAT_URL").strip(),
             heartbeat_interval=_clamp_int(
-                _env("HEARTBEAT_INTERVAL", "60"), 30, 86400, 60,
+                _env("HEARTBEAT_INTERVAL", "60"),
+                *INT_RANGES["heartbeat_interval"], 60,
                 name="HEARTBEAT_INTERVAL"),
             docker_username=_env("DOCKER_USERNAME").strip(),
             # DOCKER_PASSWORD: NO .strip() — leading/trailing whitespace

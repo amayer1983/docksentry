@@ -56,6 +56,7 @@ class FakeConfig(types.SimpleNamespace):
             quiet_hours_end="", weekly_report_enabled=False,
             weekly_report_weekday=0, weekly_report_hour=9,
             monitor_enabled=True, monitor_interval_seconds=60,
+            heartbeat_url="", heartbeat_interval=60,
             healthcheck_max_starting=600, docker_stop_timeout=60,
             telegram_topic_id="", telegram_allowed_users=[], bot_label="",
             discord_webhook="", webhook_url="", web_password="",
@@ -582,6 +583,36 @@ def main():
     post(cfg, "conn_page=1&ntfy_topic=&matrix_room=")
     checks["an emptied plain plugin field is cleared"] = (
         cfg.ntfy_topic == "" and cfg.matrix_room == "")
+
+    # ── the heartbeat (Settings, Monitoring) ─────────────────────
+    cfg = FakeConfig()
+    loc = post(cfg, "heartbeat_url=" + quote(" https://hc.example/ping/a ")
+               + "&heartbeat_interval=120", path="/settings")
+    checks["a heartbeat URL and interval are saved"] = (
+        loc.startswith("/settings?saved=1") and cfg.saves == 1
+        and cfg.heartbeat_url == "https://hc.example/ping/a"
+        and cfg.heartbeat_interval == 120)
+    post(cfg, "heartbeat_url=&heartbeat_interval=abc", path="/settings")
+    checks["an empty heartbeat URL keeps the saved one, a junk interval too"] = (
+        cfg.heartbeat_url == "https://hc.example/ping/a"
+        and cfg.heartbeat_interval == 120)
+    post(cfg, "heartbeat_url=&heartbeat_url_clear=on", path="/settings")
+    checks["…and its box clears it"] = cfg.heartbeat_url == ""
+    for bad in ("ftp://hc.example/a", "hc.example/a", "https:///a",
+                "http://169.254.169.254/latest/meta-data/",
+                "http://metadata.google.internal/x"):
+        cfg = FakeConfig(heartbeat_url="https://old.example/p")
+        loc = post(cfg, "heartbeat_url=" + quote(bad)
+                   + "&heartbeat_interval=90", path="/settings")
+        checks[f"heartbeat URL {bad} is turned down, nothing is saved"] = (
+            loc.startswith("/settings?error=Heartbeat")
+            and cfg.heartbeat_url == "https://old.example/p"
+            and cfg.heartbeat_interval == 60 and cfg.saves == 0)
+    cfg = FakeConfig()
+    post(cfg, "heartbeat_url=" + quote("http://192.168.1.5:3001/api/push/x"),
+         path="/settings")
+    checks["…and a LAN monitor is saved"] = (
+        cfg.heartbeat_url == "http://192.168.1.5:3001/api/push/x")
 
     # ── the per-channel switches ─────────────────────────────────
     # A switch is only rendered for a channel that is complete, so an
