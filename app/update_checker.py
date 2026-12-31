@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 import container_backend as _cb
 from update_result import (Change as _Change, Detail as _Detail,
                            Reported as _Reported)
-from errfmt import clip, cli_said
+from errfmt import clip, cli_said, human
 
 
 #: The names Docker Hub answers to. `docker login` writes the legacy v1
@@ -194,6 +194,13 @@ def compose_fallback_losses(config, image_config=None):
 
     ordered = [k for k in _LOSS_ORDER if k in lost]
     return ordered + sorted(lost - set(ordered))
+
+
+class _PullTimedOut(str):
+    """The line for a pull that ran past PULL_TIMEOUT. Nothing of the
+    container was stopped, so a group head's dependents are left alone
+    (`untouched`)."""
+    untouched = True
 
 
 class UnreadableLabel(str):
@@ -5728,6 +5735,15 @@ class UpdateChecker:
             return parts
         return [_resolve(config_file)]
 
+    def _pull_timed_out(self, key, name, image, e):
+        """The answer for a pull that ran past PULL_TIMEOUT: how long we
+        waited and which setting that is, in the history row and in what
+        the caller gets."""
+        msg = _PullTimedOut(self._t(
+            key, err=f"{human(e, self._t)} (PULL_TIMEOUT)"))
+        self._save_history(name, image, False, msg)
+        return False, msg
+
     @_tells_cleanup
     def _update_compose(self, name, image, project, service, config_file, working_dir, netns_name=None):
         """Update a container using Docker Compose."""
@@ -5864,7 +5880,11 @@ class UpdateChecker:
         # Settable since 2.19.0. It was a hardcoded 1800 from v1.7.0 on,
         # which nobody could see and nobody could change (#2).
         pull_grace = int(getattr(self.config, "pull_timeout", 1800) or 1800)
-        result = self.backend.run(pull_cmd[1:], timeout=pull_grace)
+        try:
+            result = self.backend.run(pull_cmd[1:], timeout=pull_grace)
+        except subprocess.TimeoutExpired as e:
+            return self._pull_timed_out("upd_compose_pull_failed",
+                                        name, image, e)
         if result.returncode != 0:
             msg = self._t("upd_compose_pull_failed", err=clip(result.stderr))
             self._save_history(name, image, False, msg)
@@ -7222,7 +7242,10 @@ class UpdateChecker:
 
         # Pull new image
         pull_grace = int(getattr(self.config, "pull_timeout", 1800) or 1800)
-        result = self.backend.pull(image, timeout=pull_grace)
+        try:
+            result = self.backend.pull(image, timeout=pull_grace)
+        except subprocess.TimeoutExpired as e:
+            return self._pull_timed_out("upd_pull_failed", name, image, e)
         if result.returncode != 0:
             if "toomanyrequests" in result.stderr:
                 # Was two hardcoded German sentences, served to all 16

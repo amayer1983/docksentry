@@ -9,11 +9,12 @@ Asserts, driving run_updates with a stubbed updater/store (no Docker):
 
 Pure logic. Exits non-zero on any failure.
 """
-import sys, os, types, threading, tempfile
+import sys, os, types, threading, tempfile, subprocess
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 from telegram_bot import TelegramBot
 from update_engine import UpdateEngine
+from update_checker import UpdateChecker
 from i18n import get_translator
 
 
@@ -46,12 +47,22 @@ class _Updater:
         self.calls.append(name)
         if name != "head":
             return (True, "ok")
+        if self.how == "pull-timeout":
+            # What the checker answers for a pull that ran out of time,
+            # from the method that builds it.
+            me = types.SimpleNamespace(_t=get_translator("en"),
+                                       _save_history=lambda *a: None)
+            made = getattr(UpdateChecker, "_pull_timed_out", None)
+            if made is None:
+                raise subprocess.TimeoutExpired(["docker", "pull"], 1800)
+            return made(me, "upd_pull_failed", name, image,
+                        subprocess.TimeoutExpired(["docker", "pull"], 1800))
         if self.how == "raise":
             raise RuntimeError("the daemon went away mid-recreate")
         return (False, "boom")
 
 
-def _run(how):
+def _run(how, kicks=None):
     """One batch through the real engine loop; who got updated?"""
     up = _Updater(how)
     # The batch's `self` is the engine, so this is a real UpdateEngine made
@@ -84,7 +95,8 @@ def _run(how):
     bot.mark_updating = lambda *a, **k: None
     bot.clear_updating = lambda *a, **k: None
     bot._remove_from_pending = lambda names: None
-    bot._restart_group_dependents = lambda *a, **k: "cascade"
+    bot._restart_group_dependents = lambda head, *a, **k: (
+        kicks.append(head) if kicks is not None else None) or "cascade"
     # run_updates now delegates the per-container loop to the shared engine
     # (#2) — bind the real method so we still exercise the actual gate logic.
     bot._process_update_batch = lambda *a, **k: UpdateEngine._process_update_batch(bot, *a, **k)
@@ -102,7 +114,18 @@ def _run(how):
 def main():
     _returned = _run("return")
     _raised = _run("raise")
+    _timeout_kicks, _refused_kicks = [], []
+    _timed_out = _run("pull-timeout", _timeout_kicks)
+    _run("return", _refused_kicks)
     checks = {
+        "a head whose pull timed out still aborts its group":
+            _timed_out == ["head"],
+        # Nothing of the head was stopped, so there is nothing for its
+        # dependents to re-attach to; restarting them would touch them
+        # for nothing, as the raised timeout never did.
+        "…and its dependents are not restarted": _timeout_kicks == [],
+        "a head that failed for another reason still kicks its dependents":
+            _refused_kicks == ["head"],
         "head was attempted first (group order)": _returned[:1] == ["head"],
         "dep1 skipped after head failed (group_aborted)":
             "dep1" not in _returned,

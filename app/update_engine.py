@@ -3845,7 +3845,7 @@ class UpdateEngine:
                     # in-batch ones the group-abort gate would otherwise skip)
                     # so they re-attach to the rolled-back head (#27).
                     group_aborted.add(abort_key)
-                    if is_head:
+                    if is_head and not getattr(msg, "untouched", False):
                         wait_s = max(int(grp.get("wait_seconds", 30) or 30), 30)
                         _say(update_result.note(
                             "rollback", name=u["name"],

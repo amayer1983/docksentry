@@ -343,6 +343,66 @@ check("a stop that had to SIGKILL the old container is noted on the "
       "update in every language", not off, "; ".join(off[:3]))
 
 
+# ── a pull that runs past PULL_TIMEOUT ──────────────────────────────────
+# Both pulls of an update: `docker pull` (standalone) and `compose pull`.
+# It used to be raised, and the batch then quoted Python at the reader:
+# "Command '['docker', 'pull', …]' timed out after 1800 seconds".
+def pull_timeout_update(lang, compose, answer):
+    data = tempfile.mkdtemp(prefix="d19b-")
+    try:
+        key = "compose" if compose else "pull"
+        d = Daemon({key: answer})
+        if compose:
+            d.name = "local"
+        c = checker_on(d, data, lang)
+        with contextlib.redirect_stdout(io.StringIO()):
+            if compose:
+                path = os.path.join(data, "docker-compose.yml")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("services: {}\n")
+                c._get_image_created = lambda *a: "?"
+                c._get_image_size = lambda *a: "?"
+                c._get_image_version_label = lambda *a: ""
+                ok, msg = c._update_compose("web", "nginx:1.26", "stack",
+                                            "web", path, data)
+            else:
+                ok, msg = c._update_standalone("web", "nginx:1.26")
+        return ok, str(msg), c.history, d.calls
+    except Exception as e:                          # noqa: BLE001
+        return None, f"raised {type(e).__name__}: {e}", [], []
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+
+for compose, frame in ((False, "upd_pull_failed"),
+                       (True, "upd_compose_pull_failed")):
+    label = "compose pull" if compose else "pull"
+    off, rows, moved = [], [], []
+    for lang in LANGS:
+        t = get_translator(lang)
+        want = t(frame, err=f"{t('error_timed_out', seconds='1800')} "
+                            f"(PULL_TIMEOUT)")
+        ok, msg, history, calls = pull_timeout_update(
+            lang, compose,
+            subprocess.TimeoutExpired(["docker", "pull", "nginx"], 1800))
+        if ok is not False or msg != want:
+            off.append(f"{lang}: {msg[:140]!r}")
+        if [(h[2], str(h[3])) for h in history] != [(False, want)]:
+            rows.append(f"{lang}: {history!r}"[:160])
+        moved += [c for c in calls if c[0] in ("stop", "rename", "rm", "run")]
+    check(f"a {label} that times out says so in every language, with the "
+          f"seconds and PULL_TIMEOUT", not off, "; ".join(off[:2]))
+    check(f"…the {label}'s history row carries the same line", not rows,
+          "; ".join(rows[:2]))
+    check(f"…and the {label} that timed out touched no container",
+          not moved and not off, str(moved[:3]))
+    # The other direction: a registry's error keeps its own sentence.
+    err = "Error response from daemon: unauthorized: authentication required"
+    ok, msg, _h, _c = pull_timeout_update("de", compose, R(1, "", err))
+    check(f"a {label} the registry refuses keeps the registry's words",
+          ok is False and msg == get_translator("de")(frame, err=err), msg)
+
+
 # ── update_container's refusals ─────────────────────────────────────────
 def refusal(lang, self_=False, monitor=False):
     c = UpdateChecker.__new__(UpdateChecker)
