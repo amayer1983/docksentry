@@ -20350,7 +20350,7 @@ GUARDED = [
     ('B16: a log byte that is not UTF-8 is replaced when the log is read',
      'app/container_backend.py',
      '        return self.run(args, timeout=timeout, merge_stderr=True,\n                        errors="replace")\n',
-     '        return self.run(args, timeout=timeout, merge_stderr=True)\n',
+     '        return self.run(args, timeout=timeout, merge_stderr=True,\n                        errors="strict")\n',
      'test_death_logs.py'),
     ('B16: the detector marks an oom that came with a restart',
      'app/monitor.py',
