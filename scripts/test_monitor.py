@@ -320,6 +320,33 @@ def _per_host_checks(checks):
     checks["per host: a claim on local leaves nas reporting"] = (
         kinds(nas.tick()) == [("unhealthy", "a")])
 
+    # the claim comes while the monitor is looking: what the look saw may
+    # be the update's own stop
+    for keeps, which in ((False, "a tapped update"),
+                         (True, "the scheduled pass")):
+        eng = Engine()
+        m = wire(make_monitor(), eng)
+        m.host_name = ""
+        m._keep_baseline = lambda: keeps
+        up = {"web": c(), "db": c()}
+        m.snapshot = lambda: dict(up)
+        m.tick()
+
+        def look():
+            eng._update_lock.try_hosts({"local"})
+            return {"web": c(status="exited", code=137),
+                    "db": c(status="exited", code=1)}
+        m.snapshot = look
+        checks[f"claim during the look, {which}: the update's stop is not "
+               "reported"] = m.tick() == [] and eng.host_busy("")
+        m.snapshot = lambda: {"web": c(), "db": c(status="exited", code=1)}
+        checks[f"claim during the look, {which}: quiet while it holds"] = (
+            m.tick() == [])
+        eng._update_lock.release_hosts({"local"})
+        checks[f"claim during the look, {which}: what had really died is "
+               "reported after it"] = kinds(m.tick()) == [("exited", "db")]
+        checks[f"claim during the look, {which}: …once"] = m.tick() == []
+
     # a claim on everything pauses both
     eng = Engine()
     loc = wire(make_monitor(), eng)
@@ -546,6 +573,25 @@ def _delay_checks(checks):
         got = run(m, [(n, "unhealthy") for n in range(9, 20)])
         checks["delay 5: an alerted stretch is not announced again after a "
                "pause"] = got == {}
+
+        # an update that takes the host while the monitor looks
+        m = build(5)
+        run(m, [(0, "healthy"), (1, "unhealthy"), (2, "unhealthy")])
+        asked = [0]
+
+        class Taken(types.SimpleNamespace):
+            @property
+            def update_running(self):
+                asked[0] += 1
+                return asked[0] == 2        # free before the look only
+        free = m.bot
+        m.bot = Taken(**{k: v for k, v in vars(free).items()
+                         if k != "update_running"})
+        at(m, 3, "unhealthy")
+        m.bot = free
+        got = run(m, [(n, "unhealthy") for n in range(4, 15)])
+        checks["delay 5: an update that began during the look starts the "
+               "count again too"] = asked[0] == 2 and got == {9: alert}
 
         # the scheduled pass keeps the baseline; the wait still starts again
         m = build(5)

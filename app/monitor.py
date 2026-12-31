@@ -572,7 +572,7 @@ class ContainerMonitor:
 
     #: Whether the next look still has to be compared with the baseline
     #: from before, whoever holds the host until then: a scheduled pass
-    #: has run since the last look.
+    #: has run since the last look, or an update took the host during it.
     _look_owed = False
 
     def pass_started(self):
@@ -647,6 +647,15 @@ class ContainerMonitor:
         cur = self.snapshot()
         self._remember_host()
         if cur is None:
+            return []
+        if self._host_updating():
+            # An update took the host while this looked, so what looks
+            # like a death may be its own stop. The look is thrown away
+            # and the baseline stays for the next one: what had really
+            # died is reported once the host is free again.
+            self._look_owed = True
+            if delay:
+                self.restart_health_wait()
             return []
         self._look_owed = pass_runs
         own = None
