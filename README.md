@@ -295,7 +295,7 @@ Concrete failure modes let us add targeted Podman-specific fixes; vague "doesn't
 | `/status <name>` | Per-container detail with inline Stop/Restart/Start buttons |
 | `/check` | Manually trigger an update check (add a name/glob to scope) |
 | `/update <name\|*>` | Update a container or everything matching a glob |
-| `/updateall` | Update every container with a pending update |
+| `/updateall` | Update every container with a pending update. Waits out a cooldown that is still running, and is answered once if the same batch is already under way |
 | `/updates` | Show pending updates |
 | `/start <name>` | Start a stopped container |
 | `/stop <name>` | Stop a running container |
@@ -306,12 +306,12 @@ Concrete failure modes let us add targeted Podman-specific fixes; vague "doesn't
 | `/autoupdate <name>` | Toggle auto-update per container |
 | `/askmajor <name>` | Ask before applying a major update to this container |
 | `/trustrunning <name>` | Accept running-but-unhealthy for this container |
-| `/cooldown <name> <seconds>` | Per-container post-update cooldown before the next in a batch |
+| `/cooldown <name> <seconds>` | Pause after updating this container before the next one on the same host. `/updateall`, `/update` and the buttons in Telegram wait it out too |
 | `/protect <name>` | Protect a container from `/stop` |
 | `/setlink <name> <url>` | Set a repo/changelog link for a container |
 | `/note <name> <text>` | Attach a note to a container |
 | `/groups` | Show container groups (or `/groups <name>`) |
-| `/maintenance <2h\|off>` | Pause auto-updates for a window |
+| `/maintenance <2h\|off>` | Pause scheduled checks, auto-updates, disk warnings and monitoring alerts for a window, also the check that follows a self-update |
 | `/history` | Show update history |
 | `/events` | Recent container events (crashes, OOM, health flips) |
 | `/audit <name>` | Audit container inspect coverage |
@@ -541,6 +541,8 @@ The default when you *don't* say `@`:
 |---|---|---|
 | **Looking** — `/check`, `/status`, `/updates` | every host | you almost always want the whole picture |
 | **Changing** — `/update`, `/start`, `/stop`, `/restart` | local host only | so a habit from single-host days can't restart something three boxes away |
+
+An update on one host doesn't hold up the others: checks, `/stop`, `/start`, `/restart` and monitoring go on there. Only the scheduled run while it updates containers, a cleanup while it removes images and a self-update hold every host.
 
 A write command that stayed local says so in its reply and points at `@<host>` / `@all`, so the rule is visible without reading this.
 

@@ -170,9 +170,20 @@ is answerable without scrollback:
 - Web UI → the **History** page, which carries the events alongside the update history
 - Telegram / Discord → `/events`
 
-Alerts respect quiet hours and maintenance mode, and stay silent while an
-update is running — containers bounce legitimately then, and diffing across
-an update window would read every recreate as a crash.
+Alerts respect quiet hours and maintenance mode.
+
+## While updates run
+
+Containers bounce legitimately during an update, so monitoring pauses on
+the host that is being updated. With several hosts the others are watched
+as usual. The scheduled run holds every host while it updates containers,
+and so do a cleanup while it removes images and a self-update; monitoring
+pauses everywhere then.
+
+What dies during the scheduled run's updates is reported right after, once
+the host is free again, also when a queued update follows the run at once.
+What dies during an update you started yourself, or during a cleanup, is not
+announced: the monitor starts from a fresh picture afterwards.
 
 ## Host memory
 
@@ -184,6 +195,15 @@ Shown for the local host only. That file describes the machine Docksentry
 runs on, so printing it under a remote host's name would be a plain lie —
 remote monitors leave the line out rather than show a number from the wrong
 machine.
+
+## When Docksentry itself keeps crashing
+
+After a start that finds no recorded stop (killed, out of memory, power
+gone), Docksentry says that the previous run ended without a clean
+shutdown. In a crash loop that would be a message per restart, so it is
+limited: twice as usual, on the third such start within an hour once more as
+"this keeps happening", then nothing until Docksentry has been stopped
+cleanly once. The container log has the line every time.
 
 ## Who watches Docksentry
 

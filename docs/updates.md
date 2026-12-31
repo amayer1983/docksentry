@@ -16,8 +16,12 @@
 When updates are found, you receive a Telegram message with image sizes, dates, and action buttons:
 
 - **Individual buttons** — update a single container, button changes to checkmark when done
-- **Update all** — pull and restart all containers at once
+- **Update all** — update every container in the message, one after the other
 - **Manual** — dismiss and handle updates yourself
+
+"Update all" and a typed `/update` wait out the [cooldown](../README.md#commands) of the last container updated on that host before they start, as a tap on a single button does. A second "Update all" for the same containers while the first one runs is answered with "already running" and queues nothing; on Discord with several hosts that holds only while the first host is being updated.
+
+With several hosts, an update on one doesn't block the others: `/update`, `/check`, `/stop`, `/start` and `/restart` go on for a host that is free. A check over all hosts waits until none is updating. The scheduled run while it updates containers, a cleanup while it removes images and a self-update hold every host, and a `/selfupdate` that is queued keeps checks and updates waiting.
 
 ## What Happens During an Update
 
@@ -44,6 +48,8 @@ Docksentry can't replace the container it runs in, so a short-lived helper does 
 4. Up: the helper removes `<name>_old` and the new version says "updated". Not up (it died, was stopped, restarted twice, or `unhealthy`): the helper removes the new one, names `<name>_old` back, starts it, and the old version says what happened. The automatic self-update leaves that image alone from then on; `/selfupdate` or the button in the Web UI takes it again if you want it.
 
 **How long it takes.** The start is a matter of seconds. The watch gives the healthcheck up to 280 seconds with the one Docksentry's image has (60 s interval, 3 retries, 10 s timeout), so just under five minutes at most. A healthcheck of your own with a long start period or interval can stretch it to 900 seconds, about 15 minutes. While the helper watches, updates of other containers wait for it; the wait ends with the helper, and after at most 30 minutes it goes ahead anyway. A second self-update is refused for that time ("not now, try again in a few minutes").
+
+**The check after it.** When the scheduled run updates Docksentry first (`AUTO_SELFUPDATE`), the check of your containers follows after the restart. In maintenance mode it doesn't; the next scheduled run after it does the check.
 
 **A reboot in between.** The helper is gone then, and Docker or Podman starts what its restart policy says. Where yours is `unless-stopped`, the helper lends `<name>_old` `always` from before the stop until the new version has passed, and gives your policy back right before it removes `<name>_old`. So after a reboot both are started. The new one looks for that at its start: it stops `<name>_old` and keeps it, and says so. If the new version doesn't stay up (it dies a second time, or isn't up within a minute), `<name>_old` takes the name back if the helper's log shows that its watch of that very container was cut off, and says so, privately to whoever asked if they asked in private; without that log it takes nothing back. A version that stays up ends the matter: `<name>_old` stays stopped, on `no` where the runtime allows it, and the next self-update removes it. On Docker, rename it if you want to keep it. On Podman 4.9, where the policy can't be changed, a renamed copy keeps `restart: always` and the boot unit starts it beside `<name>`, so keep its image (`podman tag`) and remove the container.
 
@@ -78,7 +84,7 @@ Taken back like this, the old version can't tell which image it was that you rem
 
 ### Known limits
 
-What the self-update does not do, as of 3.0.0-beta.3:
+What the self-update does not do, as of 3.0.0-beta.4:
 
 - A crash of an update run cancels a self-update that was waiting behind it. The chat says so (`selfupdate_queue_cancelled`); run `/selfupdate` again.
 - A version that dies after the check judged it good is not rolled back: `<name>_old` is gone by then. Going back is by hand, with the tag you had before.
@@ -93,7 +99,7 @@ What the self-update does not do, as of 3.0.0-beta.3:
 - After `systemctl restart podman.socket` every container with the socket mounted needs a restart: the socket is a new file, and they only see "connection refused". That includes Docksentry. A helper that was watching can't see the new container then and ends its check without an answer: the new one keeps running, `<name>_old` stays stopped beside it, and nothing is rolled back.
 - With Telegram as the only surface, an outage of Telegram during the check reads as unhealthy and rolls back (the healthcheck asks Telegram, and a configured Web UI is asked instead). `/selfupdate` takes that image again.
 - Going back to a 2.x (`/selfupdate previous`, or `/selfupdate` with a 2.x version) is run by this helper, with its check, but the 2.x that starts has none of the start checks above, and it removes the helper's log at its first start. After a reboot during that check both come up, and mostly nothing proves the cut-off check any more. `<name>_old`, the 3.0 you came from, then steps back by itself only if `<name>` is already up at its first look and stays up for half a minute. Otherwise both run on the same data until you restart `<name>_old` (its start finds `<name>` up and steps back) or stop it yourself; restarting `<name>` changes nothing. If the reboot came before the 2.x got as far as removing the log, `<name>_old` goes by it as described above: a 2.x that doesn't come up within the minute, or doesn't stay up, is taken back.
-- The update to 3.0.0-beta.3 itself is still run by beta.2's helper. What the helper does now (the create and start with every network, the lent `always`, the watch of an old version that was still `starting`, the take-back rules) acts from the update after that.
+- An update from a version before 3.0.0-beta.3 is still run by that version's helper. What the helper does since beta.3 (the create and start with every network, the lent `always`, the watch of an old version that was still `starting`, the take-back rules) acts from the update after that.
 
 
 ## Auto-Update Mode
@@ -112,6 +118,7 @@ Behaviour:
 - **Auto-updates respect the order.** Container 1 updates → wait → container 2 updates → wait → container 3 …
 - **Failure aborts the rest.** If container 2 fails its health check, container 3 is *not* updated. (Avoids an updated app talking to a still-old database that just got rolled back.)
 - **Manual updates ignore groups** — clicking "Update" on container 2 alone updates only container 2.
+- **In the queue the head goes first too.** If container 2 is already waiting and you then queue container 1, container 1 runs before it.
 
 The Status table shows a `📦 GroupName` badge for grouped containers; the per-container detail page shows the group + position.
 
@@ -196,7 +203,7 @@ Points worth knowing:
 - **`--rm` containers are handled.** A container started with `AutoRemove`
   vanishes the moment it is stopped, so its configuration is read *before*
   the stop rather than after.
-- **Docksentry itself behind the VPN container** (`network_mode: service:gluetun` on Docksentry): that container then carries Docksentry's own network. Recreating it leaves Docksentry running with the loopback interface only, and a stop or a restart of it takes the network away as well, until Docksentry itself is restarted. So Docksentry treats it like the container that carries its connection to the Docker host ([Security](security.md)): its update is only reported, with the command to run on the host where it is a compose container, it is never updated unattended, and `/stop` and `/restart` of it are refused with that reason. After you updated it on the host, recreate Docksentry as well: a plain restart of Docksentry fails once the VPN container has a new ID. Other containers behind the same VPN are updated as before.
+- **Docksentry itself behind the VPN container** (`network_mode: service:gluetun` on Docksentry): that container then carries Docksentry's own network. Recreating it leaves Docksentry running with the loopback interface only, and a stop or a restart of it takes the network away as well, until Docksentry itself is restarted. So Docksentry treats it like the container that carries its connection to the Docker host ([Security](security.md)): its update is only reported, with the command to run on the host where it is a compose container, it is never updated unattended, and `/stop` and `/restart` of it are refused with that reason. After you updated it on the host, recreate Docksentry as well: a plain restart of Docksentry fails once the VPN container has a new ID. Other containers behind the same VPN are updated as before, as long as Docker answers: Docker normally stores the shared network as `container:<id>`, and if it then gives no clear answer about a container (too slow, an error, something unreadable), Docksentry can't rule out that it is the VPN container and holds back its update, `/stop` and `/restart`. That goes for every container on that host, not only those behind the VPN. Try again once Docker answers.
 - **This applies to any netns sharing**, not just Gluetun: the same is
   true for a Tailscale sidecar, a WireGuard container, or anything else
   another container is routed through.

@@ -81,7 +81,7 @@ Docksentry recognises that container when the endpoint is `tcp://` (`DOCKER_HOST
 
 Docksentry then treats it exactly like a recognised one, members of its network included. The label only adds: `=false` does not release a container that is recognised anyway. It counts on `tcp://` endpoints, like the rest. `docksentry.monitor-only=true` is something else: no updates, but `/stop` and `/restart` still go through, which is not what a proxy needs.
 
-One more container is left alone the same way, whatever the endpoint is: the one whose network Docksentry itself runs in (`network_mode: service:gluetun` on Docksentry). Recreating it takes Docksentry's network away. The messages are the ones above; more under [VPN sidecars](updates.md).
+One more container is left alone the same way, whatever the endpoint is: the one whose network Docksentry itself runs in (`network_mode: service:gluetun` on Docksentry). Recreating it takes Docksentry's network away. Where Docker stored that network as `container:<id>`, which is the normal case, and gives no clear answer when asked about a container (a timeout, an error, something unreadable), Docksentry refuses to update, stop or restart that container, whichever one on this host it is, because it could be the one. The messages are the ones above; more under [VPN sidecars](updates.md).
 
 ## Multi-host: how Docksentry reaches the other machines
 
