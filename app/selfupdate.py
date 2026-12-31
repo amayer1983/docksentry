@@ -422,7 +422,10 @@ def run(ctx, target=None, reply_to=None):
     # isn't a directly inspect-resolvable reference (e.g. QNAP Container
     # Station reports "no such object" for it; #41, @NotRetarded).
     from update_checker import UpdateChecker as _UC
-    config = _UC.inspect_self()
+    import container_backend
+    # This one is what we are rebuilt from, so no replaced characters.
+    with container_backend.strict_bytes():
+        config = _UC.inspect_self()
     if not config:
         ctx.send_message(ctx.t("selfupdate_failed_container"))
         return
@@ -472,7 +475,8 @@ def run(ctx, target=None, reply_to=None):
     try:
         pull = subprocess.run(
             ["docker", "pull", own_image],
-            capture_output=True, text=True, timeout=pull_timeout
+            capture_output=True, text=True, errors="replace",
+            timeout=pull_timeout
         )
     except subprocess.TimeoutExpired:
         ctx.send_message(ctx.t("selfupdate_failed_pull", error=(
@@ -502,7 +506,8 @@ def run(ctx, target=None, reply_to=None):
         new_inspect = subprocess.run(
             ["docker", "inspect", "--format", "{{.Id}}||{{.Created}}",
              own_image],
-            capture_output=True, text=True, timeout=INSPECT_TIMEOUT
+            capture_output=True, text=True, errors="replace",
+            timeout=INSPECT_TIMEOUT
         )
     except (subprocess.TimeoutExpired, OSError) as e:
         ctx.send_message(ctx.t("selfupdate_failed", error=(

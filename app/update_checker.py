@@ -2712,13 +2712,14 @@ class UpdateChecker:
 
     def _get_compose_info(self, name):
         """Detect if container belongs to a Docker Compose stack."""
-        result = self.backend.run(
-            ["inspect", "--format",
-             "{{index .Config.Labels \"com.docker.compose.project\"}}||"
-             "{{index .Config.Labels \"com.docker.compose.service\"}}||"
-             "{{index .Config.Labels \"com.docker.compose.project.config_files\"}}||"
-             "{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}",
-             name])
+        with _cb.strict_bytes():
+            result = self.backend.run(
+                ["inspect", "--format",
+                 "{{index .Config.Labels \"com.docker.compose.project\"}}||"
+                 "{{index .Config.Labels \"com.docker.compose.service\"}}||"
+                 "{{index .Config.Labels \"com.docker.compose.project.config_files\"}}||"
+                 "{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}",
+                 name])
         if result.returncode != 0:
             return {}
         parts = result.stdout.strip().split("||")
@@ -4649,7 +4650,8 @@ class UpdateChecker:
         _selfupdate.wait_while_watching(self.config)
         # Capture config up front so even an AutoRemove (--rm) container —
         # which vanishes on stop — can still be rebuilt.
-        insp = self.backend.run(["inspect", name])
+        with _cb.strict_bytes():
+            insp = self.backend.run(["inspect", name])
         if insp.returncode != 0:
             return False, self._t("upd_dep_inspect_failed")
         try:
@@ -6790,8 +6792,9 @@ class UpdateChecker:
         _build_run_args get pre-v1.19.0 behaviour (blind Cmd restore).
         """
         try:
-            r = self.backend.run(
-                ["image", "inspect", image], timeout=10)
+            with _cb.strict_bytes():
+                r = self.backend.run(
+                    ["image", "inspect", image], timeout=10)
             if r.returncode != 0:
                 return None
             data = json.loads(r.stdout)
@@ -6842,8 +6845,9 @@ class UpdateChecker:
         offers. Static so the self-update path can reuse it.
         """
         try:
-            r = _cb.default_backend().run(
-                ["image", "inspect", "--format", "{{json .Config}}", ref], timeout=10)
+            with _cb.strict_bytes():
+                r = _cb.default_backend().run(
+                    ["image", "inspect", "--format", "{{json .Config}}", ref], timeout=10)
             if r.returncode != 0:
                 return None
             return json.loads(r.stdout.strip() or "null")
@@ -7309,8 +7313,9 @@ class UpdateChecker:
         # Recreate container: stop, rename old, create new with same config, start, remove old
         try:
             # Get full container config for recreation
-            inspect_raw = self.backend.run(
-                ["inspect", name])
+            with _cb.strict_bytes():
+                inspect_raw = self.backend.run(
+                    ["inspect", name])
             if inspect_raw.returncode != 0:
                 # NOT a success. The image is on disk but the container
                 # was never touched — it still runs the old version, and

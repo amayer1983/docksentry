@@ -3733,7 +3733,10 @@ class TelegramBot:
         # from "already up to date" — @LeeNX chased exactly that ghost in
         # #43/#46.
         from update_checker import UpdateChecker as _UC
-        config = _UC.inspect_self()
+        import container_backend
+        # This one is what we are rebuilt from, so no replaced characters.
+        with container_backend.strict_bytes():
+            config = _UC.inspect_self()
         if not config:
             print("Selfupdate check: FAILED — can't inspect own container.")
             return False
@@ -3772,7 +3775,8 @@ class TelegramBot:
         try:
             pull = subprocess.run(
                 ["docker", "pull", own_image],
-                capture_output=True, text=True, timeout=pull_timeout
+                capture_output=True, text=True, errors="replace",
+                timeout=pull_timeout
             )
         except (subprocess.TimeoutExpired, OSError) as e:
             print(f"Selfupdate check: FAILED — pull of {own_image!r} "
@@ -3789,7 +3793,7 @@ class TelegramBot:
             new_inspect = subprocess.run(
                 ["docker", "inspect", "--format", "{{.Id}}||{{.Created}}",
                  own_image],
-                capture_output=True, text=True,
+                capture_output=True, text=True, errors="replace",
                 timeout=selfupdate.INSPECT_TIMEOUT
             )
         except (subprocess.TimeoutExpired, OSError) as e:

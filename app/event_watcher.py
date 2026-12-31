@@ -230,7 +230,7 @@ class EventWatcher:
         cmd = self.backend.build(args) if hasattr(self.backend, "build") else args
         self._proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, bufsize=1)
+            text=True, errors="replace", bufsize=1)
         try:
             for line in self._proc.stdout:
                 if not self.running:

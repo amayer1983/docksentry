@@ -26,8 +26,31 @@ through the process it is replacing.
 
 Pure standard library — the project's core promise.
 """
+import contextlib
 import shutil
 import subprocess
+import threading
+
+#: Set on a thread while it reads something that goes back into a recreate.
+_strict = threading.local()
+
+
+@contextlib.contextmanager
+def strict_bytes():
+    """Text calls on this thread fail on a byte that is not UTF-8 instead
+    of replacing it (`UnicodeDecodeError`, what every read did before).
+
+    For the reads whose values are written back: the inspect a container is
+    rebuilt from, the image's own config it is compared with, the compose
+    labels, and our own inspect for the self-update. Replaced there, the
+    new container would carry the replacement character in place of the
+    byte; failing there ends the update before anything is stopped."""
+    before = getattr(_strict, "on", False)
+    _strict.on = True
+    try:
+        yield
+    finally:
+        _strict.on = before
 
 
 class ContainerBackend:
@@ -91,10 +114,18 @@ class ContainerBackend:
         `.returncode` / `.stdout` / `.stderr` exactly as before.
 
         With the defaults (timeout=None, input=None, text=True,
-        capture_output=True) this is byte-identical to the historical
-        ``subprocess.run(argv, capture_output=True, text=True)``.
+        capture_output=True) this is
+        ``subprocess.run(argv, capture_output=True, text=True,
+        errors="replace")``: a log line, a label or an error message need
+        not be UTF-8, and one bad byte raised out of the whole read. It
+        comes back as U+FFFD instead, except inside `strict_bytes`.
+        `errors` is for text only; `text=False` stays bytes.
         """
         argv = self.build(args)
+        if not text:
+            errors = None
+        elif errors is None and not getattr(_strict, "on", False):
+            errors = "replace"
         if timeout is None:
             timeout = self.default_timeout
         if merge_stderr:
