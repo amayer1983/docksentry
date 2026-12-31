@@ -182,7 +182,7 @@ pauses everywhere then.
 
 What dies during the scheduled run's updates is reported right after, once
 the host is free again, also when a queued update follows the run at once.
-What dies during an update you started yourself, or during a cleanup, is not
+What dies during an update you started yourself, or during a cleanup, may not be
 announced: the monitor starts from a fresh picture afterwards.
 
 ## Host memory

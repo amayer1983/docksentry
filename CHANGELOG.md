@@ -2,6 +2,68 @@
 
 All notable changes to Docksentry (formerly Docker Telegram Updater) are documented here.
 
+## [3.0.0-beta.4] - 2026-12-31
+
+Mostly about not being held up by one thing: the scheduled run no longer
+stops the disk check and the heartbeat, one host's update no longer
+blocks the others, and notifications that hit a dead network are sent
+again on every channel. New: a wait before the unhealthy alert, and the
+heartbeat in the Web UI.
+
+### Upgrading from beta.3
+
+Still on `:beta` only, `:latest` stays on 2.19.x. No setting was renamed, moved or removed.
+
+- **`HEARTBEAT_URL` and `HEARTBEAT_INTERVAL` are settings now**, and a value saved in the Web UI outranks the variable. To switch the heartbeat off for good, remove the variable too. A cloud metadata or link-local address isn't pinged any more.
+- **You no longer need a long grace period at your heartbeat monitor** for long update runs. The pings only stop once a single run has taken more than two hours.
+- **Docksentry behind a VPN container holds back more.** Where `docker inspect` shows Docksentry's network mode as `container:<id>`, which is what Docker normally stores, and Docker gives no clear answer about a container, its update, `/stop` and `/restart` are held, whichever container on that host it is. That covers a slow answer as before, and now also an error, an unreadable answer or a failed call. Where the network mode names the VPN container by name, only that container is held, and others are no longer refused for a slow answer.
+- **A generic webhook event that arrives late has one more field, `delayed`.**
+
+### Known limits
+
+The limits listed for beta.3 and in `docs/updates.md` still apply. New to the list:
+
+- **At most 20 notifications are held during an outage**, across all channels. A large "Update all" can push an older alert out.
+- **On a single-host install the scheduled run still skips its updates** if a queued or manual update is running at that moment. It does wait for a cleanup.
+- **A disk that's already full when a check starts** still shows as "Host could not be checked".
+- **A self-update with a full data disk can go wrong.** `<name>_old` can stay behind, stopped, with the restart policy `always`, beside the running `<name>`. Make room first; if it happened, remove `<name>_old`. I've driven this against a stand-in for Docker, not a real full disk.
+
+### Added
+
+- **`HEALTH_ALERT_DELAY`** (minutes, also in the Web UI): a container has to stay unhealthy that long before the alert is sent. The default 0 behaves as before. Crash alerts are never delayed.
+- **The heartbeat URL and interval can be set in the Web UI** and take effect without a restart.
+
+### Changed
+
+- **The scheduled run no longer holds up everything else.** Disk check and heartbeat go on beside it. Crash and health alerts do too, except while it is updating containers; what died meanwhile is reported right after.
+- **With several hosts, an update on one no longer blocks the others**: `/stop`, `/start`, `/restart`, `/check`, `/dryrun` and the crash and health alerts work for the other hosts. `/update` of a free host checks it first. The scheduled run and a self-update still hold every host, and a queued `/selfupdate` keeps checks and updates waiting.
+- **The Web UI's banner says which host an update is about.**
+- **Restarting Docksentry itself from Telegram or Discord is refused while an update runs.**
+- **A second "Update all" is answered once** instead of queueing every container again. On Discord with several hosts that holds only while the first host runs.
+- **"Update all" and a typed `/update` wait out the cooldown** after the last update on that host, as a tap in Telegram does.
+- **A group's head runs before its members**, also when a member was queued first.
+- **A scheduled run tries again** where a cleanup or a queued update held the lock, instead of skipping that host until the next day.
+- **A waiting cleanup no longer gives up because of a job that finished** and exited with 0, a backup or a one-shot.
+- **A waiting cleanup also watches what `/stop`, `/start`, `/restart`, a confirmed major update, a group restart or the start-up recovery did**, and holds while one of them is down.
+- **If the backup of local images fails, the cleanup only removes untagged leftovers** and says so.
+- **A crash loop doesn't repeat "ended without a clean shutdown" for ever**: twice as before, once more as "this keeps happening", then nothing until Docksentry was stopped cleanly once.
+
+### Fixed
+
+- **Notifications that hit a network outage are sent again on every channel**, also "updates available", update results and the weekly report. A late one says so. It keeps its buttons in Telegram and its subject in e-mail.
+- **A late reply with buttons is still only its asker's.**
+- **A held message the service refuses is logged as given up**, not as delivered.
+- **An update that starts while the monitor is looking no longer reads as a crash** of the container it stops.
+- **After a self-update the check that follows no longer runs beside a scheduled one**, and it stays off in maintenance mode. You still get the start message.
+- **A full data disk after an update no longer swallows the result** or reports a host as not checked. A major update that can't be saved comes without buttons and says why.
+- **The pending list could lose an entry** when a check finished while the scheduled run was writing it.
+- **One result card per container.** A card that couldn't be sent no longer adds a second, failed one or ends the batch, and a rollback with dependents that didn't restart counts as a failure.
+- **A `/stop` at the same moment as an update** could make the update report the wrong reason for a failed stop.
+- **A pull that runs past `PULL_TIMEOUT` says so** in plain words.
+- **A byte that isn't valid UTF-8 in Docker's output no longer stops the event watcher.**
+- **The disk warning is translated.**
+- **A heartbeat URL that can't be requested, one with a space in it say, no longer ends up whole in the log.**
+
 ## [3.0.0-beta.3] - 2026-12-23
 
 Nearly all of this is the self-update: what happens when the host
