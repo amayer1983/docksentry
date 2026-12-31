@@ -1515,11 +1515,22 @@ def selfupdate_applied_mid_round():
                 beat()
                 land()
             w.s._heartbeat.beat = beating
-        th = w.run(5, on_round={1: lambda: armed.append(True)})
+        hooks = {1: lambda: armed.append(True)}
+        if where == "sleep":
+            # At the end of round 2, before the round whose heartbeat
+            # is due.
+            hooks[2] = land
+        th = w.run(5, on_round=hooks)
         names = w.whats()
         after = (names[names.index("self-update applied") + 1:]
                  if "self-update applied" in names else None)
         return w, th, after
+
+    w, th, after = run("sleep")
+    check("14b applied between two rounds: the next round does nothing, "
+          "not even the heartbeat that is due",
+          not th.is_alive() and after == ["the loop ended"],
+          f"loop alive {th.is_alive()}, after it {after}")
 
     w, th, after = run("heartbeat")
     check("14b applied before the round's disk check: the loop ends, no "
