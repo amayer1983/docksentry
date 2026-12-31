@@ -685,6 +685,8 @@
   "web_monitor_hint": "Çalışan konteynerleri izler ve biri durduğunda, çöktüğünde veya unhealthy olduğunda uyarı gönderir.",
   "web_monitor_interval": "Kontrol aralığı (saniye)",
   "web_monitor_interval_hint": "Konteyner durumunun ne sıklıkta örneklendiği. En az 15 saniye.",
+  "web_health_alert_delay": "Unhealthy uyarısından önce bekleme (dakika)",
+  "web_health_alert_delay_hint": "Uyarının gönderilmesi için bir konteynerin bu süre boyunca unhealthy kalması gerekir. 0: sonraki kontrolde hâlâ unhealthy ise bildirilir. Güncellemeler sırasındaki duraklama süreyi baştan başlatır; Docksentry yeniden başladıktan sonra zaten unhealthy olan bir konteyner bildirilmez.",
   "web_heartbeat_url": "Heartbeat URL'si",
   "web_heartbeat_url_hint": "Bir çalışma süresi izleyicisinin push URL'si (healthchecks.io, Uptime Kuma, …). Docksentry, zamanlayıcısı çalıştığı sürece bu adresi çağırır; sinyaller kesilince izleyici alarm verir. Tek bir güncelleme turu iki saatten uzun süredir çalışıyorsa sinyaller de kesilir.",
   "web_heartbeat_interval": "Heartbeat aralığı (saniye)",

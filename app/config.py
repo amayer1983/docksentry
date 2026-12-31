@@ -208,6 +208,8 @@ INT_RANGES = {
     "pull_timeout": (60, 86400),
     "smtp_port": (1, 65535),
     "heartbeat_interval": (30, 86400),
+    # Minutes; 0 alerts at the next monitor pass, the way it always did.
+    "health_alert_delay": (0, 1440),
 }
 
 
@@ -278,7 +280,7 @@ PERSISTENT_KEYS = [
     "healthcheck_max_starting",
     "bot_label", "docker_stop_timeout", "pull_timeout",
     "monitor_enabled", "monitor_interval_seconds", "monitor_events_enabled",
-    "monitor_mass_stop_enabled",
+    "monitor_mass_stop_enabled", "health_alert_delay",
     "smtp_tls_verify", "monitor_only_containers", "insecure_registries",
     "registry_mirrors", "min_image_age_days",
     "api_tokens",
@@ -355,6 +357,7 @@ PERSISTENT_ENV_VARS = {
     "monitor_interval_seconds": "MONITOR_INTERVAL",
     "monitor_events_enabled": "MONITOR_EVENTS",
     "monitor_mass_stop_enabled": "MONITOR_MASS_STOP",
+    "health_alert_delay": "HEALTH_ALERT_DELAY",
     "smtp_tls_verify": "SMTP_TLS_VERIFY",
     "monitor_only_containers": "MONITOR_ONLY_CONTAINERS",
     "insecure_registries": "INSECURE_REGISTRIES",
@@ -448,6 +451,7 @@ PERSISTENT_ENV_DEFAULTS = {
     "monitor_interval_seconds": 60,
     "monitor_events_enabled": True,
     "monitor_mass_stop_enabled": True,
+    "health_alert_delay": 0,
     "smtp_tls_verify": True,
     "monitor_only_containers": [],
     "insecure_registries": [],
@@ -510,7 +514,7 @@ LOGGABLE_PERSISTENT_KEYS = {
     "healthcheck_max_starting", "bot_label", "docker_stop_timeout",
     "pull_timeout",
     "monitor_enabled", "monitor_interval_seconds", "monitor_events_enabled",
-    "monitor_mass_stop_enabled",
+    "monitor_mass_stop_enabled", "health_alert_delay",
     "smtp_tls_verify", "monitor_only_containers", "insecure_registries",
     "registry_mirrors", "min_image_age_days",
     "channel_discord_enabled",
@@ -877,6 +881,7 @@ PERSISTENT_SETTINGS_TAB = {
     "monitor_events_enabled": "Notifications",
     "monitor_mass_stop_enabled": "Notifications",
     "monitor_interval_seconds": "Notifications",
+    "health_alert_delay": "Notifications",
     "telegram_topic_id": "Connections",
     "telegram_allowed_users": "Connections",
     "bot_label": "Connections",
@@ -942,6 +947,7 @@ class Config:
                  auto_update_all=False,
                  monitor_enabled=True, monitor_interval_seconds=60,
                  monitor_events_enabled=True, monitor_mass_stop_enabled=True,
+                 health_alert_delay=0,
                  smtp_tls_verify=True,
                  monitor_only_containers=None, insecure_registries=None,
                  registry_mirrors=None, min_image_age_days=0,
@@ -1137,6 +1143,7 @@ class Config:
         self.monitor_enabled = monitor_enabled
         self.monitor_events_enabled = monitor_events_enabled
         self.monitor_mass_stop_enabled = monitor_mass_stop_enabled
+        self.health_alert_delay = health_alert_delay
         self.smtp_tls_verify = smtp_tls_verify
         self.monitor_only_containers = monitor_only_containers or []
         self.insecure_registries = insecure_registries or []
@@ -2173,6 +2180,10 @@ class Config:
                 _env("MONITOR_INTERVAL", "60"),
                 *INT_RANGES["monitor_interval_seconds"], 60,
                 name="MONITOR_INTERVAL"),
+            health_alert_delay=_clamp_int(
+                _env("HEALTH_ALERT_DELAY", "0"),
+                *INT_RANGES["health_alert_delay"], 0,
+                name="HEALTH_ALERT_DELAY"),
             auto_cleanup=_env("AUTO_CLEANUP", "false").lower() in ("true", "1", "yes"),
             cleanup_grace_hours=_clamp_int(
                 _env("CLEANUP_GRACE_HOURS", "24"),

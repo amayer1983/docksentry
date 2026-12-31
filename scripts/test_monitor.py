@@ -371,12 +371,166 @@ def last(seq, what="message"):
     return seq[-1]
 
 
+def _delay_checks(checks):
+    """HEALTH_ALERT_DELAY: a container has to stay unhealthy for that many
+    minutes before the one alert. Driven through `tick` on a clock the test
+    turns itself, one pass a minute."""
+    import monitor as _mon
+
+    real_time = _mon.time
+    clock = [0.0]
+    _mon.time = types.SimpleNamespace(monotonic=lambda: clock[0])
+
+    def build(delay, **bot):
+        m = make_monitor()
+        m.config.health_alert_delay = delay
+        for k, v in bot.items():
+            setattr(m.bot, k, v)
+        return m
+
+    def at(m, minute, health, status="running"):
+        clock[0] = 1000.0 + minute * 60
+        m.snapshot = lambda: {"a": c(status=status, health=health)}
+        return kinds(m.tick())
+
+    def run(m, rows):
+        """{minute: events} for the passes that said something."""
+        said = {}
+        for minute, health in rows:
+            got = at(m, minute, health)
+            if got:
+                said[minute] = got
+        return said
+
+    alert = [("unhealthy", "a")]
+    recovered = [("recovered", "a")]
+    try:
+        # healthy at minute 0, unhealthy from minute 1 on
+        short = [(0, "healthy")] + [(n, "unhealthy") for n in (1, 2, 3)] \
+            + [(n, "healthy") for n in (4, 5, 6, 7, 8)]
+        got = run(build(5), short)
+        checks["delay 5: unhealthy for 3 minutes, then healthy: nothing, "
+               "neither alert nor recovery"] = got == {}
+        long = [(0, "healthy")] + [(n, "unhealthy") for n in range(1, 10)] \
+            + [(10, "healthy")]
+        got = run(build(5), long)
+        checks["delay 5: still unhealthy: one alert, at the first pass five "
+               "minutes after the first unhealthy look, and the recovery"] = (
+            got == {6: alert, 10: recovered})
+        got = run(build(0), long)
+        checks["delay 0: the alert comes at the next pass, as before"] = (
+            got == {2: alert, 10: recovered})
+        m = build(0)
+        at(m, 0, "healthy")
+        at(m, 1, "unhealthy")
+        checks["delay 0: the next pass, however soon it is"] = (
+            at(m, 1.01, "unhealthy") == alert)
+        m = make_monitor()                      # no such setting at all
+        at(m, 0, "healthy")
+        at(m, 1, "unhealthy")
+        checks["a config without the setting behaves like 0"] = (
+            at(m, 2, "unhealthy") == alert)
+
+        for other in ("healthy", "starting"):
+            got = run(build(5), [(0, "healthy")]
+                      + [(n, "unhealthy") for n in (1, 2, 3, 4)]
+                      + [(5, other)]
+                      + [(n, "unhealthy") for n in range(6, 13)])
+            checks[f"delay 5: a break ({other}) starts the count again"] = (
+                got == {11: alert})
+        m = build(5)
+        at(m, 0, "healthy")
+        at(m, 1, "unhealthy")
+        at(m, 2, "unhealthy", status="exited")
+        got = [at(m, n, "unhealthy") for n in range(3, 12)]
+        checks["delay 5: a container that stopped in between is not "
+               "announced later"] = got == [[]] * 9
+
+        # the setting is read at every pass
+        m = build(30)
+        run(m, [(0, "healthy"), (1, "unhealthy"), (2, "unhealthy")])
+        m.config.health_alert_delay = 2
+        checks["delay lowered while pending: counts from the first look"] = (
+            at(m, 3, "unhealthy") == alert)
+        m = build(0)
+        at(m, 0, "healthy")
+        at(m, 1, "unhealthy")
+        m.config.health_alert_delay = 5
+        got = run(m, [(n, "unhealthy") for n in range(2, 9)])
+        checks["delay raised while pending: the wait applies"] = got == {6: alert}
+
+        # an update pause drops the baseline; the count starts again
+        def paused(m, minutes):
+            m.bot.update_running = True
+            for n in minutes:
+                at(m, n, "unhealthy")
+            m.bot.update_running = False
+
+        m = build(5)
+        run(m, [(0, "healthy"), (1, "unhealthy"), (2, "unhealthy")])
+        paused(m, (3, 4))
+        got = run(m, [(n, "unhealthy") for n in range(5, 15)])
+        checks["delay 5: after an update pause the count starts again, and "
+               "the alert still comes"] = got == {10: alert}
+        m = build(5)
+        run(m, [(0, "healthy"), (1, "unhealthy")])
+        paused(m, (2,))
+        run(m, [(3, "healthy")])
+        got = run(m, [(n, "unhealthy") for n in range(4, 12)])
+        checks["delay 5: healthy at the new baseline, a later stretch is a "
+               "new one"] = got == {9: alert}
+        m = build(5)
+        run(m, [(0, "healthy"), (1, "unhealthy")])
+        paused(m, (2,))
+        run(m, [(3, "starting")])
+        got = run(m, [(n, "unhealthy") for n in (4, 5)])
+        checks["delay 5: not unhealthy at the new baseline: nothing held "
+               "over from before"] = got == {}
+        m = build(0)
+        run(m, [(0, "healthy"), (1, "unhealthy")])
+        paused(m, (2,))
+        got = run(m, [(n, "unhealthy") for n in range(3, 12)])
+        checks["delay 0: an update pause forgets the flip, as before"] = got == {}
+        m = build(5)
+        run(m, [(0, "healthy")] + [(n, "unhealthy") for n in range(1, 8)])
+        paused(m, (8,))
+        got = run(m, [(n, "unhealthy") for n in range(9, 20)])
+        checks["delay 5: an alerted stretch is not announced again after a "
+               "pause"] = got == {}
+
+        # the scheduled pass keeps the baseline; the wait still starts again
+        m = build(5)
+        m._keep_baseline = lambda: True
+        run(m, [(0, "healthy"), (1, "unhealthy"), (2, "unhealthy")])
+        paused(m, (3, 30))
+        got = run(m, [(n, "unhealthy") for n in range(31, 40)])
+        checks["delay 5: a pause with a kept baseline starts the count "
+               "again too"] = got == {36: alert}
+        m = build(0)
+        m._keep_baseline = lambda: True
+        run(m, [(0, "healthy"), (1, "unhealthy")])
+        paused(m, (2,))
+        checks["delay 0: a kept baseline confirms at the next pass, as "
+               "before"] = at(m, 3, "unhealthy") == alert
+
+        # a death is not delayed
+        m = build(30)
+        at(m, 0, "healthy")
+        clock[0] += 60
+        m.snapshot = lambda: {"a": c(status="exited", code=1)}
+        checks["delay 30: a crash is reported at once"] = (
+            kinds(m.tick()) == [("exited", "a")])
+    finally:
+        _mon.time = real_time
+
+
 def main():
     checks = {}
     _mem_checks(checks)
     _exit_code_checks(checks)
     _multi_host_checks(checks)
     _per_host_checks(checks)
+    _delay_checks(checks)
     diff = ContainerMonitor.diff
 
     # ── health transitions (debounced, #2 @famewolf) ──

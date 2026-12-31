@@ -685,6 +685,8 @@
   "web_monitor_hint": "Obserwuje działające kontenery i wysyła alert, gdy któryś się zatrzyma, ulegnie awarii lub stanie się unhealthy.",
   "web_monitor_interval": "Interwał sprawdzania (sekundy)",
   "web_monitor_interval_hint": "Jak często odpytywany jest stan kontenerów. Minimum 15 sekund.",
+  "web_health_alert_delay": "Czas oczekiwania przed alertem „unhealthy” (minuty)",
+  "web_health_alert_delay_hint": "Tak długo kontener musi pozostawać „unhealthy”, zanim zostanie wysłany alert. 0: zgłaszany przy następnym sprawdzeniu, jeśli nadal jest „unhealthy”. Przerwa na czas aktualizacji zaczyna liczenie od nowa; po restarcie Docksentry kontener, który już jest „unhealthy”, nie jest zgłaszany.",
   "web_heartbeat_url": "Adres URL heartbeat",
   "web_heartbeat_url_hint": "Adres push monitora dostępności (healthchecks.io, Uptime Kuma, …). Docksentry wywołuje go, dopóki działa jego harmonogram, a monitor podnosi alarm, gdy sygnały ustaną. Ustają także wtedy, gdy jeden przebieg aktualizacji trwa dłużej niż dwie godziny.",
   "web_heartbeat_interval": "Interwał heartbeat (sekundy)",

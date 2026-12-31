@@ -38,6 +38,7 @@ checks = {}
 # name, attribute, lo, hi, default, a legitimate in-range value
 BOUNDS = [
     ("MONITOR_INTERVAL", "monitor_interval_seconds", 15, 86400, 60, 300),
+    ("HEALTH_ALERT_DELAY", "health_alert_delay", 0, 1440, 0, 15),
     ("CLEANUP_GRACE_HOURS", "cleanup_grace_hours", 0, 8760, 24, 48),
     ("CLEANUP_BACKUP_DAYS", "cleanup_backup_days", 1, 365, 7, 30),
     ("DISK_WARN_PERCENT", "disk_warn_percent", 1, 100, 85, 90),

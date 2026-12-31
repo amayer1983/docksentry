@@ -13,7 +13,7 @@ the wait starts from the beginning once the host answers again.
 
 | Event | When |
 |---|---|
-| **unhealthy** | a healthcheck flips healthy → unhealthy and is *still* unhealthy on the next pass |
+| **unhealthy** | a healthcheck flips healthy → unhealthy and is *still* unhealthy on the next pass (or for [`HEALTH_ALERT_DELAY`](#waiting-before-the-unhealthy-alert) minutes) |
 | **recovered** | it goes back to healthy |
 | **exited** | a container stops on its own with a non-zero exit code |
 | **crash_restart** | its restart policy brought it back — `RestartCount` went up |
@@ -26,6 +26,26 @@ paging you. Each `(container, event)` pair is then quiet for 30 minutes — and 
 keeps happening: the wait doubles per repeat, up to six hours. A container in a
 restart loop tells you once, then less and less often, instead of every half
 hour all night.
+
+## Waiting before the unhealthy alert
+
+Some containers are unhealthy for a minute or two every time — a stack
+behind a VPN that has just reconnected, say. `HEALTH_ALERT_DELAY`
+(minutes, 0–1440, also in the Web UI next to the check interval, no
+restart needed) says: only tell me if it lasts.
+
+With a value above 0 a container has to be unhealthy at every pass for
+that many minutes, counted from the first pass that saw it, before the one
+alert goes out. If it recovers earlier you hear nothing, neither the alert
+nor a recovery. The default `0` alerts at the next pass. Crash, exit and
+OOM alerts are never delayed.
+
+The count starts again after a pause for updates: what nobody looked at
+does not count as unbroken. A restart of Docksentry forgets it altogether,
+and a container that is already unhealthy when monitoring starts is not
+announced, with or without a delay. A remote host that does not answer for
+a while is different: the time goes on counting from the first pass that saw
+the container unhealthy.
 
 A clean exit — code 0 — says nothing. That is a container finishing its
 job, not dying.

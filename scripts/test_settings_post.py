@@ -56,6 +56,7 @@ class FakeConfig(types.SimpleNamespace):
             quiet_hours_end="", weekly_report_enabled=False,
             weekly_report_weekday=0, weekly_report_hour=9,
             monitor_enabled=True, monitor_interval_seconds=60,
+            health_alert_delay=0,
             heartbeat_url="", heartbeat_interval=60,
             healthcheck_max_starting=600, docker_stop_timeout=60,
             telegram_topic_id="", telegram_allowed_users=[], bot_label="",
@@ -583,6 +584,18 @@ def main():
     post(cfg, "conn_page=1&ntfy_topic=&matrix_room=")
     checks["an emptied plain plugin field is cleared"] = (
         cfg.ntfy_topic == "" and cfg.matrix_room == "")
+
+    # ── the wait before the first unhealthy alert ────────────────
+    cfg = FakeConfig()
+    post(cfg, "health_alert_delay=15", path="/settings")
+    checks["the unhealthy wait is saved"] = (
+        cfg.health_alert_delay == 15 and cfg.saves == 1)
+    post(cfg, "health_alert_delay=junk", path="/settings")
+    checks["…junk keeps the saved one"] = cfg.health_alert_delay == 15
+    post(cfg, "health_alert_delay=999999", path="/settings")
+    checks["…and it is held to a day"] = cfg.health_alert_delay == 1440
+    post(cfg, "health_alert_delay=0", path="/settings")
+    checks["…0 is a value, not an empty field"] = cfg.health_alert_delay == 0
 
     # ── the heartbeat (Settings, Monitoring) ─────────────────────
     cfg = FakeConfig()

@@ -53,7 +53,7 @@ EXPECTED = {
     "healthcheck_max_starting", "docker_stop_timeout", "pull_timeout",
     "cleanup_grace_hours", "cleanup_backup_days", "disk_warn_percent",
     "weekly_report_hour", "monitor_interval_seconds", "smtp_port",
-    "weekly_report_weekday", "heartbeat_interval",
+    "weekly_report_weekday", "heartbeat_interval", "health_alert_delay",
 }
 
 

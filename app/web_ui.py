@@ -3308,6 +3308,13 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
                     except (ValueError, IndexError):
                         pass
 
+                if "health_alert_delay" in params:
+                    try:
+                        v = int(params["health_alert_delay"][0].strip())
+                        config.health_alert_delay = _in_range("health_alert_delay", v)
+                    except (ValueError, IndexError):
+                        pass
+
                 # The heartbeat (Monitoring). The URL is a secret like a
                 # webhook: the field is rendered blank, blank means
                 # "unchanged", and the box removes it. The scheduler's
@@ -7899,6 +7906,10 @@ def create_handler(config, checker, bot, store, password=None, backend=None,
     <div>
       <label>{t("web_monitor_interval")} {help_(t("web_monitor_interval_hint"))}{env_("monitor_interval_seconds")}</label>
       <input type="number" name="monitor_interval_seconds" value="{_e(config.monitor_interval_seconds)}" {_range_attrs("monitor_interval_seconds")} form="settings-form">
+    </div>
+    <div>
+      <label>{t("web_health_alert_delay")} {help_(t("web_health_alert_delay_hint"))}{env_("health_alert_delay")}</label>
+      <input type="number" name="health_alert_delay" value="{_e(config.health_alert_delay)}" {_range_attrs("health_alert_delay")} form="settings-form">
     </div>
   </div>
   <div class="grid">

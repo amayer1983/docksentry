@@ -685,6 +685,8 @@
   "web_monitor_hint": "Surveille les conteneurs en cours d’exécution et envoie une alerte lorsqu’un conteneur s’arrête, plante ou devient unhealthy.",
   "web_monitor_interval": "Intervalle de vérification (secondes)",
   "web_monitor_interval_hint": "Fréquence d’échantillonnage de l’état des conteneurs. Minimum 15 secondes.",
+  "web_health_alert_delay": "Délai avant l’alerte « unhealthy » (minutes)",
+  "web_health_alert_delay_hint": "Un conteneur doit rester « unhealthy » pendant cette durée avant que l’alerte soit envoyée. 0 : signalé à la vérification suivante s’il l’est toujours. Une pause pendant des mises à jour relance le décompte ; après un redémarrage de Docksentry, un conteneur déjà « unhealthy » n’est pas signalé.",
   "web_heartbeat_url": "URL de heartbeat",
   "web_heartbeat_url_hint": "L'URL push d'un moniteur de disponibilité (healthchecks.io, Uptime Kuma, …). Docksentry l'appelle tant que son planificateur tourne, et le moniteur donne l'alerte quand les pings s'arrêtent. Ils s'arrêtent aussi tant qu'un seul passage de mise à jour dure depuis plus de deux heures.",
   "web_heartbeat_interval": "Intervalle du heartbeat (secondes)",

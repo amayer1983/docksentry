@@ -118,6 +118,12 @@ def main():
     c = build({"MONITOR_INTERVAL": "120"}, {"monitor_interval_seconds": 300})
     checks["MONITOR_INTERVAL -> monitor_interval_seconds"] = (
         keys_of(c) == ["monitor_interval_seconds"])
+    c = build({"HEALTH_ALERT_DELAY": "5"}, {"health_alert_delay": 10})
+    checks["HEALTH_ALERT_DELAY -> health_alert_delay, the saved value wins"] = (
+        keys_of(c) == ["health_alert_delay"] and c.health_alert_delay == 10)
+    c = build({}, {"health_alert_delay": 99999})
+    checks["a saved unhealthy wait is held to a day"] = (
+        c.health_alert_delay == 1440)
     # MONITOR_ENABLED is not a variable Docksentry reads — setting it must
     # not be mistaken for the real one.
     c = build({"MONITOR_ENABLED": "false"}, {"monitor_enabled": True})
@@ -272,6 +278,7 @@ def main():
         "docker_stop_timeout": ("DOCKER_STOP_TIMEOUT", "Updates"),
         "monitor_enabled": ("MONITOR", "Notifications"),
         "monitor_interval_seconds": ("MONITOR_INTERVAL", "Notifications"),
+        "health_alert_delay": ("HEALTH_ALERT_DELAY", "Notifications"),
     }
     from config import PERSISTENT_SETTINGS_TAB
     for key, (var, tab) in FIELD_TABS.items():

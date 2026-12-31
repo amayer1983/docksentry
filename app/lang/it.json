@@ -685,6 +685,8 @@
   "web_monitor_hint": "Controlla i container in esecuzione e invia un avviso quando uno si ferma, va in crash o diventa unhealthy.",
   "web_monitor_interval": "Intervallo di controllo (secondi)",
   "web_monitor_interval_hint": "Con quale frequenza viene campionato lo stato dei container. Minimo 15 secondi.",
+  "web_health_alert_delay": "Attesa prima dell’avviso «unhealthy» (minuti)",
+  "web_health_alert_delay_hint": "Un container deve restare «unhealthy» per questo tempo prima che l’avviso venga inviato. 0: segnalato al controllo successivo, se lo è ancora. Una pausa durante gli aggiornamenti fa ripartire il conteggio; dopo un riavvio di Docksentry un container già «unhealthy» non viene segnalato.",
   "web_heartbeat_url": "URL heartbeat",
   "web_heartbeat_url_hint": "L'URL push di un monitor di disponibilità (healthchecks.io, Uptime Kuma, …). Docksentry la chiama finché il suo pianificatore è in funzione, e il monitor dà l'allarme quando i ping si fermano. Si fermano anche mentre un singolo passaggio di aggiornamento è in corso da più di due ore.",
   "web_heartbeat_interval": "Intervallo heartbeat (secondi)",

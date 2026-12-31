@@ -685,6 +685,8 @@
   "web_monitor_hint": "실행 중인 컨테이너를 감시하고 컨테이너가 중지, 비정상 종료되거나 unhealthy 상태가 되면 알림을 보냅니다.",
   "web_monitor_interval": "확인 간격(초)",
   "web_monitor_interval_hint": "컨테이너 상태를 확인하는 빈도입니다. 최소 15초.",
+  "web_health_alert_delay": "unhealthy 알림 전 대기 시간(분)",
+  "web_health_alert_delay_hint": "컨테이너가 이 시간 동안 unhealthy 상태를 유지해야 알림을 보냅니다. 0: 다음 검사에서도 unhealthy이면 알립니다. 업데이트 중 일시 중지되면 시간을 처음부터 다시 셉니다. Docksentry가 다시 시작된 뒤 이미 unhealthy인 컨테이너는 알리지 않습니다.",
   "web_heartbeat_url": "하트비트 URL",
   "web_heartbeat_url_hint": "가동 모니터(healthchecks.io, Uptime Kuma 등)의 푸시 URL입니다. 스케줄러가 실행되는 동안 Docksentry가 이 URL을 호출하며, 호출이 끊기면 모니터가 알립니다. 한 번의 업데이트 작업이 두 시간 넘게 실행 중일 때도 호출이 멈춥니다.",
   "web_heartbeat_interval": "하트비트 간격(초)",

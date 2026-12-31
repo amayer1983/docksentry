@@ -77,6 +77,7 @@ def _config():
         weekly_report_hour=9,
         monitor_enabled=True,
         monitor_interval_seconds=60,
+        health_alert_delay=7,
         heartbeat_url=f"https://hc.example/ping/{SECRET_HEARTBEAT}",
         heartbeat_interval=90,
         telegram_topic_id="",
@@ -203,6 +204,9 @@ def main():
         'name="monitor_enabled" id="cb-monitor" checked' in notifs)
     checks["monitor_interval_seconds field is in the Notifications tab"] = (
         'name="monitor_interval_seconds"' in notifs)
+    checks["the unhealthy wait is in the Monitoring block with its value "
+           "and range"] = (
+        'name="health_alert_delay" value="7" min="0" max="1440"' in notifs)
     checks["monitor_interval shows the current value with a 15s floor"] = (
         'name="monitor_interval_seconds" value="60"' in notifs
         and 'min="15"' in notifs)

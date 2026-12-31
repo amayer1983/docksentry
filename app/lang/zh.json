@@ -685,6 +685,8 @@
   "web_monitor_hint": "监视运行中的容器，当有容器停止、崩溃或变为 unhealthy 时发送警报。",
   "web_monitor_interval": "检查间隔（秒）",
   "web_monitor_interval_hint": "采样容器状态的频率。最少 15 秒。",
+  "web_health_alert_delay": "发送 unhealthy 告警前的等待时间（分钟）",
+  "web_health_alert_delay_hint": "容器持续处于 unhealthy 状态达到此时长后才发送告警。0：下一次检查时仍为 unhealthy 即告警。更新期间的暂停会使计时重新开始；Docksentry 重启后，已经处于 unhealthy 的容器不会告警。",
   "web_heartbeat_url": "心跳 URL",
   "web_heartbeat_url_hint": "可用性监控服务的推送 URL（healthchecks.io、Uptime Kuma 等）。只要调度器在运行，Docksentry 就会访问它；一旦停止访问，监控服务就会报警。当单次更新运行超过两小时时，也会暂停访问。",
   "web_heartbeat_interval": "心跳间隔（秒）",

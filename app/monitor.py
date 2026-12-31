@@ -3,7 +3,8 @@
 Watches for state *transitions* between scheduler ticks and notifies:
 
 - health went unhealthy (debounced: confirmed on the next pass before we
-  alert, so flappy healthchecks don't spam) and the recovery back to healthy
+  alert, or after `HEALTH_ALERT_DELAY` minutes of it, so flappy
+  healthchecks don't spam) and the recovery back to healthy
 - container exited with a non-zero code (zero exits are normal endings —
   one-shot jobs would spam otherwise)
 - container was OOM-killed
@@ -77,6 +78,19 @@ def _clock(iso):
 #: the mass-stop digest coalesces. Health flips are not here: a container
 #: turning unhealthy is its own event and stays individual.
 _DEATH_KINDS = ("exited", "oom", "crash_restart")
+
+
+class _Pending(str):
+    """A healthy->unhealthy flip that has not been alerted yet: the health
+    the container had before, plus `since`, the time of the first look that
+    found it unhealthy. `since` is None when the count has to start again
+    (the monitor did not look for a while). A `str`, so whoever only wants
+    the old health reads it as before."""
+
+    def __new__(cls, origin, since):
+        self = super().__new__(cls, origin)
+        self.since = since
+        return self
 
 
 class ContainerMonitor:
@@ -371,7 +385,7 @@ class ContainerMonitor:
         return events
 
     @staticmethod
-    def _health_events(prev, cur, pending, alerted):
+    def _health_events(prev, cur, pending, alerted, at=0.0, delay=0):
         """Debounced health transitions (#2, @famewolf). Pure.
 
         A healthy->unhealthy flip does NOT alert on its own — it becomes
@@ -381,8 +395,14 @@ class ContainerMonitor:
         resolves before confirmation produces ZERO notifications — neither
         unhealthy nor recovered.
 
+        With `delay` (seconds) the next pass is not enough: the container
+        has to be unhealthy at every look until `delay` has passed since
+        the first one. `at` is the time of this look, on the caller's
+        clock. With 0 it is the next pass, however soon that comes.
+
         `pending` maps a name to the health it had right before it went
-        unhealthy (so the alert can still say "health was: healthy").
+        unhealthy (so the alert can still say "health was: healthy"), as
+        a `_Pending`, which also holds when it was first seen unhealthy.
         `alerted` is the set of names whose unhealthy we've fired. Returns
         (events, new_pending, new_alerted); the caller stores the two back.
         """
@@ -415,12 +435,21 @@ class ContainerMonitor:
                 if name in new_pending:
                     # we saw it flip healthy->unhealthy last pass and it's still
                     # unhealthy -> confirmed, alert now with the pre-flip state
-                    origin = new_pending.pop(name)
-                    events.append(("unhealthy", name, {"prev": origin or "?"}))
+                    origin = new_pending[name]
+                    if delay > 0:
+                        since = getattr(origin, "since", None)
+                        if since is None:       # the count starts here
+                            new_pending[name] = _Pending(origin, at)
+                            continue
+                        if at - since < delay:
+                            continue            # not long enough yet
+                    del new_pending[name]
+                    events.append(("unhealthy", name,
+                                   {"prev": str(origin or "?")}))
                     new_alerted.add(name)
                 elif h_before != "unhealthy":
                     # fresh healthy->unhealthy flip -> pend; remember pre-state
-                    new_pending[name] = h_before or "?"
+                    new_pending[name] = _Pending(h_before or "?", at)
                 # else: already unhealthy at baseline / never observed flipping
                 # -> stay silent (silent-baseline-on-restart principle). "prev"
                 # can therefore never be "unhealthy" in an emitted event.
@@ -515,6 +544,14 @@ class ContainerMonitor:
             pass
         return bool(getattr(self.bot, "update_running", False))
 
+    def _health_delay(self):
+        """HEALTH_ALERT_DELAY in seconds, read at every pass so a change in
+        the Web UI counts without a restart. 0: alert at the next pass."""
+        try:
+            return max(0, int(getattr(self.config, "health_alert_delay", 0))) * 60
+        except (TypeError, ValueError):
+            return 0
+
     def _keeps_baseline(self):
         """Whether an update that holds this host right now leaves the
         baseline alone (see `tick`). Never raises."""
@@ -550,14 +587,25 @@ class ContainerMonitor:
         # host is held" keeps the baseline whoever holds the host, which
         # is what the loop's standstill did.
         keep = self._keeps_baseline()
+        delay = self._health_delay()
         if self._host_updating():
+            # With a wait set, "unhealthy without a break" cannot be said
+            # across a time nobody looked: the count starts again at the
+            # first look after it. The flip itself is kept, also over a
+            # dropped baseline, or a container that stays unhealthy would
+            # read as "was like that at the start" and never be told.
+            if delay:
+                self._health_pending = {
+                    n: _Pending(o, None)
+                    for n, o in self._health_pending.items()}
             if not keep:
                 self._prev = None
                 # Baseline reset -> the health debounce resets with it, so
                 # a stale "already alerted" entry can't swallow a real
                 # alert after the update window (and pending flips don't
-                # survive it either).
-                self._health_pending = {}
+                # survive it either, unless a wait is set).
+                if not delay:
+                    self._health_pending = {}
                 self._alerted_unhealthy = set()
             return []
 
@@ -577,11 +625,20 @@ class ContainerMonitor:
 
         if self._prev is None:
             self._prev = cur          # silent baseline
+            # Only the flips carried over an update pause are here (with a
+            # wait set): whoever is not unhealthy and running now is done,
+            # and for the others the count starts with this look.
+            self._health_pending = {
+                n: _Pending(o, time.monotonic())
+                for n, o in self._health_pending.items()
+                if (cur.get(n) or {}).get("status") == "running"
+                and cur[n].get("health") == "unhealthy"}
             return []
 
         health_events, self._health_pending, self._alerted_unhealthy = \
             self._health_events(self._prev, cur, self._health_pending,
-                                self._alerted_unhealthy)
+                                self._alerted_unhealthy,
+                                at=time.monotonic(), delay=delay)
         raw = list(self.diff(self._prev, cur)) + health_events
         events = [
             (kind, name, detail)

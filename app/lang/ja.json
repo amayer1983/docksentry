@@ -685,6 +685,8 @@
   "web_monitor_hint": "実行中のコンテナを監視し、停止・クラッシュ・unhealthy になった際にアラートを送信します。",
   "web_monitor_interval": "チェック間隔（秒）",
   "web_monitor_interval_hint": "コンテナの状態を確認する頻度。最小 15 秒。",
+  "web_health_alert_delay": "unhealthy 通知までの待ち時間（分）",
+  "web_health_alert_delay_hint": "コンテナがこの時間 unhealthy のままの場合に通知します。0：次のチェックでも unhealthy なら通知します。更新中の一時停止があると時間は数え直しになります。Docksentry の再起動後、すでに unhealthy のコンテナは通知されません。",
   "web_heartbeat_url": "ハートビート URL",
   "web_heartbeat_url_hint": "稼働監視サービス（healthchecks.io、Uptime Kuma など）のプッシュ URL。スケジューラーが動いている間、Docksentry はこの URL にアクセスし、アクセスが途絶えると監視側が警告します。1 回の更新処理が 2 時間を超えて続いている間も、アクセスは止まります。",
   "web_heartbeat_interval": "ハートビート間隔（秒）",

@@ -685,6 +685,8 @@
   "web_monitor_hint": "Bewaakt draaiende containers en stuurt een melding wanneer er een stopt, crasht of unhealthy wordt.",
   "web_monitor_interval": "Controle-interval (seconden)",
   "web_monitor_interval_hint": "Hoe vaak de containerstatus wordt uitgelezen. Minimaal 15 seconden.",
+  "web_health_alert_delay": "Wachttijd voor een unhealthy-melding (minuten)",
+  "web_health_alert_delay_hint": "Zo lang moet een container unhealthy blijven voordat de melding komt. 0: gemeld bij de volgende controle als hij dan nog unhealthy is. Een pauze tijdens updates laat de tijd opnieuw lopen; na een herstart van Docksentry wordt een container die al unhealthy is niet gemeld.",
   "web_heartbeat_url": "Heartbeat-URL",
   "web_heartbeat_url_hint": "De push-URL van een uptimemonitor (healthchecks.io, Uptime Kuma, …). Docksentry roept die aan zolang zijn planner draait, en de monitor slaat alarm als de pings stoppen. Ze stoppen ook zolang één updateronde langer dan twee uur loopt.",
   "web_heartbeat_interval": "Heartbeat-interval (seconden)",
