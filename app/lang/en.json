@@ -710,6 +710,7 @@
   "monitor_oom_flag_yes": "⚠️ The kernel OOM-killed it — this was memory.",
   "monitor_oom_flag_no": "Not an OOM kill — the exit code came from something else.",
   "startup_hard_kill": "⚠️ The previous run ended without a clean shutdown — no stop was recorded, so it was killed or it crashed. If it exited with 137, the kernel or the runtime ended it: check host memory and CPU load around that time; otherwise its last log lines say why.",
+  "startup_hard_kill_again": "⚠️ This keeps happening: it is the third time within an hour that the previous run ended without a clean shutdown. I will not repeat this warning until Docksentry has been stopped cleanly once; the log still notes it at every start. The log lines before each restart say why; with exit code 137, check host memory.",
   "recovery_restored": "🔧 An update was interrupted mid-swap. `{name}` was left stopped under a backup name and has been restored and started.",
   "recovery_restored_not_started": "⚠️ An update was interrupted mid-swap. `{name}` was left stopped under a backup name and has been restored, but it did not start. It needs a hand.",
   "recovery_restored_start_unanswered": "⚠️ An update was interrupted mid-swap. `{name}` was left stopped under a backup name and has been restored, but its host did not answer the start, so whether it runs is not known. Check it.",

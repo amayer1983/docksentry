@@ -1226,6 +1226,9 @@ class Config:
         # Last version that completed a start here — how an ordinary
         # `docker pull` + `up -d` gets noticed at all.
         self.version_state_file = os.path.join(data_dir, "version_state.json")
+        # The starts that said "the previous run ended without a clean
+        # shutdown", so a crash loop does not say it for ever.
+        self.hard_kill_file = os.path.join(data_dir, "hard_kill_starts.json")
         # An update that is mid-flight. Written before the container is
         # renamed out of the way and removed when it lands, so a hard kill
         # leaves a record the next boot can act on.

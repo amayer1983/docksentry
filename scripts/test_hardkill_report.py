@@ -9,9 +9,18 @@ monitor. Now `_stop_container` inspects the old container's exit code and
 the recreate result says a force-kill happened; and the compose recreate
 passes the same `--timeout` as the standalone path, so a compose container
 gets ~60s to stop instead of Compose's 10s default.
+
+The other hard kill is Docksentry's own: a start that finds no stop recorded
+says so on every channel. In a crash loop that was one such message per
+start, for as long as the loop ran. Now it is said twice, then once as
+"this keeps happening", and not again until a start after a clean stop.
+Driven through the real `main.main()` with the daemon of
+test_selfupdate_one_instance.py stood in (only its definitions run here)
+and a clock of this file's own.
 """
 import os
 import sys
+import tempfile
 import types
 
 APP = os.path.join(os.path.dirname(__file__), "..", "app")
@@ -237,6 +246,145 @@ checks["compose recreate passes --timeout with the stop grace"] = (
     '"--timeout", str(stop_grace)' in src)
 checks["compose stop_grace comes from docker_stop_timeout"] = (
     'stop_grace = int(getattr(self.config, "docker_stop_timeout"' in src)
+
+# ── Docksentry's own hard kill, in a crash loop ───────────────────────────
+import json  # noqa: E402
+
+_OI = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                   "test_selfupdate_one_instance.py")
+_src = open(_OI, encoding="utf-8").read().split(
+    "# ── I am ds_old, ds runs: I step down")[0]
+go = {"__name__": "oi_defs", "__file__": _OI}
+exec(compile(_src, _OI, "exec"), go)
+
+from i18n import get_translator  # noqa: E402
+import version as _version  # noqa: E402
+
+EN = get_translator("en")
+PLAIN = EN("startup_hard_kill")
+AGAIN = EN("startup_hard_kill_again")
+LOG_LINE = "ended without a clean shutdown"
+COUNTER = "hard_kill_starts.json"
+_T0 = 1_800_000_000.0
+NOW = [_T0]
+# The clock main.py reads, and nothing else of it.
+go["_main"].time = types.SimpleNamespace(
+    **{**{k: getattr(go["_main"].time, k) for k in dir(go["_main"].time)
+          if not k.startswith("__")}, "time": lambda: NOW[0]})
+
+
+def put(data, name, obj):
+    with open(os.path.join(data, name), "w", encoding="utf-8") as f:
+        json.dump(obj, f)
+
+
+def fresh():
+    """A data directory a previous run of this version left."""
+    data = tempfile.mkdtemp(prefix="hk-loop-")
+    put(data, "version_state.json", {"version": _version.VERSION})
+    return data
+
+
+def boot(data, minute, clean=False):
+    """One start of ds at `minute`; returns what it told the channels
+    about a hard kill, and its log lines about one."""
+    NOW[0] = _T0 + minute * 60
+    if clean:
+        put(data, "last_exit.json", {"reason": "signal", "signal": "SIGTERM",
+                                     "ts": NOW[0], "done": True})
+    r = go["start"]("ds", full=True, dir=data)
+    if r["error"] is not None:
+        print(f"      → start failed: {r['error']}")
+    told = []
+    for m in r["told"]:
+        told += ["plain"] * (PLAIN in m) + ["again"] * (AGAIN in m)
+    lines = [ln for ln in r["out"].splitlines() if LOG_LINE in ln]
+    return (told if r["error"] is None else ["error"]), len(lines), r
+
+
+def loop(minutes, data=None):
+    data = data or fresh()
+    return [boot(data, m)[0] for m in minutes]
+
+
+P, A, NONE = ["plain"], ["again"], []
+checks["the new sentence is a sentence"] = (
+    AGAIN != "startup_hard_kill_again" and AGAIN != PLAIN)
+
+d = fresh()
+got = [boot(d, m) for m in (0, 5, 20, 22, 23)]
+checks["the first two hard-kill starts say the sentence as before"] = (
+    [g[0] for g in got[:2]] == [P, P])
+checks["the third within 20 minutes says it keeps happening, not the plain "
+       "sentence"] = got[2][0] == A
+checks["the fourth and fifth say nothing on the channels"] = (
+    [g[0] for g in got[3:]] == [NONE, NONE])
+checks["…and the log still has its line at every start"] = (
+    [g[1] for g in got] == [1, 1, 1, 1, 1])
+checks["…nothing on the channels long after the hour either: held until a "
+       "clean stop"] = boot(d, 600)[0] == NONE
+said, lines, _ = boot(d, 601, clean=True)
+checks["a start after a clean stop says no hard kill"] = (
+    said == NONE and lines == 0)
+checks["…and the next hard-kill start says the plain sentence again"] = (
+    boot(d, 602)[0] == P)
+checks["…then plain, then 'keeps happening' once more"] = (
+    loop((603, 604), d) == [P, A])
+d = fresh()
+loop((0, 1), d)
+boot(d, 2, clean=True)
+checks["a clean stop also clears a count that has not held anything yet"] = (
+    loop((3, 4), d) == [P, P])
+
+checks["three starts spread over three hours say the plain sentence each "
+       "time"] = loop((0, 90, 180)) == [P, P, P]
+checks["starts at minute 0, 50, 70 and 80: the one at 80 is the third within "
+       "an hour (the hour slides)"] = loop((0, 50, 70, 80)) == [P, P, P, A]
+checks["a clock that went back counts nothing from its own future"] = (
+    loop((100, 101, 0)) == [P, P, P])
+
+# A counter that cannot be read or written never silences anything.
+d = fresh()
+os.mkdir(os.path.join(d, COUNTER))
+checks["a counter that cannot be read or written: the plain sentence each "
+       "time"] = loop((0, 1, 2, 3), d) == [P, P, P, P]
+
+import errno  # noqa: E402
+
+_real = tempfile.mkstemp
+
+
+def _full(*a, **kw):
+    if COUNTER in str(kw.get("prefix", "")) + str(a):
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    return _real(*a, **kw)
+
+
+for held, what in ((False, "two starts counted"), (True, "the hold set")):
+    d = fresh()
+    put(d, COUNTER, {"starts": [_T0, _T0 + 60], "held": held})
+    tempfile.mkstemp = _full
+    try:
+        said = loop((2, 3), d)
+    finally:
+        tempfile.mkstemp = _real
+    checks[f"a counter that can be read but not written ({what}): the plain "
+           f"sentence each time"] = said == [P, P]
+
+for what, bad in (("not JSON", "{{{"), ("not an object", "[1]"),
+                  ("starts that are no times", '{"starts": ["x"]}')):
+    d = fresh()
+    with open(os.path.join(d, COUNTER), "w", encoding="utf-8") as f:
+        f.write(bad)
+    checks[f"a damaged counter ({what}): the plain sentence, and counting "
+           f"starts over"] = loop((0, 1, 2), d) == [P, P, A]
+
+# `<n>_old`'s unknown exit and a start with no hard kill count nothing.
+d = fresh()
+os.remove(os.path.join(d, "version_state.json"))
+boot(d, 0)
+checks["a first-ever start counts nothing"] = (
+    loop((1, 2, 3), d) == [P, P, A])
 
 
 for k, v in checks.items():

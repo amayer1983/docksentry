@@ -469,8 +469,10 @@ def main():
     # that the marker is ABSENT after a hard kill (#2, @NotRetarded, whose
     # Docksentry exited 137 and said nothing about it).
     from recovery import (consume_marker, previous_run_died,
-                          recover_interrupted_updates)
+                          recover_interrupted_updates,
+                          hard_kill_sentence, note_clean_stop)
     hard_kill = previous_run_died(config)
+    note_clean_stop(config)
     # `<own>_old` ran beside us on the same data (F11): its start may
     # have read and removed the marker our shutdown wrote. A missing
     # marker is no proof of a kill then, so none is claimed. The pair
@@ -1423,21 +1425,28 @@ def main():
             pair_msg and not _taken_back):
         parts = []
         if hard_kill:
-            parts.append(t("startup_hard_kill"))
+            _sentence = hard_kill_sentence(config, t, time.time())
+            if _sentence:
+                parts.append(_sentence)
         elif killed_stopping:
             parts.append(t("startup_killed_stopping"))
         if pair_msg and not _taken_back:
             parts.append(pair_msg)
         if recovery_msg:
             parts.append(recovery_msg)
-        killed_msg = "\n".join(parts)
-        boot_announce(killed_msg)
+        # Nothing where the hard kill was all there was to say and a
+        # crash loop has been told already.
+        if parts:
+            boot_announce("\n".join(parts))
     if _taken_back:
         boot_announce(pair_msg, reply=True)
 
     def _say_whatsnew():
         if _kill_held:
-            boot_announce(t("startup_hard_kill"))
+            # Counted when it is said, not when this start began.
+            _sentence = hard_kill_sentence(config, t, time.time())
+            if _sentence:
+                boot_announce(_sentence)
         if _version_due and watch_open:
             from container_store import atomic_write_json
             atomic_write_json(_version_due, {"version": VERSION})

@@ -710,6 +710,7 @@
   "monitor_oom_flag_yes": "⚠️ Vom Kernel wegen Speichermangels beendet — es war der Speicher.",
   "monitor_oom_flag_no": "Kein OOM-Kill — der Exit-Code kam von etwas anderem.",
   "startup_hard_kill": "⚠️ Der vorige Lauf endete ohne saubere Abmeldung — es wurde kein Stopp festgehalten, er wurde also abgeschossen oder ist abgestürzt. Endete er mit 137, haben Kernel oder Laufzeitumgebung ihn beendet: Host-Speicher und CPU-Last um diese Zeit prüfen; sonst sagen seine letzten Log-Zeilen, warum.",
+  "startup_hard_kill_again": "⚠️ Das passiert immer wieder: Zum dritten Mal innerhalb einer Stunde endete der vorige Lauf ohne saubere Abmeldung. Ich wiederhole diese Warnung erst wieder, nachdem Docksentry einmal sauber gestoppt wurde; im Log steht es weiter bei jedem Start. Warum, sagen die Log-Zeilen vor jedem Neustart; bei Exit-Code 137 den Host-Speicher prüfen.",
   "recovery_restored": "🔧 Ein Update wurde mitten im Wechsel unterbrochen. `{name}` lag gestoppt unter einem Sicherungsnamen und wurde zurückgeholt und gestartet.",
   "recovery_restored_not_started": "⚠️ Ein Update wurde mitten im Wechsel unterbrochen. `{name}` lag gestoppt unter einem Sicherungsnamen und wurde zurückgeholt, ist aber nicht gestartet. Das braucht einen Handgriff.",
   "recovery_restored_start_unanswered": "⚠️ Ein Update wurde mitten im Wechsel unterbrochen. `{name}` lag gestoppt unter einem Sicherungsnamen und wurde zurückgeholt, aber der Host hat auf den Start nicht geantwortet; ob er läuft, ist offen. Bitte nachsehen.",

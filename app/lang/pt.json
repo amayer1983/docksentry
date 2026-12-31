@@ -710,6 +710,7 @@
   "monitor_oom_flag_yes": "⚠️ O kernel terminou-o por falta de memória — foi mesmo memória.",
   "monitor_oom_flag_no": "Não foi por falta de memória — o código de saída veio de outra coisa.",
   "startup_hard_kill": "⚠️ A execução anterior terminou sem um encerramento limpo — não ficou registada nenhuma paragem, por isso foi terminada à força ou falhou. Se saiu com o código 137, foi o kernel ou o runtime a acabar com ela: verifique a memória e a carga de CPU do host por essa altura; caso contrário, as suas últimas linhas de log dizem porquê.",
+  "startup_hard_kill_again": "⚠️ Isto continua a acontecer: é a terceira vez numa hora que a execução anterior termina sem um encerramento limpo. Não volto a repetir este aviso enquanto o Docksentry não for parado de forma limpa uma vez; o registo continua a anotá-lo em cada arranque. As linhas do registo antes de cada reinício dizem porquê; com o código de saída 137, verifica a memória do anfitrião.",
   "recovery_restored": "🔧 Uma atualização foi interrompida a meio da troca. `{name}` tinha ficado parado com um nome de backup e foi reposto e iniciado.",
   "recovery_restored_not_started": "⚠️ Uma atualização foi interrompida a meio da troca. `{name}` tinha ficado parado com um nome de backup e foi reposto, mas não arrancou. Precisa de ajuda manual.",
   "recovery_restored_start_unanswered": "⚠️ Uma atualização foi interrompida a meio da troca. `{name}` tinha ficado parado com um nome de backup e foi reposto, mas o host não respondeu ao arranque, por isso não se sabe se está a correr. Verifique-o.",

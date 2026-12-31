@@ -710,6 +710,7 @@
   "monitor_oom_flag_yes": "⚠️ Jądro zabiło go przez OOM — chodziło o pamięć.",
   "monitor_oom_flag_no": "To nie było zabicie przez OOM — kod wyjścia pochodzi z czegoś innego.",
   "startup_hard_kill": "⚠️ Poprzedni przebieg zakończył się bez czystego zamknięcia — nie zapisano zatrzymania, więc został zabity albo uległ awarii. Jeśli zakończył się kodem 137, zakończyło go jądro albo środowisko uruchomieniowe: sprawdź pamięć i obciążenie CPU hosta z tamtego czasu; w przeciwnym razie powód podają jego ostatnie linie logu.",
+  "startup_hard_kill_again": "⚠️ To się powtarza: po raz trzeci w ciągu godziny poprzedni przebieg zakończył się bez czystego zamknięcia. Nie powtórzę tego ostrzeżenia, dopóki Docksentry nie zostanie raz czysto zatrzymany; log nadal zapisuje to przy każdym starcie. Przyczynę podają wpisy w logu przed każdym restartem; przy kodzie wyjścia 137 sprawdź pamięć hosta.",
   "recovery_restored": "🔧 Aktualizacja została przerwana w trakcie podmiany. `{name}` został zatrzymany pod nazwą kopii — przywrócono go i uruchomiono.",
   "recovery_restored_not_started": "⚠️ Aktualizacja została przerwana w trakcie podmiany. `{name}` został zatrzymany pod nazwą kopii — przywrócono go, ale nie uruchomił się. Potrzebna ręka.",
   "recovery_restored_start_unanswered": "⚠️ Aktualizacja została przerwana w trakcie podmiany. `{name}` został zatrzymany pod nazwą kopii — przywrócono go, ale host nie odpowiedział na start, więc nie wiadomo, czy działa. Sprawdź go.",

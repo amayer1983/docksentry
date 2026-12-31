@@ -199,7 +199,7 @@ def main():
     bad = []
     for lang in available_languages():
         t = get_translator(lang)
-        for key in ("startup_hard_kill", "recovery_restored", "recovery_stale",
+        for key in ("startup_hard_kill", "startup_hard_kill_again", "recovery_restored", "recovery_stale",
                     "recovery_failed", "recovery_gone",
                     "recovery_host_unreachable", "recovery_kept_both",
                     "recovery_kept_started", "recovery_kept_stopped"):

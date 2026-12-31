@@ -489,6 +489,29 @@ checks["…a watch a reboot cut off, one death it forgives and the version "
        "kept: the hard-kill sentence is said once the watch kept it"] = (
     r["error"] is None
     and sum(EN("startup_hard_kill") in m for m in r["told"]) == 1)
+
+
+# Said late or not, it is the same sentence with the same count.
+def counted(held, *ago):
+    def prep(data):
+        with open(os.path.join(data, "hard_kill_starts.json"), "w") as f:
+            json.dump({"starts": [time.time() - a for a in ago],
+                       "held": held}, f)
+    return prep
+
+
+r = start("ds", full=True, cs=lay(**_lay),
+          prep=[log_text(K.log), version_file(V), counted(False, 600, 60)])
+checks["…the third within an hour, held for the watch: 'keeps happening' "
+       "once the watch kept it, not the plain one"] = (
+    r["error"] is None and not hard_kill(r)
+    and sum(EN("startup_hard_kill_again") in m for m in r["told"]) == 1)
+r = start("ds", full=True, cs=lay(**_lay),
+          prep=[log_text(K.log), version_file(V), counted(True, 600)])
+checks["…and nothing of it where that has been said"] = (
+    r["error"] is None and not hard_kill(r)
+    and not any(EN("startup_hard_kill_again") in m for m in r["told"])
+    and "" not in r["told"])
 r = start("ds", full=True,
           cs=lay(ds=(NEW_ID, True, US), ds_old=(OLD_ID, False, "always")),
           prep=[log_text(K.log), version_file(V)])

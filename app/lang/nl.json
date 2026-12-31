@@ -710,6 +710,7 @@
   "monitor_oom_flag_yes": "⚠️ De kernel heeft hem door OOM gekilld — dit was geheugen.",
   "monitor_oom_flag_no": "Geen OOM-kill — de exitcode kwam ergens anders vandaan.",
   "startup_hard_kill": "⚠️ De vorige ronde eindigde zonder nette afsluiting — er is geen stop vastgelegd, dus hij is gekilld of gecrasht. Eindigde hij met 137, dan heeft de kernel of de runtime hem beëindigd: kijk naar het geheugen en de CPU-belasting van de host rond dat moment; anders zeggen zijn laatste logregels waarom.",
+  "startup_hard_kill_again": "⚠️ Dit blijft gebeuren: het is de derde keer binnen een uur dat de vorige ronde zonder nette afsluiting eindigde. Ik herhaal deze waarschuwing pas weer nadat Docksentry één keer netjes is gestopt; het log noteert het nog bij elke start. De logregels vóór elke herstart zeggen waarom; bij exitcode 137: controleer het geheugen van de host.",
   "recovery_restored": "🔧 Een update werd halverwege de wissel onderbroken. `{name}` bleef gestopt achter onder een back-upnaam en is teruggezet en gestart.",
   "recovery_restored_not_started": "⚠️ Een update werd halverwege de wissel onderbroken. `{name}` bleef gestopt achter onder een back-upnaam en is teruggezet, maar startte niet. Hier moet je zelf naar kijken.",
   "recovery_restored_start_unanswered": "⚠️ Een update werd halverwege de wissel onderbroken. `{name}` bleef gestopt achter onder een back-upnaam en is teruggezet, maar de host antwoordde niet op de start, dus of hij draait is niet bekend. Kijk het even na.",

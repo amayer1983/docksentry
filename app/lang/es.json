@@ -710,6 +710,7 @@
   "monitor_oom_flag_yes": "⚠️ El kernel lo mató por OOM — esto fue cosa de la memoria.",
   "monitor_oom_flag_no": "No fue una muerte por OOM — el código de salida vino de otra cosa.",
   "startup_hard_kill": "⚠️ La ejecución anterior terminó sin un apagado limpio — no se registró ninguna parada, así que fue matada o falló. Si salió con el código 137, la terminó el kernel o el runtime: revisa la memoria y la carga de CPU del host en ese momento; si no, sus últimas líneas de log dicen por qué.",
+  "startup_hard_kill_again": "⚠️ Esto se repite: es la tercera vez en una hora que la ejecución anterior termina sin un apagado limpio. No repetiré este aviso hasta que Docksentry se haya detenido limpiamente una vez; el registro lo sigue anotando en cada arranque. Las líneas del registro anteriores a cada reinicio dicen por qué; con código de salida 137, revisa la memoria del host.",
   "recovery_restored": "🔧 Una actualización se interrumpió a mitad del cambio. `{name}` quedó parado con un nombre de copia y se ha restaurado e iniciado.",
   "recovery_restored_not_started": "⚠️ Una actualización se interrumpió a mitad del cambio. `{name}` quedó parado con un nombre de copia y se ha restaurado, pero no arrancó. Necesita una mano.",
   "recovery_restored_start_unanswered": "⚠️ Una actualización se interrumpió a mitad del cambio. `{name}` quedó parado con un nombre de copia y se ha restaurado, pero el host no respondió al arranque, así que no se sabe si está en marcha. Compruébalo.",

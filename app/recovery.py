@@ -794,3 +794,64 @@ def previous_run_died(config):
     if not state or not exit_marker:
         return False
     return os.path.exists(state) and not os.path.exists(exit_marker)
+
+
+#: How far back a start counts the hard-kill starts before it.
+HARD_KILL_WINDOW = 3600
+
+
+def _hard_kill_starts(path):
+    """`(times, held)` of the counter. A missing or damaged file counts
+    nothing; one that cannot be read raises."""
+    if not os.path.exists(path):
+        return [], False
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return [float(t) for t in data["starts"]], data["held"] is True
+    except OSError:
+        raise
+    except Exception as e:                              # noqa: BLE001
+        print(f"Could not read the hard-kill count, starting over: {e}")
+        return [], False
+
+
+def hard_kill_sentence(config, t, now):
+    """What a start that found no stop recorded tells the channels at
+    `now`: the plain sentence; from the third such start within an hour
+    "this keeps happening", once; then "" until a start after a clean
+    stop (`note_clean_stop`). The log has its line every time. A count
+    that cannot be read or written silences nothing."""
+    print("The previous run ended without a clean shutdown: no stop was "
+          "recorded.")
+    path = getattr(config, "hard_kill_file", "")
+    if not path:
+        return t("startup_hard_kill")
+    try:
+        starts, held = _hard_kill_starts(path)
+        recent = [s for s in starts if 0 <= now - s < HARD_KILL_WINDOW]
+        key = "startup_hard_kill"
+        if held:
+            key = ""
+        elif len(recent) >= 2:
+            key, held = "startup_hard_kill_again", True
+        from container_store import atomic_write_json
+        atomic_write_json(path, {"starts": recent + [now], "held": held})
+    except Exception as e:                              # noqa: BLE001
+        print(f"Could not keep the hard-kill count (non-fatal): {e}")
+        return t("startup_hard_kill")
+    return t(key) if key else ""
+
+
+def note_clean_stop(config):
+    """A start that finds the exit marker forgets the hard-kill count and
+    the silence that came with it. Called before the marker is consumed."""
+    marker = getattr(config, "last_exit_file", "")
+    path = getattr(config, "hard_kill_file", "")
+    if not marker or not path or not os.path.exists(marker):
+        return
+    try:
+        if os.path.exists(path):
+            os.unlink(path)
+    except OSError as e:
+        print(f"Could not clear the hard-kill count (non-fatal): {e}")

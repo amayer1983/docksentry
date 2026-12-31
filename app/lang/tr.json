@@ -710,6 +710,7 @@
   "monitor_oom_flag_yes": "⚠️ Çekirdek OOM ile sonlandırdı — sorun bellekti.",
   "monitor_oom_flag_no": "OOM sonlandırması değil — çıkış kodu başka bir şeyden geldi.",
   "startup_hard_kill": "⚠️ Önceki çalışma temiz bir kapanış olmadan sona erdi — bir durdurma kaydedilmedi, yani öldürüldü ya da çöktü. 137 ile çıktıysa çekirdek ya da çalışma zamanı sonlandırdı: o sıradaki ana makine belleğine ve CPU yüküne bakın; değilse son günlük satırları nedenini söyler.",
+  "startup_hard_kill_again": "⚠️ Bu tekrarlanıyor: bir saat içinde üçüncü kez önceki çalışma temiz bir kapanış olmadan sona erdi. Docksentry bir kez temiz biçimde durdurulana kadar bu uyarıyı yinelemeyeceğim; günlük her başlangıçta bunu not etmeye devam eder. Nedenini her yeniden başlatmadan önceki günlük satırları söyler; çıkış kodu 137 ise ana makinenin belleğini kontrol edin.",
   "recovery_restored": "🔧 Bir güncelleme takas sırasında yarıda kesildi. `{name}` yedek adı altında durdurulmuş halde kalmıştı; geri getirildi ve başlatıldı.",
   "recovery_restored_not_started": "⚠️ Bir güncelleme takas sırasında yarıda kesildi. `{name}` yedek adı altında durdurulmuş halde kalmıştı; geri getirildi ama başlamadı. Elle müdahale gerekiyor.",
   "recovery_restored_start_unanswered": "⚠️ Bir güncelleme takas sırasında yarıda kesildi. `{name}` yedek adı altında durdurulmuş halde kalmıştı; geri getirildi ama sunucu başlatma komutuna yanıt vermedi, bu yüzden çalışıp çalışmadığı bilinmiyor. Kontrol edin.",
