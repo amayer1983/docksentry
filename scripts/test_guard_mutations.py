@@ -7152,7 +7152,7 @@ GUARDED = [
      "            # without `_after_tick`, as it always did.\n"
      "            if False:  # MUTATION\n"
      "                return\n",
-     "test_scheduler_after_tick.py"),
+     "test_scheduler_offthread.py"),
 
     # Q13: one drainer, the engine's, kicked by every release and by
     # both sweeps, on every install. Each goes red in the procedure named;

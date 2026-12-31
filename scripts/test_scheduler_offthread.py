@@ -1520,6 +1520,22 @@ def selfupdate_applied_mid_round():
             # At the end of round 2, before the round whose heartbeat
             # is due.
             hooks[2] = land
+        if where == "monitor pass":
+            # The monitor's own look is paused here (the check holds
+            # the claim), so the answer lands as its pass is called.
+            note = w.note
+
+            def noting(what):
+                note(what)
+                if what == "monitor called for local":
+                    land()
+            w.note = noting
+        sweep = w.s._after_tick
+
+        def after_tick():
+            w.note("after tick")
+            sweep()
+        w.s._after_tick = after_tick
         th = w.run(5, on_round=hooks)
         names = w.whats()
         after = (names[names.index("self-update applied") + 1:]
@@ -1536,6 +1552,13 @@ def selfupdate_applied_mid_round():
     check("14b applied before the round's disk check: the loop ends, no "
           "disk check and no monitor pass after it",
           not th.is_alive() and after == ["the loop ended"],
+          f"loop alive {th.is_alive()}, after it {after}")
+
+    w, th, after = run("monitor pass")
+    check("14b applied during the monitor pass: the loop ends without "
+          "_after_tick",
+          not th.is_alive() and after is not None
+          and "after tick" not in after and "the loop ended" in after,
           f"loop alive {th.is_alive()}, after it {after}")
 
     w, th, after = run("disk check")
