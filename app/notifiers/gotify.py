@@ -142,7 +142,8 @@ class GotifyNotifier(BaseNotifier):
         title, body = notify_text.updates_available(
             updates, lang=notify_text.lang_of(self),
             version_of=self.version_str)
-        self._post(self._title(title), body, PRIO_NORMAL)
+        self._post_held(self._title(title), body, PRIO_NORMAL,
+                        "updates available")
 
     def send_update_result(self, name, image, success, detail="", source_url=""):
         import notify_text
@@ -150,8 +151,22 @@ class GotifyNotifier(BaseNotifier):
             name, image, success, detail, source_url,
             lang=notify_text.lang_of(self))
         # A failure is the one thing worth waking someone for.
-        self._post(self._title(title), body,
-                   PRIO_NORMAL if success else PRIO_HIGH)
+        self._post_held(self._title(title), body,
+                        PRIO_NORMAL if success else PRIO_HIGH,
+                        "update result")
+
+    def _post_held(self, title, message, priority, what):
+        """One push with its own title; held when the network is why it
+        did not arrive. A late one carries the delay line above its
+        message, the title and the priority stay what they were."""
+        def send(delay_line=""):
+            reached = [True]
+            self._post(title, self._late(delay_line, message), priority,
+                       on_network_failure=lambda: reached.__setitem__(
+                           0, False))
+            return reached[0]
+
+        self._try_or_hold(send, what)
 
     def _post_text(self, text):
         """Push `text`, False ONLY when the network was the reason it did

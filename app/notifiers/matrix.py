@@ -230,9 +230,10 @@ class MatrixNotifier(BaseNotifier):
         # from the plain text and kept it in the HTML — two renderings of
         # one event saying different things, which is the whole failure
         # this change exists to remove.
-        self._send(head + "\n" + body,
-                   f"<b>{_esc(head)}</b><p>{_esc(intro)}</p>"
-                   f"<ul>{''.join(html_lines)}</ul>")
+        self._send_held(head + "\n" + body,
+                        f"<b>{_esc(head)}</b><p>{_esc(intro)}</p>"
+                        f"<ul>{''.join(html_lines)}</ul>",
+                        "updates available")
 
     def send_update_result(self, name, image, success, detail="", source_url=""):
         import notify_text
@@ -257,7 +258,30 @@ class MatrixNotifier(BaseNotifier):
                 rich += f'<br/><a href="{_esc(source_url)}">changelog</a>'
             else:
                 rich += f"<br/>{_esc(source_url)}"
-        self._send(plain, rich)
+        self._send_held(plain, rich, "update result")
+
+    def _send_held(self, plain, rich, what):
+        """One room message in both forms; held when the network is why
+        it did not arrive.
+
+        The transaction ID is fixed here, once for the message, as
+        `_text_sender` does it for a text: the resend goes out under
+        the ID of the first attempt. A late one carries the delay line
+        above the message in both forms, so a client that renders HTML
+        and one that does not read the same thing.
+        """
+        txn = _new_txn()
+
+        def send(delay_line=""):
+            reached = [True]
+            late_rich = (f"<p>{_esc(delay_line)}</p>{rich}"
+                         if delay_line else rich)
+            self._send(self._late(delay_line, plain), late_rich, txn=txn,
+                       on_network_failure=lambda: reached.__setitem__(
+                           0, False))
+            return reached[0]
+
+        self._try_or_hold(send, what)
 
     def _text_sender(self):
         """One message's sender, with its transaction ID already fixed.

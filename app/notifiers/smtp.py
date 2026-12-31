@@ -477,14 +477,43 @@ class SmtpNotifier(BaseNotifier):
         subject, body = notify_text.updates_available(
             updates, lang=notify_text.lang_of(self),
             version_of=self.version_str, bullet="-")
-        self.send_raw(subject, body)
+        self._send_held(subject, body, "updates available")
 
     def send_update_result(self, name, image, success, detail="", source_url=""):
         import notify_text
         subject, body = notify_text.update_result(
             name, image, success, detail, source_url,
             lang=notify_text.lang_of(self))
-        self.send_raw(subject, body)
+        self._send_held(subject, body, "update result")
+
+    def _send_held(self, subject, body, what):
+        """One mail with a subject of its own; held when the wire or a
+        "later" from the server is why it did not go out.
+
+        The rules are `send_message`'s, for the same reasons: a refusal
+        is not held; a mail the server may have taken on the first try
+        is held under its Message-ID, and the next attempt the server
+        takes is the last one (`STOP`). A late mail keeps its subject
+        and carries the delay line above its body.
+        """
+        ok, why, msgid = self._attempt(subject, body)
+        if ok or why == PERMANENT:
+            return
+
+        def send(delay_line=""):
+            ok, why, _m = self._attempt(
+                subject, self._late(delay_line, body), msgid=msgid)
+            if ok:
+                return True
+            if why in (NETWORK, TEMPORARY):
+                return False
+            return notify_retry.STOP
+
+        print(f"{self.name} send failed — holding the message "
+              f"({what}) for redelivery")
+        notify_retry.remember(self.name, what, send,
+                              still_wanted=lambda: self.enabled,
+                              payload=True)
 
     def _send_text(self, text, msgid=None, subject="Docksentry"):
         """One plain mail: `True`, `False`, or `notify_retry.STOP`.

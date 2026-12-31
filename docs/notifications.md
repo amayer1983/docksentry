@@ -49,21 +49,38 @@ Notes:
 
 ## When the network is down
 
-Most notifications that fail on a network error are not lost. They are held
-and tried again on the next scheduler pass — within 30 seconds of the
-connection coming back.
+A notification that fails on a network error is not lost. It is held and
+tried again on the next scheduler pass — within 30 seconds of the
+connection coming back. The same goes for an answer that means "later"
+rather than "no": a rate limit, a gateway error, a greylisting mail server.
 
-**It depends on the message, not on the channel.** All nine channels —
-Telegram, the Discord bot, the Discord webhook, the generic webhook, ntfy,
-Gotify, Matrix, Apprise and SMTP — hold a plain-text alert: a container that
-died, a disk warning, a host that went away, a rollback, a restart notice.
+| | Alert | Updates available | Update result | Weekly report |
+|---|---|---|---|---|
+| Telegram | held | held | held | held |
+| Discord webhook | held | held | held | held |
+| Discord bot | held | held | held | held |
+| Generic webhook | held | held | held | held |
+| E-mail | held | held | held | held |
+| ntfy | held | held | held | held |
+| Gotify | held | held | held | held |
+| Apprise | held | held | held | held |
+| Matrix | held | held | held | held |
 
-The two richest messages are the exception. "Updates available" and the
-per-container update result are rendered as embeds and cards rather than
-text, and that path does not reach the retry queue — so on any of the eight
-notification channels, a network blip while one of those fires loses it.
-Telegram keeps them only because it receives them as text in the first
-place. That gap is known and not yet closed.
+"Alert" is every plain-text message: a container that died, a disk warning,
+a host that went away, a rollback, a restart notice. "Update result" is one
+card per container on eight of the channels; Telegram gets one message per
+batch instead, and that message is the one held there.
+
+What is not held:
+
+- **A refusal.** A rejected token, a wrong address, a mail server that says
+  no: the same answer would come back in 30 seconds, so it is logged and
+  dropped.
+- **Telegram's running status message.** While a batch runs, Telegram shows
+  one message that is edited as each container finishes. It is a snapshot
+  and gets one attempt; the message that closes the batch is held.
+- **A test message** from the settings page. A test asks about now, so it
+  leaves nothing behind to arrive later.
 
 Three limits keep the queue from becoming a second problem. Nothing is
 delivered more than 15 minutes late, because a crash alert arriving two hours
@@ -76,6 +93,10 @@ A late message says so, above whatever it was going to say:
 ```
 ⏳ Delayed 12m — could not be delivered when this fired. It happened at 15:35:03.
 ```
+
+On Discord the line stands above the embed. In a generic webhook event it is
+one more field, `delayed`, next to the fields the event always has; an event
+that was not late has no such field.
 
 This is not quiet hours. A quiet-hours drop is a decision you made and stays
 dropped; only delivery failures are replayed.

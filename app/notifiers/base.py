@@ -16,6 +16,7 @@ live here so the plugins stay tiny and behave identically.
 import json
 import os
 import link_guard
+import notify_retry
 import retry_after as _ra
 import socket
 import time
@@ -302,6 +303,36 @@ class BaseNotifier:
         report, not with the transport.
         """
         self.send_message(text)
+
+    # ── a message that is not the plain text, held like one ──────────
+    @staticmethod
+    def _late(delay_line, body):
+        """`body` with the queue's delay line above it, as a held text
+        has it: the line, a blank line, the message. Unchanged without
+        a line, so a fresh message is what it always was."""
+        return f"{delay_line}\n\n{body}" if delay_line else body
+
+    def _try_or_hold(self, send, what):
+        """Send now; what the network kept back goes to the retry queue.
+
+        For "updates available" and the result of an update on the
+        channels that send them as a title and a body of their own.
+        They used to be posted without a word to the queue, so the
+        network down at that moment meant the message was gone, while
+        a crash alert on the same channel was held.
+
+        `send(delay_line="")` is the channel's own closure. It returns
+        False only for "not now" (no answer, a temporary status); a
+        refusal is an answer and is not held. `what` is what the log
+        calls the message. The switch is asked again at delivery, as
+        for a text.
+        """
+        if not send():
+            print(f"{self.name} send failed — holding the message "
+                  f"({what}) for redelivery")
+            notify_retry.remember(self.name, what, send,
+                                  still_wanted=lambda: self.enabled,
+                                  payload=True)
 
     # ── shared helpers (so subclasses read as one line) ──────────────
     @staticmethod

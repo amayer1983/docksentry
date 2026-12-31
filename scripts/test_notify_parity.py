@@ -83,6 +83,10 @@ def render(mod, lang, method, *args):
     obj._post = lambda *a, **k: out.append(" ".join(str(x) for x in a))
     obj.send_raw = lambda *a, **k: out.append(" ".join(str(x) for x in a))
     obj._send = lambda *a, **k: out.append(" ".join(str(x) for x in a))
+    # E-mail's two update messages go out through `_attempt` since they
+    # are held on a network failure; it answers (ok, why, message id).
+    obj._attempt = lambda *a, **k: (
+        out.append(" ".join(str(x) for x in a)) or True, None, None)
     obj.post = lambda p, **_k: out.append(_json.dumps(p, ensure_ascii=False))
     getattr(obj, method)(*args)
     return "\n".join(out)

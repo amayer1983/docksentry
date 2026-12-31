@@ -200,15 +200,28 @@ class NtfyNotifier(BaseNotifier):
         title, body = notify_text.updates_available(
             updates, lang=notify_text.lang_of(self),
             version_of=self.version_str, bullet="-")
-        self._post(title, body)
+        self._post_held(title, body, "default", "updates available")
 
     def send_update_result(self, name, image, success, detail="", source_url=""):
         import notify_text
         title, body = notify_text.update_result(
             name, image, success, detail, source_url,
             lang=notify_text.lang_of(self))
-        self._post(title, body,
-                   priority="default" if success else "high")
+        self._post_held(title, body, "default" if success else "high",
+                        "update result")
+
+    def _post_held(self, title, body, priority, what):
+        """One push with its own title; held when the network is why it
+        did not arrive. A late one carries the delay line above its
+        body, the title and the priority stay what they were."""
+        def send(delay_line=""):
+            reached = [True]
+            self._post(title, self._late(delay_line, body), priority,
+                       on_network_failure=lambda: reached.__setitem__(
+                           0, False))
+            return reached[0]
+
+        self._try_or_hold(send, what)
 
     def _post_text(self, text):
         """Push `text`, False ONLY when the network was the reason it did
