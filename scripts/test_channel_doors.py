@@ -12,6 +12,7 @@ retry queue delivered messages up to fifteen minutes after the channel
 had been turned off — because what it holds is the raw transport, which
 has to walk past the switch to work at all.
 """
+import ast
 import os
 import sys
 import types
@@ -424,7 +425,6 @@ checks["the bot has an adapter for the urgent door too"] = (
 
 # The three that stay, each for a reason the seam cannot express, and
 # each saying so where the next reader will look.
-import re as _re                                             # noqa: E402
 # Four, not three: an auditor found the auto-cleanup prefix pair in
 # scheduler.py, which had no reason written down at all.
 _keep = {"app/monitor.py": 2, "app/web_ui.py": 1, "app/scheduler.py": 1}
@@ -435,40 +435,180 @@ for _f in _keep:
     _said[_f] = _src.count("Not the seam, on purpose")
 checks["all four kept pairs say why they are kept"] = _said == _keep
 
-# …and no new hand-written pair has appeared. A `bot.send_message`
-# followed within a few lines by a `notifier.send_message` is the shape;
-# the number may only go down.
-# Every module under app/, both orders, no cleverness. The first
-# version of this scanned six files forward-only and skipped any line
-# mentioning the word "notifier" — an auditor walked past it three ways:
-# a pair in a seventh file, a pair written notifier-first, and a pair
-# whose first line carried the word in a comment.
-# scheduler: four fallback branches for a bot built without a seam —
-# those have to send both legs, so they look like pairs and are not —
-# plus the auto-cleanup prefix pair, which is deliberate.
-_PAIRS_PER_FILE = {"scheduler.py": 5, "monitor.py": 2, "web_ui.py": 1}
-_pairs = []
+# …and no new hand-written pair has appeared. A function that sends on
+# Telegram and calls one of the notifier's four send methods is one; so
+# is a function around or inside it that sends on Telegram. Read from the
+# syntax tree: counting `notifier.send_message` per file, as this did,
+# did not see `send_update_result`, `send_updates_available` or
+# `send_weekly_report` at all, and the weekly report's two legs stand
+# twenty lines apart. The seam itself (broadcast.py) and the plugins
+# (app/notifiers/) are not looked at.
+_SENDS = ("send_message", "send_update_result", "send_updates_available",
+          "send_weekly_report")
+
+
+def _receiver(e):
+    return (e.id if isinstance(e, ast.Name)
+            else e.attr if isinstance(e, ast.Attribute) else None)
+
+
+def _pairs_in(sources):
+    """`[(file, function, method, line)]`, one per notifier send that has
+    a Telegram send beside it."""
+    found = []
+    for fname, src in sorted(sources.items()):
+        plug, tg = [], []
+
+        def walk(node, chain):
+            for c in ast.iter_child_nodes(node):
+                if isinstance(c, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    walk(c, chain + (c,))
+                    continue
+                if (isinstance(c, ast.Call)
+                        and isinstance(c.func, ast.Attribute)
+                        and c.func.attr in _SENDS):
+                    if _receiver(c.func.value) == "notifier":
+                        plug.append((chain, c))
+                    elif c.func.attr == "send_message":
+                        tg.append(chain)
+                walk(c, chain)
+
+        walk(ast.parse(src), ())
+        for chain, call in plug:
+            if any(t[:len(chain)] == chain or chain[:len(t)] == t
+                   for t in tg):
+                found.append((fname, chain[-1].name if chain else "<module>",
+                              call.func.attr, call.lineno))
+    return found
+
+
+#: (file, function, method) → why it is allowed to stand beside the seam.
+_PAIRS = {
+    ("monitor.py", "_deliver_mass", "send_message"):
+        "two texts: only Telegram is offered the log attachment",
+    ("monitor.py", "_deliver", "send_message"):
+        "reads what the Telegram send answered, which `announce` drops",
+    ("scheduler.py", "_tell", "send_message"):
+        "fallback for a bot nobody wired a seam into",
+    ("scheduler.py", "_run_deferred", "send_message"):
+        "fallback for a bot nobody wired a seam into",
+    ("scheduler.py", "_report_auto_cleanup", "send_message"):
+        "the plugins get `cleanup_auto_prefix`, Telegram the bare text",
+    ("scheduler.py", "_announce_disk_warning", "send_message"):
+        "fallback for a bot nobody wired a seam into",
+    ("scheduler.py", "_announce_disk_cleanup", "send_message"):
+        "fallback for a bot nobody wired a seam into",
+    ("telegram_bot.py", "notify_updates", "send_updates_available"):
+        "Telegram gets buttons, the plugins the list itself",
+    ("web_ui.py", "_cleanup_lines", "send_message"):
+        "the plugins get `cleanup_manual_prefix`, Telegram the bare text",
+    ("weekly_report.py", "maybe_send_weekly_report", "send_weekly_report"):
+        "the plugins get an embed, and the report is only marked sent "
+        "when one of the two legs took it",
+}
+
 _appdir = os.path.join(os.path.dirname(__file__), "..", "app")
+_app_sources = {}
 for _f in sorted(os.listdir(_appdir)):
-    if not _f.endswith(".py"):
-        continue
-    _lines = open(os.path.join(_appdir, _f), encoding="utf-8").read().split("\n")
-    for _i, _ln in enumerate(_lines):
-        _win = "\n".join(_lines[_i:_i + 12])
-        _bot = _re.search(r"\b(bot|self)\.send_message\(", _ln)
-        _not = _re.search(r"\bnotifier\.send_message\(", _ln)
-        if _bot and "notifier.send_message(" in _win[len(_ln):]:
-            _pairs.append(f"{_f}:{_i + 1}")
-        elif _not and _re.search(r"\b(bot|self)\.send_message\(",
-                                 _win[len(_ln):]):
-            _pairs.append(f"{_f}:{_i + 1}")
-_by_file = {}
-for _p in _pairs:
-    _by_file[_p.split(":")[0]] = _by_file.get(_p.split(":")[0], 0) + 1
-checks["no hand-written fan-out pair has appeared"] = _by_file == _PAIRS_PER_FILE
-if _by_file != _PAIRS_PER_FILE:
-    print(f"      → gefunden {_by_file}, erwartet {_PAIRS_PER_FILE}")
-    print("      → " + ", ".join(_pairs))
+    if _f.endswith(".py") and _f != "broadcast.py":
+        with open(os.path.join(_appdir, _f), encoding="utf-8") as _fh:
+            _app_sources[_f] = _fh.read()
+
+
+def _unlisted(sources):
+    """What the tree has beyond the list, and what the list names that the
+    tree no longer has. One entry covers one call: a second one in the
+    same function is new."""
+    left = list(_PAIRS)
+    new = []
+    for f, fn, method, line in _pairs_in(sources):
+        if (f, fn, method) in left:
+            left.remove((f, fn, method))
+        else:
+            new.append(f"{f}:{line} {fn} → {method}")
+    return new, [f"{f} {fn} → {method}" for f, fn, method in left]
+
+
+_new, _gone = _unlisted(_app_sources)
+checks["no hand-written fan-out pair beyond the listed ones"] = not _new
+checks["every listed pair is still where the list says"] = not _gone
+for _p in _new:
+    print(f"      → nicht in der Liste: {_p}")
+for _p in _gone:
+    print(f"      → nicht mehr da: {_p}")
+
+# The reading itself, on planted copies: each of the four methods beside a
+# Telegram send is named, and so is a leg in a function inside the other.
+for _method in _SENDS:
+    _planted = dict(_app_sources)
+    _planted["weekly_report.py"] += (
+        "\n\ndef _planted(bot, notifier):\n"
+        "    bot.send_message('x')\n"
+        f"    notifier.{_method}('y')\n")
+    _new, _gone = _unlisted(_planted)
+    checks[f"a planted `{_method}` beside a Telegram send is named"] = (
+        any(" _planted " in n and n.endswith(_method) for n in _new))
+_new, _gone = _unlisted({"x.py": (
+    "def _outer(self):\n"
+    "    self.send_message('x')\n"
+    "    def _inner():\n"
+    "        self.notifier.send_update_result('a', 'b', True)\n")})
+checks["…and one whose plugin leg sits in an inner function"] = (
+    len(_new) == 1 and "_inner" in _new[0])
+
+
+# ── a confirmed major update reports its result through the seam ─────
+def _major(seam_of):
+    """Confirm one deferred major on a bot of its own. `seam_of(notifier)`
+    is what main.py would have wired (None: nothing)."""
+    legs = {"tg": [], "plug": [], "seam": []}
+    notifier = types.SimpleNamespace(
+        has_channels=lambda: True,
+        send_update_result=lambda name, image, ok, detail="", source_url="":
+            legs["plug"].append((name, image, ok, detail, source_url)))
+    bot = _TB.__new__(_TB)
+    bot.config = types.SimpleNamespace(bot_token="t", chat_id="1",
+                                       language="en",
+                                       channel_telegram_enabled=True)
+    bot.broadcast = seam_of(notifier, legs)
+    bot.engine = types.SimpleNamespace(
+        notifier=notifier, _manages_host=lambda h: True,
+        claim_update=lambda keys=None: True,
+        release_update=lambda after=None, keys=None: None,
+        held_back=lambda *a, **kw: None)
+    store = types.SimpleNamespace(
+        get_pending_major=lambda: {"web": {"image": "nginx:2"}},
+        remove_pending_major=lambda name, errors=None: None)
+    checker = types.SimpleNamespace(
+        update_container=lambda name, image, **kw: (True, "updated"))
+    bot._host_by_name = lambda h: None
+    bot._checker_for = lambda host, c: checker
+    bot._store_for = lambda h: store
+    bot._entry_host_tag = lambda e: ""
+    bot.link_resolver = types.SimpleNamespace(
+        resolve_container_link=lambda *a, **kw: "https://example.org/web")
+    bot.send_message = lambda text, *a, **kw: legs["tg"].append(text)
+    bot._confirm_major_update(checker, "web")
+    return legs
+
+
+_said = ("web", "nginx:2", True, "updated", "https://example.org/web")
+
+_legs = _major(lambda notifier, legs: types.SimpleNamespace(
+    update_result=lambda name, image, ok, detail="", source_url="":
+        legs["seam"].append((name, image, ok, detail, source_url))))
+checks["a confirmed major hands its result to the seam"] = (
+    _legs["seam"] == [_said])
+checks["…and does not call the notifier itself"] = _legs["plug"] == []
+
+for _label, _wire in (
+        ("the wired seam", lambda notifier, legs: Broadcast(notifier=notifier)),
+        ("no seam wired", lambda notifier, legs: None)):
+    _legs = _major(_wire)
+    checks[f"with {_label}: one result per plugin"] = _legs["plug"] == [_said]
+    checks[f"with {_label}: and one line on Telegram"] = (
+        len(_legs["tg"]) == 1 and _legs["tg"][0].endswith("updated"))
+
 
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():

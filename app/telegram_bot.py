@@ -2848,8 +2848,13 @@ class TelegramBot:
             display = f"[{name}]({source_url})" if source_url else f"`{name}`"
             display += self._entry_host_tag({"host": host_name})
             self.send_message(f"{status} {display}: {msg}")
-            if self.notifier:
-                self.notifier.send_update_result(name, image, success, msg, source_url=source_url)
+            # Through the seam, as the engine reports a finished container:
+            # the line above is Telegram's, the card is the plugins'.
+            seam = getattr(self, "broadcast", None)
+            if seam is None:
+                seam = Broadcast(telegram=self, notifier=self.notifier)
+            seam.update_result(name, image, success, msg,
+                               source_url=source_url)
             if success:
                 errs = []
                 store.remove_pending_major(name, errors=errs)

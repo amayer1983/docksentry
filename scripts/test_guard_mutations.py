@@ -24781,6 +24781,21 @@ GUARDED = [
      'name="scheduled pass", daemon=True)',
      'name="scheduled pass", daemon=False)',
      'test_scheduler_offthread.py'),
+    ('a confirmed major update reports its result through the seam, not by hand',
+     'app/telegram_bot.py',
+     '            seam.update_result(name, image, success, msg,\n                               source_url=source_url)\n',
+     '            self.notifier.send_update_result(name, image, success, msg,\n                                             source_url=source_url)\n',
+     'test_channel_doors.py'),
+    ('a hand-written pair is seen whichever of the four send methods it uses',
+     'app/telegram_bot.py',
+     '        self.send_message(self.t("all_up_to_date"))\n',
+     '        self.send_message(self.t("all_up_to_date"))\n        self.notifier.send_updates_available([])\n',
+     'test_channel_doors.py'),
+    ('…and one whose two legs stand far apart, as the weekly report has them',
+     'app/weekly_report.py',
+     '    if sent_any:\n        mark_sent(config)\n',
+     '    if sent_any:\n        notifier.send_update_result("weekly", "", True)\n        mark_sent(config)\n',
+     'test_channel_doors.py'),
 ]
 
 #: Promises with no guard at all — measured, not suspected. Each was
