@@ -386,6 +386,11 @@ def _ask(fn, *a):
         return "raised"
 
 
+# The sweep's drainer was only seen to start. It gives nas back a moment
+# later, and under load that moment was long enough for the questions
+# below to find nas still held (7 of 8 runs red beside 16 busy loops,
+# green alone). Wait for it, then ask.
+w4.wait_for(lambda: _ask(eng4.host_busy, "nas") is False)
 checks["host_busy takes a host object, None and a name alike"] = (
     _ask(eng4.host_busy, _ns("local")) is True
     and _ask(eng4.host_busy, None) is True
