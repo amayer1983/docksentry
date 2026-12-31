@@ -1310,6 +1310,82 @@ def update_outside_a_pass():
           [t for t in w.texts("telegram") if "exited" in t]
           == ["💥 nas/nas-app exited with code 1."],
           f"telegram {w.texts('telegram')}")
+    # The same after a pass the monitors have seen begin and end: the
+    # first look after it settles what they kept for it.
+    w2 = PassWorld({}, cron="1 3 * * *")
+    w2.run(9, on_round={4: lambda: w2.eng.claim_update(),
+                        5: lambda: w2.dies("nas", "nas-db"),
+                        7: lambda: w2.eng.release_update()})
+    check("10b …also with a pass a few looks earlier",
+          w2.at("checked nas") == 60.0
+          and w2.between("nas-db dies", "the loop ended",
+                         "monitor looks at nas") == 2
+          and w2.texts("telegram") == [],
+          f"telegram {w2.texts('telegram')}, events {w2.whats()}")
+
+
+# ── 10c. a queued update that starts at the pass's end ───────────────
+def drainer_after_the_pass():
+    # The end of the pass lets the drainer go, and a queued update takes
+    # its host before the monitor has looked again. The drainer's claim
+    # is taken by hand here, at the moment the pass ends its hold.
+    def world(interval, dies_at_the_end=False, **kw):
+        w = PassWorld({"local": [WEB]}, cron="1 3 * * *", **kw)
+        w.cfg.monitor_interval_seconds = interval
+        w.took = None
+        real = w.s._let_queue_go
+
+        def let_go():
+            if dies_at_the_end:
+                w.dies("nas", "nas-db")
+            real()
+            w.took = w.eng.claim_update(hosts=["nas"])
+            w.note("the drainer has nas")
+        w.s._let_queue_go = let_go
+        return w
+
+    def gives_back(w):
+        w.eng.release_update(hosts=["nas"])
+        w.note("the drainer is done")
+
+    def row(w, name):
+        said = [t for t in w.texts("telegram") if "nas-db" in t]
+        names = w.whats()
+        done = (names.index("the drainer is done")
+                if "the drainer is done" in names else None)
+        at = next((i for i, x in enumerate(names)
+                   if x.startswith("telegram is handed") and "nas-db" in x),
+                  None)
+        check(name,
+              w.took is True and w.d.stuck == []
+              and w.between("the drainer has nas", "the drainer is done",
+                            "monitor called for nas") >= 1
+              and w.between("nas-db dies", "the drainer is done",
+                            "monitor looks at nas") == 0
+              and said == ["💥 nas/nas-db exited with code 1."]
+              and done is not None and at is not None and at > done,
+              f"claimed {w.took!r}, stuck {w.d.stuck}, alerts {said}, "
+              f"events {names[-25:]}")
+
+    # The pass begins at 60 s with a slow check, during which the
+    # monitors still look; its batch holds from 90 s to 180 s, the
+    # drainer until 240 s.
+    w = world(30, held=90)
+    w.d.closed.add("check local")
+    w.run(11, on_round={4: lambda: w.d.let("check local"),
+                        5: lambda: w.dies("nas", "nas-db"),
+                        9: lambda: gives_back(w)})
+    check("10c (the monitor looked during that pass, before the batch)",
+          w.between("check local", "batch web", "monitor looks at nas") >= 1,
+          f"events {w.whats()}")
+    row(w, "10c a container that dies during the pass is reported once, "
+        "also when a queued update takes the host right at the pass's end")
+    # The whole pass falls between two calls of the monitor (at 0 s and
+    # 90 s): it begins and ends at 60 s.
+    w2 = world(90, dies_at_the_end=True)
+    w2.run(9, on_round={5: lambda: gives_back(w2)})
+    row(w2, "10c …and when the whole pass fell between two calls of the "
+        "monitor")
 
 
 # ── 11. a container that dies while a host is being checked ──────────
@@ -1608,6 +1684,7 @@ def stop_during_a_pass():
 _try("9 a channel that hangs", hanging_channel)
 _try("10 an update that is held", held_update)
 _try("10b an update outside a pass", update_outside_a_pass)
+_try("10c a queued update at the end of a pass", drainer_after_the_pass)
 _try("11 a death in the check phase", check_phase)
 _try("12 a disk warning beside a pass", disk_cleanup_beside_a_pass)
 _try("13 the hold before the round", hold_before_the_round)

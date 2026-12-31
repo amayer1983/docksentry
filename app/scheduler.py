@@ -957,6 +957,9 @@ class Scheduler:
                     print(f"Scheduled check at {current_minute} "
                           f"failed: {e}", flush=True)
                     ran = None
+                if ran == TICK_STARTED:
+                    for mon in monitors:
+                        getattr(mon, "pass_started", lambda: None)()
                 if ran == TICK_MAINTENANCE:
                     # The rest of the round is skipped with it: disk
                     # check, monitor and `_after_tick`.

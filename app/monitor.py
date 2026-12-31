@@ -570,6 +570,16 @@ class ContainerMonitor:
         self._health_pending = {
             n: _Pending(o, None) for n, o in self._health_pending.items()}
 
+    #: Whether the next look still has to be compared with the baseline
+    #: from before, whoever holds the host until then: a scheduled pass
+    #: has run since the last look.
+    _look_owed = False
+
+    def pass_started(self):
+        """The scheduler has started its pass (called on the loop's
+        thread, which is the one that calls `tick`)."""
+        self._look_owed = True
+
     def _keeps_baseline(self):
         """Whether an update that holds this host right now leaves the
         baseline alone (see `tick`). Never raises."""
@@ -605,7 +615,13 @@ class ContainerMonitor:
         # cannot turn while this runs; and "a pass runs" followed by "the
         # host is held" keeps the baseline whoever holds the host, which
         # is what the loop's standstill did.
-        keep = self._keeps_baseline()
+        #
+        # And it stays after the pass until this monitor has looked once:
+        # the pass's end starts a queued update, which can take the host
+        # before that. Measured with the baseline dropped there: a
+        # container that died during the pass was never reported.
+        pass_runs = self._keeps_baseline()
+        keep = pass_runs or self._look_owed
         delay = self._health_delay()
         if self._host_updating():
             # With a wait set, "unhealthy without a break" cannot be said
@@ -632,6 +648,7 @@ class ContainerMonitor:
         self._remember_host()
         if cur is None:
             return []
+        self._look_owed = pass_runs
         own = None
         try:
             own = self.checker._own_container_name()
